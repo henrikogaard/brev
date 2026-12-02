@@ -86,15 +86,15 @@ struct FolderSidebarChromePresentationTests {
         #expect(FolderSidebarIOSPresentation.showsInlineFavoritesEditButton)
         #expect(FolderSidebarIOSPresentation.selectionCornerRadius == FolderSidebarSelectionPresentation.cornerRadius)
         #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.sm)
-        #expect(FolderSidebarIOSPresentation.selectionVerticalInset == 1)
+        #expect(FolderSidebarIOSPresentation.selectionVerticalInset == 0)
         #expect(FolderSidebarIOSPresentation.sectionHeaderLeadingInset == BrevSpacing.md)
         #expect(
             FolderSidebarIOSPresentation.folderRowLeadingInset
                 > FolderSidebarIOSPresentation.sectionHeaderLeadingInset
         )
-        #expect(FolderSidebarIOSPresentation.rowMinimumHeight == 32)
-        #expect(FolderSidebarIOSPresentation.sectionHeaderMinimumHeight == 24)
-        #expect(FolderSidebarIOSPresentation.sectionSpacing == 8)
+        #expect(FolderSidebarIOSPresentation.rowMinimumHeight == 26)
+        #expect(FolderSidebarIOSPresentation.sectionHeaderMinimumHeight == 20)
+        #expect(FolderSidebarIOSPresentation.sectionSpacing == 6)
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: false))
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: true))
         #expect(!FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: false))

@@ -177,7 +177,7 @@ enum FolderSidebarIOSPresentation {
     static let showsInlineFavoritesEditButton = true
     static let selectionCornerRadius: CGFloat = FolderSidebarSelectionPresentation.cornerRadius
     static let selectionHorizontalInset: CGFloat = BrevSpacing.sm
-    static let selectionVerticalInset: CGFloat = 1
+    static let selectionVerticalInset: CGFloat = 0
     /// Outer leading rail shared by Favorites, Smart Views, and per-account
     /// section headers on iOS/iPadOS (Apple Mail two-rail hierarchy, #398).
     static let sectionHeaderLeadingInset: CGFloat = BrevSpacing.md
@@ -185,13 +185,13 @@ enum FolderSidebarIOSPresentation {
     /// their section header (#398).
     static let folderRowLeadingInset: CGFloat = BrevSpacing.md + BrevSpacing.sm
     /// Crisp compact vertical height for iOS/iPadOS folder rows matching Apple
-    /// Mail's dense, scannable sidebar rhythm (#398).
-    static let rowMinimumHeight: CGFloat = 32
+    /// Mail's dense, scannable sidebar rhythm (~26 pt pitch, #398).
+    static let rowMinimumHeight: CGFloat = 26
     /// Compact vertical height for flush-left section header rows (`Favorites`,
     /// `Smart Views`, and per-account headers) so headers hug their folders.
-    static let sectionHeaderMinimumHeight: CGFloat = 24
+    static let sectionHeaderMinimumHeight: CGFloat = 20
     /// Inter-section vertical gap between sidebar groups (#398).
-    static let sectionSpacing: CGFloat = 8
+    static let sectionSpacing: CGFloat = 6
 
     /// Leaf destinations never show a trailing navigation chevron; disclosure
     /// chevrons appear only on expandable parent folders and collapsible

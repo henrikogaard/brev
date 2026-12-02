@@ -729,7 +729,7 @@ public struct FolderSidebar: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(
-            top: BrevSpacing.xxs,
+            top: 0,
             leading: FolderSidebarIOSPresentation.sectionHeaderLeadingInset,
             bottom: 0,
             trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
