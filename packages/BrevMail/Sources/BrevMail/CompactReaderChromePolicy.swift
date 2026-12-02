@@ -118,6 +118,25 @@ enum CompactReaderChromePolicy {
         return actions
     }
 
+    /// Localized VoiceOver label for the pushed compact reader's back chevron.
+    ///
+    /// iOS 27.2's folded iPhone Duo action rail renders the automatic
+    /// `NavigationSplitView` back chevron with an empty `AXLabel`, so the
+    /// compact reader supplies an explicit labeled back button (#385).
+    static var backButtonAccessibilityLabel: String {
+        String(localized: "Back", bundle: .module)
+    }
+
+    /// Whether the reader view (`MessageDetailView` / `ThreadConversationView`)
+    /// owns the `"More message actions"` toolbar overflow menu for `platform`.
+    ///
+    /// Paired with `MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform:)`,
+    /// this guarantees every platform and width class renders exactly one
+    /// `"More message actions"` menu (#385).
+    static func showsReaderOverflowMenu(platform: MailRootToolbarPlatform) -> Bool {
+        platform == .iOS
+    }
+
     /// The sections of the merged ••• menu, in display order.
     static func overflowSections(
         hasRelatedMail: Bool,

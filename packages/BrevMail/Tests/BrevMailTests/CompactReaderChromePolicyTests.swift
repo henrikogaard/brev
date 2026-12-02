@@ -107,4 +107,36 @@ struct CompactReaderChromePolicyTests {
             hasRelatedMail: false, showsRenderingToggle: false, canAskAI: false
         ) == [.messageActions])
     }
+
+    @Test("regular and compact iOS each render exactly one More message actions overflow menu (#385)")
+    func singleOverflowMenuAcrossIOSWidthsAndMacOS() {
+        // iOS: reader view owns the unified menu at both compact and regular widths;
+        // root detail toolbar mounts none so iPad and unfolded iPhone Duo never show two.
+        #expect(!MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform: .iOS))
+        #expect(CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .iOS))
+        let iOSRegularCount = (MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform: .iOS) ? 1 : 0)
+            + (CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .iOS) ? 1 : 0)
+        #expect(iOSRegularCount == 1)
+
+        // macOS: root detail toolbar owns the overflow menu; reader views mount none.
+        #expect(MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform: .macOS))
+        #expect(!CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .macOS))
+        let macOSCount = (MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform: .macOS) ? 1 : 0)
+            + (CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .macOS) ? 1 : 0)
+        #expect(macOSCount == 1)
+    }
+
+    @Test("compact reader back chevron exposes a non-empty localized accessibility label (#385)")
+    func backChevronAccessibilityLabelIsNonEmptyAndLocalized() throws {
+        let label = CompactReaderChromePolicy.backButtonAccessibilityLabel
+        #expect(!label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
+        let entry = try #require(strings["Back"] as? [String: Any])
+        let localizations = try #require(entry["localizations"] as? [String: Any])
+        let enUnit = try #require((localizations["en"] as? [String: Any])?["stringUnit"] as? [String: Any])
+        let nbUnit = try #require((localizations["nb"] as? [String: Any])?["stringUnit"] as? [String: Any])
+        #expect(enUnit["value"] as? String == "Back")
+        #expect(nbUnit["value"] as? String == "Tilbake")
+    }
 }
