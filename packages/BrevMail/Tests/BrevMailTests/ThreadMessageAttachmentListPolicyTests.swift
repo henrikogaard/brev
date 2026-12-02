@@ -38,8 +38,8 @@ struct ThreadMessageAttachmentListPolicyTests {
         #expect(MessageAttachmentListPolicy.listed(attachments).map(\.id) == ["a", "b"])
     }
 
-    @Test("inline CID images are left to the body")
-    func inlineCIDExcluded() {
+    @Test("referenced inline CID images are left to the body while unreferenced ones stay listed")
+    func inlineCIDExcludedOnlyWhenReferenced() {
         let attachments = [
             Self.file("logo", name: "logo.png", mimeType: "image/png", isInline: true, contentID: "logo@x"),
             Self.file(
@@ -49,10 +49,34 @@ struct ThreadMessageAttachmentListPolicyTests {
                 isInline: true,
                 contentID: "badge@x"
             ),
+            Self.file(
+                "unreferenced-inline",
+                name: "photo.png",
+                mimeType: "image/png",
+                isInline: true,
+                contentID: "unused@x"
+            ),
             Self.file("a"),
         ]
-        #expect(ThreadMessageAttachmentListPolicy.listed(attachments).map(\.id) == ["a"])
-        #expect(MessageAttachmentListPolicy.listed(attachments).map(\.id) == ["a"])
+        let html = #"<p><img src="cid:logo@x"><img src="cid:badge@x"></p>"#
+
+        #expect(
+            ThreadMessageAttachmentListPolicy.listed(attachments, inHTML: html).map(\.id)
+                == ["unreferenced-inline", "a"]
+        )
+        #expect(
+            MessageAttachmentListPolicy.listed(attachments, inHTML: html).map(\.id)
+                == ["unreferenced-inline", "a"]
+        )
+        // Plain-text-only messages have no HTML cid: references, so all image attachments remain accessible.
+        #expect(
+            ThreadMessageAttachmentListPolicy.listed(attachments, inHTML: nil).map(\.id)
+                == ["logo", "octet-logo", "unreferenced-inline", "a"]
+        )
+        #expect(
+            MessageAttachmentListPolicy.listed(attachments, inHTML: nil).map(\.id)
+                == ["logo", "octet-logo", "unreferenced-inline", "a"]
+        )
     }
 
     @Test("non-inline CID images referenced in HTML are excluded while unreferenced ones stay listed")

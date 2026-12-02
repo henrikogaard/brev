@@ -44,8 +44,8 @@ struct IMAPBodyStructurePlanTests {
         #expect(IMAPBodyStructurePlan.parse(fetchResponses: [response], uid: 43) == nil)
     }
 
-    @Test("BODYSTRUCTURE parts with Content-ID stay inline when disposition is omitted or attachment")
-    func marksContentIDPartsInlineRegardlessOfDisposition() throws {
+    @Test("BODYSTRUCTURE marks omitted-disposition Content-ID parts inline while respecting explicit attachment disposition")
+    func marksContentIDPartsInlineWhenDispositionOmittedAndPreservesAttachmentDisposition() throws {
         let response = #"* 12 FETCH (UID 88 BODYSTRUCTURE ((("TEXT" "HTML" ("CHARSET" "UTF-8") NIL NIL "BASE64" 128 2)("IMAGE" "PNG" ("NAME" "aurora-logo.png") " <aurora-logo@example.com> " NIL "BASE64" 7168 NIL NIL)("IMAGE" "PNG" ("NAME" "badge.png") "<badge@example.com>" NIL "BASE64" 1024 NIL ("ATTACHMENT" ("FILENAME" "badge.png"))) "RELATED" ("BOUNDARY" "rel"))("APPLICATION" "PDF" ("NAME" "invoice.pdf") "" NIL "BASE64" 4096 NIL ("ATTACHMENT" ("FILENAME" "invoice.pdf")))("APPLICATION" "PDF" ("NAME" "empty-cid.pdf") "<>" NIL "BASE64" 512 NIL ("ATTACHMENT" ("FILENAME" "empty-cid.pdf"))) "MIXED" ("BOUNDARY" "mix")))"#
 
         let plan = try #require(IMAPBodyStructurePlan.parse(fetchResponses: [response], uid: 88))
@@ -69,7 +69,7 @@ struct IMAPBodyStructurePlanTests {
                 sizeBytes: 1024,
                 charset: nil,
                 name: "badge.png",
-                isInline: true,
+                isInline: false,
                 contentID: "badge@example.com"
             ),
             IMAPBodyStructurePart(

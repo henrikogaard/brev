@@ -125,7 +125,7 @@ struct IMAPBodyStructurePlan: Sendable, Equatable {
             let dispositionParameters = disposition.map { Self.parameters($0.parameters) } ?? [:]
             let name = dispositionParameters["filename"] ?? contentParameters["name"]
             let contentID = Self.normalizedContentID(values[3].stringValue)
-            let isInline = disposition?.kind == "inline" || contentID != nil
+            let isInline = disposition.map { $0.kind == "inline" } ?? (contentID != nil)
             let part = IMAPBodyStructurePart(
                 section: resolvedSection,
                 mimeType: mimeType,

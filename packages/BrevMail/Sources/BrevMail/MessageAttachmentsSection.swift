@@ -48,24 +48,22 @@ enum MessageAttachmentListPolicy {
         )
     }
 
-    /// Whether `attachment` renders inline in the HTML body via a `cid:` image
-    /// source (either declared inline with a `Content-ID`, or explicitly
-    /// referenced as `cid:` in the message HTML).
+    /// Whether `attachment` is an image whose `Content-ID` is explicitly
+    /// referenced by a `cid:` source in the message HTML body.
     static func isInlineCIDImage(
         _ attachment: Attachment,
         referencedContentIDs: Set<String> = []
     ) -> Bool {
         guard let rawContentID = attachment.contentID else { return false }
         let normalizedID = MessageInlineCIDRenderPolicy.normalizedContentID(rawContentID)
-        // Only images are drawn in the body from a CID; any other inline
-        // part would otherwise show nowhere.
+        // Only suppress images whose Content-ID is actually referenced by `cid:` in
+        // the message HTML body; unreferenced CID images (including plain-text-only
+        // messages or ordinary attachments that happen to carry a Content-ID) stay
+        // accessible in the attachment footer.
         guard !normalizedID.isEmpty,
               MessageInlineCIDRenderPolicy.resolvedImageMIMEType(for: attachment) != nil
         else {
             return false
-        }
-        if attachment.isInline {
-            return true
         }
         return referencedContentIDs.contains(normalizedID)
     }

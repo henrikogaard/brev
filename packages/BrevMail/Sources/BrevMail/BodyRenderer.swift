@@ -49,6 +49,22 @@ public struct RenderedBody: Sendable {
         referencedInlineContentIDs = MessageInlineCIDRenderPolicy.referencedContentIDs(in: html)
     }
 
+    init(
+        html: String?,
+        plainText: String?,
+        attachments: [Attachment],
+        securityState: MessageSecurityState = .none,
+        authenticationResults: String? = nil,
+        referencedInlineContentIDs: Set<String>
+    ) {
+        self.html = html
+        self.plainText = plainText
+        self.attachments = attachments
+        self.securityState = securityState
+        self.authenticationResults = authenticationResults
+        self.referencedInlineContentIDs = referencedInlineContentIDs
+    }
+
     /// Inline attachment enrichment changes only the HTML, retaining all security metadata.
     func replacingHTML(_ html: String?) -> Self {
         var copy = self
