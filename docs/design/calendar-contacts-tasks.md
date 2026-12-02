@@ -19,9 +19,12 @@ Brev integrates provider-neutral **Calendar**, **Contacts**, and **Tasks** insid
 ## Bounded Calendar Recurrence Projection
 
 - Recurring `VEVENT` rules (`RRULE`, `RDATE`, `EXDATE`, and `RECURRENCE-ID` exception instances) are expanded deterministically over a **bounded visible query window** rather than materializing unbounded infinite series into storage.
-- The event editor currently supports **whole-series** and **this-and-future** edits; single-occurrence exception edits remain planned follow-up work.
+- The event editor and detail surface support **this event only**, **this and future events**, and **all events** edits and deletes across all projected occurrences:
+  - **CalDAV:** single-occurrence deletes add `EXDATE` matching the master's value type (`VALUE=DATE`, `TZID`, or UTC) and remove any detached `RECURRENCE-ID` subcomponent for that timestamp; single-occurrence edits upsert a detached `RECURRENCE-ID` `VEVENT` carrying the master `UID`, clear any conflicting `EXDATE`, and preserve unrelated sibling exceptions, `VTIMEZONE` blocks, and unknown RFC 5545 properties under `If-Match` preconditions.
+  - **Google Calendar:** single-occurrence edits and deletes target the concrete recurring instance ID (`<masterEventId>_<YYYYMMDDTHHMMSSZ>` or `<masterEventId>_<YYYYMMDD>` for all-day / existing detached exception ID) via the instance `PATCH` / `DELETE` endpoints with `If-Match` ETag preconditions and record cancelled instance markers locally so projection stays accurate immediately.
 
-## Planned: Offline PIM Write Queue
+## Offline PIM Write Queue
 
-- Currently, calendar, contact, and task writes go directly to the provider and report an error when offline.
-- **Planned design (from former ADR-0084):** Persist pending PIM creates/edits/deletes per source in a local write queue, apply optimistic local cache updates, replay in order on reconnect using existing ETag precondition re-resolution, and surface unrecoverable 412 conflicts cleanly without silently discarding user edits.
+- Calendar event (including single-occurrence), Contact, and Task creates, edits, moves, and deletes that fail due to offline/unreachable transport errors are captured in `PIMOfflineWriteQueue` (file-backed per `sourceID` under `<sourceID>/write-queue/` with iOS `completeFileProtectionUntilFirstUserAuthentication` data protection; never queuing auth, 400 validation, or read-only errors).
+- Optimistic local cache updates apply immediately with a **Pending sync** badge and inline queue status banner across Calendar, Contacts, and Tasks.
+- `PIMOfflineWriteReplayer` replays queued writes in strict FIFO order per source on network reconnect (`AppSession.replayOfflineMutationsForAllBackends`) and before scheduled or manual PIM syncs, propagating re-keyed IDs and refreshed ETags across chained operations, purging per-source queues on source removal (`clearPendingWrites(for:)`), and surfacing HTTP 412 precondition conflicts as `PIMOfflineWriteConflict` entries with explicit **Retry** and **Discard** actions so user edits are never silently lost.

@@ -112,8 +112,16 @@ public struct CalendarEventDraft: Sendable, Hashable {
     /// The collection the edited event came from; equal to
     /// targetCollectionID unless the user moves the event.
     var originalCollectionID: PIMCollection.ID?
-    /// The unedited component retained when a future-scope change splits a series.
+    /// The unedited component retained when a future-scope or single-occurrence
+    /// change mutates a series.
     var originalEvent: PIMEvent?
+    /// The original start boundary of the specific occurrence being edited,
+    /// when the editor was opened from a projected occurrence row.
+    public var occurrenceOriginalStart: Date?
+    /// Preserved lossless recurrence metadata across edits.
+    var recurrenceDescriptor: PIMRecurrenceDescriptor?
+    /// Preserved master item key on Google recurring exception instances.
+    var seriesMasterItemKey: String?
 
     /// A blank draft for a new event anchored at start.
     public init(start: Date, duration: TimeInterval = 3600) {
@@ -167,6 +175,31 @@ public struct CalendarEventDraft: Sendable, Hashable {
         conference = event.conference
         attachments = event.attachments
         providerUpdatedAt = event.providerUpdatedAt
+        occurrenceOriginalStart = event.recurrenceID
+        recurrenceDescriptor = event.recurrenceDescriptor
+        seriesMasterItemKey = event.seriesMasterItemKey
+    }
+
+    /// A draft pre-filled from a specific calendar occurrence row (projected
+    /// or detached) so single-occurrence and this-and-future edits carry the
+    /// exact occurrence boundary.
+    public init(occurrence: PIMEventOccurrence) {
+        self.init(event: occurrence.event)
+        if let occurrenceStart = occurrence.start {
+            start = occurrenceStart
+        }
+        if let occurrenceEnd = occurrence.end {
+            end = occurrenceEnd
+        } else if let occurrenceStart = occurrence.start,
+                  let masterStart = occurrence.event.start,
+                  let masterEnd = occurrence.event.end {
+            end = occurrenceStart.addingTimeInterval(
+                masterEnd.timeIntervalSince(masterStart)
+            )
+        }
+        occurrenceOriginalStart = occurrence.originalStart
+            ?? occurrence.event.recurrenceID
+            ?? occurrence.start
     }
 
     /// Whether the required fields hold: a title and a sane range.
@@ -272,7 +305,9 @@ public struct CalendarEventDraft: Sendable, Hashable {
             recurrenceRule: recurrenceRule,
             recurrenceID: recurrenceID,
             rawPayload: rawPayload,
-            providerUpdatedAt: providerUpdatedAt
+            providerUpdatedAt: providerUpdatedAt,
+            recurrenceDescriptor: recurrenceDescriptor,
+            seriesMasterItemKey: seriesMasterItemKey
         )
     }
 }

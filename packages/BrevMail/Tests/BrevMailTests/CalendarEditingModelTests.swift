@@ -89,9 +89,13 @@ struct CalendarEditingModelTests {
             case create(PIMEvent, PIMCollection.ID)
             case update(PIMEvent, PIMCollection.ID)
             case delete(PIMEvent, PIMCollection.ID)
+            case updateOccurrence(PIMEvent, Date, PIMEvent, PIMCollection.ID)
+            case deleteOccurrence(Date, PIMEvent, PIMCollection.ID)
         }
 
         private(set) var calls: [Call] = []
+        var offlineWriteQueue: PIMOfflineWriteQueue?
+        var onReplay: (@Sendable (PIMSource.ID) async -> PIMOfflineWriteReplaySummary)?
 
         func canWrite(
             source: PIMSource,
@@ -125,6 +129,36 @@ struct CalendarEditingModelTests {
             source: PIMSource
         ) async throws {
             calls.append(.delete(event, collection.id))
+        }
+
+        func updateOccurrence(
+            _ exception: PIMEvent,
+            originalStart: Date,
+            master: PIMEvent,
+            in collection: PIMCollection,
+            source: PIMSource
+        ) async throws -> PIMEvent {
+            calls.append(.updateOccurrence(exception, originalStart, master, collection.id))
+            return exception
+        }
+
+        func deleteOccurrence(
+            originalStart: Date,
+            master: PIMEvent,
+            in collection: PIMCollection,
+            source: PIMSource
+        ) async throws {
+            calls.append(.deleteOccurrence(originalStart, master, collection.id))
+        }
+
+        func replayPendingWrites(
+            for sourceID: PIMSource.ID
+        ) async -> PIMOfflineWriteReplaySummary {
+            await onReplay?(sourceID) ?? PIMOfflineWriteReplaySummary()
+        }
+
+        func replayAllPendingWrites() async -> PIMOfflineWriteReplaySummary {
+            await onReplay?("s1") ?? PIMOfflineWriteReplaySummary()
         }
     }
 
@@ -648,5 +682,189 @@ struct CalendarEditingModelTests {
         #expect(!model.canAuthor)
         await model.load()
         #expect(model.targets.isEmpty)
+    }
+
+    // MARK: - Single-occurrence recurring edits & deletes
+
+    @Test("availableScopes offers single occurrence, future, and series for masters and single occurrence only for exceptions")
+    func recurringAvailableScopes() async throws {
+        let (model, _) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        let master = Self.event(collectionID: "c1", recurrenceRule: Self.dailyRule())
+        var exception = Self.event(id: "exc", collectionID: "c1")
+        exception.recurrenceID = Self.fixedNow.addingTimeInterval(86400)
+
+        #expect(model.availableScopes(for: master) == [.thisOccurrence, .future, .series])
+        #expect(model.availableScopes(for: exception) == [.thisOccurrence])
+        #expect(model.availableScopes(for: Self.event(collectionID: "c1")).isEmpty)
+        #expect(!CalendarRecurringEditScope.thisOccurrence.title.isEmpty)
+    }
+
+    @Test("save with thisOccurrence dispatches updateOccurrence preserving original occurrence start")
+    func saveThisOccurrenceScope() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+
+        let master = Self.event(collectionID: "c1", recurrenceRule: Self.dailyRule())
+        let thirdStart = Self.fixedNow.addingTimeInterval(2 * 86400)
+        let third = PIMEventOccurrence(
+            id: "\(master.id)|occ|\(Int(thirdStart.timeIntervalSince1970))",
+            event: master,
+            originalStart: thirdStart,
+            start: thirdStart,
+            end: thirdStart.addingTimeInterval(1800),
+            occurrenceIndex: 2
+        )
+
+        var draft = CalendarEventDraft(occurrence: third)
+        draft.summary = "One-off Standup"
+        draft.start = thirdStart.addingTimeInterval(7200)
+        draft.end = draft.start.addingTimeInterval(1800)
+
+        _ = try await model.save(draft, scope: .thisOccurrence)
+
+        guard case .updateOccurrence(let exception, let originalStart, let passedMaster, let colID) = writer.calls.first
+        else {
+            Issue.record("expected updateOccurrence call")
+            return
+        }
+        #expect(writer.calls.count == 1)
+        #expect(colID == "c1")
+        #expect(originalStart == thirdStart)
+        #expect(passedMaster.id == master.id)
+        #expect(exception.summary == "One-off Standup")
+        #expect(exception.start == thirdStart.addingTimeInterval(7200))
+        #expect(exception.recurrenceRule == nil)
+        #expect(exception.recurrenceID == thirdStart)
+    }
+
+    @Test("save with series scope from a later occurrence preserves the master start date and applies time delta")
+    func saveSeriesScopeFromLaterOccurrence() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+
+        let master = Self.event(collectionID: "c1", recurrenceRule: Self.dailyRule())
+        let thirdStart = Self.fixedNow.addingTimeInterval(2 * 86400)
+        let third = PIMEventOccurrence(
+            id: "\(master.id)|occ|\(Int(thirdStart.timeIntervalSince1970))",
+            event: master,
+            originalStart: thirdStart,
+            start: thirdStart,
+            end: thirdStart.addingTimeInterval(1800),
+            occurrenceIndex: 2
+        )
+
+        var draft = CalendarEventDraft(occurrence: third)
+        draft.summary = "Renamed Series"
+        draft.start = thirdStart.addingTimeInterval(1800) // shifted +30m
+        draft.end = draft.start.addingTimeInterval(3600) // duration 1h
+
+        _ = try await model.save(draft, scope: .series)
+
+        guard case .update(let updated, _) = writer.calls.first else {
+            Issue.record("expected update call for whole series")
+            return
+        }
+        #expect(updated.summary == "Renamed Series")
+        #expect(updated.start == Self.fixedNow.addingTimeInterval(1800))
+        #expect(updated.end == Self.fixedNow.addingTimeInterval(5400))
+    }
+
+    @Test("delete with thisOccurrence dispatches deleteOccurrence using the selected occurrence boundary")
+    func deleteThisOccurrenceScope() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+
+        let master = Self.event(collectionID: "c1", recurrenceRule: Self.dailyRule())
+        let secondStart = Self.fixedNow.addingTimeInterval(86400)
+        let second = PIMEventOccurrence(
+            id: "\(master.id)|occ|\(Int(secondStart.timeIntervalSince1970))",
+            event: master,
+            originalStart: secondStart,
+            start: secondStart,
+            end: secondStart.addingTimeInterval(1800),
+            occurrenceIndex: 1
+        )
+
+        try await model.delete(master, occurrence: second, scope: .thisOccurrence)
+
+        guard case .deleteOccurrence(let originalStart, let passedMaster, let colID) = writer.calls.first
+        else {
+            Issue.record("expected deleteOccurrence call")
+            return
+        }
+        #expect(writer.calls.count == 1)
+        #expect(colID == "c1")
+        #expect(originalStart == secondStart)
+        #expect(passedMaster.id == master.id)
+    }
+
+    // MARK: - Offline write queue state
+
+    @Test("offline queue counts, pending item badges, and conflict retry/discard surface through CalendarEditingModel")
+    func offlineQueueStateSurfacing() async throws {
+        let queue = PIMOfflineWriteQueue.inMemory(now: { Self.fixedNow })
+        let writer = RecordingWriter()
+        writer.offlineWriteQueue = queue
+        let col = Self.collection(id: "c1", sourceID: "s1")
+        let (model, _) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [col]],
+            writer: writer
+        )
+
+        let pendingOp = PIMOfflineWriteOperation(
+            sourceID: "s1",
+            payload: .createEvent(
+                event: Self.event(id: "offline-ev", sourceID: "s1", collectionID: "c1"),
+                collection: col
+            ),
+            localItemID: "offline-ev",
+            itemTitle: "Offline Standup",
+            createdAt: Self.fixedNow
+        )
+        let conflictOp = PIMOfflineWriteOperation(
+            sourceID: "s1",
+            payload: .updateEvent(
+                event: Self.event(id: "conflicted-ev", sourceID: "s1", collectionID: "c1"),
+                collection: col
+            ),
+            localItemID: "conflicted-ev",
+            itemTitle: "Conflicted Event",
+            createdAt: Self.fixedNow
+        )
+        try await queue.enqueue(pendingOp)
+        try await queue.recordConflict(
+            PIMOfflineWriteConflict(
+                operation: conflictOp,
+                reason: .preconditionFailed,
+                message: "Changed on server",
+                detectedAt: Self.fixedNow
+            )
+        )
+
+        await model.load()
+
+        #expect(model.pendingWriteCount == 1)
+        #expect(model.hasPendingWrites)
+        #expect(model.isPendingSync("offline-ev"))
+        #expect(!model.isPendingSync("other-ev"))
+        #expect(model.conflicts.count == 1)
+        #expect(model.hasConflicts)
+
+        await model.discardConflict(model.conflicts[0])
+        #expect(model.conflicts.isEmpty)
+        #expect(!model.hasConflicts)
     }
 }

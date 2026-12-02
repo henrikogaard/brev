@@ -189,6 +189,84 @@ public struct GoogleCalendarEventWriter: Sendable {
         try requireSuccess(response, allowed: [200, 204, 404])
     }
 
+    // MARK: - Single-occurrence instance writes
+
+    /// Computes Google Calendar's deterministic recurring instance ID for an
+    /// occurrence of `masterEventID`: `<masterEventId>_<YYYYMMDDTHHMMSSZ>` for
+    /// timed series and `<masterEventId>_<YYYYMMDD>` for all-day series.
+    public static func recurringInstanceID(
+        masterEventID: String,
+        originalStart: Date,
+        isAllDay: Bool
+    ) -> String {
+        let suffix = isAllDay
+            ? utcDayStamp(originalStart)
+            : utcStamp(originalStart)
+        return "\(masterEventID)_\(suffix)"
+    }
+
+    /// Patches a single recurring event instance via Google Calendar's
+    /// concrete instance ID endpoint with an `If-Match` ETag precondition.
+    public func patchInstance(
+        _ exception: PIMEvent,
+        instanceID: String,
+        originalStart: Date,
+        masterIsAllDay: Bool,
+        masterTimeZoneIdentifier: String?,
+        etag: String?,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws -> WriteResult {
+        let url = try eventURL(
+            collection: collection,
+            eventID: instanceID,
+            notifyGuests: true,
+            requestConference: exception.conference?.isCreationRequest == true,
+            supportsAttachments: !exception.attachments.isEmpty
+        )
+        var request = try jsonRequest(url: url, method: "PATCH", accessToken: accessToken)
+        if let etag {
+            request.setValue(etag, forHTTPHeaderField: "If-Match")
+        }
+        request.httpBody = try instanceBody(
+            for: exception,
+            originalStart: originalStart,
+            masterIsAllDay: masterIsAllDay,
+            masterTimeZoneIdentifier: masterTimeZoneIdentifier
+        )
+        let (data, response) = try await send(request)
+        try requireSuccess(response, allowed: 200 ..< 300)
+        return try parseResult(data)
+    }
+
+    /// Deletes a single recurring event instance via Google Calendar's
+    /// concrete instance ID endpoint with an `If-Match` ETag precondition.
+    /// Google records the deletion as a cancelled instance marker on the
+    /// series; a 404 counts as already deleted.
+    public func deleteInstance(
+        instanceID: String,
+        etag: String?,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws {
+        let url = try eventURL(
+            collection: collection,
+            eventID: instanceID,
+            notifyGuests: true
+        )
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue(
+            "Bearer \(accessToken)",
+            forHTTPHeaderField: "Authorization"
+        )
+        if let etag {
+            request.setValue(etag, forHTTPHeaderField: "If-Match")
+        }
+        let (_, response) = try await send(request)
+        try requireSuccess(response, allowed: [200, 204, 404])
+    }
+
     // MARK: - Body mapping
 
     /// The Google `events` resource body for a shared event. Fields the
@@ -281,6 +359,34 @@ public struct GoogleCalendarEventWriter: Sendable {
                 ],
             ]
         }
+        do {
+            return try JSONSerialization.data(withJSONObject: dict)
+        } catch {
+            throw WriteError.invalidResponse
+        }
+    }
+
+    /// The Google `events` resource body for patching a single recurring
+    /// instance: carries `originalStartTime` and never emits `recurrence`.
+    public func instanceBody(
+        for exception: PIMEvent,
+        originalStart: Date,
+        masterIsAllDay: Bool,
+        masterTimeZoneIdentifier: String?
+    ) throws -> Data {
+        var single = exception
+        single.recurrenceRule = nil
+        let baseData = try body(for: single)
+        guard var dict = (try? JSONSerialization.jsonObject(with: baseData)) as? [String: Any]
+        else {
+            throw WriteError.invalidResponse
+        }
+        dict.removeValue(forKey: "recurrence")
+        dict["originalStartTime"] = startEndDict(
+            date: originalStart,
+            isAllDay: masterIsAllDay,
+            timeZoneIdentifier: masterIsAllDay ? nil : masterTimeZoneIdentifier
+        )
         do {
             return try JSONSerialization.data(withJSONObject: dict)
         } catch {
@@ -494,4 +600,33 @@ public struct GoogleCalendarEventWriter: Sendable {
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
     }()
+
+    /// "yyyyMMddTHHmmssZ" in UTC for Google timed recurring instance IDs.
+    private static func utcStamp(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let c = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute, .second],
+            from: date
+        )
+        return String(
+            format: "%04d%02d%02dT%02d%02d%02dZ",
+            c.year ?? 0, c.month ?? 0, c.day ?? 0,
+            c.hour ?? 0, c.minute ?? 0, c.second ?? 0
+        )
+    }
+
+    /// "yyyyMMdd" in UTC for Google all-day recurring instance IDs.
+    private static func utcDayStamp(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let c = calendar.dateComponents(
+            [.year, .month, .day],
+            from: date
+        )
+        return String(
+            format: "%04d%02d%02d",
+            c.year ?? 0, c.month ?? 0, c.day ?? 0
+        )
+    }
 }

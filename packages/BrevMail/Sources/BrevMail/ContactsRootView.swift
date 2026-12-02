@@ -114,6 +114,11 @@ public struct ContactsRootView: View {
             .task { await editing?.load() }
             .task { await model.observeSourceChanges() }
             .task { await editing?.observeSourceChanges() }
+            .task {
+                await editing?.observeOfflineQueueChanges {
+                    await model.load()
+                }
+            }
             .onChange(of: model.selectedContactID) { _, newValue in
                 if newValue != nil {
                     preferredCompactColumn = .detail
@@ -146,6 +151,30 @@ public struct ContactsRootView: View {
         VStack(spacing: 0) {
             if !model.staleSources.isEmpty || model.hasRetainedCache {
                 staleBanner
+            }
+            if let editing {
+                PIMOfflineQueueBanner(
+                    pendingCount: editing.pendingWriteCount,
+                    conflicts: editing.conflicts,
+                    onRetryPending: {
+                        Task {
+                            await editing.replayPendingWrites()
+                            await model.load()
+                        }
+                    },
+                    onRetryConflict: { conflict in
+                        Task {
+                            await editing.retryConflict(conflict)
+                            await model.load()
+                        }
+                    },
+                    onDiscardConflict: { conflict in
+                        Task {
+                            await editing.discardConflict(conflict)
+                            await model.load()
+                        }
+                    }
+                )
             }
             if let lastError = model.lastError {
                 errorBanner(lastError)
@@ -233,7 +262,8 @@ public struct ContactsRootView: View {
                 ),
                 onReviewDuplicate: { candidate in
                     model.selectedContactID = candidate.id
-                }
+                },
+                isPendingSync: editing?.isPendingSync(contact.id) ?? false
             )
         } else {
             ContentUnavailableView(
@@ -469,7 +499,10 @@ public struct ContactsRootView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Button {
-                Task { await model.syncAll() }
+                Task {
+                    await editing?.replayPendingWrites()
+                    await model.syncAll()
+                }
             } label: {
                 if model.syncingSourceIDs.isEmpty {
                     Label(
