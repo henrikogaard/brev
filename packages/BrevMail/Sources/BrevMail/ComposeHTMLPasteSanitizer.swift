@@ -460,11 +460,7 @@ enum ComposeHTMLPasteSanitizer {
             }
             // Collapse inter-tag source newlines/tabs outside <pre> to single spaces
             // while keeping meaningful text spaces intact.
-            let collapsed = decoded.replacingOccurrences(
-                of: #"[\t\n]+"#,
-                with: " ",
-                options: .regularExpression
-            )
+            let collapsed = collapseTabsAndNewlines(in: decoded)
             if collapsed.trimmingCharacters(in: .whitespaces).isEmpty {
                 return collapsed.isEmpty ? "" : " "
             }
@@ -743,8 +739,7 @@ enum ComposeHTMLPasteSanitizer {
 
         func walk(_ currentNode: Node) {
             if let text = currentNode.text {
-                let decoded = decodeHTMLEntities(text)
-                    .replacingOccurrences(of: #"[\t\n]+"#, with: " ", options: .regularExpression)
+                let decoded = collapseTabsAndNewlines(in: decodeHTMLEntities(text))
                 current += decoded
                 return
             }
@@ -964,11 +959,36 @@ enum ComposeHTMLPasteSanitizer {
         return wrapped
     }
 
+    private static let tabsAndNewlinesRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"[\t\n]+"#
+    )
+
+    private static let topLevelBlockRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"<(?:p|ul|ol|blockquote|pre|table|h[1-3])\b"#
+    )
+
+    private static let interBlockWhitespaceRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(</(?:p|h[1-3]|ul|ol|blockquote|table)>)\s+(<(?:p|h[1-3]|ul|ol|blockquote|table|pre)\b)"#
+    )
+
+    private static let attributeRegexCacheLock = NSLock()
+    private nonisolated(unsafe) static var attributeRegexCache: [String: NSRegularExpression] = [:]
+    private static let maxAttributeRegexCacheEntries = 32
+
+    private static func collapseTabsAndNewlines(in text: String) -> String {
+        guard text.contains("\t") || text.contains("\n"),
+              let regex = tabsAndNewlinesRegex
+        else {
+            return text
+        }
+        let range = NSRange(text.startIndex ..< text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: " ")
+    }
+
     private static func containsTopLevelBlock(_ html: String) -> Bool {
-        html.range(
-            of: #"<(?:p|ul|ol|blockquote|pre|table|h[1-3])\b"#,
-            options: .regularExpression
-        ) != nil
+        guard let regex = topLevelBlockRegex else { return false }
+        let range = NSRange(html.startIndex ..< html.endIndex, in: html)
+        return regex.firstMatch(in: html, range: range) != nil
     }
 
     private static func stripTrailingBreaks(_ html: String) -> String {
@@ -993,23 +1013,36 @@ enum ComposeHTMLPasteSanitizer {
     private static func cleanupOutput(_ html: String) -> String {
         var value = html.trimmingCharacters(in: .whitespacesAndNewlines)
         // Strip whitespace-only gaps directly between block boundaries without touching <pre>.
-        if !value.contains("<pre>") {
-            value = value.replacingOccurrences(
-                of: #"(</(?:p|h[1-3]|ul|ol|blockquote|table)>)\s+(<(?:p|h[1-3]|ul|ol|blockquote|table|pre)\b)"#,
-                with: "$1$2",
-                options: .regularExpression
-            )
+        if !value.contains("<pre>"), let regex = interBlockWhitespaceRegex {
+            let range = NSRange(value.startIndex ..< value.endIndex, in: value)
+            value = regex.stringByReplacingMatches(in: value, range: range, withTemplate: "$1$2")
         }
         return value
     }
 
     // MARK: - Attribute & Entity Helpers
 
-    private static func attribute(_ name: String, in rawTag: Substring) -> String? {
-        let tag = String(rawTag)
+    /// Returns a cached compiled regex for extracting the HTML attribute named `name`.
+    static func attributeRegex(for name: String) -> NSRegularExpression? {
+        let key = name.lowercased()
+        if let cached = attributeRegexCacheLock.withLock({ attributeRegexCache[key] }) {
+            return cached
+        }
         let pattern = #"(?i)(?:\s|^)"# + NSRegularExpression.escapedPattern(for: name)
             + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
+        attributeRegexCacheLock.withLock {
+            if attributeRegexCache.count >= maxAttributeRegexCacheEntries {
+                attributeRegexCache.removeAll(keepingCapacity: true)
+            }
+            attributeRegexCache[key] = compiled
+        }
+        return compiled
+    }
+
+    private static func attribute(_ name: String, in rawTag: Substring) -> String? {
+        let tag = String(rawTag)
+        guard let regex = attributeRegex(for: name),
               let match = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)) else {
             return nil
         }

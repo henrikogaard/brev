@@ -169,6 +169,9 @@ public final class AppSession {
     /// backend change streams so the session never opens a second competing
     /// IMAP IDLE connection while a window is open (#239, ADR-0088).
     private var openMailboxWindowCount = 0
+    /// Whether macOS is currently asleep according to `sleepWakeCoordinator`.
+    public private(set) var isSystemAsleep = false
+    private var sleepWakeCoordinator: MacSleepWakeCoordinator?
     #endif
     /// Session-owned periodic sync loop for PIM sources the user opted into
     /// sync (`PIMSource.syncEnabled`). Inert until a view or the app target
@@ -984,6 +987,93 @@ public final class AppSession {
     }
 
     #if os(macOS)
+    /// Starts observing macOS sleep and wake notifications so live change
+    /// streams and periodic sync timers pause cleanly before sleep and
+    /// reconnect, refresh deltas, and replay queued mail/PIM mutations after wake.
+    public func startSleepWakeLifecycle(
+        notificationCenter workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        wakeDebounceDuration: Duration = MacSleepWakeCoordinator.defaultWakeDebounce
+    ) {
+        guard sleepWakeCoordinator == nil else { return }
+        let coordinator = MacSleepWakeCoordinator(
+            notificationCenter: workspaceCenter,
+            wakeDebounceDuration: wakeDebounceDuration,
+            onWillSleep: { [weak self] in
+                self?.handleSystemWillSleep()
+            },
+            onDidWake: { [weak self] in
+                await self?.handleSystemDidWake()
+            }
+        )
+        sleepWakeCoordinator = coordinator
+        coordinator.start()
+    }
+
+    /// Stops observing macOS sleep and wake notifications and cancels pending wake work.
+    public func stopSleepWakeLifecycle() {
+        sleepWakeCoordinator?.stop()
+        sleepWakeCoordinator = nil
+        isSystemAsleep = false
+    }
+
+    /// Pauses sleep-sensitive live streams and periodic sync timers without
+    /// discarding queued offline mutations or presenting transient errors.
+    func handleSystemWillSleep() {
+        guard !isDemoOnlySession else { return }
+        isSystemAsleep = true
+        for (_, entry) in backgroundPanelSubscriptionTasks {
+            entry.task.cancel()
+        }
+        backgroundPanelSubscriptionTasks.removeAll()
+        for (_, entry) in signInCodeSubscriptionTasks {
+            entry.task.cancel()
+        }
+        signInCodeSubscriptionTasks.removeAll()
+        backgroundMail.suspendForSleep()
+        pimSyncScheduler.suspendForSleep()
+        backgroundIndexing.stop()
+        notificationCenter.post(name: .brevSystemWillSleep, object: nil)
+    }
+
+    /// Re-establishes live streams, forces delta refresh on live accounts,
+    /// replays queued offline mail and PIM writes, and resumes periodic sync.
+    func handleSystemDidWake() async {
+        isSystemAsleep = false
+        guard !isDemoOnlySession else { return }
+        backgroundMail.resumeAfterWake()
+        pimSyncScheduler.resumeAfterWake()
+        syncBackgroundPanelSubscriptions()
+        syncSignInCodeArrivalSubscriptions()
+        notificationCenter.post(name: .brevSystemDidWake, object: nil)
+
+        let liveBackends = visibleBackends.filter {
+            $0.account.backendIdentifier != BrevAccount.demoBackendIdentifier
+        }
+        for backend in liveBackends {
+            await backend.replayOfflineMutations()
+        }
+        await pimOfflineWriteReplayer?.replayAllPendingWrites()
+
+        if !liveBackends.isEmpty {
+            if backgroundMail.isActive {
+                await backgroundMail.refreshNow()
+            } else {
+                _ = await MailFetchScheduler.performBackgroundRefresh(backends: liveBackends)
+            }
+        }
+        if pimSyncScheduler.isActive {
+            await pimSyncScheduler.syncNowAll()
+        }
+        backgroundIndexing.reconcile()
+    }
+
+    private var isDemoOnlySession: Bool {
+        !visibleBackends.isEmpty
+            && visibleBackends.allSatisfy {
+                $0.account.backendIdentifier == BrevAccount.demoBackendIdentifier
+            }
+    }
+
     /// Keeps session-scoped event subscriptions aligned with connected backends
     /// strictly while BOTH background mail checking and the opt-in drop-down
     /// panel are enabled (#307, ADR-0075). Tracks backend object identity so
@@ -1002,7 +1092,7 @@ public final class AppSession {
             }
         }
         let settings = NotificationSettings.load()
-        guard settings.backgroundMailEnabled, settings.newMailPanelEnabled else {
+        guard !isSystemAsleep, settings.backgroundMailEnabled, settings.newMailPanelEnabled else {
             for (_, entry) in backgroundPanelSubscriptionTasks {
                 entry.task.cancel()
             }
@@ -1814,7 +1904,8 @@ public final class AppSession {
                 }
             }
         }
-        guard openMailboxWindowCount == 0,
+        guard !isSystemAsleep,
+              openMailboxWindowCount == 0,
               notificationSettings.backgroundMailEnabled else {
             for (_, entry) in signInCodeSubscriptionTasks {
                 entry.task.cancel()
