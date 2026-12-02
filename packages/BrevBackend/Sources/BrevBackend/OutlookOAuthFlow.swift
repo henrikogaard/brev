@@ -65,17 +65,33 @@ public struct OutlookOAuthResult: Sendable, Hashable {
     public let refreshToken: String
     public let email: String
     public let expiresAt: Date
+    /// Stable Microsoft identity subject (`oid` or `sub`) extracted from the `id_token`, when present.
+    public let subject: String?
+    /// Microsoft Entra tenant ID (`tid`) extracted from the `id_token`, when present.
+    public let tenantID: String?
+    /// Delegated OAuth scopes granted by Microsoft Entra ID, when reported in the token response.
+    public let grantedScopes: Set<String>
 
     public init(
         accessToken: String,
         refreshToken: String,
         email: String,
-        expiresAt: Date
+        expiresAt: Date,
+        subject: String? = nil,
+        tenantID: String? = nil,
+        grantedScopes: Set<String> = []
     ) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.email = email
         self.expiresAt = expiresAt
+        self.subject = subject?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        self.tenantID = tenantID?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        self.grantedScopes = Set(
+            grantedScopes
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
     }
 
     public func asToken() -> Token {
@@ -115,7 +131,7 @@ public final class OutlookOAuthFlow {
     /// The callback scheme. Must match `redirectURI`.
     public static let callbackScheme = "brev"
     /// IMAP + SMTP delegated scopes required for XOAUTH2.
-    public static let scopes = [
+    public nonisolated static let scopes = [
         "https://outlook.office.com/IMAP.AccessAsUser.All",
         "https://outlook.office.com/SMTP.Send",
         "offline_access",
@@ -125,15 +141,22 @@ public final class OutlookOAuthFlow {
     ]
 
     private let clientID: String
+    /// OAuth scopes requested by this flow instance (defaults to IMAP/SMTP XOAUTH2 scopes).
+    public let requestedScopes: [String]
     private let urlSession: URLSession
     private var pendingSession: ASWebAuthenticationSession?
     private var pendingPresentationProvider: OutlookAnchorPresentationProvider?
 
     public init(
         clientID: String = OutlookOAuthClientID,
+        scopes: [String] = OutlookOAuthFlow.scopes,
         urlSession: URLSession = .shared
     ) {
         self.clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedScopes = scopes
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        requestedScopes = normalizedScopes.isEmpty ? Self.scopes : normalizedScopes
         self.urlSession = urlSession
     }
 
@@ -144,22 +167,26 @@ public final class OutlookOAuthFlow {
     /// Presents a system web sheet anchored on `presentationContext`, completes
     /// the code exchange, and returns the resulting tokens and email address.
     ///
-    /// - Parameter presentationContext: The window to anchor the web sheet on.
+    /// - Parameters:
+    ///   - presentationContext: The window to anchor the web sheet on.
+    ///   - scopes: Optional scope override for this sign-in (defaults to `requestedScopes`).
     /// - Returns: An `OutlookOAuthResult` containing the access token, refresh
     ///   token, email, and expiry.
     /// - Throws: `OutlookOAuthFlowError` on cancellation, server rejection, or
     ///   decode failure.
     public func signIn(
-        presentationContext: ASPresentationAnchor
+        presentationContext: ASPresentationAnchor,
+        scopes: [String]? = nil
     ) async throws -> OutlookOAuthResult {
         guard !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw OutlookOAuthFlowError.missingClientID
         }
+        let effectiveScopes = Self.resolvedScopes(scopes, fallback: requestedScopes)
         let state = UUID().uuidString
         // Generate the PKCE pair at auth-URL-build time and carry the verifier
         // through to the token exchange for this same flow instance (RFC 7636).
         let pkce = PKCECodePair()
-        let authURL = buildAuthorizationURL(state: state, pkce: pkce)
+        let authURL = buildAuthorizationURL(state: state, pkce: pkce, scopes: effectiveScopes)
 
         let callbackURL = try await runWebAuthSession(
             authorizationURL: authURL,
@@ -167,12 +194,29 @@ public final class OutlookOAuthFlow {
         )
 
         let code = try Self.extractAuthorizationCode(from: callbackURL, expectedState: state)
-        return try await exchangeCodeForTokens(code: code, codeVerifier: pkce.verifier)
+        return try await exchangeCodeForTokens(
+            code: code,
+            codeVerifier: pkce.verifier,
+            scopes: effectiveScopes
+        )
     }
 
     // MARK: - Authorization URL
 
-    func buildAuthorizationURL(state: String, pkce: PKCECodePair = PKCECodePair()) -> URL {
+    /// Builds the Microsoft Entra v2.0 authorization URL with a fresh PKCE challenge and requested scopes.
+    public func buildAuthorizationURL(
+        state: String,
+        scopes: [String]? = nil
+    ) -> URL {
+        buildAuthorizationURL(state: state, pkce: PKCECodePair(), scopes: scopes)
+    }
+
+    func buildAuthorizationURL(
+        state: String,
+        pkce: PKCECodePair,
+        scopes: [String]? = nil
+    ) -> URL {
+        let effectiveScopes = Self.resolvedScopes(scopes, fallback: requestedScopes)
         var components = URLComponents(
             url: Self.authorizationEndpoint,
             resolvingAgainstBaseURL: false
@@ -181,7 +225,7 @@ public final class OutlookOAuthFlow {
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
-            URLQueryItem(name: "scope", value: Self.scopes.joined(separator: " ")),
+            URLQueryItem(name: "scope", value: effectiveScopes.joined(separator: " ")),
             URLQueryItem(name: "state", value: state),
             // PKCE: bind the authorization code to this client (RFC 7636).
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
@@ -189,6 +233,14 @@ public final class OutlookOAuthFlow {
             URLQueryItem(name: "response_mode", value: "query"),
         ]
         return components.url!
+    }
+
+    private static func resolvedScopes(_ override: [String]?, fallback: [String]) -> [String] {
+        guard let override else { return fallback }
+        let normalized = override
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return normalized.isEmpty ? fallback : normalized
     }
 
     // MARK: - ASWebAuthenticationSession
@@ -278,7 +330,8 @@ public final class OutlookOAuthFlow {
 
     private func exchangeCodeForTokens(
         code: String,
-        codeVerifier: String
+        codeVerifier: String,
+        scopes: [String]
     ) async throws -> OutlookOAuthResult {
         var request = URLRequest(url: Self.tokenEndpoint)
         request.httpMethod = "POST"
@@ -294,7 +347,7 @@ public final class OutlookOAuthFlow {
             "client_id": clientID,
             "code": code,
             "redirect_uri": Self.redirectURI,
-            "scope": Self.scopes.joined(separator: " "),
+            "scope": scopes.joined(separator: " "),
             "code_verifier": codeVerifier,
         ])
 
@@ -313,12 +366,14 @@ public final class OutlookOAuthFlow {
 
     // MARK: - Token response decoding
 
-    nonisolated static func decodeTokenResponse(from data: Data) throws -> OutlookOAuthResult {
+    /// Decodes a Microsoft Entra v2.0 token response JSON payload.
+    public nonisolated static func decodeTokenResponse(from data: Data) throws -> OutlookOAuthResult {
         struct TokenResponse: Decodable {
             let access_token: String
             let refresh_token: String?
             let expires_in: Int?
             let id_token: String?
+            let scope: String?
         }
 
         let response: TokenResponse
@@ -342,7 +397,17 @@ public final class OutlookOAuthFlow {
             )
         }
 
-        let email = try extractEmail(from: response.id_token)
+        let claims = try extractIdentityClaims(from: response.id_token)
+        let grantedScopes: Set<String> = if let scopeString = response.scope {
+            Set(
+                scopeString
+                    .split(whereSeparator: \.isWhitespace)
+                    .map(String.init)
+                    .filter { !$0.isEmpty }
+            )
+        } else {
+            []
+        }
 
         let expiresAt: Date
         if let expiresIn = response.expires_in {
@@ -354,14 +419,22 @@ public final class OutlookOAuthFlow {
         return OutlookOAuthResult(
             accessToken: response.access_token,
             refreshToken: refreshToken,
-            email: email,
-            expiresAt: expiresAt
+            email: claims.email,
+            expiresAt: expiresAt,
+            subject: claims.subject,
+            tenantID: claims.tenantID,
+            grantedScopes: grantedScopes
         )
     }
 
-    /// Extracts the email from the Microsoft `id_token` (JWT) via the
-    /// `preferred_username` or `email` claim.
-    private nonisolated static func extractEmail(from idToken: String?) throws -> String {
+    private struct IdentityClaims {
+        let email: String
+        let subject: String?
+        let tenantID: String?
+    }
+
+    /// Extracts the email, subject (`oid`/`sub`), and tenant ID (`tid`) from the Microsoft `id_token` JWT.
+    private nonisolated static func extractIdentityClaims(from idToken: String?) throws -> IdentityClaims {
         guard let idToken, !idToken.isEmpty else {
             throw OutlookOAuthFlowError.missingEmail
         }
@@ -384,13 +457,16 @@ public final class OutlookOAuthFlow {
             throw OutlookOAuthFlowError.missingEmail
         }
 
+        let subject = (json["oid"] as? String)?.nonEmpty ?? (json["sub"] as? String)?.nonEmpty
+        let tenantID = (json["tid"] as? String)?.nonEmpty
+
         // Microsoft uses `preferred_username` for the UPN, which is the email address
         // for personal and commercial accounts.
-        if let email = json["preferred_username"] as? String, !email.isEmpty {
-            return email
+        if let email = (json["preferred_username"] as? String)?.nonEmpty {
+            return IdentityClaims(email: email, subject: subject, tenantID: tenantID)
         }
-        if let email = json["email"] as? String, !email.isEmpty {
-            return email
+        if let email = (json["email"] as? String)?.nonEmpty {
+            return IdentityClaims(email: email, subject: subject, tenantID: tenantID)
         }
         throw OutlookOAuthFlowError.missingEmail
     }
@@ -411,5 +487,12 @@ private final class OutlookAnchorPresentationProvider: NSObject,
     init(anchor: ASPresentationAnchor) { self.anchor = anchor }
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         anchor
+    }
+}
+
+private extension String {
+    var nonEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

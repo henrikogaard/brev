@@ -472,9 +472,19 @@ enum IMAPAccountSetupPresentation {
     }
 
     static func nativeExchangeGuidance(
-        for discovery: MailAccountDiscoveryResult
+        for discovery: MailAccountDiscoveryResult,
+        isNativeMicrosoftGraphAvailable: Bool = false
     ) -> NativeExchangeGuidance? {
         guard isMicrosoftExchangeDiscovery(discovery) else { return nil }
+        if isNativeMicrosoftGraphAvailable {
+            return NativeExchangeGuidance(
+                title: String(localized: "Native Microsoft 365 (Graph) available", bundle: .module),
+                message: String(
+                    localized: "Sign in with Microsoft connects via the native Microsoft Graph API, including Microsoft 365 tenants where IMAP is disabled. Standards IMAP/SMTP OAuth remains available as a fallback.",
+                    bundle: .module
+                )
+            )
+        }
         return NativeExchangeGuidance(
             title: String(localized: "Native Exchange support is planned", bundle: .module),
             message: String(
@@ -487,7 +497,8 @@ enum IMAPAccountSetupPresentation {
     static func oauthAction(
         for discovery: MailAccountDiscoveryResult,
         isOAuthSetupAvailable: Bool,
-        configuration: OAuthClientConfiguration
+        configuration: OAuthClientConfiguration,
+        isNativeMicrosoftGraphAvailable: Bool = false
     ) -> OAuthAction? {
         let authentications = [
             discovery.incoming?.authentication,
@@ -502,13 +513,15 @@ enum IMAPAccountSetupPresentation {
             return oauthAction(
                 for: .google,
                 isOAuthSetupAvailable: isOAuthSetupAvailable,
-                configuration: configuration
+                configuration: configuration,
+                isNativeMicrosoftGraphAvailable: isNativeMicrosoftGraphAvailable
             )
         case .microsoft:
             return oauthAction(
                 for: .microsoft,
                 isOAuthSetupAvailable: isOAuthSetupAvailable,
-                configuration: configuration
+                configuration: configuration,
+                isNativeMicrosoftGraphAvailable: isNativeMicrosoftGraphAvailable
             )
         case .generic:
             return nil
@@ -518,7 +531,8 @@ enum IMAPAccountSetupPresentation {
     static func oauthAction(
         for provider: IMAPOAuthProvider,
         isOAuthSetupAvailable: Bool,
-        configuration: OAuthClientConfiguration
+        configuration: OAuthClientConfiguration,
+        isNativeMicrosoftGraphAvailable: Bool = false
     ) -> OAuthAction {
         switch provider {
         case .google:
@@ -548,7 +562,7 @@ enum IMAPAccountSetupPresentation {
                     )
             )
         case .microsoft:
-            guard isOAuthSetupAvailable else {
+            guard isOAuthSetupAvailable || isNativeMicrosoftGraphAvailable else {
                 return OAuthAction(
                     provider: .microsoft,
                     title: String(localized: "Microsoft sign-in not available", bundle: .module),
@@ -557,6 +571,24 @@ enum IMAPAccountSetupPresentation {
                 )
             }
             let isEnabled = configuration.canStartMicrosoftOAuth
+            if isNativeMicrosoftGraphAvailable {
+                return OAuthAction(
+                    provider: .microsoft,
+                    title: isEnabled
+                        ? String(localized: "Sign in with Microsoft 365", bundle: .module)
+                        : String(localized: "Microsoft sign-in not configured", bundle: .module),
+                    isEnabled: isEnabled,
+                    helpText: isEnabled
+                        ? String(
+                            localized: "Brev will open Microsoft sign-in and connect via native Microsoft Graph. You can also connect via IMAP/SMTP below.",
+                            bundle: .module
+                        )
+                        : String(
+                            localized: "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in.",
+                            bundle: .module
+                        )
+                )
+            }
             return OAuthAction(
                 provider: .microsoft,
                 title: isEnabled

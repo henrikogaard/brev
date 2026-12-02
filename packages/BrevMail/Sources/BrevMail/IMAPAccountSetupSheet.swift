@@ -423,6 +423,25 @@ public struct IMAPAccountSetupSheet: View {
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if action.provider == .microsoft,
+               session.canStartNativeMicrosoftSignIn,
+               session.canStartIMAPOAuthBrowserSetup,
+               action.isEnabled {
+                Button(String(localized: "Use Microsoft IMAP/SMTP instead", bundle: .module)) {
+                    startOAuthSignIn {
+                        await session.signInWithIMAPOAuthProvider(.microsoft, useIMAPFallback: true)
+                        if session.signInError == nil, session.backend != nil {
+                            onClose()
+                        }
+                    }
+                }
+                .buttonStyle(.borderless)
+                .brevFont(.caption)
+                .foregroundStyle(theme.accent.color)
+                .disabled(session.isSigningIn)
+                .imapSetupTouchTarget()
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1001,14 +1020,16 @@ public struct IMAPAccountSetupSheet: View {
             return IMAPAccountSetupPresentation.oauthAction(
                 for: .microsoft,
                 isOAuthSetupAvailable: session.canStartIMAPOAuthBrowserSetup,
-                configuration: oauthConfiguration
+                configuration: oauthConfiguration,
+                isNativeMicrosoftGraphAvailable: session.canStartNativeMicrosoftSignIn
             )
         case .discovered, .manual, .undiscovered:
             guard let discovery else { return nil }
             return IMAPAccountSetupPresentation.oauthAction(
                 for: discovery,
                 isOAuthSetupAvailable: session.canStartIMAPOAuthBrowserSetup,
-                configuration: oauthConfiguration
+                configuration: oauthConfiguration,
+                isNativeMicrosoftGraphAvailable: session.canStartNativeMicrosoftSignIn
             )
         }
     }
@@ -1018,10 +1039,16 @@ public struct IMAPAccountSetupSheet: View {
             let seed = discovery
                 ?? IMAPAccountSetupPresentation.skipDiscovery(for: .outlook, emailAddress: emailAddress)
             guard let seed else { return nil }
-            return IMAPAccountSetupPresentation.nativeExchangeGuidance(for: seed)
+            return IMAPAccountSetupPresentation.nativeExchangeGuidance(
+                for: seed,
+                isNativeMicrosoftGraphAvailable: session.canStartNativeMicrosoftSignIn
+            )
         }
         guard let discovery else { return nil }
-        return IMAPAccountSetupPresentation.nativeExchangeGuidance(for: discovery)
+        return IMAPAccountSetupPresentation.nativeExchangeGuidance(
+            for: discovery,
+            isNativeMicrosoftGraphAvailable: session.canStartNativeMicrosoftSignIn
+        )
     }
 
     private var authenticationOptions: [MailServerAuthentication] {
