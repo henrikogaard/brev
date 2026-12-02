@@ -226,4 +226,27 @@ struct AppSessionFactoryTests {
         #expect(await session.accountStore.accounts.contains(account))
         await session.accountStore.remove(account.id)
     }
+
+    @Test("missing Microsoft Graph removal wiring fails closed and retains the account")
+    func missingMicrosoftGraphRemovalCoordinatorRetainsAccount() async {
+        let configuration = AppSessionFactory.Configuration(
+            applicationSupportURL: URL(filePath: "/tmp/brev-app-session-factory-tests"),
+            oauthPresentationAnchor: { fatalError("OAuth anchor is not needed in this wiring test") },
+            isDemoModeRequested: { false }
+        )
+        let session = AppSessionFactory.makeDefault(configuration: configuration)
+        let account = BrevAccount(
+            id: "microsoft-graph:missing-removal-\(UUID().uuidString)",
+            displayName: "Microsoft 365",
+            emailAddress: "person@contoso.com",
+            backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier,
+            backendDisplayName: BrevAccount.microsoftGraphBackendDisplayName
+        )
+        await session.accountStore.add(account)
+
+        await session.removeAccount(account)
+
+        #expect(await session.accountStore.accounts.contains(account))
+        await session.accountStore.remove(account.id)
+    }
 }

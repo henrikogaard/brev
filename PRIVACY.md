@@ -33,6 +33,7 @@ account:
 | SMTP submission credentials and message payloads | Your selected mail provider's SMTP submission server | To send mail after you add an account |
 | Google OAuth token and Gmail mail requests | `gmail.googleapis.com` | For a Gmail API account: to load Gmail labels, messages, threads, bodies, raw source and attachments; run Gmail search; synchronize mailbox history; find and save drafts; apply label/read/star/archive/trash actions; and send mail after you add the account. If you opt an existing remote draft into a no-reply reminder and explicitly send it, Brev first updates that draft with the composed MIME using the existing authenticated draft-save request so its canonical Message-ID matches the reminder; this adds no endpoint or background request |
 | JMAP Bearer / API token and RFC 8620/8621 mail requests | Your selected JMAP server over strict HTTPS (e.g., `api.fastmail.com` or your self-hosted Stalwart/Cyrus server) | For a JMAP account: to discover the JMAP session (`/.well-known/jmap` or explicit HTTPS session URL), sync mailboxes and messages via batched JSON and state deltas, stream live `EventSource` state updates, search, download/upload blobs, and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
+| Microsoft OAuth token and Microsoft Graph mail requests | `graph.microsoft.com` | For a Microsoft 365 (Graph) account: to load profile metadata, mail folders, messages, conversations, bodies, raw RFC 822 source (`$value`) and attachments; run Graph `$search`; synchronize folder and message deltas; manage Exchange categories and explicitly added shared mailboxes; save drafts; and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
 | Update check | `henrikogaard.github.io` (appcast and release notes), `github.com` / `objects.githubusercontent.com` (DMG download) | Direct-download macOS builds of either release ring only; checks the signed Sparkle appcast using Settings -> About & Updates -> Updates cadence |
 
 For standards-first IMAP/SMTP setup, Brev first checks built-in
@@ -506,6 +507,23 @@ background-refresh, and periodic Gmail history synchronization. It does not
 register a Gmail Pub/Sub watch or send Gmail notifications through a
 Brev-operated relay. A future hosted push path would require a separate privacy
 and architecture decision before it is enabled.
+
+For a native Microsoft 365 (Graph) account, Brev contacts `graph.microsoft.com`
+over strict HTTPS using your Microsoft OAuth bearer token (stored exclusively in
+the system Keychain, never forwarded across origins on redirect, and never
+written to SQLite or preferences). Initial sign-in requests core delegated mail
+scopes (`openid`, `profile`, `email`, `offline_access`, `User.Read`,
+`Mail.ReadWrite`, `Mail.Send`); shared-mailbox scopes (`Mail.ReadWrite.Shared`,
+`Mail.Send.Shared`) remain opt-in and are only requested when you attach a
+shared mailbox. Brev stores a local SQLite cache under
+`Application Support/Brev/microsoft-graph-cache.sqlite` containing synced
+folders, message headers, bodies, raw MIME bytes, downloaded attachments,
+Exchange categories, delta tokens, and shared-mailbox metadata so mail opens
+offline. Microsoft Graph access is strictly off until you explicitly add a
+Microsoft 365 (Graph) account, and standards IMAP/SMTP OAuth remains available
+as an explicit alternative. Removing the account atomically purges its SQLite
+cache rows, Keychain OAuth tokens, and account metadata (failing closed so
+cleanup can be retried if Keychain or SQLite removal fails).
 
 **How to disable:** Don't add an OAuth-based account, or remove it via
 Settings → Accounts. No OAuth network calls occur until you start adding
@@ -1022,11 +1040,11 @@ provider's own synchronization settings apply.
 - **Mail and drafts:** local SQLite databases and files in Application
   Support hold synchronized message and folder identifiers, headers,
   bodies, raw source, attachments, search indexes and sync cursors.
-  Persisted mail payloads inside Brev's IMAP, Gmail, and JMAP SQLite stores
-  (headers, bodies, raw source, cached and staged attachments, drafts,
-  scheduled-send MIME payloads, and custom folder/label names) are encrypted
-  at rest with AES-256-GCM using a device-only 256-bit key stored in the
-  system Keychain (`eu.brevmail.brev` on macOS, `eu.brevmail.brev.ios` on
+  Persisted mail payloads inside Brev's IMAP, Gmail, JMAP, and Microsoft Graph
+  SQLite stores (headers, bodies, raw source, cached and staged attachments,
+  drafts, scheduled-send MIME payloads, and custom folder/label names) are
+  encrypted at rest with AES-256-GCM using a device-only 256-bit key stored in
+  the system Keychain (`eu.brevmail.brev` on macOS, `eu.brevmail.brev.ios` on
   iOS; `AfterFirstUnlockThisDeviceOnly`, never synced via iCloud Keychain or
   included in portable backups). Pre-upgrade plaintext rows remain readable
   and are encrypted as they are rewritten; corrupted or unauthenticated
