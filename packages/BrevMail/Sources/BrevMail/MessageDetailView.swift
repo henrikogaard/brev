@@ -378,6 +378,7 @@ public struct MessageDetailView: View {
                 Text(warning.confirmationMessage)
             }
             .quickLookPreview($attachmentController.quickLookURL)
+            .brevViewMessageHandoff(header: header, backend: backend)
             .sheet(item: $participantContactSheet) { sheet in
                 participantContactSheetContent(sheet)
             }

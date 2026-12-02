@@ -55,7 +55,26 @@ absence of bugs.
 - **No path traversal in attachment names** — staged attachments are keyed by a
   hex-encoded id (`IMAPDraftStagingStore.fileKey`); download save names go through
   `MessageAttachmentDownloadFilenamePolicy.safeFilename`, which replaces `/`, `:`,
-  `\`, and control characters and rejects `.`/`..`.
+  `\`, and control characters and rejects `.`/`..`. iOS attachment Share Sheet
+  staging (`AttachmentShareStaging`) additionally strips leading dots, writes into
+  per-share temporary UUID subdirectories, and restricts cleanup strictly to paths
+  within the share staging root.
+
+## Spotlight indexing and Apple Handoff boundaries
+
+`packages/BrevMail/Sources/BrevMail/CoreSpotlightIndexer.swift`,
+`packages/BrevMail/Sources/BrevMail/BrevHandoffActivity.swift`
+
+- **Opt-in, local-only CoreSpotlight indexing** — off by default (`SpotlightIndexingSettings`),
+  excluded from iCloud preference sync and `.brevbackup`, disabled in mock/demo
+  mode, skips Trash and Spam folders, redacts detected sign-in codes/links via
+  `SignInCodeDetector` before writing attributes, performs zero network calls, and
+  purges immediately on opt-out, account removal, or message deletion/Trash/Spam moves.
+- **Bounded, credential-free Apple Handoff** — `NSUserActivity` encoding caps
+  identifier, subject, recipient, and body UTF-8 sizes, sets `isEligibleForSearch = false`
+  and `isEligibleForPublicIndexing = false`, stays disabled in mock/demo mode, and
+  rejects malformed, oversized, wrong-version, or credential-key-bearing payloads
+  on decode. Continuation requires the referenced account to exist locally.
 
 ## Account autodiscovery
 

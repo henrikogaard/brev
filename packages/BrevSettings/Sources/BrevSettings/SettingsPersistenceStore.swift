@@ -310,6 +310,16 @@ public struct SettingsPersistenceStore: Equatable {
         settings.save(to: defaults)
     }
 
+    /// Loads the device-local Spotlight indexing preference.
+    public func spotlightIndexingSettings() -> SpotlightIndexingSettings {
+        SpotlightIndexingSettings.load(from: defaults)
+    }
+
+    /// Saves the device-local Spotlight indexing preference.
+    public func save(_ settings: SpotlightIndexingSettings) {
+        settings.save(to: defaults)
+    }
+
     /// Loads device-local background recent-mail indexing preferences.
     public func backgroundIndexingSettings() -> BackgroundIndexingSettings {
         BackgroundIndexingSettings.load(from: defaults)

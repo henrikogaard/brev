@@ -538,6 +538,8 @@ public struct BrevMailRootView: View {
     /// The opt-in Google Drive attachment feature (#14); nil hides
     /// Drive entries in compose and attachment menus.
     private let driveFeature: GoogleDriveFeature?
+    /// Opt-in on-device CoreSpotlight indexer owned by `AppSession`; nil in tests/previews.
+    private let spotlightIndexer: CoreSpotlightIndexer?
 
     private let unreadCountReconciler = UnreadCountReconciler()
 
@@ -579,7 +581,8 @@ public struct BrevMailRootView: View {
         taskEditing: TasksEditingModel? = nil,
         senderContactActions: MailSenderContactActions? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
-        driveFeature: GoogleDriveFeature? = nil
+        driveFeature: GoogleDriveFeature? = nil,
+        spotlightIndexer: CoreSpotlightIndexer? = nil
     ) {
         self.init(
             backends: [backend],
@@ -615,7 +618,8 @@ public struct BrevMailRootView: View {
             taskEditing: taskEditing,
             senderContactActions: senderContactActions,
             inviteReconciler: inviteReconciler,
-            driveFeature: driveFeature
+            driveFeature: driveFeature,
+            spotlightIndexer: spotlightIndexer
         )
     }
 
@@ -663,7 +667,8 @@ public struct BrevMailRootView: View {
         taskEditing: TasksEditingModel? = nil,
         senderContactActions: MailSenderContactActions? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
-        driveFeature: GoogleDriveFeature? = nil
+        driveFeature: GoogleDriveFeature? = nil,
+        spotlightIndexer: CoreSpotlightIndexer? = nil
     ) {
         let firstBackend = backends[0]
         backend = firstBackend
@@ -723,6 +728,7 @@ public struct BrevMailRootView: View {
         self.senderContactActions = senderContactActions
         self.inviteReconciler = inviteReconciler
         self.driveFeature = driveFeature
+        self.spotlightIndexer = spotlightIndexer
     }
 
     public var body: some View {
@@ -941,6 +947,7 @@ public struct BrevMailRootView: View {
                 requestNoReplyFollowUpRefresh()
             }
             .modifier(externalInputConsumer)
+            .modifier(systemIntegrationModifier)
             .onChange(of: navigation.composePresentationID) {
                 handleComposePresentationChange()
             }
@@ -4285,6 +4292,152 @@ public struct BrevMailRootView: View {
             onComposePrefill: consumePendingComposePrefill,
             onNotificationRoute: consumePendingNotificationRoute
         )
+    }
+
+    private var systemIntegrationModifier: MailRootSystemIntegrationModifier {
+        MailRootSystemIntegrationModifier(
+            currentFolderHeaders: navigation.currentFolderHeaders,
+            onIndexHeaders: { headers in indexVisibleCachedHeaders(headers) },
+            onSpotlightSettingsChanged: { handleSpotlightSettingsChanged() },
+            onSpotlightActivity: { itemID in
+                openActivityMessage(
+                    accountID: itemID.accountID,
+                    folderID: itemID.folderID,
+                    messageID: itemID.messageID
+                )
+            },
+            onViewMessageHandoff: { payload in
+                openActivityMessage(
+                    accountID: payload.accountID,
+                    folderID: payload.folderID,
+                    messageID: payload.messageID
+                )
+            },
+            onComposeHandoff: { payload in openHandoffCompose(payload) }
+        )
+    }
+
+    private func indexVisibleCachedHeaders(_ headers: [MessageHeader]) {
+        guard let spotlightIndexer, !headers.isEmpty else { return }
+        let activeAccountID = selectedSourceSection?.account.id ?? selectedBackend.account.id
+        let activeFolders = selectedSourceSection?.folders ?? folders
+        Task {
+            await spotlightIndexer.indexCachedHeaders(
+                headers,
+                accountID: activeAccountID,
+                folders: activeFolders
+            )
+        }
+    }
+
+    private func handleSpotlightSettingsChanged() {
+        guard let spotlightIndexer else { return }
+        if SpotlightIndexingSettings.load().isEnabled {
+            indexVisibleCachedHeaders(navigation.currentFolderHeaders)
+        } else {
+            Task { await spotlightIndexer.purgeAll() }
+        }
+    }
+
+    private func removeFromSpotlight(
+        accountID: BrevAccount.ID,
+        folderID: Folder.ID,
+        messageIDs: [MessageHeader.ID]
+    ) {
+        guard let spotlightIndexer, !messageIDs.isEmpty else { return }
+        Task {
+            await spotlightIndexer.removeMessages(
+                accountID: accountID,
+                folderID: folderID,
+                messageIDs: messageIDs
+            )
+        }
+    }
+
+    private func openActivityMessage(
+        accountID: BrevAccount.ID,
+        folderID: Folder.ID,
+        messageID: MessageHeader.ID
+    ) {
+        guard let route = MailActivityRoutingPolicy.resolveMessageRoute(
+            accountID: accountID,
+            folderID: folderID,
+            messageID: messageID,
+            availableAccountIDs: Set(backends.map(\.account.id)),
+            visibleSections: visibleSourceSections
+        ) else {
+            return
+        }
+
+        let isSameUnfilteredFolder = navigation.selectedSourceID == route.sourceID
+            && navigation.selectedFolderID == route.folderID
+            && navigation.selectedCollectionFolderID == nil
+            && navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && navigation.mailboxFilter == .none
+
+        if isSameUnfilteredFolder,
+           let existingHeader = navigation.currentFolderHeaders.first(where: { $0.id == route.messageID }) {
+            navigation.openActivityMessage(
+                folderID: route.folderID,
+                in: route.sourceID,
+                messageID: route.messageID,
+                resolvedHeader: existingHeader
+            )
+            #if os(iOS)
+            if horizontalSizeClass == .compact {
+                openCompactReader(existingHeader)
+            }
+            #endif
+            return
+        }
+
+        let targetBackend = backend(for: route.sourceID)
+        let initialSourceID = navigation.selectedSourceID
+        let initialFolderID = navigation.selectedFolderID
+        let initialMessageID = navigation.selectedMessageID
+        let initialSelectionRevision = navigation.readerSelectionRevision
+
+        Task { @MainActor in
+            let cachedHeader = await targetBackend
+                .extensionService(CachedMessageHeaderProviding.self)?
+                .cachedMessageHeader(messageID: route.messageID, folderID: route.folderID)
+            guard navigation.selectedSourceID == initialSourceID,
+                  navigation.selectedFolderID == initialFolderID,
+                  navigation.selectedMessageID == initialMessageID,
+                  navigation.readerSelectionRevision == initialSelectionRevision
+            else {
+                return
+            }
+            navigation.openActivityMessage(
+                folderID: route.folderID,
+                in: route.sourceID,
+                messageID: route.messageID,
+                resolvedHeader: cachedHeader
+            )
+            #if os(iOS)
+            if horizontalSizeClass == .compact, let cachedHeader {
+                openCompactReader(cachedHeader)
+            }
+            #endif
+        }
+    }
+
+    private func openHandoffCompose(_ payload: HandoffComposePayload) {
+        guard canPresentCompose(),
+              let route = MailActivityRoutingPolicy.resolveComposeRoute(
+                  payload: payload,
+                  availableAccountIDs: Set(backends.map(\.account.id)),
+                  visibleSections: visibleSourceSections
+              )
+        else {
+            return
+        }
+        switch route.target {
+        case .prefill(let prefill):
+            navigation.presentNewMessage(prefill: prefill, sourceID: route.sourceID)
+        case .replyDraft(let draft):
+            navigation.presentDraft(draft, sourceID: route.sourceID)
+        }
     }
 
     private var sheetBinding: Binding<MailNavigationState.Sheet?> {
@@ -7980,6 +8133,13 @@ public struct BrevMailRootView: View {
         let selectionAfterRemoval = navigation.selectedMessageID
         do {
             let receipt = try await moveWithUndo(messageIDs: [header.id], from: originalFolder, to: destination)
+            if !CoreSpotlightIndexer.isFolderIndexable(destination) {
+                removeFromSpotlight(
+                    accountID: selectedBackend.account.id,
+                    folderID: header.folderID,
+                    messageIDs: [header.id]
+                )
+            }
             settleCompactReaderAfterRemoval(of: [header.id], selection: selectionAfterRemoval)
             undoQueue.registerMoves(
                 [receipt],
@@ -8024,6 +8184,13 @@ public struct BrevMailRootView: View {
             }
             let action = try await MailJunkUndo.perform(isJunk, header: header, folders: folders,
                                                         sourceID: source, backend: capturedBackend, lease: undoLease)
+            if isJunk {
+                removeFromSpotlight(
+                    accountID: capturedBackend.account.id,
+                    folderID: header.folderID,
+                    messageIDs: [header.id]
+                )
+            }
             settleCompactReaderAfterRemoval(of: [header.id], selection: selectionAfterRemoval)
             undoQueue.registerBatch([action], description: MailJunkUndo.description(isJunk), lease: undoLease)
             guard canApplyCommandMutationResponse(request) else {
@@ -8096,6 +8263,11 @@ public struct BrevMailRootView: View {
                 }
                 let receipt = try await MailUndoableDelete.perform(
                     messageIDs: messageIDs, from: originalFolder, folders: folders, sourceID: source, backend: capturedBackend
+                )
+                removeFromSpotlight(
+                    accountID: capturedBackend.account.id,
+                    folderID: header.folderID,
+                    messageIDs: messageIDs
                 )
                 settleCompactReaderAfterRemoval(of: [header.id], selection: selectionAfterRemoval)
                 undoQueue.registerMoves([receipt], description: String(localized: "Deleted", bundle: .module), lease: undoLease)
@@ -9597,6 +9769,13 @@ public struct BrevMailRootView: View {
             guard ObjectIdentifier(backend) == ObjectIdentifier(selectedBackend) else { return }
             await refreshOutboxCount()
         case .folderRefreshed, .messagesAdded, .messagesRemoved, .messagesUpdated:
+            if case .messagesRemoved(let folderID, let messageIDs) = event {
+                removeFromSpotlight(
+                    accountID: backend.account.id,
+                    folderID: folderID,
+                    messageIDs: messageIDs
+                )
+            }
             if case .messagesUpdated = event,
                navigation.consumeMatchingLocalReadEcho(for: event, accountID: backend.account.id) {
                 return
