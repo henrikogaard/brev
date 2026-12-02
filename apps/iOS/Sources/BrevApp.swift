@@ -1043,7 +1043,8 @@ private var applicationSupportURL: URL {
 private func makeLocalSearchIndex(accountID: BrevAccount.ID) -> (any MailLocalSearchIndex)? {
     do {
         return try BrevSyncEngine(
-            databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID)
+            databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID),
+            cipher: .deviceKeychain()
         )
     } catch {
         Logger().error(

@@ -57,8 +57,12 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
     // MARK: Init
 
     /// Creates an engine backed by a new SQLite store at `databaseURL`.
-    public init(databaseURL: URL) throws {
-        store = try SQLiteSyncStore(databaseURL: databaseURL)
+    ///
+    /// Defaults to `.defaultForDiskStore()`, which uses the persistent device-only
+    /// Keychain key in normal processes so data remains decryptable across restarts
+    /// and isolates automated test harnesses from the host login Keychain.
+    public init(databaseURL: URL, cipher: LocalStoreCipher = .defaultForDiskStore()) throws {
+        store = try SQLiteSyncStore(databaseURL: databaseURL, cipher: cipher)
     }
 
     /// Creates an engine with a custom store. Intended for unit tests.

@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Layer B application-level SQLite payload encryption at rest (`BrevBackend`, `BrevSyncEngine`, `BrevGmail`, `BrevJMAP`, `BrevMicrosoftGraph`):
+  - Added `LocalStoreCipher`, `LocalStoreKeyProviding`, `StaticLocalStoreKeyProvider`, and `KeychainLocalStoreKeyProvider` in `BrevBackend` using Apple `CryptoKit` (`AES.GCM`, 256-bit symmetric key) and `Security` (device-only `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` Keychain item under `eu.brevmail.brev` / `eu.brevmail.brev.ios`, never synced to iCloud Keychain or exported in backups, cached in memory after first read) with a versioned `BRV1` binary envelope (`BRV1:` base64 for SQLite `TEXT` columns), transparent legacy plaintext reads, and fail-closed authentication checks.
+  - Encrypted persisted payload columns across all four SQLite mail stores: `SQLiteSyncStore` (bumping schema to v12 with a materialized `has_attachments` column and composite index replacing the legacy `json_extract` expression index so encrypted headers stay selectively queryable), `SQLiteGmailAccountStore` (including messages, bodies, BLOB/TEXT raw sources, attachments, staged drafts/attachments, scheduled-send drafts/MIME, and label names, replacing SQL `json_extract` subject/date extraction with decrypted Swift projections), `SQLiteJMAPAccountStore` (identities, capabilities, mailboxes, headers, bodies, and raw sources), and `SQLiteMicrosoftGraphAccountStore` (headers, bodies, raw sources, cached attachments, staged drafts, and staged attachment filenames/bytes).
+  - Wired `LocalStoreCipher.deviceKeychain()` across all production store and connector entry points (`apps/macOS/Sources/BrevApp.swift`, `apps/iOS/Sources/BrevApp.swift`, `GmailAccountConnector.standard(...)`, `SQLiteJMAPAccountStore.sharedDefault` / `JMAPAccountConnector.standard(...)`, `MicrosoftGraphAccountConnector.standard(...)`) and defaulted direct disk-backed initializers via `LocalStoreCipher.defaultForDiskStore()` (persistent device Keychain outside test harnesses, isolated process-ephemeral key under XCTest/Swift Testing).
+
 - On-device CoreSpotlight indexing (opt-in), Apple Handoff (`NSUserActivity`)
   across macOS and iOS, and native iOS attachment Share Sheet:
   - Added device-local opt-in toggle in Settings → Privacy & Security → Privacy
