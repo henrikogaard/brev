@@ -495,20 +495,18 @@ struct GmailAccountStoreTests {
         ))
 
         let cutoff = Date(timeIntervalSince1970: baseSeconds + Double(3 * 3600))
-        let boundedInbox = try await store.messages(
+        let boundedInbox = try await store.boundedMessages(
             accountID: "acct-1",
             labelID: "INBOX",
             since: cutoff,
-            offset: 0,
             limit: 2
         )
         #expect(boundedInbox.map(\.id) == ["trash-7", "inbox-4"])
 
-        let allRecentInbox = try await store.messages(
+        let allRecentInbox = try await store.boundedMessages(
             accountID: "acct-1",
             labelID: "INBOX",
             since: cutoff,
-            offset: 0,
             limit: 10
         )
         #expect(allRecentInbox.map(\.id) == ["trash-7", "inbox-4", "inbox-3"])
@@ -519,7 +517,7 @@ struct GmailAccountStoreTests {
         let recentAllMail = try await store.allMailMessages(accountID: "acct-1", since: cutoff, limit: 10)
         #expect(recentAllMail.map(\.id) == ["sent-6", "archived-5", "inbox-4", "inbox-3"])
 
-        #expect(try await store.messages(accountID: "acct-1", labelID: "INBOX", since: nil, offset: 0, limit: 0).isEmpty)
+        #expect(try await store.boundedMessages(accountID: "acct-1", labelID: "INBOX", since: nil, limit: 0).isEmpty)
         #expect(try await store.allMailMessages(accountID: "acct-1", since: nil, limit: 0).isEmpty)
         #expect(try await store.allMailMessages(accountID: "acct-1", since: nil, limit: -5).isEmpty)
         #expect(try await store.allMailMessages(accountID: "other", since: nil, limit: 10).isEmpty)

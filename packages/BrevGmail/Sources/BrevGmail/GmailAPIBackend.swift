@@ -791,11 +791,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         if folder.role == .allMail || folder.id == "ALL_MAIL" {
             cached = try await store.allMailMessages(accountID: account.id, since: since, limit: limit)
         } else {
-            cached = try await store.messages(
+            cached = try await store.boundedMessages(
                 accountID: account.id,
                 labelID: folder.id,
                 since: since,
-                offset: 0,
                 limit: limit
             )
         }
@@ -2935,23 +2934,8 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     private static func parseDate(_ value: String?, internalDate: String?) -> Date {
-        if let value {
-            if let date = rfc2822DateFormatter.date(from: value) { return date }
-        }
-        if let internalDate, let milliseconds = Double(internalDate) {
-            return Date(timeIntervalSince1970: milliseconds / 1000)
-        }
-        return .distantPast
+        GmailMessageDateOrdering.parseDate(value, internalDate: internalDate)
     }
-
-    /// Shared RFC 2822 parser for message Date headers. `DateFormatter`
-    /// construction is expensive and this runs once per synced message.
-    private static let rfc2822DateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        return formatter
-    }()
 
     /// Shared `yyyy/MM/dd` writer for Gmail search query date ranges.
     private static let searchQueryDateFormatter: DateFormatter = {

@@ -13,6 +13,7 @@
 import BrevBackend
 @testable import BrevGmail
 import Foundation
+import SQLite3
 import Testing
 
 @Suite("Gmail API read backend")
@@ -408,6 +409,94 @@ struct GmailAPIBackendTests {
             }
 
             #expect(await transport.networkCalls == 0)
+        }
+    }
+
+    @Test(
+        "BoundedCachedHeaderProviding applies limit and since against projected RFC 2822 Date when it differs from internalDate"
+    )
+    func boundedCachedHeaderProvidingUsesProjectedRFC2822Date() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-backend-rfc2822-bounded-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sqliteURL = directory.appendingPathComponent("mail.sqlite")
+        let sqliteStore = try SQLiteGmailAccountStore(databaseURL: sqliteURL)
+        let memoryStore = InMemoryGmailAccountStore()
+
+        // Mon, 01 Jun 2026 12:00:00 +0000 = 1780315200
+        let rfc2822Old = "Mon, 01 Jun 2026 08:00:00 +0000"
+        let rfc2822New = "Mon, 01 Jun 2026 16:00:00 +0000"
+        let cutoff = GmailMessageDateOrdering.parseDate(
+            "Mon, 01 Jun 2026 12:00:00 +0000",
+            internalDate: nil
+        )
+
+        // `staleHeader` arrived late (newer internalDate) but its RFC 2822 Date is BEFORE cutoff.
+        let staleHeader = GmailMessage(
+            id: "stale-header",
+            threadID: "t-stale",
+            labelIDs: ["INBOX"],
+            internalDate: "1780336800000", // 18:00 UTC
+            payload: GmailMessagePart(headers: [
+                GmailMessageHeader(name: "From", value: "Alice <alice@example.com>"),
+                GmailMessageHeader(name: "Subject", value: "Old RFC Date"),
+                GmailMessageHeader(name: "Date", value: rfc2822Old)
+            ])
+        )
+        // `freshHeader` has an older internalDate (06:00 UTC) but its RFC 2822 Date is AFTER cutoff (16:00 UTC).
+        let freshHeader = GmailMessage(
+            id: "fresh-header",
+            threadID: "t-fresh",
+            labelIDs: ["INBOX"],
+            internalDate: "1780293600000", // 06:00 UTC
+            payload: GmailMessagePart(headers: [
+                GmailMessageHeader(name: "From", value: "Bob <bob@example.com>"),
+                GmailMessageHeader(name: "Subject", value: "New RFC Date"),
+                GmailMessageHeader(name: "Date", value: rfc2822New)
+            ])
+        )
+        let snapshot = GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            messages: [staleHeader, freshHeader]
+        )
+        try await sqliteStore.replaceSnapshot(snapshot)
+        try await memoryStore.replaceSnapshot(snapshot)
+
+        // Also simulate upgrading a v6 database with NULL `header_date` to verify migration backfill.
+        var rawDB: OpaquePointer?
+        #expect(sqlite3_open(sqliteURL.path, &rawDB) == SQLITE_OK)
+        #expect(sqlite3_exec(rawDB, "UPDATE gmail_messages SET header_date = NULL; PRAGMA user_version = 6;", nil, nil, nil) ==
+            SQLITE_OK)
+        sqlite3_close(rawDB)
+        let migratedSQLiteStore = try SQLiteGmailAccountStore(databaseURL: sqliteURL)
+
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let allMail = Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)
+
+        for store in [migratedSQLiteStore as any GmailAccountStore, memoryStore as any GmailAccountStore] {
+            let backend = GmailAPIBackend(account: Self.account, transport: StubGmailTransport(), store: store)
+            let bounded = try #require(backend.extensionService(BoundedCachedHeaderProviding.self))
+
+            let topOne = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 1)
+            #expect(topOne.map(\.id) == ["fresh-header"])
+
+            let sinceCutoffInbox = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 10, since: cutoff)
+            #expect(sinceCutoffInbox.map(\.id) == ["fresh-header"])
+            #expect(sinceCutoffInbox.allSatisfy { $0.date >= cutoff })
+
+            let sinceCutoffAllMail = try await bounded.cachedMessageHeaders(
+                in: allMail,
+                sourceID: source,
+                limit: 10,
+                since: cutoff
+            )
+            #expect(sinceCutoffAllMail.map(\.id) == ["fresh-header"])
+            #expect(sinceCutoffAllMail.allSatisfy { $0.date >= cutoff })
         }
     }
 
