@@ -9208,3 +9208,53 @@ buttons, and package-aware localization.
     - `xcodebuild ... -scheme BrevIOS -configuration Debug -destination "generic/platform=iOS Simulator" ... build`: `** BUILD SUCCEEDED **`.
 - **Skipped:** Local `xcodebuild`/`swift test` on Mac Studio (desktop isolation rule; executed on `macmini-devbox`); direct `scripts/privacy-audit.sh` shell invocation (`rg` unavailable locally; covered by Python audit + GitHub Actions Privacy Audit); `BrevMicrosoftGraph` wiring (pending PR #390 merge).
 - **Next:** Commit staged paths on `feat/sqlite-layer-b-encryption`, push to `origin`, and open PR targeting `main` via `pull_request_create`.
+
+## 2026-12-02 — Agent — perf/sleep-wake-regex-and-root-isolation
+
+- **Goal:** Implement Wave 2 PR-D: macOS sleep/wake reconnect & offline mail/PIM mutation replay, remaining hot-path regex precompilation + `FolderSidebar` disclosure decode caching, volatile chrome/dialog state isolation out of `BrevMailRootView` & `MessageListView`, permanent `hdiutil` CI flake hardening, and fresh `#269` Release selection-profile and SQLite benchmark metrics on `macmini-devbox`.
+- **Changes:**
+  - **macOS Sleep / Wake lifecycle (`MacSleepWakeCoordinator.swift`, `AppSession.swift`, `BackgroundMailCoordinator.swift`, `PIMSyncScheduler.swift`, `BrevMailRootView.swift`, `apps/macOS/Sources/BrevApp.swift`):**
+    - Added `@MainActor MacSleepWakeCoordinator` with injectable `NotificationCenter` and `wakeDebounceDuration` (default `1500 ms`), idempotent `willSleepNotification` handling, coalesced `didWakeNotification` debounce (suppressing dark-wake / power-nap storms and overlapping active wake passes), and automatic observer/task teardown on `stop()` and `deinit`.
+    - Added `suspendForSleep()` / `resumeAfterWake()` on `BackgroundMailCoordinator` and `PIMSyncScheduler` preserving `isActive` across sleep.
+    - Wired `AppSession.startSleepWakeLifecycle()` into `apps/macOS/Sources/BrevApp.swift` (skipped when `IsolatedMockConfiguration.isRequested()` and in demo-only sessions), pausing live `subscribeToChanges()` streams, periodic timers, and background indexing on sleep without discarding queued offline mutations or showing transient errors, and re-subscribing fresh streams, replaying mail + PIM offline queues, and delta-refreshing active accounts on wake.
+    - Added `MacSleepWakeCoordinatorTests.swift` covering idempotent sleep, debounced wake, rapid duplicate wake coalescing, dark-wake cancellation, active-pass coalescing, `stop()` and `deinit` cleanup, `AppSession` live vs demo wake replay/refresh, and scheduler suspend/resume.
+  - **Hot-path regex precompilation & `FolderSidebar` disclosure decode cache (`MessageSecurityWarningPolicy.swift`, `ComposeInlineImageRegistry.swift`, `ComposeHTMLPasteSanitizer.swift`, `FolderSidebarPresentation.swift`, `FolderSidebar.swift`):**
+    - Hoisted runtime `NSRegularExpression` compilations into `private static let` constants in `MessageSecurityWarningPolicy` (`urlInLabelRegex`, `htmlTagStripRegex`, `urlAuthorityRegex`, `bareDomainRegex`), `ComposeInlineImageRegistry` (`imgTagRegex`, `cidSrcRegex`), and `ComposeHTMLPasteSanitizer` (`tabsAndNewlinesRegex`, `topLevelBlockRegex`, `interBlockWhitespaceRegex`), plus a bounded 32-entry thread-safe static cache for `attributeRegex(for:)`.
+    - Added bounded 16-entry raw-`Data` in-memory decode caches (seeded on encode, guarding unchanged `@AppStorage` writes) in `FolderSidebarSourceExpansionPolicy` (`mailboxDisclosureData`) and `FolderDisclosureState` (`disclosureStateData`).
+    - Added `FolderSidebarDisclosureAndRegexCacheTests.swift`.
+  - **Volatile chrome & dialog state isolation (`MailRootChromePresentationState.swift`, `MessageListTransientState.swift`, `BrevMailRootView.swift`, `MessageListView.swift`):**
+    - Extracted `MailRootStatusBannerState` + `MailRootTopChromeStatusRail`, `MailRootToastState` + `MailRootToastOverlay`, `MailRootFolderExportInset`, and unobserved `MailRootWatchdogStateBox` out of `BrevMailRootView` (without touching `toolbarDetail`, `compactReadingPaneDetailPane`, or `ReaderQuickReplyBar`).
+    - Extracted `MessageListStatusBannerState` + `MessageListMutationErrorBanner`, `MessageListDialogState` + `MessageListDialogsHost`, and unobserved `MessageListWorkStateBox` out of `MessageListView`.
+    - Added `MailRootAndMessageListChromeStateTests.swift` verifying state transitions, auto-dismiss replacement/cancellation, equality deduplication, and `withObservationTracking` field isolation.
+  - **DMG CI flake hardening (`scripts/release-artifact-verify.sh`, `scripts/test-release-dmg.sh`):**
+    - Passed `-noverify -noautoopen` to `hdiutil attach` (after SHA-256 verification), widened retry budget to 6 attempts with progressive `1..5 s` backoff and captured stderr reporting on exhaustion, and updated `test-release-dmg.sh` to assert per-defect expected messages with `grep -Fq` and dump `$WORK/$defect.log` to stderr on failure.
+  - **Documentation sweep:** Updated `CHANGELOG.md` under `## [Unreleased]`; no `PRIVACY.md`, `README.md`, or `docs/design/` updates were required because zero new network endpoints, privacy changes, or subsystem architecture changes were introduced.
+- **Fresh `#269` Release Metrics (`macmini-devbox`, Apple M6, macOS 27.0 / 26A425, Xcode 27.2, isolated `/tmp/brev-wave2-prd`, cleaned up afterwards):**
+  - **SQLite vs Legacy JSON IMAP Header Read (`IMAPHeaderReadBaselineTests`, `-c release`, 4 samples, page size 50):**
+    - 10k rows (`fixture_json_bytes=4,243,361`): JSON median `35.951 ms` vs SQLite total median `0.535 ms` (`open=0.274 ms`, `query=0.259 ms`; ~67× faster); threading median JSON `6.642 ms` vs SQLite `1.944 ms`; backend total median `2.663 ms`; `flag-persist` median `0.080 ms` / max `1.096 ms` (`legacy_decodes=0`, `legacy_writes=0`).
+    - 50k rows (`fixture_json_bytes=21,377,697`): JSON median `173.832 ms` vs SQLite total median `0.733 ms` (`open=0.468 ms`, `query=0.264 ms`; ~237× faster); threading median JSON `43.497 ms` vs SQLite `5.396 ms`; backend total median `6.257 ms`; `flag-persist` median `0.073 ms` / max `0.502 ms` (`legacy_decodes=0`, `legacy_writes=0`).
+  - **All-Folders Scoped Search (`SearchPerformanceBaselineTests`, `-c release`, 20 folders × 500 rows = 10,000 rows, 1,000 matches):**
+    - `scoped_ms=12.45 ms` vs `per_folder_ms=25.72 ms` (~2.07× faster).
+  - **Synthetic Navigation Selection Profile (`scripts/profile-navigation-selection.sh`, `-c release` with `xctrace` Time Profiler attached, 2 s window per scenario):**
+    - 500 rows `warm`: `1,093,823` iters, `projection_total=766.38 ms` (`0.70 µs/iter`), `selection_total=320.11 ms` (`0.29 µs/iter`), `builds=1`, `setup=10.54 ms`, heap `2.02 MB -> 2.06 MB`.
+    - 500 rows `workflow`: `1,080,316` iters, `projection_total=794.34 ms` (`0.74 µs/iter`), `selection_total=315.65 ms` (`0.29 µs/iter`), `builds=1`, `setup=3.72 ms`, heap `2.01 MB -> 1.98 MB`.
+    - 500 rows `refresh`: `1,747` iters, `projection_total=1,882.74 ms` (`1.078 ms/iter`), `selection_total=94.64 ms` (`0.054 ms/iter`), `builds=1,748`, `setup=5.25 ms`, heap `1.99 MB -> 2.08 MB`.
+    - 10k rows `warm`: `1,105,047` iters, `projection_total=789.61 ms` (`0.71 µs/iter`), `selection_total=340.36 ms` (`0.31 µs/iter`), `builds=1`, `setup=24.31 ms`, heap `13.68 MB -> 13.68 MB`.
+    - 10k rows `workflow`: `1,003,279` iters, `projection_total=897.30 ms` (`0.89 µs/iter`), `selection_total=304.03 ms` (`0.30 µs/iter`), `builds=1`, `setup=29.35 ms`, heap `13.70 MB -> 13.70 MB`.
+    - 10k rows `refresh`: `78` iters, `projection_total=1,922.28 ms` (`24.64 ms/iter`), `selection_total=84.08 ms` (`1.078 ms/iter`), `builds=79`, `setup=28.79 ms`, heap `13.71 MB -> 13.73 MB`.
+- **Verification:**
+  - Local Mac Studio (CLI/lint only; no local `xcodebuild`/`tuist build`/`simctl`/`swift test`):
+    - `bash -n scripts/release-artifact-verify.sh scripts/test-release-dmg.sh` (OK).
+    - `scripts/format.sh`, `scripts/lint.sh` (`swiftformat --lint`, `swiftlint --strict`, `test-swiftlint-coverage` — all OK).
+    - `git diff --check origin/main` (clean).
+  - Remote `macmini-devbox` (isolated `/tmp/brev-wave2-prd` and `/tmp/brev-wave2-prd-dd`, both removed and verified absent afterwards):
+    - `swift test --package-path packages/BrevMail --filter 'SleepWake|MessageSecurityWarning|ComposeInlineImage|ComposeHTMLPaste|FolderSidebar|MailRoot|MessageList|NavigationSelectionProfile|BackgroundMail|PIMSyncScheduler' --skip 'Snapshot'`: 533/533 tests in 70 suites passed (3.636 s).
+    - `swift test --skip-build --package-path packages/BrevMail --filter 'AppSessionTests|BrevMailRootLaunchTests|WorkflowNavigationReconciliationTests'`: 70/70 tests in 2 suites passed (0.428 s).
+    - `swift test -c release --package-path packages/BrevSyncEngine --filter 'IMAPHeaderReadBaselineTests|SearchPerformanceBaselineTests'`: 2/2 tests in 2 suites passed (3.701 s).
+    - `bash scripts/profile-navigation-selection.sh /tmp/brev-wave2-prd-profile`: passed with `xctrace` attached and all 6 `PERF navigation.selection` rows emitted.
+    - `bash scripts/test-release-dmg.sh`: passed (`test-release-dmg.sh: OK`).
+    - `tuist install && tuist generate --no-open`: succeeded (27.240 s).
+    - `xcodebuild -workspace Brev.xcworkspace -scheme BrevMacOS -configuration Debug -destination "platform=macOS" -derivedDataPath /tmp/brev-wave2-prd-dd CODE_SIGNING_ALLOWED=NO -skipMacroValidation build`: `** BUILD SUCCEEDED **`.
+    - `xcodebuild -workspace Brev.xcworkspace -scheme BrevIOS -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath /tmp/brev-wave2-prd-dd CODE_SIGNING_ALLOWED=NO -skipMacroValidation build`: `** BUILD SUCCEEDED **`.
+- **Skipped:** `BrevMail` pixel-snapshot suites on `macmini-devbox` (`--skip 'Snapshot'` because `macmini-devbox` runs macOS 27 vs macOS 26 baselines; visual layout was unchanged and CI `snapshot-macos` verifies pixel baselines). Local `xcodebuild`/`swift test` skipped on Mac Studio per desktop-isolation rules (run remotely on `macmini-devbox`).
+- **Next:** Commit explicitly staged files on `perf/sleep-wake-regex-and-root-isolation`, push to `origin`, and open PR targeting `main`.

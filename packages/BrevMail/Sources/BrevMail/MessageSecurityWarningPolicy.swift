@@ -317,9 +317,29 @@ enum MessageSecurityWarningPolicy {
         return (urlHosts(in: trimmed) + domains(in: trimmed)).filter { seen.insert($0).inserted }
     }
 
+    private static let urlInLabelRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"https?://[^\s<>"']+"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let htmlTagStripRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: "<[^>]+>"
+    )
+
+    private static let urlAuthorityRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^[a-z][a-z0-9+.-]*://([^/?#]+)"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let bareDomainRegex: NSRegularExpression? = {
+        let label = #"[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?"#
+        return try? NSRegularExpression(
+            pattern: #"(?i)\b(?:[\w.%+-]+@)?(\#(label)(?:\.\#(label))+)\b"#
+        )
+    }()
+
     private static func urlHosts(in text: String) -> [String] {
-        let pattern = #"https?://[^\s<>"']+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        guard let regex = urlInLabelRegex else {
             return []
         }
         let range = NSRange(text.startIndex ..< text.endIndex, in: text)
@@ -330,8 +350,14 @@ enum MessageSecurityWarningPolicy {
     }
 
     private static func plainText(fromHTMLFragment fragment: String) -> String {
-        fragment
-            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        let stripped: String
+        if let regex = htmlTagStripRegex, fragment.contains("<") {
+            let range = NSRange(fragment.startIndex ..< fragment.endIndex, in: fragment)
+            stripped = regex.stringByReplacingMatches(in: fragment, range: range, withTemplate: "")
+        } else {
+            stripped = fragment
+        }
+        return stripped
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
@@ -355,8 +381,7 @@ enum MessageSecurityWarningPolicy {
     }
 
     private static func rawHost(from urlString: String) -> String? {
-        let pattern = #"^[a-z][a-z0-9+.-]*://([^/?#]+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        guard let regex = urlAuthorityRegex else {
             return nil
         }
         let range = NSRange(urlString.startIndex ..< urlString.endIndex, in: urlString)
@@ -380,9 +405,7 @@ enum MessageSecurityWarningPolicy {
     }
 
     private static func domains(in text: String) -> [String] {
-        let label = #"[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?"#
-        let pattern = #"(?i)\b(?:[\w.%+-]+@)?(\#(label)(?:\.\#(label))+)\b"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let regex = bareDomainRegex else { return [] }
         let range = NSRange(text.startIndex ..< text.endIndex, in: text)
         var seen: Set<String> = []
         var result: [String] = []

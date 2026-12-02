@@ -50,6 +50,7 @@ public final class BackgroundMailCoordinator {
     private let now: @Sendable () -> Date
     private var tickTask: Task<Void, Never>?
     private var intervalSeconds: TimeInterval?
+    private var isSuspendedForSleep = false
     /// Consecutive-failure tracker that stretches the effective cadence
     /// so a stuck account is not polled at full rate forever.
     private var backoff = MailFetchBackoffSchedule()
@@ -86,20 +87,12 @@ public final class BackgroundMailCoordinator {
     public func start(interval: TimeInterval?) {
         guard !(isActive && intervalSeconds == interval) else { return }
         tickTask?.cancel()
+        tickTask = nil
         intervalSeconds = interval
         isManualSchedule = interval == nil
         isActive = true
-        if let interval {
-            tickTask = Task { @MainActor [weak self, tickSource] in
-                for await _ in tickSource(interval) {
-                    guard let self, !Task.isCancelled else { break }
-                    // Consecutive failures stretch the effective interval;
-                    // ticks inside the backoff window are skipped.
-                    guard backoff.permitsAttempt(at: now(), base: interval) else { continue }
-                    backoff.recordAttempt(at: now())
-                    await refreshNow()
-                }
-            }
+        if let interval, !isSuspendedForSleep {
+            startTickLoop(interval: interval)
         }
     }
 
@@ -108,6 +101,38 @@ public final class BackgroundMailCoordinator {
         tickTask?.cancel()
         tickTask = nil
         isActive = false
+    }
+
+    /// Pauses the periodic tick loop while the system is asleep without
+    /// altering `isActive` or user schedule state.
+    public func suspendForSleep() {
+        guard !isSuspendedForSleep else { return }
+        isSuspendedForSleep = true
+        tickTask?.cancel()
+        tickTask = nil
+    }
+
+    /// Restarts the periodic tick loop after system wake if the coordinator
+    /// is still active on a timed schedule.
+    public func resumeAfterWake() {
+        guard isSuspendedForSleep else { return }
+        isSuspendedForSleep = false
+        if isActive, let interval = intervalSeconds {
+            startTickLoop(interval: interval)
+        }
+    }
+
+    private func startTickLoop(interval: TimeInterval) {
+        tickTask = Task { @MainActor [weak self, tickSource] in
+            for await _ in tickSource(interval) {
+                guard let self, !Task.isCancelled else { break }
+                // Consecutive failures stretch the effective interval;
+                // ticks inside the backoff window are skipped.
+                guard backoff.permitsAttempt(at: now(), base: interval) else { continue }
+                backoff.recordAttempt(at: now())
+                await refreshNow()
+            }
+        }
     }
 
     /// Runs one refresh immediately, recording success/failure status.

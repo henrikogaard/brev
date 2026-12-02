@@ -289,6 +289,9 @@ struct BrevApp: App {
                 )
                 session.installNotificationActionHandlers(on: appDelegate.notificationDelegate)
                 session.startReconnectMutationReplay(monitor: networkMonitor)
+                if !IsolatedMockConfiguration.isRequested() {
+                    session.startSleepWakeLifecycle()
+                }
                 session.openMainWindowForPanelReply = {
                     // A WindowGroup's openWindow always creates another window;
                     // prefer surfacing an existing main window over a duplicate.
@@ -792,6 +795,9 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            Self.currentSession?.stopSleepWakeLifecycle()
+        }
         AppSession.terminateLocalAIAndCleanupPromptFiles()
     }
 
