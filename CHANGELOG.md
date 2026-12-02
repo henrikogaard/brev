@@ -4,6 +4,22 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On-device CoreSpotlight indexing (opt-in), Apple Handoff (`NSUserActivity`)
+  across macOS and iOS, and native iOS attachment Share Sheet:
+  - Added device-local opt-in toggle in Settings → Privacy & Security → Privacy
+    (**Index cached mail in Spotlight**, off by default and excluded from iCloud
+    preference sync and `.brevbackup`). Indexes only already-cached headers
+    locally with zero network calls, excludes Trash and Spam, redacts detected
+    sign-in codes/links, stays disabled in mock/demo mode, and purges
+    immediately on opt-out, account removal, or deletion.
+  - Added Apple Handoff support (`eu.brevmail.brev.view-message` and
+    `eu.brevmail.brev.compose`) across macOS and iOS with bounded,
+    credential-free payloads, local account validation on continuation, and
+    disabled advertising in mock/demo mode.
+  - Added a native iOS **Share** action (`UIActivityViewController`) on message
+    and thread attachments with sanitized temporary file staging, automatic
+    cleanup on dismissal, and iPad/foldable-safe `popoverPresentationController`
+    anchoring.
 - Assistant sidebar destination (#294): clicking Assistant in the sidebar or
   "Ask about my mail" on Today now opens a full Assistant view beside the
   sidebar with grounded conversation cards grouped into Needs you, Worth a

@@ -284,6 +284,16 @@ public struct SettingsPersistenceStore: Equatable {
         settings.save(to: defaults)
     }
 
+    /// Loads the device-local Spotlight indexing preference.
+    public func spotlightIndexingSettings() -> SpotlightIndexingSettings {
+        SpotlightIndexingSettings.load(from: defaults)
+    }
+
+    /// Saves the device-local Spotlight indexing preference.
+    public func save(_ settings: SpotlightIndexingSettings) {
+        settings.save(to: defaults)
+    }
+
     public func removeAccountScopedState(accountID: String) {
         RecentRecipientStore(defaults: defaults).removeAccount(accountID)
         RelatedConversationConsentStore(defaults: defaults).revokeConsent(accountID: accountID)

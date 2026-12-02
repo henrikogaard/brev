@@ -170,7 +170,8 @@ struct BrevApp: App {
                             collectionService: session.pimCollectionService,
                             writeService: session.pimEventWriteService
                         ),
-                        driveFeature: session.googleDriveFeature
+                        driveFeature: session.googleDriveFeature,
+                        spotlightIndexer: session.spotlightIndexer
                     )
                     .frame(minWidth: 960, minHeight: 600)
                     .environment(\.openURL, browserOpenURLAction)

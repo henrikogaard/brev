@@ -716,6 +716,7 @@ public struct ComposeView: View {
                 isPickingFile: $isPickingFile,
                 handleFilePick: handleFilePick
             ))
+            .brevComposeHandoff(payload: composeHandoffPayload, backend: selectedComposeBackend)
             .modifier(ComposeAIConsentAlert(
                 showAIConsent: $showAIConsent,
                 aiEnabled: $aiEnabled,
@@ -776,6 +777,24 @@ public struct ComposeView: View {
         #else
         return content
         #endif
+    }
+
+    private var composeHandoffPayload: HandoffComposePayload {
+        HandoffComposePayload(
+            accountID: selectedComposeBackend.account.id,
+            to: handoffRecipients(chips: to, pendingInput: toInputText),
+            cc: handoffRecipients(chips: cc, pendingInput: ccInputText),
+            bcc: handoffRecipients(chips: bcc, pendingInput: bccInputText),
+            subject: subject,
+            body: bodyText,
+            replyToMessageID: replyingTo?.id
+        )
+    }
+
+    private func handoffRecipients(chips: [String], pendingInput: String) -> [String] {
+        let trimmed = pendingInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return chips }
+        return chips + [trimmed]
     }
 
     private var frameMetrics: ComposeFrameMetrics {

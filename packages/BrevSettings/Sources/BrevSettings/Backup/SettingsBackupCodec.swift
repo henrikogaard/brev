@@ -27,6 +27,8 @@ import Foundation
 ///   device-bound per ADR-0075, stripped via `NotificationBackupSettings`.
 /// - `CalDAVSettings.credentialAccount` — Keychain credential pointer,
 ///   stripped via `CalDAVBackupSettings`.
+/// - `SpotlightIndexingSettings` — device-local Spotlight opt-in must never
+///   travel between devices in a backup or iCloud sync.
 struct SettingsBackupPayload: Codable, Equatable {
     var appearanceTheme: AppearanceThemeSettings?
     var windowAppearance: WindowAppearancePreferences?

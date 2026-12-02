@@ -773,12 +773,12 @@ public final class MailNavigationState {
     }
 
     /// Open compose with prefilled content from an external source.
-    public func presentNewMessage(prefill: ComposePrefill) {
+    public func presentNewMessage(prefill: ComposePrefill, sourceID: MailSourceID? = nil) {
         guard canPresentCompose else { return }
         composeReplyTo = nil
         composeReplyMode = .sender
         composeForwardOf = nil
-        composeSourceID = nil
+        composeSourceID = sourceID
         composePrefill = prefill
         composeDraft = nil
         presentCompose()

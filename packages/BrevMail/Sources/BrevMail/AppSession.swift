@@ -105,6 +105,9 @@ public final class AppSession {
     public let signInCodePanelController: SignInCodePanelController
     /// Session-owned arrival controller for opted-in, trust-assessed accounts (#239, ADR-0088).
     public let signInCodeArrivalController: SignInCodeArrivalController
+    /// Session-owned opt-in CoreSpotlight indexer for cached mail headers.
+    public let spotlightIndexer: CoreSpotlightIndexer
+    private var spotlightSettingsObserver: NSObjectProtocol?
     #if os(macOS)
     private var signInCodeSubscriptionTasks: [BrevAccount.ID: (identity: ObjectIdentifier, task: Task<Void, Never>)] = [:]
     private var signInCodeSettingsObserver: NSObjectProtocol?
@@ -383,7 +386,8 @@ public final class AppSession {
             try? AIProviderAccountAssignmentStore().removeAccount(accountID)
         },
         aiProviderBackendResolver: AIProviderBackendResolver = AIProviderBackendResolver(),
-        pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in }
+        pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in },
+        spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer()
     ) {
         self.pimSourceCoordinator = pimSourceCoordinator
         self.pimCollectionService = pimCollectionService
@@ -427,7 +431,18 @@ public final class AppSession {
             settings: { SignInCodeSettings.load(from: .standard) },
             presenter: panelController
         )
+        self.spotlightIndexer = spotlightIndexer
         pimSyncScheduler = PIMSyncScheduler()
+        spotlightSettingsObserver = NotificationCenter.default.addObserver(
+            forName: .brevSpotlightIndexingSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let indexer = self?.spotlightIndexer else { return }
+                await indexer.handleSettingsChanged()
+            }
+        }
         panelController.themeProvider = { [weak self] in self?.theme ?? .brevMonoLight }
         backgroundMail.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
         notificationActionExecutor.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
@@ -1168,6 +1183,7 @@ public final class AppSession {
         FolderAliasPreferencesStorage.removeAccount(account.id)
         LocalMessageWorkflowStateStorage.removeAccount(account.id)
         SettingsPersistenceStore.standard.removeAccountScopedState(accountID: account.id)
+        await spotlightIndexer.purgeAccount(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
     }
@@ -1523,6 +1539,7 @@ public final class AppSession {
         FolderAliasPreferencesStorage.removeAccount(account.id)
         LocalMessageWorkflowStateStorage.removeAccount(account.id)
         SettingsPersistenceStore.standard.removeAccountScopedState(accountID: account.id)
+        await spotlightIndexer.purgeAccount(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
         await removeLinkedPIMSources(

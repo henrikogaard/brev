@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "View Message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Message"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis melding"
+          }
+        }
+      }
+    },
     "%lld more from %@": {
       "extractionState": "manual",
       "localizations": {
@@ -13237,6 +13254,12 @@
     "Share": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share"
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",

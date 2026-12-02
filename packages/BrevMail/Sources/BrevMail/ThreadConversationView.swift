@@ -337,6 +337,7 @@ public struct ThreadConversationView: View {
                     }
                 }
                 .focusedSceneValue(\.mailPrintExportActions, printExportActions)
+                .brevViewMessageHandoff(header: activeHandoffHeader, backend: backend)
             #if os(iOS)
                 // The thread's one ••• menu lives in the navigation bar next to
                 // the previous/next chevrons, not in a row of its own.
@@ -373,6 +374,14 @@ public struct ThreadConversationView: View {
                     Text(AIWriterDisclosure.defaultProvider.consentMessage)
                 }
         }
+    }
+
+    private var activeHandoffHeader: MessageHeader? {
+        if let selectedID = navigation.selectedMessageID,
+           let match = threadHeaders.first(where: { $0.id == selectedID }) {
+            return match
+        }
+        return threadHeaders.last
     }
 
     private var printExportActions: MailPrintExportActions? {

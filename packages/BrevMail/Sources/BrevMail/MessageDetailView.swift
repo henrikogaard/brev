@@ -296,6 +296,7 @@ public struct MessageDetailView: View {
             resetHTMLRenderingModeOverride()
         }
         .quickLookPreview($attachmentController.quickLookURL)
+        .brevViewMessageHandoff(header: header, backend: backend)
         .sheet(item: $participantContactSheet) { sheet in
             participantContactSheetContent(sheet)
         }

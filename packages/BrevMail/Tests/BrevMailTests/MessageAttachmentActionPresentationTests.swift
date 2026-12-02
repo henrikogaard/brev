@@ -61,4 +61,36 @@ struct MessageAttachmentActionPresentationTests {
             isWorkBlocked: true
         ).allSatisfy { $0.isDisabled })
     }
+
+    @Test("iOS Share action appears only when shareAvailable is enabled")
+    func iOSShareActionVisibility() {
+        let macActions = MessageAttachmentActionPresentation.actions(
+            resourceAvailable: true,
+            isDownloading: false,
+            isWorkBlocked: false,
+            shareAvailable: false
+        )
+        #expect(macActions.map(\.kind) == [.preview, .save, .open])
+        #expect(MessageAttachmentActionPresentation.shareAction(in: macActions) == nil)
+
+        let iosActions = MessageAttachmentActionPresentation.actions(
+            resourceAvailable: true,
+            isDownloading: false,
+            isWorkBlocked: false,
+            shareAvailable: true
+        )
+        #expect(iosActions.map(\.kind) == [.preview, .share, .save, .open])
+        let share = MessageAttachmentActionPresentation.shareAction(in: iosActions)
+        #expect(share?.title == "Share")
+        #expect(share?.systemImage == "square.and.arrow.up")
+        #expect(share?.isDisabled == false)
+
+        let disabledIOSActions = MessageAttachmentActionPresentation.actions(
+            resourceAvailable: false,
+            isDownloading: false,
+            isWorkBlocked: false,
+            shareAvailable: true
+        )
+        #expect(MessageAttachmentActionPresentation.shareAction(in: disabledIOSActions)?.isDisabled == true)
+    }
 }

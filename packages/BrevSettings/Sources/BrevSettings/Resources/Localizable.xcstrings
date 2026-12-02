@@ -1,6 +1,74 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Choose whether macOS and iOS Spotlight can search your cached mail on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose whether macOS and iOS Spotlight can search your cached mail on this device."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg om Spotlight på macOS og iOS kan søke i bufret e-post på denne enheten."
+          }
+        }
+      }
+    },
+    "Index cached mail in Spotlight": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Index cached mail in Spotlight"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indekser bufret e-post i Spotlight"
+          }
+        }
+      }
+    },
+    "Runs strictly on-device over cached mail, excludes Trash and Spam, and clears the Spotlight index immediately when turned off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs strictly on-device over cached mail, excludes Trash and Spam, and clears the Spotlight index immediately when turned off."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjører kun lokalt på bufret e-post, utelater Papirkurv og Søppelpost, og tømmer Spotlight-indeksen umiddelbart når den slås av."
+          }
+        }
+      }
+    },
+    "Spotlight search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotlight search"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotlight-søk"
+          }
+        }
+      }
+    },
     "Subscriptions": {
       "extractionState": "manual",
       "localizations": {
