@@ -50,8 +50,106 @@ struct MessageBodyStyleTests {
         #expect(css.contains("-webkit-font-smoothing:antialiased"))
         #expect(css.contains("line-height:1.55"))
         #expect(style.swiftUILineSpacing > 0)
-        #expect(style.backgroundColorHex == normalizedHex(theme.bgPrimary.hex))
-        #expect(css.contains("background:\(normalizedHex(theme.bgPrimary.hex))"))
+        #expect(style.backgroundColorHex == nil)
+        #expect(!style.forcesOriginalLightCanvas)
+        #expect(css.contains("background:transparent!important"))
+    }
+
+    @Test("HTML layout tables get no forced borders or padding while semantic data tables stay bordered")
+    func htmlLayoutTablesStayBorderlessWhileDataTablesKeepBorders() {
+        let darkStyle = MessageBodyStyle.resolve(
+            theme: .brevMonoDark,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .dark,
+            bodyInsetPoints: 0
+        )
+        let lightStyle = MessageBodyStyle.resolve(
+            theme: .brevMonoLight,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .original,
+            bodyInsetPoints: 0
+        )
+
+        for style in [darkStyle, lightStyle] {
+            let css = style.documentCSS
+            // Generic layout tables/cells must never receive forced borders, padding, or margin.
+            #expect(css.contains("table{border-collapse:collapse;max-width:100%}"))
+            #expect(css.contains("td{vertical-align:top}"))
+            #expect(!css.contains("table{border-collapse:collapse;margin:8px 0"))
+            #expect(!css.contains("th,td{border:1px solid"))
+
+            // Direct-child `:has(>...)` data-table selectors keep outer layout tables
+            // borderless even when they wrap an inner data table, while styling
+            // compose tables (`<thead>`/`<th>`) and explicit `border="1"` tables.
+            #expect(css.contains("th{border:1px solid \(style.borderColorCSS);padding:6px 10px;"))
+            #expect(css.contains("table:has(>thead)>tbody>tr>td"))
+            #expect(css.contains("table:has(>tbody>tr>th)>tbody>tr>td"))
+            #expect(css.contains("table:has(>tr>th)>tr>td"))
+            #expect(css.contains(#"table[border]:not([border="0"])>tbody>tr>td"#))
+            #expect(css.contains(#"table[border]:not([border="0"])>tr>td"#))
+            #expect(!css.contains("table:has(th)"))
+            #expect(!css.contains("table:has(thead)"))
+        }
+
+        // Dark mode must not force border-color onto every DOM node (`body *`),
+        // which would turn invisible/transparent layout borders gray, while keeping
+        // theme border-color on semantic/data elements.
+        let darkCSS = darkStyle.documentCSS
+        #expect(darkCSS.contains(
+            "body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg){background-color:transparent!important;color:inherit!important;}"
+        ))
+        #expect(!darkCSS.contains("color:inherit!important;border-color:"))
+        #expect(darkCSS.contains("pre,hr,th,table:has(>thead)"))
+    }
+
+    @Test("original light paper inset applies only when a dark theme forces an original light canvas")
+    func originalLightPaperInsetOnlyAppliesWhenForced() {
+        let darkThemeDarkMode = MessageBodyStyle.resolve(
+            theme: .brevMonoDark,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .dark,
+            bodyInsetPoints: 0
+        )
+        let darkThemeOriginalMode = MessageBodyStyle.resolve(
+            theme: .brevMonoDark,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .original,
+            bodyInsetPoints: 0
+        )
+        let lightThemeOriginalMode = MessageBodyStyle.resolve(
+            theme: .brevMonoLight,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .original,
+            bodyInsetPoints: 0
+        )
+
+        #expect(!darkThemeDarkMode.forcesOriginalLightCanvas)
+        #expect(darkThemeOriginalMode.forcesOriginalLightCanvas)
+        #expect(darkThemeOriginalMode.backgroundColorHex == "#FFFFFF")
+        #expect(!lightThemeOriginalMode.forcesOriginalLightCanvas)
+        #expect(lightThemeOriginalMode.backgroundColorHex == nil)
+
+        #expect(MessageBodyStyle.resolvedBodyInsetPoints(
+            requested: 0,
+            forcesOriginalLightCanvas: darkThemeDarkMode.forcesOriginalLightCanvas
+        ) == 0)
+        #expect(MessageBodyStyle.resolvedBodyInsetPoints(
+            requested: 0,
+            forcesOriginalLightCanvas: darkThemeOriginalMode.forcesOriginalLightCanvas
+        ) == BrevSpacing.md)
+        #expect(MessageBodyStyle.resolvedBodyInsetPoints(
+            requested: 20,
+            forcesOriginalLightCanvas: darkThemeOriginalMode.forcesOriginalLightCanvas
+        ) == 20)
+        #expect(MessageBodyStyle.resolvedBodyInsetPoints(
+            requested: 0,
+            forcesOriginalLightCanvas: lightThemeOriginalMode.forcesOriginalLightCanvas
+        ) == 0)
     }
 
     @Test("original mode embeds font size and family in CSS")

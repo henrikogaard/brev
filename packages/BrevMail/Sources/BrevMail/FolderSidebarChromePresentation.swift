@@ -34,6 +34,12 @@ enum FolderSidebarIconTint: Equatable, Sendable {
         isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.82)
     }
 
+    /// Accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows (Apple Mail
+    /// style), respecting the active theme and accent color token.
+    static func iOSRowColor(in theme: BrevTheme) -> Color {
+        theme.accent.color
+    }
+
     /// The resolved theme colour.
     func color(in theme: BrevTheme) -> Color {
         switch self {
@@ -44,6 +50,36 @@ enum FolderSidebarIconTint: Equatable, Sendable {
         case .danger: theme.danger.color
         case .neutral: theme.textSecondary.color
         }
+    }
+}
+
+/// Presentation rules for the simplified borderless iOS/iPadOS folder sidebar
+/// (#394): native `.sidebar` list without inset-grouped cards, row dividers,
+/// or trailing leaf chevrons, using a soft inset rounded selection pill.
+enum FolderSidebarIOSPresentation {
+    enum ListStyle: Equatable, Sendable {
+        case sidebar
+        case insetGrouped
+    }
+
+    static let listStyle: ListStyle = .sidebar
+    static let showsRowSeparators = false
+    static let showsRowCardBackground = false
+    static let showsSelectionAccentBar = false
+    static let selectionCornerRadius: CGFloat = FolderSidebarSelectionPresentation.cornerRadius
+    static let selectionHorizontalInset: CGFloat = BrevSpacing.xs
+    static let selectionVerticalInset: CGFloat = BrevSpacing.xxs
+
+    /// Leaf destinations never show a trailing navigation chevron; disclosure
+    /// chevrons appear only on expandable parent folders and collapsible
+    /// account/Smart Views rows.
+    static func showsTrailingNavigationChevron(hasChildren _: Bool) -> Bool {
+        false
+    }
+
+    /// Expandable parent folders render an interactive disclosure chevron.
+    static func showsExpandableDisclosureControl(hasChildren: Bool) -> Bool {
+        hasChildren
     }
 }
 

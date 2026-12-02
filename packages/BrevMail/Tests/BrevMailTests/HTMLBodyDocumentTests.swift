@@ -94,6 +94,16 @@ struct HTMLBodyDocumentTests {
     }
 
     @MainActor
+    @Test("reader web view configures a transparent macOS backing so the SwiftUI surface shows through")
+    func readerWebViewConfiguresTransparentMacOSBacking() {
+        let store = HTMLBodyWebViewStore()
+        let webView = store.webView
+
+        #expect(webView.underPageBackgroundColor.alphaComponent == 0)
+        #expect((webView.value(forKey: "drawsBackground") as? Bool) == false)
+    }
+
+    @MainActor
     @Test("reader store prewarms and retains one web view across message changes")
     func readerStoreRetainsWebView() {
         let store = HTMLBodyWebViewStore()
@@ -156,6 +166,19 @@ struct HTMLBodyDocumentTests {
         #expect(!HTMLBodyNavigationPolicy.isLocalDocumentURL(URL(string: "https://example.org")))
         #expect(!HTMLBodyNavigationPolicy.isLocalDocumentURL(URL(string: "file:///tmp/message.html")))
         #expect(!HTMLBodyNavigationPolicy.isLocalDocumentURL(nil))
+    }
+    #endif
+
+    #if canImport(UIKit)
+    @MainActor
+    @Test("reader web view configures a transparent iOS backing so the SwiftUI surface shows through")
+    func readerWebViewConfiguresTransparentIOSBacking() {
+        let store = HTMLBodyWebViewStore()
+        let webView = store.webView
+
+        #expect(!webView.isOpaque)
+        #expect(webView.backgroundColor == .clear)
+        #expect(webView.scrollView.backgroundColor == .clear)
     }
     #endif
 

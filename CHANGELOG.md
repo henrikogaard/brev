@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Simplified iOS/iPadOS sidebar and unified reader canvas without HTML layout-table boxes (#394):
+  - Switched the iOS/iPadOS Mailboxes sidebar (`FolderSidebar`) from `.listStyle(.insetGrouped)` with opaque row cards, horizontal row dividers, a 2 pt left accent bar, and trailing leaf `>` chevrons to a borderless native `.listStyle(.sidebar)` over the sidebar surface (`Color.clear` at rest, inset continuous rounded pill selection, accent-tinted SF Symbols via `FolderSidebarIconTint.iOSRowColor`, and disclosure chevrons only on expandable parents and collapsible account/Smart Views rows) while keeping the macOS sidebar untouched.
+  - Scoped `MessageBodyStyle.documentCSS` table borders, cell padding, and margins strictly to semantic data tables (`th`, direct-child `table:has(>thead)`, `table:has(>tbody>tr>th)`, `table:has(>tr>th)`, and `table[border]:not([border="0"])`, preserving compose-inserted tables) and removed blanket `border-color` overrides from `body *` in dark mode so HTML layout `<table>`/`<td>` wrappers in transactional emails and newsletters render with zero unintended borders.
+  - Unified the regular-width iPad/unfolded foldable reader canvas (`MailPanePlatform.iPad` now uses `usesCardSurface: false`, matching macOS and iPhone), made dark-mode `MessageBodyStyle` use a transparent `WKWebView` canvas (`backgroundColorHex: nil` with transparent iOS and macOS `WKWebView` backing) while preserving a crisp rounded light paper card with comfortable padding only when explicitly toggled to **Original** (`forcesOriginalLightCanvas == true`), and refined iOS selected message-list rows (`MessageListView`, `UnifiedInboxListView`) into inset rounded pills without overlapping separators.
+
 - Fixed broken inline `cid:` images (`[?]`) and duplicate inline attachment cards
   in the message reader (#396):
   - Aligned IMAP `BODYSTRUCTURE` inline `Content-ID` parsing

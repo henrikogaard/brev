@@ -1644,7 +1644,7 @@ public struct MessageListView: View {
         #endif
         .draggable(draggablePayload(for: header))
         .listRowInsets(EdgeInsets())
-        .listRowSeparator(rowSeparatorVisibility)
+        .listRowSeparator(selectedRowID == header.id ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
             .listRowSeparatorTint(theme.separator.color)
         #endif
@@ -5626,12 +5626,22 @@ struct MessageListRow: View {
         return isHovered ? theme.bgSecondary.color : theme.bgPrimary.color
     }
 
+    private static var selectionChrome: MessageListRowSelectionChrome {
+        #if os(macOS)
+        MessageListRowSelectionChrome.resolve(platform: .macOS)
+        #else
+        MessageListRowSelectionChrome.resolve(platform: .iPad)
+        #endif
+    }
+
     @ViewBuilder
     private var rowBackground: some View {
         if isSelected || isHovered {
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+            let chrome = Self.selectionChrome
+            RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
                 .fill(isSelected ? selectionFill : theme.bgSecondary.color)
-                .padding(.horizontal, BrevSpacing.xxs)
+                .padding(.horizontal, chrome.horizontalInset)
+                .padding(.vertical, chrome.verticalInset)
         } else {
             Color.clear
         }
