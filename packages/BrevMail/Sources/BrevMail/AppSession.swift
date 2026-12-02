@@ -63,6 +63,9 @@ public final class AppSession {
     /// True when native Gmail setup failed in a way that permits an explicit
     /// Google IMAP/XOAUTH2 retry through the injected fallback coordinator.
     public private(set) var canUseGoogleIMAPFallback = false
+    /// True when native Microsoft 365 (Graph) setup failed in a way that permits
+    /// an explicit Microsoft IMAP/XOAUTH2 retry through the injected fallback coordinator.
+    public private(set) var canUseMicrosoftIMAPFallback = false
     public private(set) var pendingInitialMailboxSelectionAccountID: BrevAccount.ID?
     /// Set to the email address of an IMAP/SMTP account that failed to restore
     /// due to an authentication error. Used by `LoginView` to surface an
@@ -224,6 +227,13 @@ public final class AppSession {
     /// app factory to choose a Gmail API connector for Google accounts.
     public typealias GoogleOAuthLoginCoordinator =
         @MainActor () async throws -> LoginResult
+    /// Provisions a Microsoft 365 account after the shared OAuth flow completes.
+    /// When absent, Microsoft OAuth continues through the standards IMAP/SMTP path.
+    public typealias MicrosoftOAuthAccountProvisioningCoordinator =
+        @MainActor (OutlookOAuthResult) async throws -> LoginResult
+    /// Completes the injected Microsoft Graph OAuth flow and provisioning path.
+    public typealias MicrosoftOAuthLoginCoordinator =
+        @MainActor () async throws -> LoginResult
     public typealias IMAPAccountDiscoveryCoordinator =
         @MainActor (String) async throws -> MailAccountDiscoveryResult
     /// Runs a fresh Google authorization extending the account's grant to
@@ -251,6 +261,8 @@ public final class AppSession {
     private let imapOAuthBrowserCoordinator: IMAPOAuthBrowserCoordinator?
     private let googleOAuthLoginCoordinator: GoogleOAuthLoginCoordinator?
     private let googleOAuthIsConfigured: Bool?
+    private let microsoftOAuthLoginCoordinator: MicrosoftOAuthLoginCoordinator?
+    private let microsoftOAuthIsConfigured: Bool?
     private let imapAccountDiscoveryCoordinator: IMAPAccountDiscoveryCoordinator?
     private let restoreCoordinator: RestoreCoordinator?
     private let demoLoginCoordinator: DemoLoginCoordinator?
@@ -338,6 +350,29 @@ public final class AppSession {
     /// guidance instead of disappearing silently (issue #2).
     public var googleOAuthConfigIsInvalid: Bool {
         googleOAuthIsConfigured == false
+    }
+
+    /// Whether the host can start a native Microsoft 365 (Graph) or Microsoft IMAP OAuth sign-in.
+    public var canStartMicrosoftSignIn: Bool {
+        guard microsoftOAuthIsConfigured != false else { return false }
+        return microsoftOAuthLoginCoordinator != nil || imapOAuthBrowserCoordinator != nil
+    }
+
+    /// Whether Microsoft sign-in will provision the native Microsoft Graph backend
+    /// instead of the standards-based IMAP/SMTP OAuth route.
+    public var canStartNativeMicrosoftSignIn: Bool {
+        guard microsoftOAuthIsConfigured != false else { return false }
+        return microsoftOAuthLoginCoordinator != nil
+    }
+
+    /// Whether the account awaiting re-authentication uses the native Microsoft Graph backend.
+    public var authFailureRequiresMicrosoftSignIn: Bool {
+        authFailedAccountBackendIdentifier == BrevAccount.microsoftGraphBackendIdentifier
+    }
+
+    /// Whether the re-authentication repair action can start native Microsoft Graph sign-in.
+    public var canStartMicrosoftReauthentication: Bool {
+        authFailureRequiresMicrosoftSignIn && canStartNativeMicrosoftSignIn
     }
 
     public var canDiscoverIMAPSettings: Bool {
@@ -438,6 +473,8 @@ public final class AppSession {
         imapOAuthBrowserCoordinator: IMAPOAuthBrowserCoordinator? = nil,
         googleOAuthLoginCoordinator: GoogleOAuthLoginCoordinator? = nil,
         googleOAuthIsConfigured: Bool? = nil,
+        microsoftOAuthLoginCoordinator: MicrosoftOAuthLoginCoordinator? = nil,
+        microsoftOAuthIsConfigured: Bool? = nil,
         imapAccountDiscoveryCoordinator: IMAPAccountDiscoveryCoordinator? = nil,
         restoreCoordinator: RestoreCoordinator? = nil,
         demoLoginCoordinator: DemoLoginCoordinator? = nil,
@@ -498,6 +535,8 @@ public final class AppSession {
         self.imapOAuthBrowserCoordinator = imapOAuthBrowserCoordinator
         self.googleOAuthLoginCoordinator = googleOAuthLoginCoordinator
         self.googleOAuthIsConfigured = googleOAuthIsConfigured
+        self.microsoftOAuthLoginCoordinator = microsoftOAuthLoginCoordinator
+        self.microsoftOAuthIsConfigured = microsoftOAuthIsConfigured
         self.imapAccountDiscoveryCoordinator = imapAccountDiscoveryCoordinator
         self.restoreCoordinator = restoreCoordinator
         self.demoLoginCoordinator = demoLoginCoordinator
@@ -1280,7 +1319,8 @@ public final class AppSession {
         guard !isSigningIn,
               !isSigningOut else { return }
         guard imapOAuthBrowserCoordinator != nil
-            || (provider == .google && googleOAuthLoginCoordinator != nil) else {
+            || (provider == .google && googleOAuthLoginCoordinator != nil)
+            || (provider == .microsoft && microsoftOAuthLoginCoordinator != nil) else {
             signInError = String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
             return
         }
@@ -1289,18 +1329,21 @@ public final class AppSession {
         isSigningIn = true
         signInError = nil
         canUseGoogleIMAPFallback = false
+        canUseMicrosoftIMAPFallback = false
         canRetrySessionRestore = false
         let existingAccountIDs = await storedAccountIDs()
         do {
             let result: LoginResult
             if provider == .google, !useIMAPFallback, let googleOAuthLoginCoordinator {
                 result = try await googleOAuthLoginCoordinator()
+            } else if provider == .microsoft, !useIMAPFallback, let microsoftOAuthLoginCoordinator {
+                result = try await microsoftOAuthLoginCoordinator()
             } else if let imapOAuthBrowserCoordinator {
                 result = try await imapOAuthBrowserCoordinator(provider)
             } else {
                 // The guard above covers this path; keep the fallback explicit
-                // so a future provider cannot accidentally invoke the Google
-                // connector.
+                // so a future provider cannot accidentally invoke another
+                // provider's native connector.
                 throw MailBackendError.backendSpecific(
                     message: "OAuth sign-in is not available in this build."
                 )
@@ -1329,6 +1372,10 @@ public final class AppSession {
                 && !useIMAPFallback
                 && imapOAuthBrowserCoordinator != nil
                 && isNativeGoogleFallbackEligible(error)
+            canUseMicrosoftIMAPFallback = provider == .microsoft
+                && !useIMAPFallback
+                && imapOAuthBrowserCoordinator != nil
+                && isNativeGoogleFallbackEligible(error)
             signInError = AppSessionPresentation.signInErrorMessage(for: error)
             finishSignIn(signInRequest)
         }
@@ -1348,6 +1395,19 @@ public final class AppSession {
         )
     }
 
+    /// Retries a failed native Microsoft 365 (Graph) sign-in explicitly through
+    /// Microsoft IMAP/XOAUTH2 without silently changing provider mode.
+    public func signInWithMicrosoftIMAPFallback(
+        requestInitialMailboxSelection: Bool = true
+    ) async {
+        guard canUseMicrosoftIMAPFallback else { return }
+        await signInWithIMAPOAuthProvider(
+            .microsoft,
+            requestInitialMailboxSelection: requestInitialMailboxSelection,
+            useIMAPFallback: true
+        )
+    }
+
     /// Cancels the active interactive sign-in and ignores any result that
     /// arrives after the user has returned to the account chooser.
     public func cancelSignIn() {
@@ -1355,6 +1415,7 @@ public final class AppSession {
         invalidateSignIn()
         signInError = nil
         canUseGoogleIMAPFallback = false
+        canUseMicrosoftIMAPFallback = false
     }
 
     private func isNativeGoogleFallbackEligible(_ error: any Error) -> Bool {
@@ -1959,6 +2020,9 @@ public final class AppSession {
         /// Google sign-in was started for a native Gmail account; the host
         /// presents no credential sheet.
         case googleSignInStarted
+        /// Microsoft sign-in was started for a native Microsoft Graph account;
+        /// the host presents no credential sheet.
+        case microsoftSignInStarted
         /// The host presents the IMAP/password setup sheet.
         case credentialsRequired
     }
@@ -1966,17 +2030,24 @@ public final class AppSession {
     /// Signals that the account needs to re-authenticate without
     /// disconnecting or removing it.
     ///
-    /// Native Gmail API accounts start Google sign-in because a password
-    /// cannot repair their OAuth grant; every other account is recorded in
-    /// `authFailedIMAPAccountEmail` for the caller's "Update password" sheet.
+    /// Native Gmail API and Microsoft Graph accounts start OAuth sign-in
+    /// because a password cannot repair their OAuth grant; every other account
+    /// is recorded in `authFailedIMAPAccountEmail` for the caller's "Update
+    /// password" sheet.
     /// - Returns: the repair surface the caller must present.
     @discardableResult
     public func reauthenticate(account: BrevAccount) -> ReauthenticationRecovery {
         authFailedIMAPAccountEmail = account.emailAddress
         authFailedAccountBackendIdentifier = account.backendIdentifier
-        guard canStartGoogleReauthentication else { return .credentialsRequired }
-        Task { await signInWithIMAPOAuthProvider(.google) }
-        return .googleSignInStarted
+        if canStartGoogleReauthentication {
+            Task { await signInWithIMAPOAuthProvider(.google) }
+            return .googleSignInStarted
+        }
+        if canStartMicrosoftReauthentication {
+            Task { await signInWithIMAPOAuthProvider(.microsoft) }
+            return .microsoftSignInStarted
+        }
+        return .credentialsRequired
     }
 
     /// Removes every PIM source linked to a removed mail account. Removal is

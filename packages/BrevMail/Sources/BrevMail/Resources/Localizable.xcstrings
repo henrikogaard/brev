@@ -1780,6 +1780,23 @@
         }
       }
     },
+    "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En Microsoft OAuth-klient-ID må til før Brev kan åpne Microsoft 365-innlogging."
+          }
+        }
+      }
+    },
     "A Microsoft OAuth client ID is needed before Brev can open Microsoft IMAP/SMTP sign-in. If your Microsoft 365 tenant has IMAP disabled, wait for future native Exchange support.": {
       "extractionState": "manual",
       "localizations": {
@@ -3229,6 +3246,23 @@
         }
       }
     },
+    "Brev cannot remove this Microsoft 365 account yet. Try again after Microsoft 365 cleanup is available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev cannot remove this Microsoft 365 account yet. Try again after Microsoft 365 cleanup is available."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke fjerne denne Microsoft 365-kontoen ennå. Prøv igjen når Microsoft 365-opprydding er tilgjengelig."
+          }
+        }
+      }
+    },
     "Brev checks message contents page by page; this may fetch message data because you asked for an attachment search. No background fetch is running.": {
       "extractionState": "manual",
       "localizations": {
@@ -3401,6 +3435,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev åpner Google-innlogging og ber om IMAP/SMTP-tilgang for denne postkassen."
+          }
+        }
+      }
+    },
+    "Brev will open Microsoft sign-in and connect via native Microsoft Graph. You can also connect via IMAP/SMTP below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev will open Microsoft sign-in and connect via native Microsoft Graph. You can also connect via IMAP/SMTP below."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev åpner Microsoft-innlogging og kobler til via Microsoft Graph. Du kan også koble til via IMAP/SMTP nedenfor."
           }
         }
       }
@@ -4717,6 +4768,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fortsett med Google"
+          }
+        }
+      }
+    },
+    "Continue with Microsoft 365": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with Microsoft 365"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsett med Microsoft 365"
           }
         }
       }
@@ -10223,6 +10291,23 @@
         }
       }
     },
+    "Native Microsoft 365 (Graph) available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Microsoft 365 (Graph) available"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innebygd Microsoft 365 (Graph) tilgjengelig"
+          }
+        }
+      }
+    },
     "Navigation": {
       "extractionState": "manual",
       "localizations": {
@@ -14485,6 +14570,57 @@
         }
       }
     },
+    "Sign in with Microsoft 365": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Microsoft 365"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn med Microsoft 365"
+          }
+        }
+      }
+    },
+    "Sign in with Microsoft again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Microsoft again"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn med Microsoft på nytt"
+          }
+        }
+      }
+    },
+    "Sign in with Microsoft connects via the native Microsoft Graph API, including Microsoft 365 tenants where IMAP is disabled. Standards IMAP/SMTP OAuth remains available as a fallback.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Microsoft connects via the native Microsoft Graph API, including Microsoft 365 tenants where IMAP is disabled. Standards IMAP/SMTP OAuth remains available as a fallback."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn med Microsoft kobler til via Microsoft Graph API, inkludert Microsoft 365-tenanter der IMAP er deaktivert. Standard IMAP/SMTP OAuth er fortsatt tilgjengelig som reserve."
+          }
+        }
+      }
+    },
     "Sign message": {
       "extractionState": "manual",
       "localizations": {
@@ -16835,6 +16971,23 @@
         }
       }
     },
+    "Use Microsoft IMAP/SMTP instead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Microsoft IMAP/SMTP instead"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk Microsoft IMAP/SMTP i stedet"
+          }
+        }
+      }
+    },
     "Use another mail account": {
       "extractionState": "manual",
       "localizations": {
@@ -16897,6 +17050,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bruker Googles sikre innlogging for å koble til denne postkassen."
+          }
+        }
+      }
+    },
+    "Uses Microsoft's secure sign-in and Microsoft Graph.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses Microsoft's secure sign-in and Microsoft Graph."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Microsofts sikre innlogging og Microsoft Graph."
           }
         }
       }

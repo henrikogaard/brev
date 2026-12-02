@@ -305,6 +305,7 @@ public struct OAuthTokenRefresher: Sendable {
     /// never persisted or included in an account token record.
     private let clientSecret: String
     private let tokenEndpoint: URL
+    private let scope: String?
     private let urlSession: URLSession
     private let tokenStore: any TokenStore
     private let coordinator: OAuthRefreshCoordinator
@@ -315,6 +316,7 @@ public struct OAuthTokenRefresher: Sendable {
     ///   - clientID: The Google OAuth2 client ID. Defaults to `GoogleOAuthClientID`.
     ///   - clientSecret: The Google OAuth2 client secret. Defaults to `GoogleOAuthClientSecret`.
     ///   - tokenEndpoint: The token endpoint URL. Defaults to Google's.
+    ///   - scope: Optional space-delimited scope parameter sent during refresh exchanges.
     ///   - urlSession: The URLSession to use for network requests.
     ///   - tokenStore: The store to persist the refreshed token into.
     ///   - coordinator: Shared per-connector coordinator for concurrent refreshes.
@@ -322,6 +324,7 @@ public struct OAuthTokenRefresher: Sendable {
         clientID: String = GoogleOAuthClientID,
         clientSecret: String = GoogleOAuthClientSecret,
         tokenEndpoint: URL = URL(string: "https://oauth2.googleapis.com/token")!,
+        scope: String? = nil,
         urlSession: URLSession = .shared,
         tokenStore: any TokenStore,
         coordinator: OAuthRefreshCoordinator = OAuthRefreshCoordinator()
@@ -329,6 +332,8 @@ public struct OAuthTokenRefresher: Sendable {
         self.clientID = clientID
         self.clientSecret = clientSecret
         self.tokenEndpoint = tokenEndpoint
+        let trimmedScope = scope?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.scope = (trimmedScope?.isEmpty == false) ? trimmedScope : nil
         self.urlSession = urlSession
         self.tokenStore = tokenStore
         self.coordinator = coordinator
@@ -341,13 +346,16 @@ public struct OAuthTokenRefresher: Sendable {
     /// `application/x-www-form-urlencoded` format without causing errors.
     public static func outlook(
         tokenStore: any TokenStore,
+        clientID: String = OutlookOAuthClientID,
+        scope: String? = nil,
         urlSession: URLSession = .shared,
         coordinator: OAuthRefreshCoordinator = OAuthRefreshCoordinator()
     ) -> OAuthTokenRefresher {
         OAuthTokenRefresher(
-            clientID: OutlookOAuthClientID,
+            clientID: clientID,
             clientSecret: "",
             tokenEndpoint: URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/token")!,
+            scope: scope,
             urlSession: urlSession,
             tokenStore: tokenStore,
             coordinator: coordinator
@@ -445,6 +453,9 @@ public struct OAuthTokenRefresher: Sendable {
         // installed-app token contract.
         if !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["client_secret"] = clientSecret
+        }
+        if let scope {
+            body["scope"] = scope
         }
         request.httpBody = formEncode(body)
 

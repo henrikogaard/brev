@@ -17,6 +17,7 @@ import BrevCalendar
 import BrevExamplePlugin
 import BrevGmail
 import BrevMail
+import BrevMicrosoftGraph
 import BrevPlugins
 import BrevSettings
 import BrevSyncEngine
@@ -920,6 +921,11 @@ extension AppSession {
                 makeLocalSearchIndex(accountID: accountID)
             }
         )
+        let microsoftGraphConnector = MicrosoftGraphAccountConnector.standard(
+            applicationSupportURL: applicationSupportURL,
+            configurationStore: UserDefaultsMicrosoftGraphAccountConfigurationStore(),
+            tokenStore: KeychainTokenStore()
+        )
         return AppSessionFactory.makeDefault(
             configuration: AppSessionFactory.Configuration(
                 applicationSupportURL: applicationSupportURL,
@@ -991,7 +997,25 @@ extension AppSession {
                 googleDrivePickerAppID:
                 Bundle.main.object(
                     forInfoDictionaryKey: "BREV_GOOGLE_APP_ID"
-                ) as? String ?? ""
+                ) as? String ?? "",
+                microsoftOAuthAccountProvisioningCoordinator: { result in
+                    let connected = try await microsoftGraphConnector.provision(result)
+                    return AppSession.LoginResult(
+                        backend: connected.backend,
+                        account: connected.account
+                    )
+                },
+                microsoftOAuthRestoreCoordinator: { account in
+                    guard let connected = try await microsoftGraphConnector.restore(account) else { return nil }
+                    return AppSession.LoginResult(
+                        backend: connected.backend,
+                        account: connected.account
+                    )
+                },
+                microsoftOAuthRemovalCoordinator: { accountID in
+                    try await microsoftGraphConnector.remove(accountID: accountID)
+                },
+                microsoftOAuthScopes: MicrosoftGraphOAuthScopes.coreMailScopes
             )
         )
     }
