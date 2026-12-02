@@ -58,8 +58,10 @@ public struct HandoffComposePayload: Equatable, Hashable, Sendable {
     public let subject: String
     /// Plain-text draft body snapshot (bounded for Handoff transfer limits).
     public let body: String
-    /// Optional message identifier being replied to.
+    /// Optional RFC `Message-ID` being replied to.
     public let replyToMessageID: String?
+    /// Optional provider/conversation thread identifier for reply threading.
+    public let threadID: String?
 
     /// Creates a compose Handoff payload.
     public init(
@@ -69,7 +71,8 @@ public struct HandoffComposePayload: Equatable, Hashable, Sendable {
         bcc: [String] = [],
         subject: String = "",
         body: String = "",
-        replyToMessageID: String? = nil
+        replyToMessageID: String? = nil,
+        threadID: String? = nil
     ) {
         self.accountID = accountID
         self.to = to
@@ -78,6 +81,7 @@ public struct HandoffComposePayload: Equatable, Hashable, Sendable {
         self.subject = subject
         self.body = body
         self.replyToMessageID = replyToMessageID
+        self.threadID = threadID
     }
 }
 
@@ -234,6 +238,10 @@ public enum BrevHandoffActivity {
            !replyTo.isEmpty {
             userInfo[Key.replyToMessageID] = replyTo
         }
+        if let threadID = payload.threadID.map({ trimmedBounded($0, maxUTF8Bytes: maxIdentifierUTF8Bytes) }),
+           !threadID.isEmpty {
+            userInfo[Key.threadID] = threadID
+        }
 
         activity.isEligibleForHandoff = true
         activity.title = boundedSubject.isEmpty
@@ -281,6 +289,11 @@ public enum BrevHandoffActivity {
                   forKey: Key.replyToMessageID,
                   in: userInfo,
                   maxUTF8Bytes: maxIdentifierUTF8Bytes
+              ),
+              let threadID = optionalString(
+                  forKey: Key.threadID,
+                  in: userInfo,
+                  maxUTF8Bytes: maxIdentifierUTF8Bytes
               )
         else {
             return nil
@@ -293,7 +306,8 @@ public enum BrevHandoffActivity {
             bcc: bcc,
             subject: subject ?? "",
             body: body ?? "",
-            replyToMessageID: replyToMessageID
+            replyToMessageID: replyToMessageID,
+            threadID: threadID
         )
     }
 

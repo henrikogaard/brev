@@ -931,7 +931,8 @@ public struct ComposeView: View {
             bcc: handoffRecipients(chips: bcc, pendingInput: bccInputText),
             subject: subject,
             body: bodyText,
-            replyToMessageID: replyingTo?.id
+            replyToMessageID: replyingTo?.rfcMessageID ?? restoredDraft?.inReplyToMessageID,
+            threadID: replyingTo?.threadID ?? restoredDraft?.threadID
         )
     }
 

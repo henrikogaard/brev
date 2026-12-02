@@ -133,6 +133,8 @@ public actor CoreSpotlightIndexer {
     private let isEnabled: @Sendable () -> Bool
     private let isMockMode: @Sendable () -> Bool
     private let batchSize: Int
+    private var accountGenerations: [BrevAccount.ID: UInt64] = [:]
+    private var globalPurgeGeneration: UInt64 = 0
 
     /// Creates an on-device CoreSpotlight indexer.
     /// - Parameters:
@@ -298,12 +300,32 @@ public actor CoreSpotlightIndexer {
         }
         guard !items.isEmpty else { return }
 
+        let capturedGlobalGeneration = globalPurgeGeneration
+        let capturedAccountGeneration = accountGenerations[accountID, default: 0]
+
         var index = 0
         while index < items.count {
-            guard !Task.isCancelled, !isMockMode(), isEnabled() else { return }
+            guard !Task.isCancelled,
+                  !isMockMode(),
+                  isEnabled(),
+                  globalPurgeGeneration == capturedGlobalGeneration,
+                  accountGenerations[accountID, default: 0] == capturedAccountGeneration
+            else {
+                return
+            }
             let end = min(index + batchSize, items.count)
             let batch = Array(items[index ..< end])
             try? await client.indexSearchableItems(batch)
+            if globalPurgeGeneration != capturedGlobalGeneration {
+                try? await client.deleteAllSearchableItems()
+                return
+            }
+            if accountGenerations[accountID, default: 0] != capturedAccountGeneration {
+                try? await client.deleteSearchableItems(
+                    withDomainIdentifiers: [Self.domainIdentifier(for: accountID)]
+                )
+                return
+            }
             index = end
         }
     }
@@ -345,6 +367,7 @@ public actor CoreSpotlightIndexer {
     /// Removes every Spotlight item belonging to a removed account.
     public func purgeAccount(accountID: BrevAccount.ID) async {
         guard !isMockMode(), !accountID.isEmpty else { return }
+        accountGenerations[accountID, default: 0] &+= 1
         try? await client.deleteSearchableItems(
             withDomainIdentifiers: [Self.domainIdentifier(for: accountID)]
         )
@@ -353,6 +376,7 @@ public actor CoreSpotlightIndexer {
     /// Removes every Spotlight item previously indexed by Brev (called immediately on opt-out).
     public func purgeAll() async {
         guard !isMockMode() else { return }
+        globalPurgeGeneration &+= 1
         try? await client.deleteAllSearchableItems()
     }
 

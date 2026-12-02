@@ -361,5 +361,94 @@ struct CoreSpotlightIndexerTests {
             visibleSections: [section]
         )
         #expect(missingAccount == nil)
+
+        // Locally configured account excluded from the active profile must also be rejected.
+        let hiddenAccount = MailActivityRoutingPolicy.resolveMessageRoute(
+            accountID: "acct-1",
+            folderID: archiveFolder.id,
+            messageID: "msg-99",
+            availableAccountIDs: ["acct-1"],
+            visibleSections: []
+        )
+        #expect(hiddenAccount == nil)
+    }
+
+    @Test("Purging an account mid-batch invalidates pending batches and leaves zero indexed items")
+    func purgeAccountInvalidatesInFlightBatches() async {
+        actor BlockingSpotlightClient: SpotlightIndexClient {
+            private(set) var storedByDomain: [String: [String]] = [:]
+            private(set) var indexBatchCallCount = 0
+            private var firstBatchEntered: CheckedContinuation<Void, Never>?
+            private var releaseFirstBatch: CheckedContinuation<Void, Never>?
+            private var hasEnteredFirstBatch = false
+
+            func waitForFirstBatch() async {
+                if hasEnteredFirstBatch { return }
+                await withCheckedContinuation { continuation in
+                    firstBatchEntered = continuation
+                }
+            }
+
+            func resumeFirstBatch() {
+                releaseFirstBatch?.resume()
+                releaseFirstBatch = nil
+            }
+
+            func indexSearchableItems(_ items: [CSSearchableItem]) async throws {
+                indexBatchCallCount += 1
+                if indexBatchCallCount == 1 {
+                    hasEnteredFirstBatch = true
+                    firstBatchEntered?.resume()
+                    firstBatchEntered = nil
+                    await withCheckedContinuation { continuation in
+                        releaseFirstBatch = continuation
+                    }
+                }
+                for item in items {
+                    let domain = item.domainIdentifier ?? ""
+                    storedByDomain[domain, default: []].append(item.uniqueIdentifier)
+                }
+            }
+
+            func deleteSearchableItems(withIdentifiers identifiers: [String]) async throws {
+                let toRemove = Set(identifiers)
+                for key in storedByDomain.keys {
+                    storedByDomain[key]?.removeAll { toRemove.contains($0) }
+                }
+            }
+
+            func deleteSearchableItems(withDomainIdentifiers domainIdentifiers: [String]) async throws {
+                for domain in domainIdentifiers {
+                    storedByDomain[domain] = []
+                }
+            }
+
+            func deleteAllSearchableItems() async throws {
+                storedByDomain.removeAll()
+            }
+        }
+
+        let client = BlockingSpotlightClient()
+        let indexer = CoreSpotlightIndexer(
+            client: client,
+            isEnabled: { true },
+            isMockMode: { false },
+            batchSize: 2
+        )
+        let accountID = "imap:removed@example.org"
+        let headers = (1 ... 6).map { makeHeader(id: "msg-\($0)") }
+
+        let indexTask = Task {
+            await indexer.indexCachedHeaders(headers, accountID: accountID, folders: [inboxFolder])
+        }
+
+        await client.waitForFirstBatch()
+        await indexer.purgeAccount(accountID: accountID)
+        await client.resumeFirstBatch()
+        await indexTask.value
+
+        #expect(await client.indexBatchCallCount == 1)
+        let domain = CoreSpotlightIndexer.domainIdentifier(for: accountID)
+        #expect(await (client.storedByDomain[domain] ?? []).isEmpty)
     }
 }

@@ -4412,11 +4412,58 @@ public struct BrevMailRootView: View {
         ) else {
             return
         }
-        navigation.endSelection()
-        navigation.searchText = ""
-        navigation.presentedSheet = nil
-        navigation.selectFolder(route.folderID, in: route.sourceID)
-        navigation.selectedMessageID = route.messageID
+
+        let isSameUnfilteredFolder = navigation.selectedSourceID == route.sourceID
+            && navigation.selectedFolderID == route.folderID
+            && navigation.selectedCollectionFolderID == nil
+            && navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && navigation.mailboxFilter == .none
+
+        if isSameUnfilteredFolder,
+           let existingHeader = navigation.currentFolderHeaders.first(where: { $0.id == route.messageID }) {
+            navigation.openActivityMessage(
+                folderID: route.folderID,
+                in: route.sourceID,
+                messageID: route.messageID,
+                resolvedHeader: existingHeader
+            )
+            #if os(iOS)
+            if horizontalSizeClass == .compact {
+                openCompactReader(existingHeader)
+            }
+            #endif
+            return
+        }
+
+        let targetBackend = backend(for: route.sourceID)
+        let initialSourceID = navigation.selectedSourceID
+        let initialFolderID = navigation.selectedFolderID
+        let initialMessageID = navigation.selectedMessageID
+        let initialSelectionRevision = navigation.readerSelectionRevision
+
+        Task { @MainActor in
+            let cachedHeader = await targetBackend
+                .extensionService(CachedMessageHeaderProviding.self)?
+                .cachedMessageHeader(messageID: route.messageID, folderID: route.folderID)
+            guard navigation.selectedSourceID == initialSourceID,
+                  navigation.selectedFolderID == initialFolderID,
+                  navigation.selectedMessageID == initialMessageID,
+                  navigation.readerSelectionRevision == initialSelectionRevision
+            else {
+                return
+            }
+            navigation.openActivityMessage(
+                folderID: route.folderID,
+                in: route.sourceID,
+                messageID: route.messageID,
+                resolvedHeader: cachedHeader
+            )
+            #if os(iOS)
+            if horizontalSizeClass == .compact, let cachedHeader {
+                openCompactReader(cachedHeader)
+            }
+            #endif
+        }
     }
 
     private func openHandoffCompose(_ payload: HandoffComposePayload) {
@@ -4429,7 +4476,12 @@ public struct BrevMailRootView: View {
         else {
             return
         }
-        navigation.presentNewMessage(prefill: route.prefill, sourceID: route.sourceID)
+        switch route.target {
+        case .prefill(let prefill):
+            navigation.presentNewMessage(prefill: prefill, sourceID: route.sourceID)
+        case .replyDraft(let draft):
+            navigation.presentDraft(draft, sourceID: route.sourceID)
+        }
     }
 
     private var sheetBinding: Binding<MailNavigationState.Sheet?> {

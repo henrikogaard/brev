@@ -50,7 +50,8 @@ struct BrevHandoffActivityTests {
             bcc: ["archive@example.org"],
             subject: "Re: Release plan",
             body: "Sounds good — let's ship on Thursday.",
-            replyToMessageID: "msg-parent-7"
+            replyToMessageID: "<parent-7@example.org>",
+            threadID: "thread-77"
         )
 
         let activity = BrevHandoffActivity.makeUserActivity(for: payload)
@@ -63,7 +64,7 @@ struct BrevHandoffActivityTests {
 
         let keys = Set((activity.userInfo?.keys.compactMap { $0 as? String }) ?? [])
         let allowedKeys: Set<String> = [
-            "version", "accountID", "to", "cc", "bcc", "subject", "body", "replyToMessageID"
+            "version", "accountID", "to", "cc", "bcc", "subject", "body", "replyToMessageID", "threadID"
         ]
         #expect(keys.isSubset(of: allowedKeys))
         #expect(activity.requiredUserInfoKeys == keys)
@@ -172,13 +173,13 @@ struct BrevHandoffActivityTests {
         )
         #expect(route == MailActivityComposeRoute(
             sourceID: section.id,
-            prefill: ComposePrefill(
+            target: .prefill(ComposePrefill(
                 to: ["alice@example.org"],
                 cc: ["bob@example.org"],
                 bcc: [],
                 subject: "Handoff test",
                 bodyText: "Draft body"
-            )
+            ))
         ))
 
         let unknownAccountRoute = MailActivityRoutingPolicy.resolveComposeRoute(
@@ -187,5 +188,125 @@ struct BrevHandoffActivityTests {
             visibleSections: [section]
         )
         #expect(unknownAccountRoute == nil)
+
+        // An account present locally but excluded from the active profile must not
+        // fall back to another visible account.
+        let hiddenByProfileRoute = MailActivityRoutingPolicy.resolveComposeRoute(
+            payload: payload,
+            availableAccountIDs: ["acct-1"],
+            visibleSections: []
+        )
+        #expect(hiddenByProfileRoute == nil)
+    }
+
+    @Test("Compose Handoff preserves reply threading via restored Draft")
+    func composeRoutingPreservesReplyThreading() {
+        let account = BrevAccount(id: "acct-1", displayName: "Work", emailAddress: "work@example.org")
+        let mailbox = Mailbox(id: "mb-1", email: "work@example.org", displayName: "Work")
+        let section = MailSourceSection(
+            id: MailSourceID(accountID: account.id, mailboxID: mailbox.id),
+            account: account,
+            mailbox: mailbox,
+            folders: []
+        )
+
+        let replyPayload = HandoffComposePayload(
+            accountID: "acct-1",
+            to: ["alice@example.org"],
+            cc: ["bob@example.org"],
+            bcc: [],
+            subject: "Re: Release plan",
+            body: "Continuing reply on iPhone.",
+            replyToMessageID: "<orig-42@example.org>",
+            threadID: "thread-42"
+        )
+
+        let route = MailActivityRoutingPolicy.resolveComposeRoute(
+            payload: replyPayload,
+            availableAccountIDs: ["acct-1"],
+            visibleSections: [section],
+            draftID: "handoff-draft-1"
+        )
+        guard case .replyDraft(let draft) = route?.target else {
+            Issue.record("Expected reply Handoff payload to resolve to .replyDraft")
+            return
+        }
+        #expect(route?.sourceID == section.id)
+        #expect(draft.id == "handoff-draft-1")
+        #expect(draft.threadID == "thread-42")
+        #expect(draft.inReplyToMessageID == "<orig-42@example.org>")
+        #expect(draft.to.map(\.email) == ["alice@example.org"])
+        #expect(draft.cc.map(\.email) == ["bob@example.org"])
+        #expect(draft.subject == "Re: Release plan")
+        #expect(draft.htmlBody.contains("Continuing reply on iPhone."))
+    }
+
+    @Test("Activity message navigation preserves same-folder and off-page targets")
+    @MainActor
+    func activityMessageNavigationPreservesTargetHeader() {
+        let sourceID = MailSourceID(accountID: "acct-1", mailboxID: "mb-1")
+        let pageHeader = MessageHeader(
+            id: "msg-1",
+            threadID: "thread-1",
+            folderID: "INBOX",
+            from: Correspondent(name: "Alice", email: "alice@example.org"),
+            to: [Correspondent(name: "Henrik", email: "henrik@example.org")],
+            subject: "First page message",
+            snippet: "Latest message",
+            date: Date(timeIntervalSince1970: 1_764_000_200)
+        )
+        let olderHeader = MessageHeader(
+            id: "msg-old",
+            threadID: "thread-old",
+            folderID: "INBOX",
+            from: Correspondent(name: "Bob", email: "bob@example.org"),
+            to: [Correspondent(name: "Henrik", email: "henrik@example.org")],
+            subject: "Older archived thread",
+            snippet: "Outside page 1",
+            date: Date(timeIntervalSince1970: 1_763_000_000)
+        )
+
+        // 1. Same visible folder with target already in list keeps currentFolderHeaders intact.
+        let nav = MailNavigationState()
+        nav.selectMessage(pageHeader, in: sourceID, headers: [pageHeader, olderHeader])
+        let initialReloadID = nav.reloadRequestID
+        nav.openActivityMessage(
+            folderID: "INBOX",
+            in: sourceID,
+            messageID: olderHeader.id,
+            resolvedHeader: olderHeader
+        )
+        #expect(nav.selectedMessageID == olderHeader.id)
+        #expect(nav.selectedHeader == olderHeader)
+        #expect(nav.currentFolderHeaders.count == 2)
+        #expect(nav.reloadRequestID == initialReloadID)
+
+        // 2. Different folder (or off-page target) survives replaceCurrentFolderHeaders(firstPage).
+        let otherNav = MailNavigationState()
+        otherNav.openActivityMessage(
+            folderID: "INBOX",
+            in: sourceID,
+            messageID: olderHeader.id,
+            resolvedHeader: olderHeader
+        )
+        #expect(otherNav.selectedMessageID == olderHeader.id)
+        #expect(otherNav.selectedHeader == olderHeader)
+        #expect(otherNav.reloadRequestID == 1)
+        otherNav.replaceCurrentFolderHeaders([pageHeader], selectFirstIfNeeded: true)
+        #expect(otherNav.selectedMessageID == olderHeader.id)
+        #expect(otherNav.selectedHeader == olderHeader)
+
+        // 3. Same visible folder with uncached target forces a reload so list doesn't stall empty.
+        let uncachedNav = MailNavigationState()
+        uncachedNav.selectMessage(pageHeader, in: sourceID, headers: [pageHeader])
+        let beforeUncachedReload = uncachedNav.reloadRequestID
+        uncachedNav.openActivityMessage(
+            folderID: "INBOX",
+            in: sourceID,
+            messageID: "msg-uncached",
+            resolvedHeader: nil
+        )
+        #expect(uncachedNav.selectedMessageID == "msg-uncached")
+        #expect(uncachedNav.reloadRequestID == beforeUncachedReload + 1)
     }
 }

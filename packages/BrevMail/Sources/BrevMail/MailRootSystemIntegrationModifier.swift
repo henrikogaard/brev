@@ -18,20 +18,29 @@ import SwiftUI
 
 /// Resolved local navigation target for a Spotlight or Handoff message activity.
 struct MailActivityMessageRoute: Equatable, Sendable {
-    let sourceID: MailSourceID?
+    let sourceID: MailSourceID
     let folderID: Folder.ID
     let messageID: MessageHeader.ID
 }
 
+/// Resolved compose presentation for a Handoff compose activity.
+enum MailActivityComposeTarget: Equatable, Sendable {
+    /// New standalone message prefilled with handed-off fields.
+    case prefill(ComposePrefill)
+    /// Restored reply draft preserving RFC `In-Reply-To` and `threadID` metadata.
+    case replyDraft(Draft)
+}
+
 /// Resolved local compose target for a Handoff compose activity.
 struct MailActivityComposeRoute: Equatable, Sendable {
-    let sourceID: MailSourceID?
-    let prefill: ComposePrefill
+    let sourceID: MailSourceID
+    let target: MailActivityComposeTarget
 }
 
 /// Pure routing decisions for Spotlight search continuations and Apple Handoff activities.
 enum MailActivityRoutingPolicy {
-    /// Resolves a Spotlight or Handoff view-message target only when the referenced account exists locally.
+    /// Resolves a Spotlight or Handoff view-message target only when the referenced account
+    /// exists locally and belongs to a currently visible source section.
     static func resolveMessageRoute(
         accountID: BrevAccount.ID,
         folderID: Folder.ID,
@@ -52,25 +61,49 @@ enum MailActivityRoutingPolicy {
         } ?? visibleSections.first { section in
             section.account.id == accountID
         }
+        guard let matchingSection else {
+            return nil
+        }
 
         return MailActivityMessageRoute(
-            sourceID: matchingSection?.id,
+            sourceID: matchingSection.id,
             folderID: folderID,
             messageID: messageID
         )
     }
 
-    /// Resolves a Handoff compose request only when the referenced account exists locally.
+    /// Resolves a Handoff compose request only when the referenced account exists locally
+    /// and has a matching visible source section so compose never opens under a different account.
     static func resolveComposeRoute(
         payload: HandoffComposePayload,
         availableAccountIDs: Set<BrevAccount.ID>,
-        visibleSections: [MailSourceSection]
+        visibleSections: [MailSourceSection],
+        draftID: String = UUID().uuidString
     ) -> MailActivityComposeRoute? {
-        guard availableAccountIDs.contains(payload.accountID) else {
+        guard availableAccountIDs.contains(payload.accountID),
+              let matchingSection = visibleSections.first(where: { $0.account.id == payload.accountID })
+        else {
             return nil
         }
 
-        let matchingSection = visibleSections.first { $0.account.id == payload.accountID }
+        if payload.replyToMessageID != nil || payload.threadID != nil {
+            let draft = Draft(
+                id: draftID,
+                remoteID: nil,
+                threadID: payload.threadID,
+                inReplyToMessageID: payload.replyToMessageID,
+                to: ComposeDraftBuilder.recipientAddresses(from: payload.to).map { Correspondent(email: $0) },
+                cc: ComposeDraftBuilder.recipientAddresses(from: payload.cc).map { Correspondent(email: $0) },
+                bcc: ComposeDraftBuilder.recipientAddresses(from: payload.bcc).map { Correspondent(email: $0) },
+                subject: payload.subject,
+                htmlBody: ComposeHTMLBodyPolicy.html(fromEditorText: payload.body)
+            )
+            return MailActivityComposeRoute(
+                sourceID: matchingSection.id,
+                target: .replyDraft(draft)
+            )
+        }
+
         let prefill = ComposePrefill(
             to: payload.to,
             cc: payload.cc,
@@ -79,8 +112,8 @@ enum MailActivityRoutingPolicy {
             bodyText: payload.body
         )
         return MailActivityComposeRoute(
-            sourceID: matchingSection?.id,
-            prefill: prefill
+            sourceID: matchingSection.id,
+            target: .prefill(prefill)
         )
     }
 }
