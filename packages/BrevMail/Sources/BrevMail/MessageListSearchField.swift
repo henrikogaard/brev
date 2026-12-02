@@ -49,7 +49,7 @@ private struct MailListSearchModifier: ViewModifier {
     private var mailboxScope: Binding<MailSearchMailboxScope> {
         Binding(
             get: { MailSearchMailboxScope(searchesAllFolders: navigation.searchAllMailboxes) },
-            set: { navigation.searchAllMailboxes = $0.searchesAllFolders }
+            set: { navigation.setSearchAllMailboxes($0.searchesAllFolders) }
         )
     }
 
@@ -65,7 +65,7 @@ private struct MailListSearchModifier: ViewModifier {
                 tokens: $navigation.searchTokens,
                 isPresented: $isPresented,
                 placement: placement,
-                prompt: Text("Search messages", bundle: .module)
+                prompt: Text(MessageListSearchFieldPolicy.searchPrompt(platform: .iOS))
             ) { token in
                 Label(token.title, systemImage: token.symbolName)
             }

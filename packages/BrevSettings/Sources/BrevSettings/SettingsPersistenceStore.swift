@@ -29,6 +29,20 @@ public struct SettingsPersistenceStore: Equatable {
         self.defaults = defaults
     }
 
+    /// Reads opaque preference data from this store's defaults suite.
+    public func data(forKey key: String) -> Data? {
+        defaults.data(forKey: key)
+    }
+
+    /// Writes opaque preference data to this store's defaults suite.
+    public func saveData(_ data: Data?, forKey key: String) {
+        if let data {
+            defaults.set(data, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     public static func == (
         lhs: SettingsPersistenceStore,
         rhs: SettingsPersistenceStore
@@ -50,6 +64,10 @@ public struct SettingsPersistenceStore: Equatable {
 
     func save(_ preferences: WindowAppearancePreferences) {
         preferences.save(to: defaults)
+    }
+
+    func resetWindowAppearancePreferences() {
+        WindowAppearancePreferences.reset(in: defaults)
     }
 
     func appIconVariant() -> AppIconVariant {
@@ -129,6 +147,14 @@ public struct SettingsPersistenceStore: Equatable {
     }
 
     func save(_ settings: NotificationSettings) {
+        settings.save(to: defaults)
+    }
+
+    public func pushRelaySettings() -> PushRelaySettings {
+        PushRelaySettings.load(from: defaults)
+    }
+
+    public func save(_ settings: PushRelaySettings) {
         settings.save(to: defaults)
     }
 
@@ -294,8 +320,40 @@ public struct SettingsPersistenceStore: Equatable {
         settings.save(to: defaults)
     }
 
+    /// Loads device-local background recent-mail indexing preferences.
+    public func backgroundIndexingSettings() -> BackgroundIndexingSettings {
+        BackgroundIndexingSettings.load(from: defaults)
+    }
+
+    /// Saves device-local background recent-mail indexing preferences.
+    public func save(_ settings: BackgroundIndexingSettings) {
+        settings.save(to: defaults)
+    }
+
+    /// Loads device-local Privacy & Convenience walkthrough completion state.
+    public func privacyOnboardingSettings() -> PrivacyOnboardingSettings {
+        PrivacyOnboardingSettings.load(from: defaults)
+    }
+
+    /// Saves device-local Privacy & Convenience walkthrough completion state.
+    public func save(_ settings: PrivacyOnboardingSettings) {
+        settings.save(to: defaults)
+    }
+
     public func removeAccountScopedState(accountID: String) {
         RecentRecipientStore(defaults: defaults).removeAccount(accountID)
         RelatedConversationConsentStore(defaults: defaults).revokeConsent(accountID: accountID)
+        BackgroundIndexingProgressStore(defaults: defaults).clear(accountID: accountID)
+        LocalMessageWorkflowStateStorage.removeAccount(accountID, from: defaults)
+        var followUps = FollowUpSettings.load(from: defaults)
+        let previous = followUps
+        followUps.reminders.removeAll { $0.accountID == accountID }
+        followUps.pendingNoReplyIntents.removeAll { $0.sourceID.accountID == accountID }
+        if followUps != previous {
+            followUps.save(to: defaults)
+            NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
+        }
+        AgentAccessSettings.removeAccount(accountID, from: defaults)
+        PushRelaySettings.removeAccount(accountID, from: defaults)
     }
 }

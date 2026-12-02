@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import CryptoKit
 import Foundation
 import OSLog
 
@@ -19,7 +20,34 @@ enum IMAPBackgroundRefreshPolicy {
     static let graceNanoseconds: UInt64 = 200_000_000
 }
 
+/// Bounded, cache-only header queries for hot UI paths (widgets, Today digest,
+/// sender correspondence history, follow-up reconciliation) so callers never
+/// scan an entire folder with `limit: Int.max`.
+public protocol BoundedCachedHeaderProviding: BackendExtensionService {
+    /// Returns at most `limit` newest locally cached headers in `folder` for
+    /// `sourceID` without connecting or performing network I/O. When `since` is
+    /// non-nil, restricts results to headers dated on or after `since`.
+    func cachedMessageHeaders(
+        in folder: Folder,
+        sourceID: MailSourceID,
+        limit: Int,
+        since: Date?
+    ) async throws -> [MessageHeader]
+}
+
+public extension BoundedCachedHeaderProviding {
+    /// Convenience overload with no date lower bound.
+    func cachedMessageHeaders(
+        in folder: Folder,
+        sourceID: MailSourceID,
+        limit: Int
+    ) async throws -> [MessageHeader] {
+        try await cachedMessageHeaders(in: folder, sourceID: sourceID, limit: limit, since: nil)
+    }
+}
+
 public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, MutationApplying, CachedMessageHeaderProviding,
+    BoundedCachedHeaderProviding,
     SyncHealthReporting, SyncConflictReviewing, SyncHealthRepairing, MailboxBackgroundRefreshing,
     OutboxManaging, ScheduledSendEditing, ProgressiveMailSearching, CardDAVContactSyncSupporting, MessageLabelManaging,
     CachedConversationProviding, RelatedConversationLoading, LocalDraftAttachmentProviding, @unchecked Sendable {
@@ -215,6 +243,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// draft that already went out (#14). Optional/opt-in: wired in production,
     /// left nil (a no-op) by default so it doesn't add shared state to tests.
     private let sentMessageLedger: SentMessageLedger?
+    /// In-memory fallback tracking per-recipient acceptance keyed by
+    /// `(draftID, contentFingerprint)` during multi-envelope sends so retries
+    /// within the same session never duplicate already-accepted recipients even
+    /// when no persisted ledger is injected.
+    private let acceptedRecipientsLock = NSLock()
+    private var acceptedRecipientKeys: Set<String> = []
     /// Cancellation-aware polling loop for delivering due scheduled drafts.
     /// Guarded by `scheduledSendTaskLock`: `connect()` (start) and `disconnect()`
     /// (stop) run on the cooperative pool and can race, so this reference must be
@@ -257,6 +291,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private static let cacheSizeMetricsRefreshInterval: TimeInterval = 60
     private let deferredStartupLock = NSLock()
     private var didStartDeferredStartupWork = false
+    private let signInTrustNow: @Sendable () -> Date
+    private let signInTrustReconnectTimeout: TimeInterval
+    private let signInReceiverProvenance: IMAPSignInReceiverProvenance?
+    private let freshDeliveryRegistry: SignInFreshDeliveryRegistry
 
     public var contactLookupProvider: (any ContactLookupProviding)? {
         get { contactLookupProviderLock.withLock { _contactLookupProvider } }
@@ -304,7 +342,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         offlineMutationConflictStore: (any OfflineMutationConflictStore)? = nil,
         outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
         sentMessageLedger: SentMessageLedger? = nil,
-        attachmentIndexConsent: AttachmentIndexConsentStore? = nil
+        attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
+        signInTrustNow: @escaping @Sendable () -> Date = { Date() },
+        signInTrustReconnectTimeout: TimeInterval = 5,
+        signInReceiverProvenance: IMAPSignInReceiverProvenance? = nil
     ) {
         self.account = account
         scheduledWorkGate = ScheduledSendWorkGate.forAccount(account.id)
@@ -352,6 +393,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         self.outboundMessagePreparer = outboundMessagePreparer
         self.sentMessageLedger = sentMessageLedger
         self.attachmentIndexConsent = attachmentIndexConsent
+        self.signInTrustNow = signInTrustNow
+        self.signInTrustReconnectTimeout = signInTrustReconnectTimeout
+        let resolvedReceiverProvenance = signInReceiverProvenance
+            ?? IMAPSignInReceiverProvenance(incomingHost: configuration.incoming.host)
+        self.signInReceiverProvenance = resolvedReceiverProvenance
+        freshDeliveryRegistry = SignInFreshDeliveryRegistry(now: signInTrustNow)
         let hasAttachmentIndex = localSearchIndex != nil
         var advertisedCapabilities: BackendCapabilities = [.providerSyncHealth]
         if createFolder != nil {
@@ -406,10 +453,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         if fetchMessageSource != nil {
             advertisedExtendedCapabilities.formUnion([.rawMessageSource, .rawMessageBytes])
         }
+        if listMessages != nil, fetchMessagePart != nil, resolvedReceiverProvenance != nil {
+            // Generic IMAP sign-in verification via header-only BODY.PEEK[HEADER]
+            // and established receiving-server Authentication-Results provenance (#5).
+            advertisedExtendedCapabilities.insert(.trustedSignInAssessment)
+        }
         if hasAttachmentIndex {
             // Local-only indexing of bytes already on device (ADR-0078 §8);
             // the consent gate is enforced per unit of work by the indexer.
             advertisedExtendedCapabilities.insert(.localAttachmentIndex)
+        }
+        if outboundMessagePreparer != nil {
+            advertisedExtendedCapabilities.insert(.outboundSMIME)
         }
         extendedCapabilities = advertisedExtendedCapabilities
 
@@ -595,6 +650,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         cancelBackgroundDateRepairTasks()
         await headerCache?.flushPendingWrites()
         await disconnectSessionOperation?(configuration)
+        freshDeliveryRegistry.removeAll()
         await state.disconnect()
     }
 
@@ -804,10 +860,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             nextPageToken: page.nextPageToken
         )
         await emit(headerChangeEvents)
+        let headerDatesByID = Dictionary(
+            headers.map { ($0.id, $0.internalDate) },
+            uniquingKeysWith: { first, _ in first }
+        )
         await state.recordListedMessageIDs(
             headers.map(\.id),
             folderID: folder.id,
-            isCompleteFolderWindow: page.nextPageToken == nil
+            isCompleteFolderWindow: page.nextPageToken == nil,
+            onFreshlyAdded: folder.role == .inbox ? { [freshDeliveryRegistry] addedIDs in
+                freshDeliveryRegistry.record(addedIDs.map { (id: $0, messageDate: headerDatesByID[$0] ?? nil) })
+            } : nil
         )
         await state.clearBackgroundSyncFailure()
     }
@@ -1174,10 +1237,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     nextPageToken: page.nextPageToken
                 )
                 await emit(headerChangeEvents)
+                let headerDatesByID = Dictionary(
+                    headers.map { ($0.id, $0.internalDate) },
+                    uniquingKeysWith: { first, _ in first }
+                )
                 await state.recordListedMessageIDs(
                     headers.map(\.id),
                     folderID: folder.id,
-                    isCompleteFolderWindow: page.nextPageToken == nil
+                    isCompleteFolderWindow: page.nextPageToken == nil,
+                    onFreshlyAdded: folder.role == .inbox ? { [freshDeliveryRegistry] addedIDs in
+                        freshDeliveryRegistry.record(addedIDs.map { (id: $0, messageDate: headerDatesByID[$0] ?? nil) })
+                    } : nil
                 )
             } else {
                 var headerChangeEvents: [MailEvent] = []
@@ -1585,8 +1655,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let parser = IMAPMessageBodyParser()
         var results: [CachedAttachmentMessage] = []
         for folder in folders {
+            guard !Task.isCancelled else { return [] }
             let headers = await cachedHeadersForEnumeration(folder: folder)
             for header in headers {
+                guard !Task.isCancelled else { return [] }
                 // Prefer the structured body cache: it is already parsed and
                 // avoids reparsing the complete raw source for every
                 // attachment-enumeration pass. Keep the source-cache fallback
@@ -2076,7 +2148,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             let messageData = MIMEMessageBuilder(
                 draft: draft,
                 from: from,
-                attachments: attachments
+                attachments: attachments,
+                includeBccHeader: true
             ).build()
             let uid = try await withAuthenticatedOAuthRetry { credential in
                 try await appendDraftMessageOperation(
@@ -2317,50 +2390,100 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             from: from,
             attachments: attachments
         ).build()
-        // Apply outbound signing/encryption once (ADR-0021). The prepared bytes
-        // are reused for both the SMTP DATA and the Sent-copy APPEND below, so
-        // the delivered message and the saved copy can never disagree
-        // (decision #7). Fails closed when no engine is wired (decision #4).
-        let outgoingData = try await preparedOutboundData(
-            messageData,
+        // Fingerprint delivery content (From + Subject + Body + Attachments +
+        // Security mode, independent of envelope grouping) so partial retries
+        // skip already-accepted recipients even when recipients are added or
+        // removed, while genuine content edits start a fresh delivery snapshot.
+        let contentFingerprint = Self.deliveryContentFingerprint(
+            from: from,
             draft: draft,
-            recipientEmails: recipientEmails
+            attachments: attachments
         )
-        let submission = SMTPMessageSubmission(
-            messageData: outgoingData,
-            senderEmail: configuration.emailAddress,
-            recipientEmails: recipientEmails
+        // Pre-validate signing/encryption material up front so any missing or
+        // incompatible certificate fails closed BEFORE any SMTP transaction
+        // starts, then stream envelopes one at a time so multi-Bcc encrypted
+        // sends with large attachments never retain all encrypted buffers in
+        // memory simultaneously and retries skip already-accepted recipients.
+        let sendPlan = try await outboundEnvelopePlans(
+            draft: draft,
+            recipientEmails: recipientEmails,
+            contentFingerprint: contentFingerprint
         )
-        let result: SendResult
         if let scheduledGeneration, await !(scheduledEditingLifetime.isCurrent(scheduledGeneration)) {
             throw ScheduledSendEditingError.sessionChanged
         }
-        do {
-            result = try await sendMessageOperation(configuration, credential, submission)
-        } catch {
-            guard credential.authentication == .xoauth2,
-                  Self.isAuthenticationFailure(error),
-                  let refreshOAuthCredentialOperation
-            else {
-                throw error
-            }
-            let refreshedCredential = try await refreshOAuthCredentialOperation(
-                account.id,
-                configuration,
-                credential
-            )
-            if let scheduledGeneration, await !(scheduledEditingLifetime.isCurrent(scheduledGeneration)) {
-                throw ScheduledSendEditingError.sessionChanged
-            }
-            replaceCredentialForReconnect(refreshedCredential)
-            result = try await sendMessageOperation(
-                configuration,
-                refreshedCredential,
-                submission
+
+        var sentCopyData: Data?
+        // When no pending envelope will produce the full visible Sent copy
+        // (for example, visible recipients were already accepted on a prior
+        // attempt and only Bcc or newly added recipients remain), prepare the
+        // fallback Bcc-free Sent archive BEFORE submitting any pending SMTP
+        // envelope or recording draft-level completion.
+        if !sendPlan.envelopes.contains(where: \.isSentCopyCandidate) {
+            sentCopyData = try await preparedSingleEnvelopeData(
+                messageData,
+                securityRequest: sendPlan.sentCopySecurityRequest
             )
         }
-        // The server accepted the message; record it so a later replay of the
-        // same draft (e.g. the entry wasn't cleared before a crash) is skipped.
+        var lastResult = SendResult(sentMessageID: nil, scheduledFor: nil)
+        var accumulatedWarnings: [SendResultWarning] = []
+        var activeCredential = credential
+
+        for plan in sendPlan.envelopes {
+            let preparedData = try await preparedSingleEnvelopeData(
+                messageData,
+                securityRequest: plan.securityRequest
+            )
+            let submission = SMTPMessageSubmission(
+                messageData: preparedData,
+                senderEmail: configuration.emailAddress,
+                recipientEmails: plan.recipientEmails
+            )
+            let submissionResult: SendResult
+            do {
+                submissionResult = try await sendMessageOperation(configuration, activeCredential, submission)
+            } catch {
+                guard activeCredential.authentication == .xoauth2,
+                      Self.isAuthenticationFailure(error),
+                      let refreshOAuthCredentialOperation
+                else {
+                    throw error
+                }
+                let refreshedCredential = try await refreshOAuthCredentialOperation(
+                    account.id,
+                    configuration,
+                    activeCredential
+                )
+                if let scheduledGeneration, await !(scheduledEditingLifetime.isCurrent(scheduledGeneration)) {
+                    throw ScheduledSendEditingError.sessionChanged
+                }
+                replaceCredentialForReconnect(refreshedCredential)
+                activeCredential = refreshedCredential
+                submissionResult = try await sendMessageOperation(
+                    configuration,
+                    refreshedCredential,
+                    submission
+                )
+            }
+            recordRecipientsAccepted(
+                plan.recipientEmails,
+                draftID: draft.id,
+                contentFingerprint: contentFingerprint
+            )
+            if sentCopyData == nil, plan.isSentCopyCandidate {
+                sentCopyData = preparedData
+            }
+            lastResult = submissionResult
+            accumulatedWarnings.append(contentsOf: submissionResult.warnings)
+        }
+        let result = SendResult(
+            sentMessageID: lastResult.sentMessageID,
+            scheduledFor: lastResult.scheduledFor,
+            warnings: accumulatedWarnings
+        )
+        // All recipients were accepted and the Sent copy is ready; record the
+        // full draft (pruning intermediate per-recipient entries) so a later
+        // replay of the same draft skips delivery completely.
         if let scheduledGeneration, await !(scheduledEditingLifetime.isCurrent(scheduledGeneration)) { return result }
         if let scheduledGeneration {
             do {
@@ -2371,7 +2494,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         } else {
             sentMessageLedger?.record(draftID: draft.id, accountID: account.id)
         }
-        let (sentCopyUID, sentCopyWarning) = await appendSentCopyIfPossible(outgoingData)
+        clearInMemoryAcceptedRecipients(for: draft.id)
+        let finalSentCopyData = sentCopyData ?? messageData
+        let (sentCopyUID, sentCopyWarning) = await appendSentCopyIfPossible(finalSentCopyData)
         if let scheduledGeneration, await !(scheduledEditingLifetime.isCurrent(scheduledGeneration)) { return result }
         let draftCleanupWarning = await deleteRemoteDraftIfPossible(draft.remoteID)
         await finishSentDraftCleanup(draft, scheduledGeneration: scheduledGeneration)
@@ -2397,27 +2522,280 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
     }
 
-    /// Returns the MIME bytes to submit: the plaintext `messageData` unchanged
-    /// for `.none`, or the signed/encrypted form from the injected preparer.
-    /// Throws `OutboundCryptoEngineUnavailableError` if security is requested
-    /// but no engine is wired — never a silent plaintext fallback (ADR-0021 #4).
-    private func preparedOutboundData(
-        _ messageData: Data,
+    private struct OutboundEnvelopePlan {
+        let securityRequest: OutboundMessageSecurityRequest?
+        let recipientEmails: [String]
+        let isSentCopyCandidate: Bool
+    }
+
+    private struct OutboundSendPlan {
+        let envelopes: [OutboundEnvelopePlan]
+        let sentCopySecurityRequest: OutboundMessageSecurityRequest?
+    }
+
+    /// Plans the pending SMTP envelope(s) for `draft` and pre-validates signing
+    /// and encryption material for ALL pending recipients before any SMTP
+    /// transmission.
+    ///
+    /// Recipients already recorded as accepted for `(draft.id, contentFingerprint)`
+    /// are skipped even if the user added a new visible recipient or removed the
+    /// last Bcc between retry attempts. For encrypted sends with pending Bcc
+    /// recipients, returns one descriptor for pending visible recipients (`To` +
+    /// `Cc`) and one per pending `Bcc` recipient so each envelope can be encrypted,
+    /// sent, and released one at a time without leaking Bcc metadata.
+    private func outboundEnvelopePlans(
         draft: Draft,
-        recipientEmails: [String]
-    ) async throws -> Data {
-        guard draft.securityMode != .none else { return messageData }
+        recipientEmails: [String],
+        contentFingerprint: String
+    ) async throws -> OutboundSendPlan {
+        let visibleTo = draft.to.map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let visibleCc = draft.cc.map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let visibleEmails = Self.deduplicatedRecipientEmails(visibleTo + visibleCc)
+        let visibleNormalized = Set(visibleEmails.map(SentMessageLedger.normalizedSMTPRecipientKey))
+        let isolatedBccEmails = Self.deduplicatedRecipientEmails(
+            draft.bcc.map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        ).filter { !visibleNormalized.contains(SentMessageLedger.normalizedSMTPRecipientKey($0)) }
+
+        func isPending(_ email: String) -> Bool {
+            !isRecipientAccepted(
+                draftID: draft.id,
+                contentFingerprint: contentFingerprint,
+                recipientEmail: email
+            )
+        }
+
+        guard draft.securityMode != .none else {
+            let pendingAll = Self.deduplicatedRecipientEmails(recipientEmails).filter(isPending)
+            guard !pendingAll.isEmpty else {
+                return OutboundSendPlan(envelopes: [], sentCopySecurityRequest: nil)
+            }
+            return OutboundSendPlan(
+                envelopes: [
+                    OutboundEnvelopePlan(
+                        securityRequest: nil,
+                        recipientEmails: pendingAll,
+                        isSentCopyCandidate: true
+                    )
+                ],
+                sentCopySecurityRequest: nil
+            )
+        }
         guard let outboundMessagePreparer else {
             throw OutboundCryptoEngineUnavailableError(mode: draft.securityMode)
         }
-        let request = OutboundMessageSecurityRequest(
+
+        let pendingVisibleTo = Self.deduplicatedRecipientEmails(visibleTo).filter(isPending)
+        let pendingVisibleToKeys = Set(pendingVisibleTo.map(SentMessageLedger.normalizedSMTPRecipientKey))
+        let pendingVisibleCc = Self.deduplicatedRecipientEmails(visibleCc).filter { email in
+            !pendingVisibleToKeys.contains(SentMessageLedger.normalizedSMTPRecipientKey(email)) && isPending(email)
+        }
+        let pendingVisibleEmails = Self.deduplicatedRecipientEmails(pendingVisibleTo + pendingVisibleCc)
+        let pendingBccEmails = isolatedBccEmails.filter(isPending)
+
+        let sentCopyRequest = OutboundMessageSecurityRequest(
             senderEmail: configuration.emailAddress,
-            to: draft.to.map(\.email),
-            cc: draft.cc.map(\.email),
-            bcc: draft.bcc.map(\.email),
+            to: visibleTo,
+            cc: visibleCc,
+            bcc: [],
             mode: draft.securityMode
         )
-        return try await outboundMessagePreparer.prepare(mimeData: messageData, request: request)
+
+        guard !pendingVisibleEmails.isEmpty || !pendingBccEmails.isEmpty else {
+            // Every recipient was already accepted on a prior attempt for this
+            // exact content fingerprint — skip all SMTP sends and only ensure
+            // the Sent copy can be prepared.
+            try await outboundMessagePreparer.validate(request: sentCopyRequest)
+            return OutboundSendPlan(envelopes: [], sentCopySecurityRequest: sentCopyRequest)
+        }
+
+        // Pre-validate all signing + encryption material for every pending
+        // recipient up front (fail closed before sending the first envelope).
+        let aggregatePendingRequest = OutboundMessageSecurityRequest(
+            senderEmail: configuration.emailAddress,
+            to: pendingVisibleTo,
+            cc: pendingVisibleCc,
+            bcc: pendingBccEmails,
+            mode: draft.securityMode
+        )
+        try await outboundMessagePreparer.validate(request: aggregatePendingRequest)
+
+        guard draft.securityMode.requiresEncryption, !pendingBccEmails.isEmpty else {
+            let pendingAll = Self.deduplicatedRecipientEmails(pendingVisibleEmails + pendingBccEmails)
+            let isFullVisibleCopy = pendingVisibleEmails.count == visibleEmails.count
+            return OutboundSendPlan(
+                envelopes: [
+                    OutboundEnvelopePlan(
+                        securityRequest: aggregatePendingRequest,
+                        recipientEmails: pendingAll,
+                        isSentCopyCandidate: isFullVisibleCopy && pendingBccEmails.isEmpty
+                    )
+                ],
+                sentCopySecurityRequest: sentCopyRequest
+            )
+        }
+
+        var plans: [OutboundEnvelopePlan] = []
+        if !pendingVisibleEmails.isEmpty {
+            let isFullVisibleCopy = pendingVisibleEmails.count == visibleEmails.count
+            plans.append(
+                OutboundEnvelopePlan(
+                    securityRequest: OutboundMessageSecurityRequest(
+                        senderEmail: configuration.emailAddress,
+                        to: pendingVisibleTo,
+                        cc: pendingVisibleCc,
+                        bcc: [],
+                        mode: draft.securityMode
+                    ),
+                    recipientEmails: pendingVisibleEmails,
+                    isSentCopyCandidate: isFullVisibleCopy
+                )
+            )
+        }
+        for bccEmail in pendingBccEmails {
+            plans.append(
+                OutboundEnvelopePlan(
+                    securityRequest: OutboundMessageSecurityRequest(
+                        senderEmail: configuration.emailAddress,
+                        to: [],
+                        cc: [],
+                        bcc: [bccEmail],
+                        mode: draft.securityMode
+                    ),
+                    recipientEmails: [bccEmail],
+                    isSentCopyCandidate: false
+                )
+            )
+        }
+        return OutboundSendPlan(envelopes: plans, sentCopySecurityRequest: sentCopyRequest)
+    }
+
+    private func preparedSingleEnvelopeData(
+        _ messageData: Data,
+        securityRequest: OutboundMessageSecurityRequest?
+    ) async throws -> Data {
+        guard let securityRequest else { return messageData }
+        guard let outboundMessagePreparer else {
+            throw OutboundCryptoEngineUnavailableError(mode: securityRequest.mode)
+        }
+        return try await outboundMessagePreparer.prepare(mimeData: messageData, request: securityRequest)
+    }
+
+    /// Computes a deterministic SHA-256 fingerprint over the message's delivery
+    /// content (From, Subject, Body, Attachments, and Security mode), independent
+    /// of recipient envelope grouping.
+    private static func deliveryContentFingerprint(
+        from: Correspondent,
+        draft: Draft,
+        attachments: [MIMEMessageAttachment]
+    ) -> String {
+        var hasher = SHA256()
+        func feed(_ string: String) {
+            let bytes = Data(string.utf8)
+            var count = UInt64(bytes.count).bigEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: bytes)
+        }
+        func feedData(_ data: Data) {
+            var count = UInt64(data.count).bigEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: data)
+        }
+
+        let securityToken = switch draft.securityMode {
+        case .none: "none"
+        case .sign: "sign"
+        case .encrypt: "encrypt"
+        case .signAndEncrypt: "signAndEncrypt"
+        }
+
+        feed(from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        feed(draft.subject)
+        feed(draft.htmlBody)
+        feed(securityToken)
+        feed(draft.inReplyToMessageID ?? "")
+        feed(draft.forwardedMessageID ?? "")
+        if let readReceiptResponse = draft.readReceiptResponse {
+            feed("mdn:1")
+            feed(readReceiptResponse.finalRecipient)
+            feed(readReceiptResponse.originalMessageID ?? "")
+        } else {
+            feed("mdn:0")
+            if let readReceiptRequest = draft.readReceiptRequest {
+                feed("dnt:1")
+                feed(readReceiptRequest.notificationTo)
+            } else {
+                feed("dnt:0")
+            }
+        }
+        var attachmentCount = UInt64(attachments.count).bigEndian
+        withUnsafeBytes(of: &attachmentCount) { hasher.update(bufferPointer: $0) }
+        for attachment in attachments {
+            feed(attachment.filename)
+            feed(attachment.mimeType)
+            feed(attachment.isInline ? "1" : "0")
+            feed(attachment.contentID ?? "")
+            feedData(attachment.data)
+        }
+
+        let digest = hasher.finalize()
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func isRecipientAccepted(
+        draftID: String,
+        contentFingerprint: String,
+        recipientEmail: String
+    ) -> Bool {
+        let normalized = SentMessageLedger.normalizedSMTPRecipientKey(recipientEmail)
+        if let sentMessageLedger,
+           sentMessageLedger.containsRecipient(
+               draftID: draftID,
+               contentFingerprint: contentFingerprint,
+               recipientEmail: normalized,
+               accountID: account.id
+           ) {
+            return true
+        }
+        let memoryKey = "\(draftID)#fp:\(contentFingerprint)#rcpt:\(normalized)"
+        return acceptedRecipientsLock.withLock { acceptedRecipientKeys.contains(memoryKey) }
+    }
+
+    private func recordRecipientsAccepted(
+        _ recipientEmails: [String],
+        draftID: String,
+        contentFingerprint: String
+    ) {
+        sentMessageLedger?.recordRecipients(
+            recipientEmails,
+            draftID: draftID,
+            contentFingerprint: contentFingerprint,
+            accountID: account.id
+        )
+        acceptedRecipientsLock.withLock {
+            for email in recipientEmails {
+                let normalized = SentMessageLedger.normalizedSMTPRecipientKey(email)
+                _ = acceptedRecipientKeys.insert("\(draftID)#fp:\(contentFingerprint)#rcpt:\(normalized)")
+            }
+        }
+    }
+
+    private func clearInMemoryAcceptedRecipients(for draftID: String) {
+        let prefix = "\(draftID)#fp:"
+        acceptedRecipientsLock.withLock {
+            acceptedRecipientKeys = acceptedRecipientKeys.filter { !$0.hasPrefix(prefix) }
+        }
+    }
+
+    private static func deduplicatedRecipientEmails(_ emails: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for email in emails {
+            let key = SentMessageLedger.normalizedSMTPRecipientKey(email)
+            if seen.insert(key).inserted {
+                result.append(email)
+            }
+        }
+        return result
     }
 
     private func scheduleSend(draft: Draft) async throws -> SendResult {
@@ -2697,6 +3075,26 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         try Task.checkCancellation()
         let results = await cachedSearchResults(
             for: SearchQuery(folderID: folder.id, execution: .cacheOnly), folders: [folder], limit: Int.max
+        )
+        try Task.checkCancellation()
+        return results
+    }
+
+    /// Returns at most `limit` newest cached headers in `folder`, optionally bounded by `since`.
+    public func cachedMessageHeaders(
+        in folder: Folder,
+        sourceID: MailSourceID,
+        limit: Int,
+        since: Date?
+    ) async throws -> [MessageHeader] {
+        try validateSourceID(sourceID)
+        guard limit > 0 else { return [] }
+        try Task.checkCancellation()
+        let dateRange = since.map { $0 ... Date.distantFuture }
+        let results = await cachedSearchResults(
+            for: SearchQuery(folderID: folder.id, dateRange: dateRange, execution: .cacheOnly),
+            folders: [folder],
+            limit: limit
         )
         try Task.checkCancellation()
         return results
@@ -3543,11 +3941,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         case ObjectIdentifier(ProgressiveMailSearching.self):
             return self as? Service
         case ObjectIdentifier(CachedMessageHeaderProviding.self),
+             ObjectIdentifier(BoundedCachedHeaderProviding.self),
              ObjectIdentifier(CachedMessageBodyProviding.self),
              ObjectIdentifier(CachedListUnsubscribeProviding.self):
             return self as? Service
         case ObjectIdentifier(CachedConversationProviding.self):
             guard localSearchIndex is any MailConversationIndex else { return nil }
+            return self as? Service
+        case ObjectIdentifier(LocalAttachmentTextIndexing.self):
+            guard localSearchIndex != nil else { return nil }
+            return self as? Service
+        case ObjectIdentifier(BackgroundBodyIndexing.self):
             return self as? Service
         case ObjectIdentifier(RelatedConversationLoading.self):
             guard searchRelatedHeadersOperation != nil, relatedConversationConsent != nil else { return nil }
@@ -3831,6 +4235,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             subject: listing.subject,
             snippet: listing.snippet,
             date: listing.date,
+            internalDate: listing.internalDate,
             isRead: listing.isRead,
             isFlagged: listing.isFlagged,
             isAnswered: listing.isAnswered,
@@ -6098,7 +6503,21 @@ private actor IMAPOAuthCredentialRefreshCoordinator {
 
 extension IMAPSMTPBackend: CachedMessageBodyProviding {
     public func cachedBody(for messageID: MessageHeader.ID, sourceID: MailSourceID?) async -> MessageBody? {
-        await cachedParsedBody(messageID: messageID)
+        if let sourceID, (try? validateSourceID(sourceID)) == nil {
+            return nil
+        }
+        if let cached = await cachedParsedBody(messageID: messageID) {
+            return cached
+        }
+        guard let source = await cachedMessageSource(messageID: messageID) else {
+            return nil
+        }
+        let body = IMAPMessageBodyParser().parse(
+            messageID: messageID,
+            rawMessage: source.rawMessage
+        )
+        await bodyCache?.setBody(body, accountID: account.id, messageID: messageID)
+        return body
     }
 }
 
@@ -6128,5 +6547,254 @@ extension IMAPSMTPBackend: CachedListUnsubscribeProviding {
             return false
         }
         return IMAPMessageBodyParser().cachedIsBulkPrecedence(rawMessage: source.rawMessage)
+    }
+}
+
+extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
+    public func indexAttachmentText(
+        messageID: MessageHeader.ID,
+        folderID: Folder.ID,
+        attachmentID: String,
+        name: String,
+        text: String
+    ) async throws {
+        try await localSearchIndex?.indexAttachmentText(
+            accountID: account.id,
+            messageID: messageID,
+            folderID: folderID,
+            attachmentID: attachmentID,
+            name: name,
+            text: text
+        )
+    }
+
+    public func indexedAttachmentMessageIDs() async -> Set<MessageHeader.ID> {
+        await localSearchIndex?.indexedAttachmentMessageIDs(accountID: account.id) ?? []
+    }
+
+    public func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] {
+        await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
+    }
+}
+
+extension IMAPSMTPBackend: BackgroundBodyIndexing {
+    /// Background-priority body fetch that never preempts foreground refreshes
+    /// or draft discovery, persists extracted body text into `localSearchIndex`,
+    /// and skips unbounded raw-source fallback when structured fetch fails.
+    public func indexBackgroundBody(
+        for messageID: MessageHeader.ID,
+        sourceID: MailSourceID,
+        maxFallbackSourceBytes: Int
+    ) async throws -> MessageBody? {
+        try validateSourceID(sourceID)
+        let reference = try Self.messageReference(from: messageID)
+
+        if let cached = await cachedParsedBody(messageID: messageID) {
+            await indexSearchableBodyTextIfAvailable(cached, messageID: messageID)
+            return cached
+        }
+        if let source = await cachedMessageSource(messageID: messageID) {
+            let body = IMAPMessageBodyParser().parse(
+                messageID: messageID,
+                rawMessage: source.rawMessage
+            )
+            await bodyCache?.setBody(body, accountID: account.id, messageID: messageID)
+            await indexSearchableBodyTextIfAvailable(body, messageID: messageID)
+            return body
+        }
+
+        if fetchMessageBodyOperation != nil {
+            do {
+                try await state.requireConnected()
+                let body = try await fetchMessageBodyWithAuthenticatedOAuthRetry(
+                    folderID: reference.folderID,
+                    uid: reference.uid
+                )
+                await bodyCache?.setBody(body, accountID: account.id, messageID: messageID)
+                await indexSearchableBodyTextIfAvailable(body, messageID: messageID)
+                return body
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // During background indexing, never fall back to an unbounded
+                // full-source `BODY.PEEK[]` download after structured fetch fails;
+                // leave malformed or huge messages for explicit on-demand open.
+                return nil
+            }
+        }
+
+        let source = try await loadMessageSource(
+            messageID: messageID,
+            folderID: reference.folderID,
+            uid: reference.uid
+        )
+        let sourceBytes = source.rawMessageData?.count ?? source.rawMessage.utf8.count
+        guard sourceBytes <= maxFallbackSourceBytes else {
+            return nil
+        }
+        let body = IMAPMessageBodyParser().parse(
+            messageID: messageID,
+            rawMessage: source.rawMessage
+        )
+        await bodyCache?.setBody(body, accountID: account.id, messageID: messageID)
+        await indexSearchableBodyTextIfAvailable(body, messageID: messageID)
+        return body
+    }
+
+    private func indexSearchableBodyTextIfAvailable(
+        _ body: MessageBody,
+        messageID: MessageHeader.ID
+    ) async {
+        guard let localSearchIndex else { return }
+        var segments: [String] = []
+        if let plain = body.plainText?.trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
+            segments.append(plain)
+        }
+        if let html = body.html, !html.isEmpty,
+           let stripped = try? HTMLTextStripper.visibleText(from: Data(html.utf8))
+           .trimmingCharacters(in: .whitespacesAndNewlines),
+           !stripped.isEmpty {
+            segments.append(stripped)
+        }
+        for attachment in body.attachments {
+            let name = attachment.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty {
+                segments.append(name)
+            }
+        }
+        guard !segments.isEmpty else { return }
+        await localSearchIndex.indexBodyText(
+            segments.joined(separator: "\n"),
+            for: messageID,
+            account: account
+        )
+    }
+}
+
+extension IMAPSMTPBackend: SignInTrustAssessing {
+    /// Generic IMAP sign-in trust assessment (#5).
+    ///
+    /// Gates in order: IMAP backend identity → `.trustedSignInAssessment`
+    /// capability and established receiving-server provenance → active remote
+    /// connection generation (awaited with a bounded timeout on cold delivered
+    /// notification reassessment) → Inbox folder → live fresh-delivery registry
+    /// → 10-minute `INTERNALDATE` freshness window → header-only
+    /// `BODY.PEEK[HEADER]` fetch (never falling back to full `BODY.PEEK[]`)
+    /// assessed by `AuthenticationResultsSignInTrustAssessor`.
+    public func signInTrustAssessment(for messageID: String) async -> SignInTrustAssessment {
+        await evaluateSignInTrust(for: messageID, requireLiveFreshDelivery: true)
+    }
+
+    public func signInTrustAssessmentForDeliveredNotification(for messageID: String) async -> SignInTrustAssessment {
+        await evaluateSignInTrust(for: messageID, requireLiveFreshDelivery: false)
+    }
+
+    public func focusInboxForBackgroundSubscription() async {
+        await state.resetActiveMessageFolderToInbox()
+    }
+
+    private func evaluateSignInTrust(
+        for messageID: String,
+        requireLiveFreshDelivery: Bool
+    ) async -> SignInTrustAssessment {
+        guard account.backendIdentifier == BrevAccount.imapSMTPBackendIdentifier,
+              extendedCapabilities.contains(.trustedSignInAssessment),
+              let receiverProvenance = signInReceiverProvenance
+        else {
+            return .unavailable(.unsupportedAccount)
+        }
+        let generation: UInt64? = if requireLiveFreshDelivery {
+            await state.remoteConnectionGeneration()
+        } else {
+            await awaitRemoteConnectionGeneration(timeout: signInTrustReconnectTimeout)
+        }
+        guard let generation else {
+            return .unavailable(.notFreshDelivery)
+        }
+        guard let reference = try? Self.messageReference(from: messageID),
+              let folder = await state.folder(id: reference.folderID),
+              folder.role == .inbox
+        else {
+            return .unavailable(.wrongFolder)
+        }
+        if requireLiveFreshDelivery {
+            guard freshDeliveryRegistry.contains(messageID) else {
+                return .unavailable(.notFreshDelivery)
+            }
+        }
+        let serverReceivedDate: Date?
+        if let recordedDate = freshDeliveryRegistry.messageDate(for: messageID) {
+            serverReceivedDate = recordedDate
+        } else {
+            serverReceivedDate = await cachedMessageHeader(messageID: messageID, folderID: reference.folderID)?.internalDate
+        }
+        guard let serverReceivedDate,
+              abs(signInTrustNow().timeIntervalSince(serverReceivedDate)) < 600
+        else {
+            return .unavailable(.stale)
+        }
+        guard let rawHeaders = await fetchRawHeadersForSignInTrust(
+            messageID: messageID,
+            folderID: reference.folderID,
+            uid: reference.uid
+        ) else {
+            return .unavailable(.noTrustedHeader)
+        }
+        guard await state.remoteConnectionGeneration() == generation else {
+            return .unavailable(.notFreshDelivery)
+        }
+        return AuthenticationResultsSignInTrustAssessor.assess(
+            rawHeaders: rawHeaders,
+            receiverProvenance: receiverProvenance
+        )
+    }
+
+    private func awaitRemoteConnectionGeneration(timeout: TimeInterval) async -> UInt64? {
+        if let generation = await state.remoteConnectionGeneration() {
+            return generation
+        }
+        guard timeout > 0 else { return nil }
+        let timeoutNanoseconds = UInt64(timeout * 1_000_000_000)
+        return await withTaskGroup(of: UInt64?.self) { group in
+            group.addTask { [state] in
+                for await available in state.remoteAvailabilityStream() {
+                    guard !Task.isCancelled else { return nil }
+                    if available, let generation = await state.remoteConnectionGeneration() {
+                        return generation
+                    }
+                }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+                return nil
+            }
+            let result = await group.next() ?? nil
+            group.cancelAll()
+            return result
+        }
+    }
+
+    private func fetchRawHeadersForSignInTrust(
+        messageID: MessageHeader.ID,
+        folderID: Folder.ID,
+        uid: Int
+    ) async -> String? {
+        if let cached = await cachedMessageSource(messageID: messageID) {
+            return cached.rawMessage
+        }
+        // Fail closed on header-only BODY.PEEK[HEADER]: never fall back to
+        // downloading the full message source (BODY.PEEK[]) before verification.
+        guard fetchMessagePartOperation != nil,
+              let headerData = try? await fetchMessagePartWithAuthenticatedOAuthRetry(
+                  folderID: folderID,
+                  uid: uid,
+                  section: "HEADER",
+                  transferEncoding: "7bit"
+              )
+        else {
+            return nil
+        }
+        return IMAPMessageBodyParser().rawMessageString(from: headerData)
     }
 }

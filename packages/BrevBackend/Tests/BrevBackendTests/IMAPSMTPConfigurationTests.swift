@@ -185,6 +185,10 @@ struct MIMEMessageBuilderTests {
         let id = messageIDLine(in: first)
 
         #expect(id == "Message-ID: <brev-local-1@example.com>")
+        #expect(MIMEMessageBuilder
+            .messageIDHeaderValue(draftID: "local-1", fromEmail: "sender@example.com") == "<brev-local-1@example.com>")
+        #expect(MIMEMessageBuilder
+            .messageIDHeaderValue(draftID: "local-1", fromEmail: "sender@other.example") == "<brev-local-1@other.example>")
         // Stable across rebuilds of the same draft so a retried/replayed send
         // dedups at the receiver instead of delivering two copies.
         #expect(messageIDLine(in: first) == messageIDLine(in: second))
@@ -506,5 +510,95 @@ struct MIMEMessageBuilderTests {
         // Full round-trip: the body parser recovers the original filename.
         let parsed = IMAPMessageBodyParser().parse(messageID: "m", rawMessage: message)
         #expect(parsed.attachments.first?.name == "résumé.pdf")
+    }
+
+    @Test("Bcc header is omitted by default for SMTP submission and included only when opted in for drafts")
+    func bccHeaderOmittedByDefaultAndOptInForDrafts() {
+        let draft = Draft(
+            id: "bcc-1",
+            to: [Correspondent(email: "bob@example.com")],
+            cc: [Correspondent(email: "carol@example.com")],
+            bcc: [Correspondent(name: "Audit", email: "audit@example.com")],
+            subject: "Quarterly plan",
+            htmlBody: "<p>Hello</p>"
+        )
+        let from = Correspondent(email: "alice@example.com")
+
+        let smtpWire = String(data: MIMEMessageBuilder(draft: draft, from: from).build(), encoding: .utf8) ?? ""
+        #expect(!smtpWire.contains("Bcc:"))
+        #expect(!smtpWire.contains("audit@example.com"))
+
+        let draftMIME = String(
+            data: MIMEMessageBuilder(draft: draft, from: from, includeBccHeader: true).build(),
+            encoding: .utf8
+        ) ?? ""
+        #expect(draftMIME.contains("Bcc: Audit <audit@example.com>\r\n"))
+    }
+
+    @Test("long Bcc recipient lists fold between mailboxes under the RFC 5322 998-byte line limit")
+    func longBccHeaderFoldsUnderRFC5322Limit() throws {
+        // 25 addresses of ~40 bytes each (~1,050 bytes total if unfolded on one line).
+        let bccAddresses = (1 ... 25).map { index in
+            let suffix = String(format: "%02d", index)
+            return "recipient-\(suffix)-longmailbox@northwind.example"
+        }
+        #expect(bccAddresses.allSatisfy { $0.utf8.count >= 40 })
+        let draft = Draft(
+            id: "bcc-fold-25",
+            to: [Correspondent(email: "bob@example.com")],
+            bcc: bccAddresses.map { Correspondent(email: $0) },
+            subject: "Many Bcc recipients",
+            htmlBody: "<p>Hello</p>"
+        )
+        let from = Correspondent(email: "alice@example.com")
+        let message = String(
+            data: MIMEMessageBuilder(draft: draft, from: from, includeBccHeader: true).build(),
+            encoding: .utf8
+        ) ?? ""
+
+        let headerSection = try #require(message.components(separatedBy: "\r\n\r\n").first)
+        let physicalLines = headerSection.components(separatedBy: "\r\n")
+        for line in physicalLines {
+            #expect(line.utf8.count <= 998)
+        }
+
+        // Unfold the Bcc header (CRLF + single leading space -> space) and verify all 25 recipients survive.
+        let bccStartIndex = try #require(physicalLines.firstIndex { $0.hasPrefix("Bcc: ") })
+        var unfoldedBcc = String(physicalLines[bccStartIndex].dropFirst("Bcc: ".count))
+        var continuationLines = 0
+        var next = bccStartIndex + 1
+        while next < physicalLines.count, physicalLines[next].hasPrefix(" ") {
+            unfoldedBcc += physicalLines[next]
+            continuationLines += 1
+            next += 1
+        }
+        #expect(continuationLines >= 1)
+        let parsedAddresses = unfoldedBcc
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(parsedAddresses == bccAddresses)
+    }
+
+    @Test("text/plain MIME alternative strips tags containing > inside quoted attributes cleanly")
+    func plainTextAlternativeRespectsQuotedAngleBrackets() {
+        let draft = Draft(
+            id: "quoted-attr-1",
+            to: [Correspondent(email: "recipient@example.com")],
+            subject: "Re: Quoted attr",
+            htmlBody: """
+            <p>Top reply</p><blockquote data-label="a > b" title='x > y'>Original reply</blockquote>
+            """
+        )
+        let from = Correspondent(email: "sender@example.com")
+        let message = String(data: MIMEMessageBuilder(draft: draft, from: from).build(), encoding: .utf8) ?? ""
+
+        let plainSection = message
+            .components(separatedBy: "Content-Type: text/plain; charset=utf-8")[1]
+            .components(separatedBy: "\r\n--")[0]
+        #expect(plainSection.contains("Top reply"))
+        #expect(plainSection.contains("Original reply"))
+        #expect(!plainSection.contains("b\""))
+        #expect(!plainSection.contains("y'"))
+        #expect(!plainSection.contains("data-label"))
     }
 }

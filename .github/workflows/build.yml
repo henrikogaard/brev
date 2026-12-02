@@ -92,6 +92,7 @@ jobs:
         package:
           - BrevBackend
           - BrevGmail
+          - BrevJMAP
           - BrevCrypto
           - BrevSettings
           - BrevCalendar
@@ -168,7 +169,7 @@ jobs:
             # Pixel baselines are recorded on macOS 26+. Keep model/behavior
             # suites running on older hosted runners while the dedicated
             # snapshot job below owns compatible-renderer comparisons.
-            test_args+=(--skip 'BrevMailTests\.(MonoMailSelectionSnapshotTests|ConversationWorkspaceSnapshotTests|DetachedMessageWindowSnapshotTests|FolderSidebarSnapshotTests|LoginViewSnapshotTests|MailContextColumnSnapshotTests|MailRootStatusRailSnapshotTests|MailUndoToastSnapshotTests|MessageListRowSnapshotTests|ReaderMeasureSnapshotTests|SavedSearchEditorViewSnapshotTests|ServerSearchSyntaxHintSnapshotTests|ThreadInlineChildRowSnapshotTests|ScheduledOutboxSnapshotTests|MailSearchStatusSnapshotTests|BackgroundMailStatusViewSnapshotTests|LocalFolderSnapshotTests|RelatedConversationBarSnapshotTests|CalendarBrowsingSnapshotTests|CalendarGridSnapshotTests|CalendarEventEditorSnapshotTests|ContactsBrowsingSnapshotTests|ComposeViewMacOSSnapshotTests|TaskDetailSnapshotTests|PIMEditorConflictSnapshotTests|TodayPageSnapshotTests|TriageViewSnapshotTests|NewMailDropDownPanelSnapshotTests|AssistantDestinationSnapshotTests|SignInCodePanelSnapshotTests|PeopleUpdatesSnapshotTests|MessageListRefreshSnapshotTests|ReaderToolbarSnapshotTests|ThreadHeaderSnapshotTests|MessageAttachmentCardSnapshotTests|InlineReplySnapshotTests|ThreadMessageAttachmentSnapshotTests)')
+            test_args+=(--skip 'BrevMailTests\.(MonoMailSelectionSnapshotTests|ConversationWorkspaceSnapshotTests|DetachedMessageWindowSnapshotTests|FolderSidebarSnapshotTests|LoginViewSnapshotTests|MailContextColumnSnapshotTests|MailRootStatusRailSnapshotTests|MailUndoToastSnapshotTests|MessageListRowSnapshotTests|ReaderMeasureSnapshotTests|SavedSearchEditorViewSnapshotTests|ServerSearchSyntaxHintSnapshotTests|ThreadInlineChildRowSnapshotTests|ScheduledOutboxSnapshotTests|MailSearchStatusSnapshotTests|BackgroundMailStatusViewSnapshotTests|LocalFolderSnapshotTests|RelatedConversationBarSnapshotTests|CalendarBrowsingSnapshotTests|CalendarGridSnapshotTests|CalendarEventEditorSnapshotTests|ContactsBrowsingSnapshotTests|ComposeViewMacOSSnapshotTests|ComposeSecurityWarningSnapshotTests|TaskDetailSnapshotTests|PIMEditorConflictSnapshotTests|TodayPageSnapshotTests|TriageViewSnapshotTests|NewMailDropDownPanelSnapshotTests|AssistantDestinationSnapshotTests|SignInCodePanelSnapshotTests|PeopleUpdatesSnapshotTests|MessageListRefreshSnapshotTests|ReaderToolbarSnapshotTests|ThreadHeaderSnapshotTests|MessageAttachmentCardSnapshotTests|InlineReplySnapshotTests|ThreadMessageAttachmentSnapshotTests|MessageTrackerNoteSnapshotTests|ThreadNativeRemoteBlockedSnapshotTests|ComposeUndoSendCountdownSnapshotTests|SnoozeWakeOrderSnapshotTests|ComposeLaterSnapshotTests|WaitingAndFollowUpSnapshotTests|MailCommandPaletteSnapshotTests|SenderWarningBannerSnapshotTests|BilingualSearchChipsSnapshotTests|SearchFolderPhraseSnapshotTests|CachedPDFSearchSnapshotTests|CrossAccountSearchOptionsSnapshotTests|MCPApprovalSheetSnapshotTests|ProactiveTriageSnapshotTests|JMAPAccountSetupSnapshotTests)')
           fi
           if [[ '${{ matrix.package }}' == 'BrevWidgets' ]] &&
               (( $(sw_vers -productVersion | cut -d. -f1) < 26 )); then
@@ -181,7 +182,7 @@ jobs:
             # Pixel and image snapshots are recorded on macOS 26+. Run the
             # behavior suites on older hosted runners and leave renderer
             # comparisons to compatible local/hosted systems.
-            test_args+=(--skip 'BrevSettingsTests\.(CompactSettingsViewSmokeTests|BrevSettingsSnapshotTests|AIWriterSectionMacSnapshotTests|MailFolderExportStatusSnapshotTests|BackupPreviewSheetSnapshotTests|MailStorageSectionSnapshotTests)')
+            test_args+=(--skip 'BrevSettingsTests\.(CompactSettingsViewSmokeTests|BrevSettingsSnapshotTests|AIWriterSectionMacSnapshotTests|MailFolderExportStatusSnapshotTests|BackupPreviewSheetSnapshotTests|MailStorageSectionSnapshotTests|BackgroundIndexingSettingsSnapshotTests|PrivacyTrackingPixelSnapshotTests|PrivacyOnboardingSnapshotTests|MailboxViewShortcutsSnapshotTests|AIOnDeviceSettingsSnapshotTests|LocalModelSettingsSnapshotTests|AgentAccessSectionSnapshotTests|SecuritySectionSnapshotTests|PushRelaySettingsSnapshotTests|SignInCodeVerificationGuidanceSnapshotTests)')
           fi
           swift test "${test_args[@]}" \
             || (echo "::error::tests failed for ${{ matrix.package }}"; exit 1)
@@ -237,7 +238,7 @@ jobs:
       # Debug opaque-view erasure and the simulator's larger stack can hide
       # release-only phone launch crashes. This non-pixel test runs on every
       # supported iOS runtime, independently of the snapshot baseline gate.
-      - name: Test Release mailbox launch with the iPhone stack budget
+      - name: Test Release mailbox launch and iOS compose appearance
         working-directory: packages/BrevMail
         run: |
           xcodebuild \
@@ -248,6 +249,7 @@ jobs:
             -skipMacroValidation \
             -parallel-testing-enabled NO \
             -only-testing:BrevMailTests/BrevMailRootLaunchTests \
+            -only-testing:BrevMailTests/ComposeBodyEditorAppearanceIOSTests \
             test
 
       - name: Test stable non-WebKit BrevMail snapshots on iOS Simulator
@@ -273,7 +275,9 @@ jobs:
             '-only-testing:BrevMailTests/ComposeViewSnapshotTests/emptyCompose()' \
             '-only-testing:BrevMailTests/ComposeViewSnapshotTests/replyCompose()' \
             '-only-testing:BrevMailTests/ComposeAccessibilityBoundsTests' \
+            '-only-testing:BrevMailTests/ComposeBodyEditorAppearanceIOSTests' \
             '-only-testing:BrevMailTests/ComposeHeaderAlignmentIOSTests' \
+            '-only-testing:BrevMailTests/ThreadMessageCardHeaderAlignmentIOSTests' \
             '-only-testing:BrevMailTests/ComposeNativeSheetsSnapshotTests' \
             '-only-testing:BrevMailTests/MessageDetailViewSnapshotTests/noSelectionPlaceholder()' \
             '-only-testing:BrevMailTests/MessageDetailViewSnapshotTests/headerPresentRendersSubjectAndSender()' \
@@ -301,6 +305,7 @@ jobs:
             -testRegion en_US \
             '-only-testing:BrevSettingsTests/CompactSettingsRowSnapshotTests' \
             '-only-testing:BrevSettingsTests/SettingsFormSnapshotTests' \
+            '-only-testing:BrevSettingsTests/PrivacyOnboardingAXLLayoutIOSTests' \
             test
 
       - name: Report deferred iOS snapshot comparison
@@ -363,6 +368,9 @@ jobs:
             -only-testing:BrevMailTests/MessageAttachmentCardSnapshotTests \
             -only-testing:BrevMailTests/InlineReplySnapshotTests \
             -only-testing:BrevMailTests/ThreadMessageAttachmentSnapshotTests \
+            -only-testing:BrevMailTests/MessageTrackerNoteSnapshotTests \
+            -only-testing:BrevMailTests/ThreadNativeRemoteBlockedSnapshotTests \
+            -only-testing:BrevMailTests/ComposeUndoSendCountdownSnapshotTests \
             -only-testing:BrevMailTests/MailRootStatusRailSnapshotTests \
             -only-testing:BrevMailTests/MailUndoToastSnapshotTests \
             -only-testing:BrevMailTests/ScheduledOutboxSnapshotTests \
@@ -381,6 +389,19 @@ jobs:
             -only-testing:BrevMailTests/ContactsBrowsingSnapshotTests \
             -only-testing:BrevMailTests/TaskDetailSnapshotTests \
             -only-testing:BrevMailTests/ComposeViewMacOSSnapshotTests \
+            -only-testing:BrevMailTests/ComposeSecurityWarningSnapshotTests \
+            -only-testing:BrevMailTests/SnoozeWakeOrderSnapshotTests \
+            -only-testing:BrevMailTests/ComposeLaterSnapshotTests \
+            -only-testing:BrevMailTests/WaitingAndFollowUpSnapshotTests \
+            -only-testing:BrevMailTests/MailCommandPaletteSnapshotTests \
+            -only-testing:BrevMailTests/SenderWarningBannerSnapshotTests \
+            -only-testing:BrevMailTests/BilingualSearchChipsSnapshotTests \
+            -only-testing:BrevMailTests/SearchFolderPhraseSnapshotTests \
+            -only-testing:BrevMailTests/CachedPDFSearchSnapshotTests \
+            -only-testing:BrevMailTests/CrossAccountSearchOptionsSnapshotTests \
+            -only-testing:BrevMailTests/MCPApprovalSheetSnapshotTests \
+            -only-testing:BrevMailTests/ProactiveTriageSnapshotTests \
+            -only-testing:BrevMailTests/JMAPAccountSetupSnapshotTests \
             '-only-testing:BrevMailTests/ConversationWorkspaceSnapshotTests/composeToolbar()' \
             test || (echo "::error::macOS BrevMail snapshot tests failed"; exit 1)
 
@@ -410,10 +431,21 @@ jobs:
             -only-testing:BrevSettingsTests/MailFolderExportStatusSnapshotTests \
             -only-testing:BrevSettingsTests/BackupPreviewSheetSnapshotTests \
             -only-testing:BrevSettingsTests/MailStorageSectionSnapshotTests \
+            -only-testing:BrevSettingsTests/BackgroundIndexingSettingsSnapshotTests \
+            -only-testing:BrevSettingsTests/PrivacyTrackingPixelSnapshotTests \
+            -only-testing:BrevSettingsTests/PrivacyOnboardingSnapshotTests \
+            -only-testing:BrevSettingsTests/MailboxViewShortcutsSnapshotTests \
+            -only-testing:BrevSettingsTests/AIOnDeviceSettingsSnapshotTests \
+            -only-testing:BrevSettingsTests/LocalModelSettingsSnapshotTests \
+            -only-testing:BrevSettingsTests/AgentAccessSectionSnapshotTests \
+            -only-testing:BrevSettingsTests/SecuritySectionSnapshotTests \
+            -only-testing:BrevSettingsTests/PushRelaySettingsSnapshotTests \
+            -only-testing:BrevSettingsTests/SignInCodeVerificationGuidanceSnapshotTests \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/accountsSurface(_:)' \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/desktopSizing(large:)' \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/windowTransparency(selection:)' \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/navigationPolish(_:)' \
+            '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/developerSection(_:)' \
             test
 
       - name: Report deferred macOS snapshot comparison

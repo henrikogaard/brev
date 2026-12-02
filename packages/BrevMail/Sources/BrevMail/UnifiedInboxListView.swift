@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAI
 import BrevAvatars
 import BrevBackend
 import BrevDesign
@@ -53,17 +54,29 @@ struct UnifiedInboxListView: View {
     @Environment(\.undoQueue) private var undoQueue
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Bindable private var navigation: MailNavigationState
     @Binding private var localMessageWorkflowState: LocalMessageWorkflowState
     private let backends: [any MailBackend]
+    private let currentBackendsProvider: (@MainActor () -> [any MailBackend])?
+    private let currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)?
+    private let sourceSectionsRevisionProvider: (() -> Int)?
+    private let isSourceAvailable: ((MailSourceID) -> Bool)?
     private let sourceSections: [MailSourceSection]
+    private let currentSourceSectionsProvider: () -> [MailSourceSection]
+    private let followUpSettingsProvider: () -> FollowUpSettings
+    private let sourceSectionsRevision: Int
+    private let currentSourceSectionsRevisionProvider: () -> Int
     /// Whether Copy/Move to Local Folder may be offered (ADR-0077, macOS).
     private let canFileLocally: Bool
     private let accountOwnedMailboxEmailsByAccountID: [BrevAccount.ID: Set<String>]
     private let smartView: MailboxSmartView?
+    /// When true, this view is running default cross-account search opened from
+    /// a physical folder across every folder of every visible source (#296).
+    private let isCrossAccountFolderSearch: Bool
     /// When non-nil this list is showing a persisted saved search: the unified
     /// items are additionally filtered by `savedSearchQuery` (ADR-0041).
     private let savedSearchID: String?
@@ -82,11 +95,15 @@ struct UnifiedInboxListView: View {
     /// Pull-to-refresh handler; the mailbox root passes its full refresh so a pull fetches
     /// from every account. nil reloads the cached list only.
     private let onRefresh: (() async -> Bool?)?
+    private let aiBackendsByAccountID: [BrevAccount.ID: any AIBackend]
+    private let triageStore: OnDeviceThreadTriageStore?
 
     @State private var requestedScope: String?
     @State private var loadedContentKey: String?
     @State private var loadOwnership = MailListLoadOwnership()
     @State private var items: [UnifiedInboxItem] = []
+    @State private var snoozedCacheSourceSnapshots: [MailSourceID: LocalMessageWorkflowSnoozedCacheSourceSnapshot] = [:]
+    @State private var snoozedCacheCandidates: [UnifiedInboxItem] = []
     @State private var isLoading = false
     @State private var isMutating = false
     @State private var selectedItemIDs: Set<UnifiedInboxItem.ID> = []
@@ -133,6 +150,11 @@ struct UnifiedInboxListView: View {
         InboxClassificationMode.off.rawValue
     @AppStorage(MailboxViewPreferenceKey.groupByThread) private var groupByThread = true
     @AppStorage(MailPinnedMessages.storageKey) private var pinnedMessageIDsRaw = ""
+    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
+    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    private var proactiveOnDeviceTriageEnabled = false
+    @State private var triageOwnerID = "unified-inbox:\(UUID().uuidString)"
     @State private var activeInboxCategory: InboxCategory = .all
     @State private var inboxCategoryOverrideRevision = 0
     @State private var inboxCategoryOverrideStore = InboxCategoryOverrideStore()
@@ -148,36 +170,64 @@ struct UnifiedInboxListView: View {
     /// Materializes workflow-state membership once per state change instead
     /// of per row.
     @State private var workflowLookupCache = LocalMessageWorkflowLookupCache()
+    @State private var workflowConversationProjectionCache = LocalMessageWorkflowConversationProjectionCache()
+    @State private var workflowSnoozeLookupTask: Task<Void, Never>?
+    @State private var workflowSnoozeRequestGeneration = 0
     /// Memoizes search-chip detection per (text, mode, execution) triple.
     @State private var searchChipsCache = UnifiedInboxSearchChipsCache()
+    @State private var snoozeWakeScheduleRevision = 0
+    /// Precomputed per-thread header groups & fingerprints for O(1) per-row proactive triage lookup.
+    @State private var unifiedTriageThreadIndex = ProactiveTriageThreadIndex.empty
+    /// Unobserved visible-item tracker so scroll appear/disappear never invalidates `List.body`.
+    @State private var triageViewportTracker = ProactiveTriageViewportTracker()
+    /// Caches ungrouped workflow navigation headers aligned with `presentationSnapshotCache`
+    /// so row clicks and arrow-key navigation avoid recomputing `makeVisibleItems`.
+    @State private var navigationItemsCache = NavigationItemsCache()
 
     init(
         navigation: MailNavigationState,
         backends: [any MailBackend],
         sourceSections: [MailSourceSection],
+        currentSourceSectionsProvider: (() -> [MailSourceSection])? = nil,
+        followUpSettingsProvider: (() -> FollowUpSettings)? = nil,
+        sourceSectionsRevision: Int = 0,
+        currentSourceSectionsRevisionProvider: (() -> Int)? = nil,
         canFileLocally: Bool = false,
         accountOwnedMailboxEmailsByAccountID: [BrevAccount.ID: Set<String>] = [:],
         smartView: MailboxSmartView? = nil,
+        isCrossAccountFolderSearch: Bool = false,
         savedSearchID: String? = nil,
         savedSearchTitle: String? = nil,
         paneTitle: String? = nil,
         savedSearchQuery: SmartMailbox.SavedQuery? = nil,
         localMessageWorkflowState: Binding<LocalMessageWorkflowState> = .constant(.defaults),
+        currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)? = nil,
         isWorkBlocked: Bool,
         isMutationWorkBlocked: Bool = false,
         composeActions: MailComposePresentationActions,
         onSelectMessage: ((MessageHeader) -> Void)? = nil,
         onOpenInNewWindow: ((UnifiedInboxItem) -> Void)? = nil,
         onMutation: @escaping (MailEvent) async -> Void = { _ in },
-        onRefresh: (() async -> Bool?)? = nil
+        onRefresh: (() async -> Bool?)? = nil,
+        currentBackendsProvider: (@MainActor () -> [any MailBackend])? = nil,
+        sourceSectionsRevisionProvider: (() -> Int)? = nil,
+        isSourceAvailable: ((MailSourceID) -> Bool)? = nil,
+        aiBackendsByAccountID: [BrevAccount.ID: any AIBackend] = [:],
+        triageStore: OnDeviceThreadTriageStore? = nil
     ) {
         self.navigation = navigation
         _localMessageWorkflowState = localMessageWorkflowState
+        self.currentWorkflowStateProvider = currentWorkflowStateProvider
         self.backends = backends
         self.sourceSections = sourceSections
+        self.currentSourceSectionsProvider = currentSourceSectionsProvider ?? { sourceSections }
+        self.followUpSettingsProvider = followUpSettingsProvider ?? { FollowUpSettings.load() }
+        self.sourceSectionsRevision = sourceSectionsRevision
+        self.currentSourceSectionsRevisionProvider = currentSourceSectionsRevisionProvider ?? { sourceSectionsRevision }
         self.canFileLocally = canFileLocally
         self.accountOwnedMailboxEmailsByAccountID = accountOwnedMailboxEmailsByAccountID
         self.smartView = smartView
+        self.isCrossAccountFolderSearch = isCrossAccountFolderSearch
         self.savedSearchID = savedSearchID
         self.savedSearchTitle = savedSearchTitle
         self.paneTitle = paneTitle
@@ -189,6 +239,11 @@ struct UnifiedInboxListView: View {
         self.onOpenInNewWindow = onOpenInNewWindow
         self.onMutation = onMutation
         self.onRefresh = onRefresh
+        self.currentBackendsProvider = currentBackendsProvider
+        self.sourceSectionsRevisionProvider = sourceSectionsRevisionProvider
+        self.isSourceAvailable = isSourceAvailable
+        self.aiBackendsByAccountID = aiBackendsByAccountID
+        self.triageStore = triageStore
         // A smart view *is* a saved filter, so entering one seeds the shared
         // filter with its query. The filter now lives on the navigation state
         // so the macOS toolbar can host the control, which means seeding it
@@ -208,24 +263,174 @@ struct UnifiedInboxListView: View {
         }
     }
 
-    /// The account dot's colour for a row (#306 slice 5): a palette slot by
-    /// the account's place among the sources, or nil for a single account.
-    private func accountDotColor(for accountID: BrevAccount.ID) -> Color? {
+    /// Precomputes account-dot colours once per list pass so each row does an O(1) lookup
+    /// instead of re-sorting `sourceSections` per row (#306 slice 5).
+    private func makeAccountDotColorsByAccountID() -> [BrevAccount.ID: Color] {
         let palette = theme.avatarPalette
         let accounts = MessageListAccountDot.orderedAccountIDs(sourceSections.map(\.account.id))
-        guard let index = MessageListAccountDot.paletteIndex(
-            accountID: accountID, orderedAccountIDs: accounts, paletteCount: palette.count
-        ) else { return nil }
-        return palette[index].color
+        guard accounts.count > 1, !palette.isEmpty else { return [:] }
+        var map: [BrevAccount.ID: Color] = [:]
+        map.reserveCapacity(accounts.count)
+        for accountID in accounts {
+            if let index = MessageListAccountDot.paletteIndex(
+                accountID: accountID, orderedAccountIDs: accounts, paletteCount: palette.count
+            ) {
+                map[accountID] = palette[index].color
+            }
+        }
+        return map
+    }
+
+    private var unifiedProactiveTriageSettings: AIWriterSettings {
+        AIWriterSettings(
+            isEnabled: aiEnabled,
+            consentGiven: aiConsentGiven,
+            proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
+        )
+    }
+
+    private var isUnifiedProactiveTriageActive: Bool {
+        unifiedProactiveTriageSettings.isProactiveOnDeviceTriageAvailable
+            && triageStore != nil
+            && aiBackendsByAccountID.values.contains(where: \.isOnDeviceZeroNetwork)
+    }
+
+    private func excludedFolderIDsByAccountID() -> [BrevAccount.ID: Set<Folder.ID>] {
+        var result: [BrevAccount.ID: Set<Folder.ID>] = [:]
+        for section in sourceSections {
+            let excluded = OnDeviceThreadTriageStore.excludedFolderIDs(from: section.folders)
+            if !excluded.isEmpty {
+                result[section.account.id, default: []].formUnion(excluded)
+            }
+        }
+        return result
+    }
+
+    private func rebuildUnifiedProactiveTriageThreadIndex() {
+        unifiedTriageThreadIndex = ProactiveTriageThreadIndex.build(
+            items: items,
+            excludedFolderIDsByAccountID: excludedFolderIDsByAccountID()
+        )
+    }
+
+    private func visibleUnifiedProactiveTriageBatch() -> [UnifiedInboxItem] {
+        let filteredVisible = presentationSnapshot.visibleItems.filter { item in
+            guard let aiBackend = aiBackendsByAccountID[item.sourceID.accountID],
+                  aiBackend.isOnDeviceZeroNetwork,
+                  !OnDeviceThreadTriageStore.isExcludedFolder(item.folder)
+            else { return false }
+            return true
+        }
+        return ProactiveTriageVisibleWindow.selectBatch(
+            from: filteredVisible,
+            visibleIDs: triageViewportTracker.visibleIDs,
+            itemID: \.id,
+            cacheKey: { OnDeviceThreadTriageStore.cacheKey(accountID: $0.sourceID.accountID, header: $0.header) }
+        )
+    }
+
+    private var unifiedProactiveTriageTaskKey: String {
+        let backendIDs = aiBackendsByAccountID
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key):\($0.value.identifier)" }
+            .joined(separator: ",")
+        let prefix = "\(aiEnabled)|\(aiConsentGiven)|\(proactiveOnDeviceTriageEnabled)|\(backendIDs)"
+        guard unifiedProactiveTriageSettings.isProactiveOnDeviceTriageAvailable else { return prefix }
+        let selected = visibleUnifiedProactiveTriageBatch()
+        let entries = selected.map { item -> (cacheKey: String, headerFingerprint: String) in
+            let key = OnDeviceThreadTriageStore.cacheKey(accountID: item.sourceID.accountID, header: item.header)
+            let fp = unifiedTriageThreadIndex.headerFingerprint(for: key, fallback: item.header)
+            return (cacheKey: key, headerFingerprint: fp)
+        }
+        return ProactiveTriageVisibleWindow.taskKey(prefix: prefix, selectedKeysAndFingerprints: entries)
+    }
+
+    private func proactiveTriageInsight(for item: UnifiedInboxItem) -> ThreadTriageInsight? {
+        guard isUnifiedProactiveTriageActive,
+              let triageStore,
+              triageStore.hasCachedInsights,
+              let aiBackend = aiBackendsByAccountID[item.sourceID.accountID],
+              aiBackend.isOnDeviceZeroNetwork,
+              !OnDeviceThreadTriageStore.isExcludedFolder(item.folder)
+        else { return nil }
+        let key = OnDeviceThreadTriageStore.cacheKey(accountID: item.sourceID.accountID, header: item.header)
+        let headerFP = unifiedTriageThreadIndex.headerFingerprint(for: key, fallback: item.header)
+        return triageStore.insightForDisplay(for: key, matchingHeaderFingerprint: headerFP)
+    }
+
+    private func scheduleUnifiedProactiveTriageIfEligible() {
+        guard let triageStore else { return }
+        let settings = unifiedProactiveTriageSettings
+        guard settings.isProactiveOnDeviceTriageAvailable else {
+            triageStore.clearAll()
+            return
+        }
+        if unifiedTriageThreadIndex.headersByCacheKey.isEmpty, !items.isEmpty {
+            rebuildUnifiedProactiveTriageThreadIndex()
+        }
+        let foldersByAccountID = Dictionary(
+            sourceSections.map { ($0.account.id, $0.folders) },
+            uniquingKeysWith: { $0 + $1 }
+        )
+        let selected = visibleUnifiedProactiveTriageBatch()
+        let batchItems: [ProactiveTriageScheduledItem] = selected.compactMap { item in
+            guard let aiBackend = aiBackendsByAccountID[item.sourceID.accountID],
+                  aiBackend.isOnDeviceZeroNetwork,
+                  !OnDeviceThreadTriageStore.isExcludedFolder(item.folder)
+            else { return nil }
+            let key = OnDeviceThreadTriageStore.cacheKey(accountID: item.sourceID.accountID, header: item.header)
+            let group = unifiedTriageThreadIndex.headers(for: key, fallback: item.header)
+            let ownerBackend = backends.first { $0.account.id == item.sourceID.accountID }
+            return ProactiveTriageScheduledItem(
+                accountID: item.sourceID.accountID,
+                headers: group,
+                folder: item.folder,
+                allFolders: foldersByAccountID[item.sourceID.accountID] ?? [],
+                backend: aiBackend,
+                cachedBodyProvider: ownerBackend?.extensionService(CachedMessageBodyProviding.self),
+                sourceID: item.sourceID
+            )
+        }
+        triageStore.scheduleVisibleBatch(
+            ownerID: triageOwnerID,
+            items: batchItems,
+            settings: settings
+        )
     }
 
     var body: some View {
         workflowObservedContent
             .onChange(of: localMessageWorkflowState) {
+                snoozeWakeScheduleRevision += 1
                 reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
             }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                snoozeWakeScheduleRevision += 1
+                reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
+            }
+            .onChange(of: aiEnabled) { _, newValue in
+                if !newValue { triageStore?.clearAll() }
+            }
+            .onChange(of: proactiveOnDeviceTriageEnabled) { _, newValue in
+                if !newValue { triageStore?.clearAll() }
+            }
+            .onChange(of: items) { _, _ in
+                rebuildUnifiedProactiveTriageThreadIndex()
+            }
+            .task(id: unifiedProactiveTriageTaskKey) {
+                scheduleUnifiedProactiveTriageIfEligible()
+            }
+            .onDisappear {
+                triageViewportTracker.cancelPending()
+                triageStore?.cancelScheduledTasks(forOwner: triageOwnerID)
+            }
         #if os(iOS)
-            .toolbar { selectionToolbar(visibleItems: presentationSnapshot.visibleItems) }
+            .toolbar {
+                if isInSelectionMode {
+                    selectionToolbar(visibleItems: presentationSnapshot.visibleItems)
+                }
+            }
         #endif
             .confirmationDialog(
                 swipeMoreItem?.header.subject ?? "",
@@ -330,6 +535,8 @@ struct UnifiedInboxListView: View {
                         navigation.mailboxFilter = smartView?.query ?? .none
                     }
                 } else {
+                    let signInCodeSettings = SignInCodeSettings.load(from: .standard)
+                    let accountDotColorsByAccountID = makeAccountDotColorsByAccountID()
                     Group {
                         ScrollViewReader { proxy in
                             List {
@@ -344,7 +551,9 @@ struct UnifiedInboxListView: View {
                                                 pinnedMessageIDs: presentation.pinnedMessageIDs,
                                                 threadCounts: presentation.threadCounts,
                                                 itemsByThreadKey: presentation.itemsByThreadKey,
-                                                selectedRowID: selectedRowID
+                                                selectedRowID: selectedRowID,
+                                                accountDotColor: accountDotColorsByAccountID[item.sourceID.accountID],
+                                                signInCodeSettings: signInCodeSettings
                                             )
                                         }
                                     }
@@ -357,7 +566,9 @@ struct UnifiedInboxListView: View {
                                             pinnedMessageIDs: presentation.pinnedMessageIDs,
                                             threadCounts: presentation.threadCounts,
                                             itemsByThreadKey: presentation.itemsByThreadKey,
-                                            selectedRowID: selectedRowID
+                                            selectedRowID: selectedRowID,
+                                            accountDotColor: accountDotColorsByAccountID[item.sourceID.accountID],
+                                            signInCodeSettings: signInCodeSettings
                                         )
                                     }
                                 }
@@ -381,6 +592,8 @@ struct UnifiedInboxListView: View {
                                 .scrollClipDisabled()
                             #endif
                                 .refreshable { await pullToRefresh() }
+                                .brevIOSSoftScrollEdge()
+                                .brevBottomBarScrollInset()
                             #if os(macOS)
                                 .onChange(of: [navigation.selectedMessageID, selectedRowID]) { _, _ in
                                     guard let selectedRowID else { return }
@@ -399,6 +612,7 @@ struct UnifiedInboxListView: View {
                     .focusable()
                     .focused($listKeyboardFocus)
                     .focusEffectDisabled()
+                    .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus, perform: performSingleKeyShortcut))
                     .onKeyPress(.upArrow) {
                         listKeyboardFocus = true
                         selectAdjacentItem(forward: false)
@@ -441,9 +655,15 @@ struct UnifiedInboxListView: View {
                 MessageListFolderStatsFooter(presentation: folderStatsFooterPresentation)
             }
         }
-        .onDisappear { searchWork.cancel() }
+        .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
+            applyLocalReadStateMutation(mutation)
+        }
+        .onDisappear {
+            searchWork.cancel()
+            invalidatePendingSnoozeLookup()
+        }
         .task(id: loadKey) {
-            let scope = "\(reloadKey)|\(navigation.searchText)|\(navigation.searchExecution)"
+            let scope = "\(reloadKey)|\(navigation.searchText)|\(navigation.searchExecution)|\(effectiveSearchScope.rawValue)"
             if requestedScope != scope {
                 loadOwnership.invalidate()
                 requestedScope = scope
@@ -465,89 +685,111 @@ struct UnifiedInboxListView: View {
             activeSearchRequest = nil
             await reloadVisibleItems()
         }
+        .task(id: snoozeWakeScheduleRevision) {
+            await refreshAtNextSnoozeWake()
+        }
         .onAppear { refreshPinnedMessageIDSet() }
-        .onDisappear {
-            loadOwnership.invalidate()
-            activeSearchRequest = nil
-            isLoading = false
-            isLoadingMore = false
-        }
-        .onChange(of: reloadKey) {
-            expandedThreadKeys.removeAll()
-            isSearchOptionsExpanded = false
-        }
-        .onChange(of: pinnedMessageIDsRaw) { refreshPinnedMessageIDSet() }
-        .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)) { _ in
-            followUpReminderIndex = FollowUpReminderIndex(settings: .load())
-        }
-        .onChange(of: searchCapabilityKey) {
-            reconcileSearchExecutionWithVisibleSources()
-        }
-        .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteUnifiedItemAlertPresented) {
-            Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                Task { await confirmUnifiedItemDelete() }
+        #if os(macOS)
+            .onReceive(navigation.unifiedReaderStep) { forward in
+                selectAdjacentItem(forward: forward, claimsKeyboardFocus: false)
             }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                pendingDeleteItemID = nil
+        #endif
+            .onDisappear {
+                invalidatePendingSnoozeLookup()
+                loadOwnership.invalidate()
+                activeSearchRequest = nil
+                isLoading = false
+                isLoadingMore = false
             }
-        } message: {
-            if let item = pendingDeleteItem {
-                if isPermanentDelete(for: item) {
-                    Text(MailUndoableDelete.permanentDeleteMessage(
-                        count: 1, folders: foldersForPermanentDelete(of: item)
-                    ))
-                } else {
-                    Text("Delete \"\(item.header.subject)\"?", bundle: .module)
+            .onChange(of: reloadKey) {
+                expandedThreadKeys.removeAll()
+                isSearchOptionsExpanded = false
+            }
+            .onChange(of: sourceSections.map(\.id)) {
+                invalidatePendingSnoozeLookup()
+                triageViewportTracker.reset()
+                snoozeWakeScheduleRevision += 1
+            }
+            .onChange(of: pinnedMessageIDsRaw) { refreshPinnedMessageIDSet() }
+            .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)) { _ in
+                followUpReminderIndex = FollowUpReminderIndex(settings: .load())
+                if smartView?.id == MailboxSmartView.waiting.id {
+                    Task { await reload() }
                 }
-            } else {
-                Text("Delete this message?", bundle: .module)
             }
-        }
-        .alert(String(localized: "Permanently Delete?", bundle: .module),
-               isPresented: $isBulkPermanentDeletePresented) {
-            Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                Task { await delete(selectedItems, confirmedPermanent: true) }
+            .onReceive(NotificationCenter.default.publisher(for: .brevNoReplyFollowUpCacheDidChange)) { _ in
+                if smartView?.id == MailboxSmartView.waiting.id {
+                    Task { await reload() }
+                }
             }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: {
-            Text(MailUndoableDelete.permanentDeleteMessage(
-                count: selectedItems.count,
-                folders: selectedItems.first(where: { isPermanentDelete(for: $0) })
-                    .map { foldersForPermanentDelete(of: $0) } ?? []
-            ))
-        }
-        .alert(String(localized: "Block Sender?", bundle: .module), isPresented: isBlockSenderAlertPresented) {
-            Button(String(localized: "blockSender.action", bundle: .module), role: .destructive) {
-                Task { await confirmBlockSender() }
+            .onChange(of: searchCapabilityKey) {
+                reconcileSearchExecutionWithVisibleSources()
             }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                pendingBlockSenderItemID = nil
-            }
-        } message: {
-            if let item = pendingBlockSenderItem {
-                Text(
-                    "Block \"\(item.header.from.email)\"? Future messages from this address will be marked as junk.",
-                    bundle: .module
-                )
-            } else {
-                Text("Block this sender?", bundle: .module)
-            }
-        }
-        .sheet(isPresented: isUnifiedSnoozePickerPresented) {
-            if let item = pendingSnoozeItems.first {
-                SnoozePickerView(
-                    header: item.header,
-                    sourceID: item.sourceID,
-                    onConfirm: { wakeAt in
-                        snoozePendingItems(until: wakeAt)
-                    },
-                    onCancel: {
-                        pendingSnoozeItems = []
+            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteUnifiedItemAlertPresented) {
+                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
+                    Task { await confirmUnifiedItemDelete() }
+                }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
+                    pendingDeleteItemID = nil
+                }
+            } message: {
+                if let item = pendingDeleteItem {
+                    if isPermanentDelete(for: item) {
+                        Text(MailUndoableDelete.permanentDeleteMessage(
+                            count: 1, folders: foldersForPermanentDelete(of: item)
+                        ))
+                    } else {
+                        Text("Delete \"\(item.header.subject)\"?", bundle: .module)
                     }
-                )
-                .brevSheetAppearance(theme)
+                } else {
+                    Text("Delete this message?", bundle: .module)
+                }
             }
-        }
+            .alert(String(localized: "Permanently Delete?", bundle: .module),
+                   isPresented: $isBulkPermanentDeletePresented) {
+                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
+                    Task { await delete(selectedItems, confirmedPermanent: true) }
+                }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            } message: {
+                Text(MailUndoableDelete.permanentDeleteMessage(
+                    count: selectedItems.count,
+                    folders: selectedItems.first(where: { isPermanentDelete(for: $0) })
+                        .map { foldersForPermanentDelete(of: $0) } ?? []
+                ))
+            }
+            .alert(String(localized: "Block Sender?", bundle: .module), isPresented: isBlockSenderAlertPresented) {
+                Button(String(localized: "blockSender.action", bundle: .module), role: .destructive) {
+                    Task { await confirmBlockSender() }
+                }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
+                    pendingBlockSenderItemID = nil
+                }
+            } message: {
+                if let item = pendingBlockSenderItem {
+                    Text(
+                        "Block \"\(item.header.from.email)\"? Future messages from this address will be marked as junk.",
+                        bundle: .module
+                    )
+                } else {
+                    Text("Block this sender?", bundle: .module)
+                }
+            }
+            .sheet(isPresented: isUnifiedSnoozePickerPresented) {
+                if let item = pendingSnoozeItems.first {
+                    SnoozePickerView(
+                        header: item.header,
+                        sourceID: item.sourceID,
+                        onConfirm: { wakeAt in
+                            snoozePendingItems(until: wakeAt)
+                        },
+                        onCancel: {
+                            pendingSnoozeItems = []
+                        }
+                    )
+                    .brevSheetAppearance(theme)
+                }
+            }
     }
 
     private var isUnifiedSnoozePickerPresented: Binding<Bool> {
@@ -634,12 +876,21 @@ struct UnifiedInboxListView: View {
     private struct LoadKey: Equatable {
         let context: String
         let savedQuery: SmartMailbox.SavedQuery?
+        let workflowSnoozes: [LocalMessageSnooze]
+        let sourceRevision: Int?
+    }
+
+    private var effectiveSearchScope: SearchScope {
+        isCrossAccountFolderSearch ? navigation.searchScope : .all
     }
 
     private var loadKey: LoadKey {
-        LoadKey(
-            context: "\(reloadKey)|\(navigation.searchText)|\(navigation.searchExecution)|\(navigation.reloadRequestID)|\(isWorkBlocked)|\(isMutating)",
-            savedQuery: savedSearchQuery
+        let isSnoozed = smartView?.workflowMode == .snoozed
+        return LoadKey(
+            context: "\(reloadKey)|\(navigation.searchText)|\(navigation.searchExecution)|\(effectiveSearchScope.rawValue)|\(navigation.reloadRequestID)|\(isWorkBlocked)|\(isMutating)",
+            savedQuery: savedSearchQuery,
+            workflowSnoozes: isSnoozed ? freshWorkflowState().snoozes : [],
+            sourceRevision: isSnoozed ? sourceSectionsRevisionProvider?() : nil
         )
     }
 
@@ -647,7 +898,8 @@ struct UnifiedInboxListView: View {
         let sourceKey = sourceSections
             .map { "\($0.id.accountID):\($0.id.mailboxID)" }
             .joined(separator: "|")
-        return "\(savedSearchID ?? smartView?.id ?? "unified"):\(sourceKey)"
+        let surface = isCrossAccountFolderSearch ? "cross-account-search" : (savedSearchID ?? smartView?.id ?? "unified")
+        return "\(surface):\(sourceSectionsRevision):\(sourceKey)"
     }
 
     private var searchCapabilityKey: String {
@@ -659,9 +911,7 @@ struct UnifiedInboxListView: View {
         )
     }
 
-    private var presentationSnapshot: UnifiedInboxPresentationSnapshot {
-        _ = inboxCategoryOverrideRevision
-        let now = Date()
+    private func presentationSnapshotKey(now: Date) -> UnifiedInboxPresentationSnapshotCache.Key {
         let temporalInvalidationKey = temporalInvalidationTracker.key(
             items: items,
             filter: navigation.mailboxFilter,
@@ -669,25 +919,33 @@ struct UnifiedInboxListView: View {
             workflowState: localMessageWorkflowState,
             now: now
         )
-        let key = UnifiedInboxPresentationSnapshotCache.Key(
+        return UnifiedInboxPresentationSnapshotCache.Key(
             pinnedMessageIDsRaw: pinnedMessageIDsRaw,
             groupByDate: groupByDate,
             collapsedDateSectionIDs: collapsedDateSectionIDs,
             groupByThread: groupByThread,
             activeInboxCategory: activeInboxCategory,
             inboxClassificationModeRaw: inboxClassificationModeRaw,
+            inboxCategoryOverrideRevision: inboxCategoryOverrideRevision,
             workflowVisibilityMode: workflowVisibilityMode,
             workflowState: localMessageWorkflowState,
             mailboxFilter: navigation.mailboxFilter,
             savedSearchText: navigation.searchText,
             savedSearchQuery: savedSearchQuery,
             mailboxSortOrder: mailboxSortOrder,
+            snoozeWakePromotionEligible: snoozeWakePromotionEligible,
             temporalInvalidationKey: temporalInvalidationKey,
             calendarDay: calendar.startOfDay(for: now),
             calendarIdentifier: calendar.identifier,
             calendarTimeZoneIdentifier: calendar.timeZone.identifier,
             localeIdentifier: locale.identifier
         )
+    }
+
+    private var presentationSnapshot: UnifiedInboxPresentationSnapshot {
+        _ = inboxCategoryOverrideRevision
+        let now = Date()
+        let key = presentationSnapshotKey(now: now)
         return presentationSnapshotCache.snapshot(for: key, items: items) {
             let interval = MailUIPerformanceDiagnostics.beginInterval("Unified Inbox Presentation Build")
             defer { MailUIPerformanceDiagnostics.endInterval(interval) }
@@ -697,6 +955,7 @@ struct UnifiedInboxListView: View {
                 now: now,
                 calendar: calendar
             )
+            navigationItemsCache.store(listed.ungroupedItems, for: key, sourceItems: items)
             return UnifiedInboxPresentationSnapshot(
                 visibleItems: listed.items,
                 pinnedMessageIDs: pinnedMessageIDs,
@@ -705,7 +964,9 @@ struct UnifiedInboxListView: View {
                 referenceDate: now,
                 calendar: calendar,
                 threadCounts: listed.threadCounts,
-                sourceItems: items
+                sourceItems: items,
+                effectiveDateOverrides: listed.dateOverrides,
+                displayDateOverrides: listed.rowDateOverrides
             )
         }
     }
@@ -721,22 +982,41 @@ struct UnifiedInboxListView: View {
         now: Date,
         calendar: Calendar,
         groupThreads: Bool = true
-    ) -> (items: [UnifiedInboxItem], threadCounts: [String: Int]) {
+    ) -> (
+        items: [UnifiedInboxItem],
+        ungroupedItems: [UnifiedInboxItem],
+        threadCounts: [String: Int],
+        dateOverrides: [SourceMessageID: Date],
+        rowDateOverrides: [SourceMessageID: Date]
+    ) {
         let workflowVisible = LocalMessageWorkflowVisibilityPolicy.items(
             items,
+            candidates: smartView?.workflowMode == .snoozed ? snoozedCacheCandidates : nil,
             mode: workflowVisibilityMode,
             state: localMessageWorkflowState,
-            now: now
+            now: now,
+            projection: workflowConversationProjection
         )
         let categorized = InboxClassificationVisibilityPolicy.items(
             workflowVisible,
-            selectedCategory: activeInboxCategory,
+            selectedCategory: showsInboxCategoryBar ? activeInboxCategory : .all,
             settings: inboxClassificationSettings,
             overrideStore: inboxCategoryOverrideStore
         )
-        let refinement = savedSearchQuery == nil ? nil : NaturalLanguageSearchPlanner.plan(
+        let plan = savedSearchQuery == nil ? nil : NaturalLanguageSearchPlanner.plan(
             for: navigation.searchText, execution: .cacheOnly, now: now, calendar: calendar
-        ).query
+        )
+        let folderIDs = plan?.folderPhrase.map { phrase in
+            Dictionary(uniqueKeysWithValues: sourceSections.map { section in
+                (section.id, Set(section.folders.filter { $0.role == phrase.role }.map(\.id)))
+            })
+        }
+        // For PDF refinement the cache search already applied the text and attachment predicates.
+        var refinement = plan?.query
+        if plan?.searchesCachedPDFs == true {
+            refinement?.text = ""
+            if refinement?.hasAttachments == true { refinement?.hasAttachments = nil }
+        }
         let filtered = categorized
             .filter { navigation.mailboxFilter.matches($0, now: now, calendar: calendar) }
             .filter { savedSearchQuery?.matches(
@@ -747,21 +1027,80 @@ struct UnifiedInboxListView: View {
                 now: now,
                 calendar: calendar
             ) ?? true }
-            .filter { refinement?.matches($0.header) ?? true }
+            .filter { item in
+                if let folderIDs {
+                    let memberships = item.folderMembershipIDs ?? [item.folder.id]
+                    guard let requested = folderIDs[item.sourceID], !requested.isDisjoint(with: memberships)
+                    else { return false }
+                }
+                return refinement?.matches(item.header) ?? true
+            }
+        let threadedSourceIDs = Set(sourceSections.compactMap { section in
+            backend(for: section.id)?.groupsMessagesIntoThreads == true ? section.id : nil
+        })
+        let dateOverrides = snoozeWakePromotionEligible
+            ? MessageListSnoozeWakePolicy.effectiveDateOverrides(
+                for: items.map { item in
+                    MessageListSnoozeWakeEntry(
+                        sourceMessageID: SourceMessageID(sourceID: item.sourceID, messageID: item.header.id),
+                        headerDate: item.header.date,
+                        threadID: groupThreads && groupByThread && threadedSourceIDs.contains(item.sourceID)
+                            ? item.header.threadID
+                            : nil,
+                        header: item.header
+                    )
+                },
+                snoozes: localMessageWorkflowState.snoozes,
+                now: now,
+                projection: workflowConversationProjection
+            )
+            : [:]
         let sorted = MessageListSortPolicy.sortedItems(
             filtered,
             by: mailboxSortOrder,
-            pinnedIDs: pinnedMessageIDs
+            pinnedIDs: pinnedMessageIDs,
+            dateOverrides: dateOverrides
         )
-        guard groupThreads, groupByThread else { return (sorted, [:]) }
+        guard groupThreads, groupByThread else { return (sorted, sorted, [:], dateOverrides, dateOverrides) }
         let threadCounts = UnifiedInboxThreadGrouping.counts(
             for: sorted,
             isThreadedSource: isThreadedSource
         )
-        return (
-            UnifiedInboxThreadGrouping.parents(from: sorted, counts: threadCounts),
-            threadCounts
+        let collapsedRows = UnifiedInboxThreadGrouping.sortedParents(
+            from: sorted,
+            counts: threadCounts,
+            by: mailboxSortOrder,
+            pinnedIDs: pinnedMessageIDs,
+            effectiveDateOverrides: dateOverrides
         )
+        // Reader navigation keeps each message ungrouped with per-message snooze
+        // wake dates (matching the uncached `groupThreads: false` path). Only
+        // re-sort when snooze wake promotion is active in a grouped inbox.
+        let ungroupedItems: [UnifiedInboxItem]
+        if snoozeWakePromotionEligible, !localMessageWorkflowState.snoozes.isEmpty {
+            let ungroupedDateOverrides = MessageListSnoozeWakePolicy.effectiveDateOverrides(
+                for: items.map { item in
+                    MessageListSnoozeWakeEntry(
+                        sourceMessageID: SourceMessageID(sourceID: item.sourceID, messageID: item.header.id),
+                        headerDate: item.header.date,
+                        threadID: nil,
+                        header: item.header
+                    )
+                },
+                snoozes: localMessageWorkflowState.snoozes,
+                now: now,
+                projection: workflowConversationProjection
+            )
+            ungroupedItems = MessageListSortPolicy.sortedItems(
+                filtered,
+                by: mailboxSortOrder,
+                pinnedIDs: pinnedMessageIDs,
+                dateOverrides: ungroupedDateOverrides
+            )
+        } else {
+            ungroupedItems = sorted
+        }
+        return (collapsedRows.items, ungroupedItems, threadCounts, dateOverrides, collapsedRows.dateOverrides)
     }
 
     // MARK: - Date grouping
@@ -815,6 +1154,172 @@ struct UnifiedInboxListView: View {
         return trimmedSearchText.isEmpty ? .active : .search
     }
 
+    private var snoozeWakePromotionEligible: Bool {
+        MessageListSnoozeWakePolicy.shouldPromoteInboxWake(
+            isInbox: navigation.isUnifiedInboxSelected,
+            isNewestFirst: mailboxSortOrder == .newestFirst,
+            hasActiveSearch: !trimmedSearchText.isEmpty,
+            isSmartView: smartView != nil,
+            isSavedSearch: savedSearchID != nil || savedSearchTitle != nil || savedSearchQuery != nil
+        )
+    }
+
+    private func refreshAtNextSnoozeWake() async {
+        let now = Date()
+        guard let wakeAt = MessageListSnoozeWakePolicy.nearestWakeDate(
+            in: localMessageWorkflowState.snoozes,
+            sourceIDs: Set(sourceSections.map(\.id)),
+            after: now
+        ) else { return }
+        do {
+            try await Task.sleep(
+                nanoseconds: MessageListSnoozeWakePolicy.sleepNanoseconds(until: wakeAt, now: now)
+            )
+        } catch {
+            return
+        }
+        guard !Task.isCancelled else { return }
+        await appendExpiredInboxWakeCandidates()
+        guard !Task.isCancelled else { return }
+        reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
+        snoozeWakeScheduleRevision += 1
+    }
+
+    private func loadExpiredInboxWakeCandidates(
+        section: MailSourceSection,
+        inboxFolder: Folder,
+        backend: any MailBackend,
+        loadedHeaders: [MessageHeader],
+        snoozes: [LocalMessageSnooze],
+        now: Date,
+        isEligible: Bool,
+        isCurrent: @MainActor () -> Bool
+    ) async throws -> [MessageHeader] {
+        try await LocalMessageWorkflowConversationCache.loadExpiredInboxWakeCandidates(
+            backend: backend,
+            sourceID: section.id,
+            inboxFolder: inboxFolder,
+            folders: section.folders,
+            loadedHeaders: loadedHeaders,
+            snoozes: snoozes,
+            now: now,
+            isEligible: isEligible && backend.extendedCapabilities.contains(.cachedMessageHeaders),
+            isCurrent: isCurrent
+        )
+    }
+
+    private func acceptsInboxWakeCandidateLoad(
+        request: UUID,
+        revision: Int,
+        sourceID: MailSourceID,
+        backendIdentity: ObjectIdentifier,
+        folderIDs: Set<Folder.ID>,
+        sourceRevision: Int?
+    ) -> Bool {
+        guard !Task.isCancelled,
+              snoozeWakeScheduleRevision == revision,
+              snoozeWakePromotionEligible else { return false }
+        return acceptsSnoozedCacheLoad(
+            request: request,
+            sourceID: sourceID,
+            backendIdentity: backendIdentity,
+            folderIDs: folderIDs,
+            sourceRevision: sourceRevision
+        )
+    }
+
+    private func acceptsInboxPageLoad(
+        request: UUID,
+        sourceID: MailSourceID,
+        backendIdentity: ObjectIdentifier,
+        folderIDs: Set<Folder.ID>,
+        sourceRevision: Int?
+    ) -> Bool {
+        acceptsSnoozedCacheLoad(
+            request: request,
+            sourceID: sourceID,
+            backendIdentity: backendIdentity,
+            folderIDs: folderIDs,
+            sourceRevision: sourceRevision
+        )
+    }
+
+    private func appendExpiredInboxWakeCandidates() async {
+        guard snoozeWakePromotionEligible else { return }
+        let request = loadOwnership.current
+        let revision = snoozeWakeScheduleRevision
+        let sourceRevision = sourceSectionsRevisionProvider?()
+        let state = freshWorkflowState()
+        let now = Date()
+        let liveBackends = currentBackendsProvider?() ?? backends
+
+        for section in sourceSections {
+            guard loadOwnership.current == request else { return }
+            guard let inbox = section.folders.first(where: { $0.role == .inbox }),
+                  let backend = liveBackends.first(where: { $0.account.id == section.id.accountID }) else { continue }
+            let backendIdentity = ObjectIdentifier(backend)
+            let folderIDs = Set(section.folders.map(\.id))
+            let loadedHeaders = items.filter { $0.sourceID == section.id }.map(\.header)
+            do {
+                let wakeCandidates = try await loadExpiredInboxWakeCandidates(
+                    section: section,
+                    inboxFolder: inbox,
+                    backend: backend,
+                    loadedHeaders: loadedHeaders,
+                    snoozes: state.snoozes,
+                    now: now,
+                    isEligible: snoozeWakePromotionEligible,
+                    isCurrent: {
+                        acceptsInboxWakeCandidateLoad(
+                            request: request,
+                            revision: revision,
+                            sourceID: section.id,
+                            backendIdentity: backendIdentity,
+                            folderIDs: folderIDs,
+                            sourceRevision: sourceRevision
+                        )
+                    }
+                )
+                guard acceptsInboxWakeCandidateLoad(
+                    request: request,
+                    revision: revision,
+                    sourceID: section.id,
+                    backendIdentity: backendIdentity,
+                    folderIDs: folderIDs,
+                    sourceRevision: sourceRevision
+                ) else { return }
+                let existingIDs = Set(items.filter { $0.sourceID == section.id }.map { $0.header.id })
+                items.append(contentsOf: wakeCandidates.filter { !existingIDs.contains($0.id) }.map {
+                    UnifiedInboxItem(
+                        sourceID: section.id,
+                        folder: inbox,
+                        header: $0,
+                        sourceTitle: section.title,
+                        sourceSubtitle: section.subtitle,
+                        archiveFolder: section.folders.first { $0.role == FolderRole.archive }
+                    )
+                })
+            } catch is CancellationError {
+                return
+            } catch {
+                guard acceptsInboxWakeCandidateLoad(
+                    request: request,
+                    revision: revision,
+                    sourceID: section.id,
+                    backendIdentity: backendIdentity,
+                    folderIDs: folderIDs,
+                    sourceRevision: sourceRevision
+                ) else { return }
+                if items.isEmpty {
+                    errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+                } else {
+                    partialLoadErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
+                }
+            }
+        }
+        items = UnifiedInboxPagination.sortedItems(items)
+    }
+
     private var mailboxTextSize: MailboxTextSize {
         MailboxTextSize(rawValue: textSizeRaw) ?? .medium
     }
@@ -838,7 +1343,7 @@ struct UnifiedInboxListView: View {
     }
 
     private var showsInboxCategoryBar: Bool {
-        inboxClassificationSettings.mode == .categories && smartView == nil
+        inboxClassificationSettings.mode == .categories && smartView == nil && !isCrossAccountFolderSearch
     }
 
     private var mailboxFolderStatsDetail: MailboxFolderStatsDetail {
@@ -921,8 +1426,12 @@ struct UnifiedInboxListView: View {
         return searchChipsCache.chips(
             text: trimmedSearchText,
             isSavedSearch: false,
-            inboxFolderID: sourceSections.first?.folders.first(where: { $0.role == .inbox })?.id,
+            searchAllFolders: isCrossAccountFolderSearch,
+            inboxFolderID: isCrossAccountFolderSearch
+                ? nil
+                : sourceSections.first?.folders.first(where: { $0.role == .inbox })?.id,
             execution: navigation.searchExecution,
+            searchScope: effectiveSearchScope,
             calendar: calendar
         )
     }
@@ -946,8 +1455,15 @@ struct UnifiedInboxListView: View {
         return parts.joined(separator: " · ")
     }
 
+    private var isWaitingSmartView: Bool {
+        smartView?.id == MailboxSmartView.waiting.id
+    }
+
     private var unifiedSearchExecutionSelection: Binding<SearchExecution> {
-        Binding {
+        if isWaitingSmartView {
+            return .constant(.cacheOnly)
+        }
+        return Binding {
             navigation.searchExecution
         } set: { newValue in
             navigation.hasUserSelectedSearchExecution = true
@@ -978,11 +1494,21 @@ struct UnifiedInboxListView: View {
     }
     #endif
 
+    private var crossAccountFolderScopeSelection: Binding<Bool> {
+        Binding {
+            navigation.searchAllMailboxes
+        } set: { newValue in
+            navigation.setSearchAllMailboxes(newValue)
+        }
+    }
+
     private var unifiedSearchExecutionBar: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             MailSearchOptionsBar(
                 execution: unifiedSearchExecutionSelection,
-                availableExecutions: availableSearchExecutions
+                availableExecutions: availableSearchExecutions,
+                folderScope: isCrossAccountFolderSearch ? crossAccountFolderScopeSelection : nil,
+                fieldScope: isCrossAccountFolderSearch ? $navigation.searchFieldScope : nil
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {
@@ -1006,13 +1532,14 @@ struct UnifiedInboxListView: View {
     }
 
     private var availableSearchExecutions: [SearchExecution] {
-        if savedSearchQuery != nil { return [.cacheOnly] }
+        if savedSearchQuery != nil || isWaitingSmartView { return [.cacheOnly] }
         return UnifiedInboxSearchPolicy.availableExecutions(from: sourceSections) { sourceID in
             backend(for: sourceID)?.capabilities ?? []
         }
     }
 
     private func reconcileSearchExecutionWithVisibleSources() {
+        if isWaitingSmartView { return }
         if savedSearchQuery != nil {
             navigation.searchExecution = .cacheOnly
             navigation.hasUserSelectedSearchExecution = false
@@ -1210,7 +1737,9 @@ struct UnifiedInboxListView: View {
         pinnedMessageIDs: Set<MessageHeader.ID>,
         threadCounts: [String: Int],
         itemsByThreadKey: [String: [UnifiedInboxItem]],
-        selectedRowID: UnifiedInboxItem.ID?
+        selectedRowID: UnifiedInboxItem.ID?,
+        accountDotColor: Color?,
+        signInCodeSettings: SignInCodeSettings
     ) -> some View {
         let threadKey = UnifiedInboxThreadGrouping.key(for: item)
         let threadCount = threadCounts[threadKey] ?? 1
@@ -1221,7 +1750,9 @@ struct UnifiedInboxListView: View {
             pinnedMessageIDs: pinnedMessageIDs,
             threadKey: threadKey,
             threadCount: threadCount,
-            selectedRowID: selectedRowID
+            selectedRowID: selectedRowID,
+            accountDotColor: accountDotColor,
+            signInCodeSettings: signInCodeSettings
         )
         if threadCount > 1, expandedThreadKeys.contains(threadKey) {
             // Buckets are pre-grouped and sorted oldest → newest in the
@@ -1260,9 +1791,19 @@ struct UnifiedInboxListView: View {
         pinnedMessageIDs: Set<MessageHeader.ID>,
         threadKey: String,
         threadCount: Int,
-        selectedRowID: UnifiedInboxItem.ID?
+        selectedRowID: UnifiedInboxItem.ID?,
+        accountDotColor: Color?,
+        signInCodeSettings: SignInCodeSettings
     ) -> some View {
         let followUpReminder = followUpReminderIndex.reminder(for: item.header.id, sourceID: item.sourceID)
+        let signInCode = signInCodeSettings.accountOverrides[item.sourceID.accountID]?.codesEnabled == true
+            ? SignInCodeSurfacePolicy.headerCode(
+                for: item.header,
+                sourceID: item.sourceID,
+                accountID: item.sourceID.accountID,
+                settings: signInCodeSettings
+            )?.code
+            : nil
         MessageListRow(
             header: item.header,
             threadCount: threadCount,
@@ -1279,17 +1820,13 @@ struct UnifiedInboxListView: View {
             density: mailboxListDensity,
             showsAbsoluteArrivalTime: showAbsoluteArrivalTime,
             sourceContext: item.sourceContext,
-            accountDotColor: accountDotColor(for: item.sourceID.accountID),
+            accountDotColor: accountDotColor,
             matchedAttachmentName: searchProgress.matchedAttachmentName(
                 for: item.header.id,
                 source: item.sourceID
             ),
-            signInCode: SignInCodeSurfacePolicy.headerCode(
-                for: item.header,
-                sourceID: item.sourceID,
-                accountID: item.sourceID.accountID,
-                settings: SignInCodeSettings.load(from: .standard)
-            )?.code,
+            signInCode: signInCode,
+            triageInsight: proactiveTriageInsight(for: item),
             isBlockedSender: false,
             hasFollowUp: followUpReminder != nil,
             followUpDue: followUpReminder?.isDue() == true,
@@ -1329,76 +1866,89 @@ struct UnifiedInboxListView: View {
         .draggable(item.dragRepresentation)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(rowSeparatorVisibility)
-        .messageListThemedRowBackground()
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            ForEach(
-                MessageCommandPresentation.trailingSwipeActions(
-                    hasArchive: item.archiveFolder != nil,
-                    isCompact: usesCompactMessageRows
-                ),
-                id: \.self
-            ) { action in
-                trailingSwipeButton(action, for: item)
+        #if os(iOS)
+            .listRowSeparatorTint(theme.separator.color)
+        #endif
+            .messageListThemedRowBackground()
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                ForEach(
+                    MessageCommandPresentation.trailingSwipeActions(
+                        hasArchive: item.archiveFolder != nil,
+                        isCompact: usesCompactMessageRows
+                    ),
+                    id: \.self
+                ) { action in
+                    trailingSwipeButton(action, for: item)
+                }
             }
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            ForEach(
-                MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
-                id: \.self
-            ) { action in
-                leadingSwipeButton(action, for: item)
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                ForEach(
+                    MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
+                    id: \.self
+                ) { action in
+                    leadingSwipeButton(action, for: item)
+                }
             }
-        }
-        .contextMenu {
-            MessageRowContextMenu(
-                item: item,
-                presentation: { contextMenuPresentation(for: $0) },
-                actionButton: { presentation, item in
-                    messageContextMenuButton(presentation, for: item)
-                },
-                pluginItems: { pluginMessageContextMenuItems },
-                categoryMenu: {
-                    let messageID = SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
-                    let currentCategory = InboxClassificationPolicy.classification(
-                        for: item.header,
-                        sourceID: item.sourceID,
-                        overrideStore: inboxCategoryOverrideStore
-                    ).category
-                    return Menu {
-                        ForEach(InboxCategory.assignableCases) { category in
+            .contextMenu {
+                MessageRowContextMenu(
+                    item: item,
+                    presentation: { contextMenuPresentation(for: $0) },
+                    actionButton: { presentation, item in
+                        messageContextMenuButton(presentation, for: item)
+                    },
+                    pluginItems: { pluginMessageContextMenuItems },
+                    categoryMenu: {
+                        let messageID = SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
+                        let currentCategory = InboxClassificationPolicy.classification(
+                            for: item.header,
+                            sourceID: item.sourceID,
+                            overrideStore: inboxCategoryOverrideStore
+                        ).category
+                        return Menu {
+                            ForEach(InboxCategory.assignableCases) { category in
+                                Button {
+                                    inboxCategoryOverrideStore.set(category, for: messageID)
+                                    inboxCategoryOverrideRevision += 1
+                                } label: {
+                                    Label(
+                                        category.title,
+                                        systemImage: currentCategory == category ? "checkmark" : category.symbolName
+                                    )
+                                }
+                            }
+                            Divider()
                             Button {
-                                inboxCategoryOverrideStore.set(category, for: messageID)
+                                inboxCategoryOverrideStore.clear(messageID)
                                 inboxCategoryOverrideRevision += 1
                             } label: {
                                 Label(
-                                    category.title,
-                                    systemImage: currentCategory == category ? "checkmark" : category.symbolName
+                                    String(localized: "Use automatic category", bundle: .module),
+                                    systemImage: "wand.and.stars"
                                 )
                             }
-                        }
-                        Divider()
-                        Button {
-                            inboxCategoryOverrideStore.clear(messageID)
-                            inboxCategoryOverrideRevision += 1
                         } label: {
-                            Label(
-                                String(localized: "Use automatic category", bundle: .module),
-                                systemImage: "wand.and.stars"
-                            )
+                            Label(String(localized: "Category", bundle: .module), systemImage: "tray.2")
                         }
-                    } label: {
-                        Label(String(localized: "Category", bundle: .module), systemImage: "tray.2")
                     }
-                }
-            )
-        }
-        .onAppear {
-            guard shouldLoadMore(
-                visibleIndex: visibleIndex,
-                visibleCount: visibleCount
-            ) else { return }
-            Task { await loadMore() }
-        }
+                )
+            }
+            .onAppear {
+                triageViewportTracker.rowAppeared(
+                    item.id,
+                    onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
+                )
+                guard shouldLoadMore(
+                    visibleIndex: visibleIndex,
+                    visibleCount: visibleCount
+                ) else { return }
+                Task { await loadMore() }
+            }
+            .onDisappear {
+                triageViewportTracker.rowDisappeared(
+                    item.id,
+                    onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
+                )
+            }
     }
 
     /// Resolves the row's context-menu inventory. The phone uses the shorter layout; the
@@ -1503,6 +2053,29 @@ struct UnifiedInboxListView: View {
         }
     }
 
+    private func performRowMailAction(_ action: MessageContextMenuAction, for item: UnifiedInboxItem) {
+        switch action {
+        case .toggleFlag:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
+            Task { await setFlagged(!item.header.isFlagged, for: [item]) }
+        case .toggleSnooze:
+            if isSnoozed(item) {
+                clearSnooze(items: [item])
+            } else {
+                pendingSnoozeItems = [item]
+            }
+        case .reply:
+            selectMessage(item)
+            composeActions.reply(item.header, sourceID: item.sourceID)
+        case .archive:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+            Task { await archive(item) }
+        case .delete:
+            pendingDeleteItemID = item.id
+        default: break
+        }
+    }
+
     @ViewBuilder
     private func messageContextMenuButton(
         _ presentation: MessageContextMenuActionPresentation,
@@ -1533,19 +2106,14 @@ struct UnifiedInboxListView: View {
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .toggleFlag:
             Button {
-                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
-                Task { await setFlagged(!item.header.isFlagged, for: [item]) }
+                performRowMailAction(.toggleFlag, for: item)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .toggleSnooze:
             Button {
-                if isSnoozed(item) {
-                    clearSnooze(items: [item])
-                } else {
-                    pendingSnoozeItems = [item]
-                }
+                performRowMailAction(.toggleSnooze, for: item)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -1563,8 +2131,7 @@ struct UnifiedInboxListView: View {
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .reply:
             Button {
-                selectMessage(item)
-                composeActions.reply(item.header, sourceID: item.sourceID)
+                performRowMailAction(.reply, for: item)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -1587,8 +2154,7 @@ struct UnifiedInboxListView: View {
             .disabled(!presentation.isEnabled)
         case .archive:
             Button {
-                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
-                Task { await archive(item) }
+                performRowMailAction(.archive, for: item)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -1648,7 +2214,7 @@ struct UnifiedInboxListView: View {
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .delete:
             Button(role: .destructive) {
-                pendingDeleteItemID = item.id
+                performRowMailAction(.delete, for: item)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -1825,18 +2391,28 @@ struct UnifiedInboxListView: View {
     }
 
     private func reload() async {
+        if isCrossAccountFolderSearch {
+            return
+        }
         if let savedSearchQuery {
             await reloadSavedSearch(savedSearchQuery)
             return
         }
+        if smartView?.id == MailboxSmartView.waiting.id {
+            searchWork.cancel()
+            await reloadWaitingFollowUps()
+            return
+        }
         guard !isWorkBlocked, !isMutating, !Task.isCancelled else { return }
         let loadRequest = loadOwnership.begin()
+        let loadSourceRevision = sourceSectionsRevisionProvider?()
         defer { if loadOwnership.current == loadRequest { isLoading = false } }
         activeSearchRequest = nil
         activeAttachmentSearchQueries = []
         let contentKey = "folder:\(reloadKey)"
         if loadedContentKey != contentKey { items = [] }
         loadedContentKey = contentKey
+        let itemIDsAtLoadStart = Set(items.map(\.id))
         isLoading = true
         isLoadingMore = false
         errorMessage = nil
@@ -1846,12 +2422,17 @@ struct UnifiedInboxListView: View {
         var loadedItems = items
         var nextCursors: [MailSourceID: UnifiedInboxPageCursor] = [:]
         var firstError: (any Error)?
+        if smartView?.workflowMode == .snoozed {
+            await reloadCachedSnoozedItems(request: loadRequest)
+            return
+        }
         let interval = MailUIPerformanceDiagnostics.beginInterval("Unified Inbox Reload")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
 
         let backendsByAccountID = backends.reduce(into: [BrevAccount.ID: any MailBackend]()) {
             $0[$1.account.id] = $1
         }
+        var loadedInboxSourceIDs = Set<MailSourceID>()
         await MailConcurrentWork.forEachResult(sourceSections) { section -> UnifiedInboxInitialLoadResult in
             guard let inbox = section.folders.first(where: { $0.role == .inbox }),
                   let backend = backendsByAccountID[section.account.id]
@@ -1877,6 +2458,16 @@ struct UnifiedInboxListView: View {
             guard loadOwnership.accepts(loadRequest) else { return }
             switch result {
             case .page(let section, let inbox, let headers, let nextPageToken):
+                guard !Task.isCancelled,
+                      let backend = backendsByAccountID[section.id.accountID],
+                      acceptsInboxPageLoad(
+                          request: loadRequest,
+                          sourceID: section.id,
+                          backendIdentity: ObjectIdentifier(backend),
+                          folderIDs: Set(section.folders.map(\.id)),
+                          sourceRevision: loadSourceRevision
+                      ) else { return }
+                loadedInboxSourceIDs.insert(section.id)
                 recordRecentRecipients(headers, account: section.account)
                 loadedItems.removeAll { $0.sourceID == section.id }
                 loadedItems.append(contentsOf: headers.map {
@@ -1896,6 +2487,12 @@ struct UnifiedInboxListView: View {
                 ) {
                     nextCursors[section.id] = cursor
                 }
+                loadedItems = UnifiedInboxPagination.preservingConcurrentItems(
+                    items,
+                    in: loadedItems,
+                    from: Set(sourceSections.map(\.id)),
+                    baselineItemIDs: itemIDsAtLoadStart
+                )
             case .failure(let message):
                 firstError = firstError ?? MailBackendError.backendSpecific(message: message)
             case .skipped:
@@ -1905,7 +2502,111 @@ struct UnifiedInboxListView: View {
             reconcileNavigationAfterItemsChanged()
         }
 
-        guard loadOwnership.accepts(loadRequest) else { return }
+        let wakeState = freshWorkflowState()
+        let wakeNow = Date()
+        let wakeRevision = snoozeWakeScheduleRevision
+        for section in sourceSections {
+            guard loadOwnership.accepts(loadRequest) else { return }
+            guard loadedInboxSourceIDs.contains(section.id) else { continue }
+            guard let inbox = section.folders.first(where: { $0.role == .inbox }),
+                  let backend = backendsByAccountID[section.account.id] else { continue }
+            let backendIdentity = ObjectIdentifier(backend)
+            let folderIDs = Set(section.folders.map(\.id))
+            let loadedHeaders = loadedItems.filter { $0.sourceID == section.id }.map(\.header)
+            do {
+                let wakeCandidates = try await loadExpiredInboxWakeCandidates(
+                    section: section,
+                    inboxFolder: inbox,
+                    backend: backend,
+                    loadedHeaders: loadedHeaders,
+                    snoozes: wakeState.snoozes,
+                    now: wakeNow,
+                    isEligible: snoozeWakePromotionEligible,
+                    isCurrent: {
+                        acceptsInboxWakeCandidateLoad(
+                            request: loadRequest,
+                            revision: wakeRevision,
+                            sourceID: section.id,
+                            backendIdentity: backendIdentity,
+                            folderIDs: folderIDs,
+                            sourceRevision: loadSourceRevision
+                        )
+                    }
+                )
+                guard acceptsInboxPageLoad(
+                    request: loadRequest,
+                    sourceID: section.id,
+                    backendIdentity: backendIdentity,
+                    folderIDs: folderIDs,
+                    sourceRevision: loadSourceRevision
+                ) else { return }
+                guard !Task.isCancelled else {
+                    isLoading = false
+                    return
+                }
+                let existingIDs = Set(loadedItems.filter { $0.sourceID == section.id }.map { $0.header.id })
+                loadedItems.append(contentsOf: wakeCandidates.filter { !existingIDs.contains($0.id) }.map {
+                    UnifiedInboxItem(
+                        sourceID: section.id,
+                        folder: inbox,
+                        header: $0,
+                        sourceTitle: section.title,
+                        sourceSubtitle: section.subtitle,
+                        archiveFolder: section.folders.first { $0.role == FolderRole.archive }
+                    )
+                })
+            } catch is CancellationError {
+                guard acceptsInboxPageLoad(
+                    request: loadRequest,
+                    sourceID: section.id,
+                    backendIdentity: backendIdentity,
+                    folderIDs: folderIDs,
+                    sourceRevision: loadSourceRevision
+                ) else { return }
+                guard !Task.isCancelled else {
+                    isLoading = false
+                    return
+                }
+            } catch {
+                guard acceptsInboxPageLoad(
+                    request: loadRequest,
+                    sourceID: section.id,
+                    backendIdentity: backendIdentity,
+                    folderIDs: folderIDs,
+                    sourceRevision: loadSourceRevision
+                ) else { return }
+                guard !Task.isCancelled else {
+                    isLoading = false
+                    return
+                }
+                if snoozeWakePromotionEligible {
+                    firstError = firstError ?? error
+                }
+            }
+        }
+
+        guard loadOwnership.accepts(loadRequest),
+              loadedInboxSourceIDs.allSatisfy({ sourceID in
+                  guard let section = sourceSections.first(where: { $0.id == sourceID }),
+                        let backend = backendsByAccountID[sourceID.accountID] else { return false }
+                  return acceptsInboxPageLoad(
+                      request: loadRequest,
+                      sourceID: sourceID,
+                      backendIdentity: ObjectIdentifier(backend),
+                      folderIDs: Set(section.folders.map(\.id)),
+                      sourceRevision: loadSourceRevision
+                  )
+              }) else { return }
+        guard !Task.isCancelled else {
+            isLoading = false
+            return
+        }
+        loadedItems = UnifiedInboxPagination.preservingConcurrentItems(
+            items,
+            in: loadedItems,
+            from: loadedInboxSourceIDs,
+            baselineItemIDs: itemIDsAtLoadStart
+        )
         items = UnifiedInboxPagination.sortedItems(loadedItems)
         reconcileNavigationAfterItemsChanged()
         pageCursors = nextCursors
@@ -1940,13 +2641,358 @@ struct UnifiedInboxListView: View {
         isLoading = false
     }
 
+    private func reloadCachedSnoozedItems(request: UUID) async {
+        let sourceRevision = sourceSectionsRevisionProvider?()
+        let workflowStateAtLoad = freshWorkflowState()
+        let sourceIDsToLoad = LocalMessageWorkflowSnoozedCachePolicy.sourceIDsToLoad(
+            visibleSourceIDs: sourceSections.map(\.id),
+            state: workflowStateAtLoad,
+            now: Date()
+        )
+        let currentBackends = currentBackendsProvider?() ?? backends
+        let backendsByAccountID = currentBackends.reduce(into: [BrevAccount.ID: any MailBackend]()) {
+            $0[$1.account.id] = $1
+        }
+        var successful: [MailSourceID: LocalMessageWorkflowSnoozedCacheSourceSnapshot] = [:]
+        var firstError: (any Error)?
+        for section in sourceSections where sourceIDsToLoad.contains(section.id) {
+            guard let backend = backendsByAccountID[section.account.id],
+                  backend.account.id == section.id.accountID else {
+                firstError = firstError ?? LocalMessageWorkflowConversationCacheError.sourceUnavailable
+                continue
+            }
+            guard !section.folders.isEmpty else {
+                firstError = firstError ?? LocalMessageWorkflowConversationCacheError.noKnownFolders
+                continue
+            }
+            let identity = ObjectIdentifier(backend)
+            let folderIDs = Set(section.folders.map(\.id))
+            do {
+                let candidates = try await LocalMessageWorkflowConversationCache.candidates(
+                    backend: backend,
+                    sourceID: section.id,
+                    folders: section.folders,
+                    anchors: [],
+                    isCurrent: {
+                        acceptsSnoozedCacheLoad(
+                            request: request,
+                            sourceID: section.id,
+                            backendIdentity: identity,
+                            folderIDs: folderIDs,
+                            sourceRevision: sourceRevision
+                        )
+                    }
+                )
+                guard acceptsSnoozedCacheLoad(
+                    request: request,
+                    sourceID: section.id,
+                    backendIdentity: identity,
+                    folderIDs: folderIDs,
+                    sourceRevision: sourceRevision
+                ) else { continue }
+                successful[section.id] = .init(
+                    backendIdentity: identity,
+                    folderIDs: folderIDs,
+                    candidates: candidates
+                )
+            } catch {
+                guard loadOwnership.accepts(request) else { return }
+                firstError = firstError ?? error
+            }
+        }
+
+        guard !Task.isCancelled,
+              loadOwnership.accepts(request),
+              sourceSectionsRevisionProvider?() == sourceRevision else { return }
+        let availableSources = Set(sourceSections.filter { section in
+            isSourceAvailable?(section.id) ?? true
+        }.map(\.id))
+        let snapshots = LocalMessageWorkflowSnoozedCachePolicy.mergingSuccessfulSources(
+            successful,
+            into: snoozedCacheSourceSnapshots,
+            availableSources: availableSources
+        )
+        let liveBackends = currentBackendsProvider?() ?? backends
+        var identitiesBySource: [MailSourceID: ObjectIdentifier] = [:]
+        var foldersBySource: [MailSourceID: Set<Folder.ID>] = [:]
+        for section in sourceSections {
+            guard let backend = liveBackends.first(where: { $0.account.id == section.id.accountID }) else { continue }
+            identitiesBySource[section.id] = ObjectIdentifier(backend)
+            foldersBySource[section.id] = Set(section.folders.map(\.id))
+        }
+        let candidates = LocalMessageWorkflowSnoozedCachePolicy.publishableCandidates(
+            from: snapshots,
+            availableSources: availableSources,
+            backendIdentities: identitiesBySource,
+            folderIDs: foldersBySource
+        )
+        snoozedCacheSourceSnapshots = snapshots
+        snoozedCacheCandidates = candidates.compactMap { candidate in
+            guard let section = sourceSections.first(where: { $0.id == candidate.sourceID }),
+                  let folder = section.folders.first(where: { $0.id == candidate.header.folderID }) else { return nil }
+            return UnifiedInboxItem(
+                sourceID: candidate.sourceID,
+                folder: folder,
+                header: candidate.header,
+                sourceTitle: section.title,
+                sourceSubtitle: section.subtitle,
+                archiveFolder: section.folders.first { $0.role == .archive }
+            )
+        }
+        let currentState = freshWorkflowState()
+        let now = Date()
+        let projection = workflowConversationProjectionCache.projection(
+            for: snoozedCacheCandidates,
+            state: currentState,
+            now: now
+        )
+        items = UnifiedInboxPagination.sortedItems(
+            LocalMessageWorkflowVisibilityPolicy.snoozedCacheItems(
+                snoozedCacheCandidates,
+                state: currentState,
+                now: now,
+                projection: projection
+            )
+        )
+        pageCursors = [:]
+        if let firstError {
+            let status = MessageListPresentation.partialLoadErrorStatus(for: firstError)
+            if items.isEmpty {
+                errorMessage = MessageListPresentation.loadErrorMessage(for: firstError)
+            } else {
+                partialLoadErrorStatus = status
+            }
+        } else {
+            errorMessage = nil
+            partialLoadErrorStatus = nil
+        }
+        reconcileNavigationAfterItemsChanged()
+        isLoading = false
+    }
+
+    private func acceptsSnoozedCacheLoad(
+        request: UUID,
+        sourceID: MailSourceID,
+        backendIdentity: ObjectIdentifier,
+        folderIDs: Set<Folder.ID>,
+        sourceRevision: Int?,
+    ) -> Bool {
+        guard loadOwnership.accepts(request),
+              let section = sourceSections.first(where: { $0.id == sourceID }),
+              Set(section.folders.map(\.id)) == folderIDs else { return false }
+        if let sourceSectionsRevisionProvider,
+           sourceSectionsRevisionProvider() != sourceRevision { return false }
+        if let isSourceAvailable, !isSourceAvailable(sourceID) { return false }
+        let currentBackends = currentBackendsProvider?() ?? backends
+        let currentBackendIdentity = currentBackends.first(where: { $0.account.id == sourceID.accountID })
+            .map(ObjectIdentifier.init)
+        return MessageListFolderLoadResponsePolicy.ownsSourceAndBackend(
+            sourceID: sourceID,
+            currentSourceID: section.id,
+            backendIdentity: backendIdentity,
+            currentBackendIdentity: currentBackendIdentity
+        )
+    }
+
+    private func reloadWaitingFollowUps(query: String? = nil) async {
+        guard !isWorkBlocked, !isMutating, !Task.isCancelled else { return }
+        let searchText = (query ?? navigation.searchText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = loadOwnership.begin()
+        let capturedRevision = sourceSectionsRevision
+        let capturedSections = currentSourceSectionsProvider()
+        let searchRequest = UnifiedInboxSearchRequest(
+            query: searchText,
+            sourceIDs: capturedSections.map(\.id),
+            execution: .cacheOnly
+        )
+        activeSearchRequest = nil
+        activeAttachmentSearchQueries = []
+        searchProgress = MailSearchProgressState()
+        if !searchText.isEmpty { activeSearchRequest = searchRequest }
+        defer {
+            if loadOwnership.current == request { isLoading = false }
+            if loadOwnership.current == request, activeSearchRequest == searchRequest { activeSearchRequest = nil }
+        }
+
+        func isCurrentRequest() -> Bool {
+            guard loadOwnership.accepts(request),
+                  currentSourceSectionsProvider().map(\.id) == searchRequest.sourceIDs,
+                  navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines) == searchText else { return false }
+            if searchText.isEmpty { return activeSearchRequest == nil }
+            return UnifiedInboxSearchResponsePolicy.canApplySearchResponse(
+                request: searchRequest,
+                activeRequest: activeSearchRequest,
+                currentSearchText: navigation.searchText,
+                currentSourceIDs: currentSourceSectionsProvider().map(\.id)
+            )
+        }
+
+        let contentKey = "waiting:\(reloadKey):\(searchText)"
+        if loadedContentKey != contentKey { items = [] }
+        loadedContentKey = contentKey
+        isLoading = true
+        isLoadingMore = false
+        errorMessage = nil
+        partialLoadErrorStatus = nil
+        loadMoreErrorStatus = nil
+        pageCursors = [:]
+
+        guard currentSourceSectionsRevisionProvider() == capturedRevision, isCurrentRequest() else { return }
+        let waitingSearchPlan = UnifiedInboxSearchPolicy.waitingSearchPlan(text: searchText)
+        let reminders = followUpSettingsProvider().reminders.filter {
+            $0.isAutomaticNoReply && !$0.isDismissed && !$0.isCompleted
+        }
+        let activeReminderLocations = Set(reminders.compactMap { reminder -> SourceMessageID? in
+            guard let metadata = reminder.noReplyMetadata,
+                  let identifier = NoReplyFollowUpReconciler.singleMessageIdentifier(metadata.expectedMessageID)
+            else { return nil }
+            return SourceMessageID(sourceID: metadata.sourceID, messageID: identifier)
+        })
+        var loadedItems = items.filter {
+            guard $0.folder.role == .sent,
+                  let identifier = NoReplyFollowUpReconciler.singleMessageIdentifier($0.header.messageID)
+            else { return false }
+            return activeReminderLocations.contains(SourceMessageID(sourceID: $0.sourceID, messageID: identifier))
+        }
+        var firstError: String?
+        for section in capturedSections {
+            guard isCurrentRequest() else { return }
+            let sectionReminders = reminders.filter { $0.noReplyMetadata?.sourceID == section.id }
+            guard !sectionReminders.isEmpty else {
+                loadedItems.removeAll { $0.sourceID == section.id }
+                continue
+            }
+            guard let backend = (currentBackendsProvider?() ?? backends).first(where: { $0.account.id == section.account.id })
+            else {
+                continue
+            }
+            let backendIdentity = ObjectIdentifier(backend as AnyObject)
+            let sentFolders = section.folders.filter { $0.role == .sent }
+            guard !sentFolders.isEmpty else { continue }
+            var headers: [MessageHeader] = []
+            var failed = false
+            for folder in sentFolders {
+                do {
+                    let cachedHeaders = try await backend.cachedMessageHeaders(in: folder, sourceID: section.id)
+                    headers.append(contentsOf: cachedHeaders)
+                } catch {
+                    firstError = firstError ?? error.localizedDescription
+                    failed = true
+                    break
+                }
+                guard isCurrentRequest(),
+                      currentSourceSectionsRevisionProvider() == capturedRevision,
+                      currentSourceSectionsProvider().contains(where: { $0.id == section.id }),
+                      let currentBackend = (currentBackendsProvider?() ?? backends)
+                      .first(where: { $0.account.id == section.id.accountID }),
+                      ObjectIdentifier(currentBackend as AnyObject) == backendIdentity
+                else { return }
+                let currentReminders = followUpSettingsProvider().reminders.filter {
+                    $0.isAutomaticNoReply && !$0.isDismissed && !$0.isCompleted
+                        && $0.noReplyMetadata?.sourceID == section.id
+                }
+                if currentReminders.isEmpty {
+                    loadedItems.removeAll { $0.sourceID == section.id }
+                    failed = true
+                    break
+                }
+            }
+            guard isCurrentRequest() else { return }
+            if failed { continue }
+
+            let currentReminders = followUpSettingsProvider().reminders.filter {
+                $0.isAutomaticNoReply && !$0.isDismissed && !$0.isCompleted
+                    && $0.noReplyMetadata?.sourceID == section.id
+            }
+            guard !currentReminders.isEmpty else {
+                loadedItems.removeAll { $0.sourceID == section.id }
+                continue
+            }
+            let waitingHeaders = NoReplyFollowUpWaitingProjection.headers(
+                sourceID: section.id,
+                sentFolderIDs: Set(sentFolders.map(\.id)),
+                cachedHeaders: headers,
+                reminders: currentReminders
+            )
+            let sentItems = waitingHeaders.compactMap { header -> UnifiedInboxItem? in
+                guard let folder = sentFolders.first(where: { $0.id == header.folderID }) else { return nil }
+                return UnifiedInboxItem(
+                    sourceID: section.id,
+                    folder: folder,
+                    header: header,
+                    sourceTitle: section.title,
+                    sourceSubtitle: section.subtitle,
+                    archiveFolder: section.folders.first { $0.role == .archive }
+                )
+            }
+            let filteredSentItems: [UnifiedInboxItem]
+            if waitingSearchPlan.searchesCachedPDFs {
+                do {
+                    filteredSentItems = try await CachedPDFSearch.filterItems(
+                        sentItems,
+                        plan: waitingSearchPlan,
+                        backend: backend,
+                        folders: sentFolders,
+                        sourceID: section.id
+                    )
+                } catch {
+                    firstError = firstError ?? error.localizedDescription
+                    continue
+                }
+                guard isCurrentRequest(),
+                      currentSourceSectionsRevisionProvider() == capturedRevision,
+                      currentSourceSectionsProvider().contains(where: { $0.id == section.id }),
+                      let currentBackend = (currentBackendsProvider?() ?? backends)
+                      .first(where: { $0.account.id == section.id.accountID }),
+                      ObjectIdentifier(currentBackend as AnyObject) == backendIdentity
+                else { return }
+            } else {
+                filteredSentItems = sentItems
+            }
+            loadedItems.removeAll { $0.sourceID == section.id }
+            loadedItems.append(contentsOf: filteredSentItems)
+        }
+        guard isCurrentRequest(), currentSourceSectionsRevisionProvider() == capturedRevision else { return }
+        let currentReminders = followUpSettingsProvider().reminders.filter {
+            $0.isAutomaticNoReply && !$0.isDismissed && !$0.isCompleted
+        }
+        let currentReminderLocations = Set(currentReminders.compactMap { reminder -> SourceMessageID? in
+            guard let metadata = reminder.noReplyMetadata,
+                  let identifier = NoReplyFollowUpReconciler.singleMessageIdentifier(metadata.expectedMessageID)
+            else { return nil }
+            return SourceMessageID(sourceID: metadata.sourceID, messageID: identifier)
+        })
+        let currentSourceIDs = Set(currentSourceSectionsProvider().map(\.id))
+        let waitingSearchQuery = waitingSearchPlan.query
+        items = UnifiedInboxPagination.sortedItems(loadedItems.filter { item in
+            guard item.folder.role == .sent,
+                  currentSourceIDs.contains(item.sourceID),
+                  let identifier = NoReplyFollowUpReconciler.singleMessageIdentifier(item.header.messageID)
+            else { return false }
+            guard currentReminderLocations.contains(SourceMessageID(sourceID: item.sourceID, messageID: identifier))
+            else { return false }
+            return waitingSearchPlan.searchesCachedPDFs || waitingSearchQuery.matches(item.header)
+        })
+        reconcileNavigationAfterItemsChanged()
+        if let firstError {
+            if items.isEmpty {
+                errorMessage = firstError
+            } else {
+                partialLoadErrorStatus = MessageListPresentation.partialLoadErrorStatus(
+                    for: MailBackendError.backendSpecific(message: firstError)
+                )
+            }
+        }
+    }
+
     private func reloadSavedSearch(_ query: SmartMailbox.SavedQuery) async {
         guard !isWorkBlocked, !isMutating, !Task.isCancelled else { return }
         let request = loadOwnership.begin()
         defer { if loadOwnership.current == request { isLoading = false } }
         activeSearchRequest = nil
         activeAttachmentSearchQueries = []
-        let contentKey = "saved:\(reloadKey)"
+        let pdfPlan = NaturalLanguageSearchPlanner.plan(for: trimmedSearchText, execution: .cacheOnly)
+        let contentKey = savedContentKey(refinement: pdfPlan)
         if loadedContentKey != contentKey { items = [] }
         loadedContentKey = contentKey
         loadedSavedQuery = nil
@@ -1962,7 +3008,15 @@ struct UnifiedInboxListView: View {
         await MailConcurrentWork.forEachResult(sourceSections) { section -> ([UnifiedInboxItem], String?) in
             guard let backend = byAccount[section.account.id] else { return ([], nil) }
             do {
-                return try await (SavedSearchMessageLoader.load(section: section, backend: backend, query: query), nil)
+                let rows = try await SavedSearchMessageLoader.load(section: section, backend: backend, query: query)
+                let filtered = try await CachedPDFSearch.filterItems(
+                    rows,
+                    plan: pdfPlan,
+                    backend: backend,
+                    folders: section.folders,
+                    sourceID: section.id
+                )
+                return (filtered, nil)
             } catch {
                 return ([], error.localizedDescription)
             }
@@ -2011,22 +3065,33 @@ struct UnifiedInboxListView: View {
         await searchWork.run { await performSearch(query: query) }
     }
 
+    private func savedContentKey(refinement: NaturalLanguageSearchPlan) -> String {
+        "saved:\(reloadKey):\(refinement.searchesCachedPDFs ? refinement.originalText : "")"
+    }
+
     private func performSearch(query: String) async {
         if let savedSearchQuery {
-            if loadedContentKey != "saved:\(reloadKey)" || loadedSavedQuery != savedSearchQuery {
+            let refinement = NaturalLanguageSearchPlanner.plan(for: query, execution: .cacheOnly)
+            if loadedContentKey != savedContentKey(refinement: refinement) || loadedSavedQuery != savedSearchQuery {
                 await reloadSavedSearch(savedSearchQuery)
             }
             return
         }
+        if smartView?.id == MailboxSmartView.waiting.id {
+            await reloadWaitingFollowUps(query: query)
+            return
+        }
         guard !isWorkBlocked, !isMutating, !Task.isCancelled else { return }
-        let contentKey = "search:\(reloadKey):\(query):\(navigation.searchExecution)"
+        let contentKey = "search:\(reloadKey):\(query):\(navigation.searchExecution):\(effectiveSearchScope.rawValue)"
         if loadedContentKey != contentKey { items = [] }
         loadedContentKey = contentKey
         let sourceIDs = sourceSections.map(\.id)
         let request = UnifiedInboxSearchRequest(
             query: query,
             sourceIDs: sourceIDs,
-            execution: navigation.searchExecution
+            execution: navigation.searchExecution,
+            searchAllFolders: isCrossAccountFolderSearch,
+            searchScope: effectiveSearchScope
         )
         let loadRequest = loadOwnership.begin()
         defer { if loadOwnership.current == loadRequest { isLoading = false } }
@@ -2042,16 +3107,18 @@ struct UnifiedInboxListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Unified Inbox Search")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
 
-        let searchPlans = UnifiedInboxSearchPolicy.searchPlans(
+        let (searchPlans, unavailableServerCount) = UnifiedInboxSearchPolicy.searchPlans(
             text: query,
             from: sourceSections,
             execution: navigation.searchExecution,
+            searchAllFolders: isCrossAccountFolderSearch,
+            searchScope: effectiveSearchScope,
             capabilities: { sourceID in
                 backend(for: sourceID)?.capabilities ?? []
             }
         )
         let progressRequest = searchProgress.begin(sources: searchPlans.map { $0.source.sourceID })
-        activeAttachmentSearchQueries = searchPlans.map(\.query)
+        activeAttachmentSearchQueries = searchPlans.filter { $0.cachedPDFFolders == nil }.map(\.query)
         var loadedItems: [UnifiedInboxItem] = []
         var firstError: (any Error)?
         let backendsByAccountID = Dictionary(backends.map { ($0.account.id, $0) }) { _, latest in latest }
@@ -2064,7 +3131,8 @@ struct UnifiedInboxListView: View {
             }
             do {
                 let headers = try await MailSearchExecution
-                    .run(backend: backend, query: plan.query, sourceID: source.sourceID) { update in
+                    .run(backend: backend, query: plan.query, sourceID: source.sourceID,
+                         cachedPDFFolders: plan.cachedPDFFolders) { update in
                         await MainActor.run {
                             guard loadOwnership.accepts(loadRequest), UnifiedInboxSearchResponsePolicy.canApplySearchResponse(
                                 request: request, activeRequest: activeSearchRequest, currentSearchText: navigation.searchText,
@@ -2144,10 +3212,10 @@ struct UnifiedInboxListView: View {
                 skippedSourceCount: skippedCount,
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
-        } else if skippedCount > 0 {
+        } else if unavailableServerCount > 0 {
             partialLoadErrorStatus = MessageListFooterStatus(
                 message: String(
-                    localized: "\(skippedCount) mailboxes skipped because server search is unavailable.",
+                    localized: "\(unavailableServerCount) mailboxes skipped because server search is unavailable.",
                     bundle: .module
                 ),
                 actionTitle: String(localized: "Refresh", bundle: .module)
@@ -2281,13 +3349,83 @@ struct UnifiedInboxListView: View {
         )
     }
 
-    private var workflowNavigationItems: [UnifiedInboxItem] {
-        // Use the list's full visibility predicate and ordering, while retaining
-        // thread members for expanded-row and reader navigation.
-        makeVisibleItems(
-            pinnedMessageIDs: UnifiedInboxPresentationSnapshot.pinnedMessageIDs(from: pinnedMessageIDsRaw),
-            now: Date(), calendar: calendar, groupThreads: false
-        ).items
+    /// Reuses the cached ungrouped projection computed alongside `presentationSnapshotCache`
+    /// so row selection and arrow-key navigation avoid re-running `makeVisibleItems`.
+    @MainActor
+    final class NavigationItemsCache {
+        private var key: UnifiedInboxPresentationSnapshotCache.Key?
+        private var storedItems: [UnifiedInboxItem]?
+        private var ungroupedItems: [UnifiedInboxItem]?
+        private var headersBySourceID: [MailSourceID: [MessageHeader]] = [:]
+
+        func store(
+            _ ungroupedItems: [UnifiedInboxItem],
+            for key: UnifiedInboxPresentationSnapshotCache.Key,
+            sourceItems: [UnifiedInboxItem]
+        ) {
+            self.key = key
+            storedItems = sourceItems
+            self.ungroupedItems = ungroupedItems
+            headersBySourceID.removeAll(keepingCapacity: true)
+        }
+
+        func headers(
+            for sourceID: MailSourceID,
+            key: UnifiedInboxPresentationSnapshotCache.Key,
+            sourceItems: [UnifiedInboxItem],
+            fallback: () -> [UnifiedInboxItem]
+        ) -> [MessageHeader] {
+            if self.key == key, let storedItems,
+               sourceItems.sharesRetainedBuffer(with: storedItems),
+               let ungroupedItems {
+                if let cached = headersBySourceID[sourceID] {
+                    return cached
+                }
+                let headers = ungroupedItems
+                    .filter { $0.sourceID == sourceID }
+                    .map(\.header)
+                headersBySourceID[sourceID] = headers
+                return headers
+            }
+            let computed = fallback()
+            store(computed, for: key, sourceItems: sourceItems)
+            let headers = computed
+                .filter { $0.sourceID == sourceID }
+                .map(\.header)
+            headersBySourceID[sourceID] = headers
+            return headers
+        }
+    }
+
+    private func workflowNavigationHeaders(for sourceID: MailSourceID) -> [MessageHeader] {
+        let now = Date()
+        let key = presentationSnapshotKey(now: now)
+        return navigationItemsCache.headers(for: sourceID, key: key, sourceItems: items) {
+            // Use the list's full visibility predicate and ordering, while retaining
+            // thread members for expanded-row and reader navigation.
+            makeVisibleItems(
+                pinnedMessageIDs: UnifiedInboxPresentationSnapshot.pinnedMessageIDs(from: pinnedMessageIDsRaw),
+                now: now,
+                calendar: calendar,
+                groupThreads: false
+            ).items
+        }
+    }
+
+    private func applyLocalReadStateMutation(_ mutation: MailNavigationState.LocalReadStateMutation?) {
+        guard let mutation else { return }
+        let updatedIDs = Set(mutation.messageIDs)
+        for index in items.indices {
+            guard items[index].folder.id == mutation.folderID,
+                  updatedIDs.contains(items[index].header.id)
+            else { continue }
+            if let sourceID = mutation.sourceID, items[index].sourceID != sourceID {
+                continue
+            }
+            if items[index].header.isRead != mutation.isRead {
+                items[index].header.isRead = mutation.isRead
+            }
+        }
     }
 
     func openInNewWindow(_ item: UnifiedInboxItem) {
@@ -2312,7 +3450,7 @@ struct UnifiedInboxListView: View {
         navigation.selectMessage(
             item.header,
             in: item.sourceID,
-            headers: workflowNavigationItems.filter { $0.sourceID == item.sourceID }.map(\.header),
+            headers: workflowNavigationHeaders(for: item.sourceID),
             expandsSelectedMessage: expandsSelectedMessage
         )
         if clearsBulkSelection {
@@ -2323,9 +3461,7 @@ struct UnifiedInboxListView: View {
 
     private func reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: Bool = false) {
         if let selectedSourceID = navigation.selectedSourceID {
-            let sourceHeaders = workflowNavigationItems
-                .filter { $0.sourceID == selectedSourceID }
-                .map(\.header)
+            let sourceHeaders = workflowNavigationHeaders(for: selectedSourceID)
             navigation.replaceCurrentFolderHeaders(
                 sourceHeaders,
                 selectFirstIfNeeded: selectFirstIfNeeded
@@ -2379,20 +3515,38 @@ struct UnifiedInboxListView: View {
     /// across sources, matching the merged timeline. The bulk set is
     /// preserved (MessageListView's contract) so Return can keep toggling
     /// rows into a selection after moving.
-    private func selectAdjacentItem(forward: Bool) {
-        let items = keyboardNavigableItems
-        guard !items.isEmpty else { return }
+    private func selectAdjacentItem(forward: Bool, claimsKeyboardFocus: Bool = true) {
+        if let item = Self.adjacentItem(in: keyboardNavigableItems, navigation: navigation, forward: forward) {
+            selectMessage(item, claimsKeyboardFocus: claimsKeyboardFocus, clearsBulkSelection: false)
+        }
+    }
+
+    static func adjacentItem(in items: [UnifiedInboxItem], navigation: MailNavigationState, forward: Bool) -> UnifiedInboxItem? {
         guard let index = items.firstIndex(where: {
             $0.header.id == navigation.selectedMessageID
                 && $0.sourceID == navigation.selectedSourceID
         }) else {
-            selectMessage(forward ? items[0] : items[items.count - 1], clearsBulkSelection: false)
-            return
+            return forward ? items.first : items.last
         }
         let nextIndex = index + (forward ? 1 : -1)
-        if items.indices.contains(nextIndex) {
-            selectMessage(items[nextIndex], clearsBulkSelection: false)
+        return items.indices.contains(nextIndex) ? items[nextIndex] : nil
+    }
+
+    /// Single-key mail actions with the list focused (#300).
+    private func performSingleKeyShortcut(_ shortcut: MailSingleKeyShortcut) -> Bool {
+        guard navigation.presentedSheet == nil else { return false }
+        if shortcut == .previous || shortcut == .next {
+            selectAdjacentItem(forward: shortcut == .next)
+            return true
         }
+        guard selectedItemIDs.isEmpty, !isMutationActionBlocked, let action = shortcut.menuAction,
+              let item = presentationSnapshot.shortcutTarget(
+                  messageID: navigation.selectedMessageID,
+                  source: navigation.selectedSourceID
+              ),
+              contextMenuPresentation(for: item).action(action)?.isEnabled == true else { return false }
+        performRowMailAction(action, for: item)
+        return true
     }
 
     /// Return activates the selected row like a click: drafts reopen in
@@ -2740,35 +3894,157 @@ struct UnifiedInboxListView: View {
 
     private func snooze(items targetItems: [UnifiedInboxItem], until wakeAt: Date) {
         guard !targetItems.isEmpty else { return }
-        let previousState = localMessageWorkflowState
-        var nextState = localMessageWorkflowState
-        for sourceMessageID in sourceMessageIDs(for: targetItems) {
-            nextState = LocalMessageWorkflowStatePolicy.snoozing(
-                sourceMessageID,
-                until: wakeAt,
-                in: nextState
-            )
+        let itemsBySource = Dictionary(grouping: targetItems, by: \.sourceID)
+        var backendsBySource: [MailSourceID: any MailBackend] = [:]
+        var foldersBySource: [MailSourceID: [Folder]] = [:]
+        var folderIDsBySource: [MailSourceID: Set<Folder.ID>] = [:]
+        for (sourceID, sourceItems) in itemsBySource {
+            guard let section = sourceSections.first(where: { $0.id == sourceID }),
+                  let currentBackend = backend(for: sourceID),
+                  currentBackend.account.id == sourceID.accountID,
+                  sourceItems.allSatisfy({ item in section.folders.contains { $0.id == item.folder.id } }) else {
+                mutationErrorStatus = MessageListPresentation.mutationErrorStatus(
+                    for: LocalMessageWorkflowConversationCacheError.sourceUnavailable
+                )
+                return
+            }
+            backendsBySource[sourceID] = currentBackend
+            foldersBySource[sourceID] = section.folders
+            folderIDsBySource[sourceID] = Set(sourceItems.map(\.folder.id))
         }
-        saveLocalMessageWorkflowState(nextState)
-        removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
-        pushLocalWorkflowUndo(
-            description: targetItems.count == 1 ? "Snoozed" : "Snoozed \(targetItems.count) messages",
-            previousState: previousState
-        )
+
+        workflowSnoozeLookupTask?.cancel()
+        workflowSnoozeRequestGeneration += 1
+        let generation = workflowSnoozeRequestGeneration
+        let expectedState = freshWorkflowState()
+        let backendIdentities = backendsBySource.mapValues { ObjectIdentifier($0) }
+        let sourceIDs = Set(itemsBySource.keys)
+        let expectedSourceRevision = sourceSectionsRevisionProvider?()
+        let targetCandidates = targetItems.map {
+            LocalMessageWorkflowCandidate(sourceID: $0.sourceID, header: $0.header)
+        }
+        mutationErrorStatus = nil
+
+        workflowSnoozeLookupTask = Task { @MainActor in
+            do {
+                var candidates: [LocalMessageWorkflowCandidate] = []
+                for (sourceID, sourceItems) in itemsBySource {
+                    guard let sourceBackend = backendsBySource[sourceID],
+                          let sourceFolders = foldersBySource[sourceID] else {
+                        throw LocalMessageWorkflowConversationCacheError.sourceUnavailable
+                    }
+                    let sourceCandidates = try await LocalMessageWorkflowConversationCache.candidates(
+                        backend: sourceBackend,
+                        sourceID: sourceID,
+                        folders: sourceFolders,
+                        anchors: sourceItems.map(\.header),
+                        isCurrent: {
+                            isCurrentWorkflowSnoozeLookup(
+                                generation: generation,
+                                sourceIDs: sourceIDs,
+                                backendIdentities: backendIdentities,
+                                folderIDs: folderIDsBySource,
+                                sourceRevision: expectedSourceRevision
+                            )
+                        }
+                    )
+                    candidates.append(contentsOf: sourceCandidates)
+                }
+                guard isCurrentWorkflowSnoozeLookup(
+                    generation: generation,
+                    sourceIDs: sourceIDs,
+                    backendIdentities: backendIdentities,
+                    folderIDs: folderIDsBySource,
+                    sourceRevision: expectedSourceRevision
+                ) else { return }
+
+                guard let transaction = LocalMessageWorkflowSnoozeTransaction.applying(
+                    candidates: candidates,
+                    affectedCandidates: targetCandidates,
+                    basedOn: expectedState,
+                    latestState: { freshWorkflowState() },
+                    mutation: { state, projection in
+                        let result = LocalMessageWorkflowConversationMutationPolicy.snoozing(
+                            targetCandidates,
+                            until: wakeAt,
+                            projection: projection,
+                            in: state
+                        )
+                        return (state: result.state, value: result)
+                    }
+                ) else {
+                    workflowSnoozeLookupTask = nil
+                    mutationErrorStatus = MessageListPresentation.mutationErrorStatus(
+                        for: LocalMessageWorkflowConversationCacheError.workflowChanged
+                    )
+                    return
+                }
+                guard isCurrentWorkflowSnoozeLookup(
+                    generation: generation,
+                    sourceIDs: sourceIDs,
+                    backendIdentities: backendIdentities,
+                    folderIDs: folderIDsBySource,
+                    sourceRevision: expectedSourceRevision
+                ) else { return }
+                let result = transaction.value
+                workflowSnoozeLookupTask = nil
+                saveLocalMessageWorkflowState(result.state)
+                removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
+                pushLocalWorkflowUndo(
+                    description: targetItems.count == 1 ? "Snoozed" : "Snoozed \(targetItems.count) messages",
+                    previousState: transaction.previousState
+                )
+                if !result.limitedMessageIDs.isEmpty {
+                    mutationErrorStatus = MessageListFooterStatus(
+                        message: String(
+                            localized: "Messages without usable reply identifiers were snoozed individually.",
+                            bundle: .module
+                        ),
+                        actionTitle: String(localized: "Refresh", bundle: .module)
+                    )
+                }
+            } catch {
+                guard isCurrentWorkflowSnoozeLookup(
+                    generation: generation,
+                    sourceIDs: sourceIDs,
+                    backendIdentities: backendIdentities,
+                    folderIDs: folderIDsBySource,
+                    sourceRevision: expectedSourceRevision
+                ) else { return }
+                workflowSnoozeLookupTask = nil
+                if !(error is CancellationError) {
+                    mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
+                }
+            }
+        }
     }
 
     private func clearSnooze(items targetItems: [UnifiedInboxItem]) {
         guard !targetItems.isEmpty else { return }
-        let previousState = localMessageWorkflowState
-        let nextState = LocalMessageWorkflowStatePolicy.clearingSnooze(
-            sourceMessageIDs(for: targetItems),
-            in: localMessageWorkflowState
-        )
-        saveLocalMessageWorkflowState(nextState)
+        let candidates = targetItems.map {
+            LocalMessageWorkflowCandidate(sourceID: $0.sourceID, header: $0.header)
+        }
+        let currentState = freshWorkflowState()
+        let allCandidates = (smartView?.workflowMode == .snoozed ? snoozedCacheCandidates : items).map {
+            LocalMessageWorkflowCandidate(sourceID: $0.sourceID, header: $0.header)
+        }
+        guard let transaction = LocalMessageWorkflowSnoozeTransaction.applying(
+            candidates: allCandidates,
+            affectedCandidates: candidates,
+            basedOn: currentState,
+            latestState: { freshWorkflowState() },
+            mutation: { state, projection in
+                let nextState = LocalMessageWorkflowConversationMutationPolicy.clearingSnooze(
+                    candidates, projection: projection, in: state
+                )
+                return (state: nextState, value: ())
+            }
+        ) else { return }
+        saveLocalMessageWorkflowState(transaction.state)
         removeSelectionAndReconcileAfterLocalWorkflowMutation(targetItems)
         pushLocalWorkflowUndo(
             description: targetItems.count == 1 ? "Unsnoozed" : "Unsnoozed \(targetItems.count) messages",
-            previousState: previousState
+            previousState: transaction.previousState
         )
     }
 
@@ -2826,9 +4102,53 @@ struct UnifiedInboxListView: View {
         workflowLookupCache.lookup(for: localMessageWorkflowState)
     }
 
+    private var workflowConversationProjection: LocalMessageWorkflowConversationProjection {
+        workflowConversationProjectionCache.projection(
+            for: smartView?.workflowMode == .snoozed ? snoozedCacheCandidates : items,
+            state: localMessageWorkflowState
+        )
+    }
+
+    private func freshWorkflowState() -> LocalMessageWorkflowState {
+        currentWorkflowStateProvider?() ?? localMessageWorkflowState
+    }
+
+    private func invalidatePendingSnoozeLookup() {
+        workflowSnoozeRequestGeneration += 1
+        workflowSnoozeLookupTask?.cancel()
+        workflowSnoozeLookupTask = nil
+    }
+
+    private func isCurrentWorkflowSnoozeLookup(
+        generation: Int,
+        sourceIDs: Set<MailSourceID>,
+        backendIdentities: [MailSourceID: ObjectIdentifier],
+        folderIDs: [MailSourceID: Set<Folder.ID>],
+        sourceRevision: Int?
+    ) -> Bool {
+        guard !Task.isCancelled, workflowSnoozeRequestGeneration == generation else { return false }
+        if let sourceSectionsRevisionProvider,
+           sourceSectionsRevisionProvider() != sourceRevision { return false }
+        for sourceID in sourceIDs {
+            guard let section = sourceSections.first(where: { $0.id == sourceID }),
+                  let expectedFolders = folderIDs[sourceID],
+                  expectedFolders.isSubset(of: Set(section.folders.map(\.id))) else { return false }
+            if let isSourceAvailable, !isSourceAvailable(sourceID) { return false }
+            guard let backendIdentity = backendIdentities[sourceID],
+                  LocalMessageWorkflowSnoozeOwnership.isCurrentBackend(
+                      backendIdentity: backendIdentity,
+                      sourceID: sourceID,
+                      in: currentBackendsProvider?() ?? backends
+                  ) else { return false }
+        }
+        return true
+    }
+
     private func isSnoozed(_ item: UnifiedInboxItem) -> Bool {
-        workflowLookup.isSnoozed(
-            SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
+        workflowConversationProjection.isSnoozed(
+            SourceMessageID(sourceID: item.sourceID, messageID: item.header.id),
+            header: item.header,
+            at: Date()
         )
     }
 
@@ -2866,7 +4186,6 @@ struct UnifiedInboxListView: View {
 
     private func saveLocalMessageWorkflowState(_ state: LocalMessageWorkflowState) {
         localMessageWorkflowState = state
-        LocalMessageWorkflowStateStorage.save(state)
     }
 
     private func removeSelectionAndReconcileAfterLocalWorkflowMutation(
@@ -2891,7 +4210,6 @@ struct UnifiedInboxListView: View {
         undoQueue?.push(UndoableMutation(description: description) {
             await MainActor.run {
                 localMessageWorkflowState = previousState
-                LocalMessageWorkflowStateStorage.save(previousState)
                 reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: true)
             }
         })
@@ -2988,7 +4306,7 @@ struct UnifiedInboxListView: View {
     }
 
     private func backend(for sourceID: MailSourceID) -> (any MailBackend)? {
-        backends.first { $0.account.id == sourceID.accountID }
+        (currentBackendsProvider?() ?? backends).first { $0.account.id == sourceID.accountID }
     }
 
     private func saveMessageAsEML(_ item: UnifiedInboxItem) {

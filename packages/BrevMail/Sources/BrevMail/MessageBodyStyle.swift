@@ -45,10 +45,16 @@ struct MessageBodyStyle: Equatable, Sendable {
     let colorSchemeMeta: String
     let forcesOriginalLightCanvas: Bool
 
-    static let defaultLineHeight = 1.5
+    static let defaultLineHeight = 1.55
 
     /// Roughly 72 average-width characters, scaled with the reader's resolved font size.
     var maximumReadingWidth: CGFloat { bodyPointSize * 36 }
+
+    /// Extra line spacing for native SwiftUI plain-text bodies so their
+    /// vertical rhythm aligns with the HTML reader's `line-height`.
+    var swiftUILineSpacing: CGFloat {
+        max(0, (bodyPointSize * CGFloat(lineHeight - 1.25)).rounded())
+    }
 
     static func resolve(
         theme: BrevTheme,
@@ -148,6 +154,7 @@ struct MessageBodyStyle: Equatable, Sendable {
         html,body{margin:0;padding:0;background:\(baseBackground);\
         color:\(bodyTextColor);\
         font:\(Int(bodyPointSize))px \(fontFamily.cssFamily);\
+        font-weight:400;-webkit-font-smoothing:antialiased;\
         line-height:\(lineHeight);-webkit-text-size-adjust:100%;}\
         body{box-sizing:border-box;padding:\(inset)px;}\
         .brev-plain-text{max-width:72ch;overflow-wrap:anywhere;}\
@@ -167,6 +174,17 @@ struct MessageBodyStyle: Equatable, Sendable {
         pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;\
         white-space:pre-wrap;word-break:break-word;\
         background:\(codeBackgroundCSS)}\
+        pre{padding:10px 12px;border-radius:6px;border:1px solid \(borderColorCSS);\
+        margin:8px 0;overflow-x:auto}\
+        code{padding:1px 4px;border-radius:4px}\
+        pre code{padding:0;background:transparent;border:0}\
+        table{border-collapse:collapse;margin:8px 0;max-width:100%}\
+        th,td{border:1px solid \(borderColorCSS);padding:6px 10px;\
+        text-align:left;vertical-align:top}\
+        th{font-weight:600;background:\(metadataBackgroundCSS)}\
+        h1{font-size:1.5em;margin:.6em 0 .35em}\
+        h2{font-size:1.3em;margin:.55em 0 .3em}\
+        h3{font-size:1.15em;margin:.5em 0 .25em}\
         \(darkOverrides)
         """
     }

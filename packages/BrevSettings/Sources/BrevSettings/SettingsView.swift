@@ -67,6 +67,7 @@ public struct SettingsView: View {
     private let onSignInRestoredAccount: (AccountBackupEntry) -> Void
     private let onAIProviderConfigurationChanged: () async -> Void
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
+    private let backgroundIndexingModel: BackgroundIndexingStatusModel?
     private let onClose: (() -> Void)?
     private let allFolders: [Folder]
     private let currentFolderSourceID: MailSourceID?
@@ -106,6 +107,7 @@ public struct SettingsView: View {
         onSignInRestoredAccount: @escaping (AccountBackupEntry) -> Void = { _ in },
         onAIProviderConfigurationChanged: @escaping () async -> Void = {},
         onSignInCodeConsentChanged: @escaping (BrevAccount.ID) -> Void = { _ in },
+        backgroundIndexingModel: BackgroundIndexingStatusModel? = nil,
         onClose: (() -> Void)? = nil
     ) {
         self.accountStore = accountStore
@@ -165,6 +167,7 @@ public struct SettingsView: View {
         self.linkedSourcesProvider = linkedSourcesProvider
         self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
         self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
+        self.backgroundIndexingModel = backgroundIndexingModel
         self.onSignInRestoredAccount = onSignInRestoredAccount
         self.onClose = onClose
     }
@@ -332,6 +335,7 @@ public struct SettingsView: View {
             #endif
             #if os(iOS)
             .listStyle(.insetGrouped)
+            .settingsScrollEdgeChrome()
             #else
             .listStyle(.plain)
             #endif
@@ -420,7 +424,10 @@ public struct SettingsView: View {
             prompt: String(localized: "Search Settings", bundle: .module)
         )
         .scrollContentBackground(.hidden)
-        .background(BrevWindowSurfaceBackground(role: .sidebar).ignoresSafeArea())
+        #if os(iOS)
+            .settingsScrollEdgeChrome()
+        #endif
+            .background(BrevWindowSurfaceBackground(role: .sidebar).ignoresSafeArea())
         #if os(macOS)
             .background(BrevSplitViewColumnTransparencyFixer())
             // Handle arrows when the native sidebar list itself holds keyboard focus.
@@ -504,7 +511,10 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private var pluginSettingsGroup: some View {
-        let contributions = BrevPluginRegistry.shared.registeredContributions(for: .settingsPanel)
+        let contributions = SettingsPluginVisibilityPolicy.visibleSettingsContributions(
+            BrevPluginRegistry.shared.registeredContributions(for: .settingsPanel),
+            defaults: settingsStore.defaults
+        )
         if !contributions.isEmpty {
             Section {
                 ForEach(contributions) { contribution in
@@ -628,7 +638,8 @@ public struct SettingsView: View {
                 account: currentAccount,
                 backend: currentBackend,
                 settingsStore: settingsStore,
-                localBackend: backendProvider(LocalMailBackend.accountID) as? LocalMailBackend
+                localBackend: backendProvider(LocalMailBackend.accountID) as? LocalMailBackend,
+                backgroundIndexingModel: backgroundIndexingModel
             )
             .id(selectedSourceID?.accountID)
         case .calendarContacts:
@@ -652,10 +663,18 @@ public struct SettingsView: View {
             )
         case .security:
             SecuritySection(settingsStore: settingsStore)
+        case .agentAccess:
+            AgentAccessSection(
+                settingsStore: settingsStore,
+                accounts: accounts
+            )
         case .preferenceSync:
             PreferenceSyncSection(settingsStore: settingsStore)
         case .privacy:
-            PrivacySection(settingsStore: settingsStore)
+            PrivacySection(
+                settingsStore: settingsStore,
+                onAIProviderConfigurationChanged: onAIProviderConfigurationChanged
+            )
         case .notifications:
             NotificationSection(
                 settingsStore: settingsStore,
@@ -736,7 +755,7 @@ public struct SettingsView: View {
         detail(for: section)
             .environment(\.settingsScopeCaption, settingsScopeCaption(for: section))
             .environment(\.settingsScopeAccessory, inlineSettingsScope(for: section))
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+            .background(theme.bgSecondary.color.ignoresSafeArea())
         #else
         VStack(spacing: 0) {
             settingsScope(for: section)
@@ -971,6 +990,36 @@ private extension View {
         #else
         self
         #endif
+    }
+}
+
+enum SettingsPluginVisibilityPolicy {
+    static let defaultIsDebugBuild: Bool = {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }()
+
+    /// Filters settings panel contributions so the built-in Example Plugin stays
+    /// hidden from default/production Settings unless running a debug build with
+    /// an explicit opt-in (`BREV_SHOW_EXAMPLE_PLUGIN=1` or Developer → Show
+    /// Example Plugin).
+    static func visibleSettingsContributions(
+        _ contributions: [RegisteredContribution],
+        isDebugBuild: Bool = defaultIsDebugBuild,
+        defaults: UserDefaults = .standard,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [RegisteredContribution] {
+        let allowsExamplePlugin = DeveloperSettings.isExamplePluginEnabled(
+            environment: environment,
+            defaults: defaults,
+            isDeveloperBuild: isDebugBuild
+        )
+        return contributions.filter { contribution in
+            contribution.pluginID != DeveloperSettings.examplePluginIdentifier || allowsExamplePlugin
+        }
     }
 }
 

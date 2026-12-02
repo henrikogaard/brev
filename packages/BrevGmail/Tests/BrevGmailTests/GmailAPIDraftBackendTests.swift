@@ -159,6 +159,7 @@ struct GmailAPIDraftBackendTests {
             store: SQLiteGmailAccountStore(databaseURL: url)
         )
         try await backend.connect()
+        #expect(!backend.extendedCapabilities.contains(.outboundSMIME))
         let draft = Draft(id: "protected", to: [.init(email: "to@example.org")], subject: "Protected",
                           scheduledFor: Date().addingTimeInterval(3600), securityMode: mode)
         await #expect(throws: OutboundCryptoEngineUnavailableError.self) { _ = try await backend.send(draft: draft) }
@@ -510,6 +511,37 @@ struct GmailAPIDraftBackendTests {
         #expect(await transport.deletedDraftIDs() == ["remote-draft-1"])
     }
 
+    @Test("saving an opted-in existing Gmail draft writes its canonical RFC Message-ID")
+    func optedInExistingDraftSaveWritesCanonicalMessageID() async throws {
+        let transport = DraftBackendTransport()
+        let backend = Self.backend(transport: transport)
+        try await backend.connect()
+        let draftID = "canonical-follow-up"
+        let expectedMessageID = MIMEMessageBuilder.messageIDHeaderValue(
+            draftID: draftID,
+            fromEmail: "primary@example.com"
+        )
+        let followUpRequest = DraftNoReplyFollowUpRequest(expectedMessageID: expectedMessageID)
+        let draft = Draft(
+            id: draftID,
+            remoteID: "existing-remote-draft",
+            to: [Correspondent(email: "to@example.com")],
+            subject: "No-reply draft",
+            htmlBody: "<p>Preserved Gmail content</p>",
+            scheduledFor: Date(timeIntervalSince1970: 2_000_000_000),
+            followUpRequest: followUpRequest
+        )
+
+        let saved = try await backend.save(draft: draft)
+
+        let rawMIME = try #require(await transport.createdRawMIME())
+        #expect(await transport.updatedDraftID() == "existing-remote-draft")
+        #expect(rawMIME.contains("Message-ID: \(expectedMessageID)"))
+        #expect(saved.followUpRequest == followUpRequest)
+        #expect(saved.scheduledFor == draft.scheduledFor)
+        #expect(saved.htmlBody == draft.htmlBody)
+    }
+
     @Test("preserves the provider-neutral thread ID across draft writes and raw sends")
     func preservesThreadIDAcrossWritesAndSends() async throws {
         let transport = DraftBackendTransport()
@@ -799,6 +831,51 @@ struct GmailLocalDraftLookupTests {
         await #expect(throws: (any Error).self) {
             _ = try await service.localDraftAttachments(for: Draft(id: "not-canonical", attachmentIDs: ["a"]))
         }
+    }
+
+    @Test("save(draft:) preserves Bcc header in Gmail createDraft and updateDraft MIME payloads")
+    func saveDraftPreservesBccHeaderInMIME() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-gmail-bcc-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let account = BrevAccount(
+            id: "gmail-api:sub-bcc",
+            displayName: "Primary",
+            emailAddress: "primary@example.com",
+            backendIdentifier: BrevAccount.gmailAPIBackendIdentifier,
+            backendDisplayName: BrevAccount.gmailAPIBackendDisplayName
+        )
+        let transport = DraftBackendTransport()
+        let backend = try GmailAPIBackend(
+            account: account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url)
+        )
+        try await backend.connect()
+
+        let initial = Draft(
+            id: "draft-bcc",
+            to: [Correspondent(email: "maya@example.org")],
+            cc: [Correspondent(email: "sam@example.org")],
+            bcc: [Correspondent(email: "audit@example.org")],
+            subject: "With Bcc",
+            htmlBody: "<p>Hello</p>"
+        )
+        let saved = try await backend.save(draft: initial)
+        let createdMIME = try #require(await transport.createdRawMIME())
+        #expect(createdMIME.contains("Bcc: audit@example.org\r\n"))
+
+        var updated = saved
+        updated.bcc.append(Correspondent(email: "archive@example.org"))
+        let updatedSaved = try await backend.save(draft: updated)
+        let updatedMIME = try #require(await transport.createdRawMIME())
+        #expect(updatedMIME.contains("Bcc: audit@example.org, archive@example.org\r\n"))
+        #expect(await transport.updatedDraftID() == saved.remoteID)
+
+        let sendResult = try await backend.send(draft: updatedSaved)
+        #expect(sendResult.sentMessageID == "sent-message-1")
+        #expect(await transport.sentDraftID() == updatedSaved.remoteID)
+        #expect(await transport.rawSendCount() == 0)
+        await backend.disconnect()
     }
 }
 

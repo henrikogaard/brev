@@ -28,25 +28,32 @@ public struct TaskDetailView: View {
     let source: PIMSource?
     let onEdit: (() -> Void)?
     let onDelete: (() -> Void)?
+    /// Whether this task has a queued offline edit waiting to sync.
+    let isPendingSync: Bool
 
     public init(
         task: PIMTask,
         collection: PIMCollection? = nil,
         source: PIMSource? = nil,
         onEdit: (() -> Void)? = nil,
-        onDelete: (() -> Void)? = nil
+        onDelete: (() -> Void)? = nil,
+        isPendingSync: Bool = false
     ) {
         self.task = task
         self.collection = collection
         self.source = source
         self.onEdit = onEdit
         self.onDelete = onDelete
+        self.isPendingSync = isPendingSync
     }
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 header
+                if isPendingSync {
+                    PIMPendingSyncBadge()
+                }
                 if let hint = PIMDetailEditabilityHint.text(
                     source: source,
                     collection: collection,

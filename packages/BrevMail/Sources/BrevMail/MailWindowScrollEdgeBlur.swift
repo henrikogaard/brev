@@ -18,7 +18,28 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// Policy for native iOS 26+ soft scroll-edge blur on core scrolling surfaces.
+enum IOSScrollEdgeEffectPolicy {
+    /// Uses `.soft` whenever Reduce Transparency is off, and falls back to
+    /// `.automatic` while keeping a single structural view identity when on.
+    static func usesSoftStyle(reduceTransparency: Bool) -> Bool {
+        !reduceTransparency
+    }
+}
+
 extension View {
+    /// Applies the native iOS 26+ soft scroll-edge effect while keeping a
+    /// single structural view identity across Reduce Transparency toggles.
+    /// No-op on macOS and on iOS < 26.
+    @ViewBuilder
+    func brevIOSSoftScrollEdge(edges: Edge.Set = .vertical) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        modifier(IOSSoftScrollEdgeModifier(edges: edges))
+        #else
+        self
+        #endif
+    }
+
     /// Lets scrolling content reach the window edge beneath a blurred toolbar.
     @ViewBuilder
     func mailToolbarScrollUnder() -> some View {
@@ -67,6 +88,27 @@ extension View {
     }
 }
 
+#if os(iOS) && compiler(>=6.2)
+private struct IOSSoftScrollEdgeModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let edges: Edge.Set
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(
+                IOSScrollEdgeEffectPolicy.usesSoftStyle(reduceTransparency: reduceTransparency)
+                    ? .soft
+                    : .automatic,
+                for: edges
+            )
+        } else {
+            content
+        }
+    }
+}
+#endif
+
 #if os(macOS)
 private struct MailToolbarScrollUnderModifier: ViewModifier {
     @Environment(\.brevTheme) private var theme
@@ -80,18 +122,20 @@ private struct MailToolbarScrollUnderModifier: ViewModifier {
             .clipped()
             .padding(.top, -toolbarHeight)
             .overlay(alignment: .top) {
-                Group {
-                    if reduceTransparency {
-                        theme.bgPrimary.color
-                    } else {
-                        // Blur only: a theme wash here paints the band a
-                        // different colour from the translucent pane below.
-                        MailWindowScrollEdgeBlur(fadesAtBottom: false)
+                if toolbarHeight > 0 {
+                    Group {
+                        if reduceTransparency {
+                            theme.bgPrimary.color
+                        } else {
+                            // Blur only: a theme wash here paints the band a
+                            // different colour from the translucent pane below.
+                            MailWindowScrollEdgeBlur(fadesAtBottom: false)
+                        }
                     }
+                    .frame(height: toolbarHeight)
+                    .offset(y: -toolbarHeight)
+                    .allowsHitTesting(false)
                 }
-                .frame(height: toolbarHeight)
-                .offset(y: -toolbarHeight)
-                .allowsHitTesting(false)
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 max(0, proxy.safeAreaInsets.top)
@@ -257,7 +301,7 @@ final class MailScrollEdgeBlurView: NSView {
 
     /// A 1pt-wide gradient strip: opaque from the top through `fadeStart`,
     /// fading to clear at the bottom of the band.
-    private static func fadeMaskImage() -> NSImage {
+    private static let cachedFadeMaskImage: NSImage = {
         let size = NSSize(width: 1, height: bandHeight)
         let image = NSImage(size: size, flipped: true) { rect in
             guard let gradient = NSGradient(
@@ -271,6 +315,10 @@ final class MailScrollEdgeBlurView: NSView {
         }
         image.resizingMode = .stretch
         return image
+    }()
+
+    private static func fadeMaskImage() -> NSImage {
+        cachedFadeMaskImage
     }
 
     @available(*, unavailable)
@@ -285,18 +333,31 @@ final class MailScrollEdgeBlurView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        hasReducedBackdrop = false
+        reducedRootLayer = nil
+        reducedBackdropLayer = nil
         scheduleReduction()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         // Appearance changes rebuild the material's layers; re-reduce.
+        hasReducedBackdrop = false
+        reducedRootLayer = nil
+        reducedBackdropLayer = nil
         scheduleReduction()
     }
 
     override func layout() {
         super.layout()
-        scheduleReduction()
+        // Avoid re-walking the CALayer tree and mutating filters on every layout
+        // pass once the backdrop is already reduced, while still detecting if
+        // AppKit replaces or resets the descendant backdrop layer on resize.
+        let backdropIntact = reducedBackdropLayer?.superlayer != nil
+            && (reducedBackdropLayer?.filters?.count ?? 0) == 1
+        if !hasReducedBackdrop || reducedRootLayer !== effectView.layer || !backdropIntact {
+            scheduleReduction()
+        }
     }
 
     private static let logger = Logger(
@@ -309,15 +370,22 @@ final class MailScrollEdgeBlurView: NSView {
 
     private var retryState = MailScrollEdgeBlurRetryState()
     private var hasLoggedActiveOutcome = false
+    private var hasReducedBackdrop = false
+    private weak var reducedRootLayer: CALayer?
+    private weak var reducedBackdropLayer: CALayer?
+    private var isReductionScheduled = false
 
     /// The material builds its layer tree lazily, after it joins a window, so
-    /// reduction runs on the next turn — and is cheap enough to re-run on
-    /// every trigger.
+    /// reduction runs on the next turn, coalesced per trigger.
     private func scheduleReduction() {
         guard window != nil else { return }
         retryState.reset()
+        guard !isReductionScheduled else { return }
+        isReductionScheduled = true
         DispatchQueue.main.async { [weak self] in
-            self?.reduceToBareBackdrop()
+            guard let self else { return }
+            isReductionScheduled = false
+            reduceToBareBackdrop()
         }
     }
 
@@ -338,6 +406,7 @@ final class MailScrollEdgeBlurView: NSView {
             return
         }
         var foundBackdrop = false
+        var activeBackdropLayer: CALayer?
         Self.walk(root) { layer in
             let isBackdrop = String(describing: type(of: layer)).contains("Backdrop")
             if isBackdrop {
@@ -354,7 +423,10 @@ final class MailScrollEdgeBlurView: NSView {
                             Self.blurRadius,
                             forKeyPath: "filters.gaussianBlur.inputRadius"
                         )
+                        activeBackdropLayer = layer
                     }
+                } else {
+                    activeBackdropLayer = layer
                 }
             } else if (layer.sublayers ?? []).isEmpty, layer !== root {
                 layer.isHidden = true
@@ -363,6 +435,9 @@ final class MailScrollEdgeBlurView: NSView {
         }
         if foundBackdrop {
             retryState.reset()
+            hasReducedBackdrop = true
+            reducedRootLayer = root
+            reducedBackdropLayer = activeBackdropLayer
             isHidden = false
             // One notice per band instance: reading "active" (or the
             // fail-closed error) from the unified log is the only way to

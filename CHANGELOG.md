@@ -20,6 +20,267 @@ All notable changes to Brev are documented here.
     and thread attachments with sanitized temporary file staging, automatic
     cleanup on dismissal, and iPad/foldable-safe `popoverPresentationController`
     anchoring.
+
+- Native JMAP (`BrevJMAP`) persistent SQLite cache, bounded hot-path reads, and RFC 8621 server-side Send-Later:
+  - Added persistent `SQLiteJMAPAccountStore` (WAL mode, `PRAGMA foreign_keys = ON`, `PRAGMA user_version` forward-version safety, iOS `BrevStoreProtection`, and composite folder/thread indexes) wired into `JMAPBackend` and `JMAPAccountConnector.standard(...)` (`Application Support/Brev/jmap-cache.sqlite`) so JMAP accounts hydrate folders, headers, bodies, raw RFC 5322 sources, offline `.cacheOnly` search, and `CachedConversationProviding` immediately on cold launch, resume `Mailbox/changes` and `Email/changes` delta sync from persisted state tokens across relaunches, persist local mutations transactionally, and purge per-account rows cleanly on account removal.
+  - Conformed `JMAPBackend` to `BoundedCachedHeaderProviding` (backed by indexed SQLite `limit`/`since` queries or bounded in-memory slices) and `CachedConversationProviding`, exposed through `extensionService(_:)`.
+  - Added RFC 8621 §1.3.2 `maxDelayedSend` + SMTP `FUTURERELEASE` capability parsing and server-side delayed `EmailSubmission/set` (`envelope.mailFrom.parameters.HOLDUNTIL` UTC RFC 3339, omitting server-set `sendAt`/`undoStatus` per RFC 8621 §7, with `scheduled`/`sent` `onSuccessUpdateEmail` routing) gated via `ScheduledSendManaging` so scheduled JMAP emails deliver server-side even when Brev is closed.
+
+- Single-occurrence recurring calendar event edits and Offline PIM Write Queue (Calendar, Contacts & Tasks):
+  - Added **This Event Only** recurring edit and delete scope (`CalendarRecurringEditScope.thisOccurrence`) alongside **This and Future Events** and **All Events**, enabling edits and deletes directly from any projected occurrence in Calendar (`CalendarRootView`, `CalendarEventEditorView`, `CalendarEventDetailView`, `CalendarEditingModel`, `CalendarEventDraft`) with `en` and `nb` localizations.
+  - Implemented single-occurrence recurring edits and deletes across both calendar providers behind capability-driven `PIMEventWriteService`: CalDAV `PIMEventICSWriter.excludingOccurrence` / `upsertingOccurrenceException` (managing `EXDATE` and detached `RECURRENCE-ID` `VEVENT` subcomponents while preserving sibling exceptions, `VTIMEZONE`, and unknown RFC 5545 properties with `If-Match` ETags) and Google Calendar `GoogleCalendarEventWriter.patchInstance` / `deleteInstance` targeting concrete recurring instance IDs (`<masterEventId>_<YYYYMMDDTHHMMSSZ>` / `<masterEventId>_<YYYYMMDD>` or existing exception IDs) with ETag preconditions and cancelled instance markers.
+  - Added thread-safe, persistent, per-source `PIMOfflineWriteQueue` and `PIMOfflineWriteReplayer` in `BrevCalendar` (file-backed under each source's `write-queue/` directory with iOS data protection, wiped automatically on source removal) capturing offline/transport-unreachable Calendar, Contacts, and Tasks writes while never queuing auth/400/read-only errors.
+  - Applied immediate optimistic local cache updates with **Pending sync** badges (`PIMPendingSyncBadge`) and inline queue/conflict banners (`PIMOfflineQueueBanner`) across Calendar, Contacts, and Tasks, strict FIFO replay on network reconnect and before sync (`AppSession`), ETag chaining across dependent offline writes, and non-destructive HTTP 412 conflict surfacing (`PIMOfflineWriteConflict`) with explicit **Retry** and **Discard** controls.
+
+- Gmail & Avatar SQLite WAL parity, bounded Gmail header reads, safe PKCS#12 decoding, and CI stability:
+  - Enabled SQLite WAL mode (`PRAGMA journal_mode = WAL;`) in `SQLiteGmailAccountStore` and `SQLiteAvatarCache` (plus `sqlite3_busy_timeout(..., 3000)` in `SQLiteAvatarCache`) to match `SQLiteSyncStore`.
+  - Conformed `GmailAPIBackend` to `BoundedCachedHeaderProviding` (exposed via `extensionService(_:)`) backed by indexed `SQLiteGmailAccountStore` queries supporting `limit` and optional `since` filtering for both single-label folders and `ALL_MAIL` (excluding `TRASH` and `SPAM`), avoiding full-mailbox cache loads in bounded UI hot paths.
+  - Replaced the `as! SecIdentity` force-cast in `SecurityKeyMaterialPayloadDecoder.importPKCS12` with CoreFoundation `CFGetTypeID` verification for both `SecIdentity` and certificate-chain entries so malformed PKCS#12 items fail cleanly instead of crashing.
+  - Eliminated three recurring CI test flakes: serialized `LocalModelPromptTempStorage` directory creation/sweep and isolated per-test `promptTempRoot` paths in `LocalModelDownloadAndBackendTests`, hardened PID-file atomicity and polling budgets in `scripts/test-profile-navigation-selection.sh`, and added bounded `hdiutil` create/attach/detach retries with `-force` detach fallback across `scripts/test-release-dmg.sh`, `scripts/release-artifact-verify.sh`, and `scripts/release-dmg.sh`.
+
+- Cross-platform scrolling, hover, and list-rendering hot-path performance fixes (macOS & iOS):
+  - Precompiled all `SignInCodeDetector` regular expressions once as static `NSRegularExpression` instances (using `firstMatch` for presence checks), added raw-`Data` in-memory decode caching in `SignInCodeSettings.load(from:)`, and hoisted settings lookup out of per-row rendering in `MessageListView` and `UnifiedInboxListView` with O(1) short-circuiting when sign-in codes are disabled.
+  - Replaced `@State` visible-row sets (`visibleTriageRowIDs` / `visibleTriageItemIDs`) in `MessageListView` and `UnifiedInboxListView` with an unobserved `ProactiveTriageViewportTracker` that debounces scheduling only when proactive triage is active, eliminated read-time LRU mutation in SwiftUI `body` via `OnDeviceThreadTriageStore.insightForDisplay` + `hasCachedInsights`, and replaced O(N) LRU array shifts with O(1) access ticks.
+  - Eliminated guaranteed per-row double-renders on scroll in `MessageListRefreshArrivalEffect` by initializing `hasEntered = !isArrival` and guarding `enterIfNeeded()`.
+  - Added age-bucket-quantized caching (1s / 60s / 3600s / day) for both compact and spoken (`accessibilityLabel`) relative dates in `MessageListDatePresentation`, hoisted `spokenDateLabel` outside `ViewThatFits` branches in `MessageListRow`, and moved `threadToggleFrame` into an unobserved reference box so macOS hover never triggers an extra layout pass.
+  - Replaced four per-cell `@AppStorage` KVO observers in `BrevAvatarView` with a shared `AvatarPreferencesObserver` (deduplicating `resolver.updatePreferences` calls), fast-pathed `AvatarDisplayImageCache` hits to skip `initialsLayer` and actor hops, deduplicated `InitialsAvatar.colorIndex` calls, replaced runtime regex splitting in `InitialsAvatar` with a linear scan, and added bounded memoization caches for initials, color indices, and foreground contrast.
+  - Snapshotted `InboxSenderCategoryOverrideStore` once per batch in `PeopleUpdatesClassifier` / `PeopleUpdatesCounts`, memoized `peopleUpdatesCounts` and `UpdatesSenderBundler.bundle` in `MessageListView`, guarded iOS `.toolbar` selection evaluation behind `isInSelectionMode`, cached unified workflow navigation headers alongside `UnifiedInboxListView.presentationSnapshot` (`NavigationItemsCache`), and precomputed account dot colors once per list pass.
+  - Isolated macOS `FolderSidebar` section-header and Settings-footer hover state into child views, kept per-account folder trees lazy with `LazyVStack`, cached raw-`Data` JSON decoding in `SmartMailboxSettings` and `MailboxFavorites`, and precomputed folder context-menu tree flags in O(F) instead of O(F²).
+  - Pre-parsed `BrevColor.color` eagerly in `init` for lock-free reads, guarded `SplitViewTransparencyProbe` / `WindowConfigurationProbe` in `BrevWindowSurfaceBackground` against redundant SwiftUI update passes and table-cell DFS walks, and cached/coalesced `MailScrollEdgeBlurView` backdrop reduction and fade masks.
+
+- Navigation, message-reader, WebKit lifecycle, and SQLite hot-path performance (macOS & iOS):
+  - Added capability-driven `BoundedCachedHeaderProviding` on `IMAPSMTPBackend` so `WidgetSnapshotPublisher` (limit 25, debounced 1.5 s off immediate badge updates), `SenderWarningHistory` (limit 500 + bounded in-memory `SenderWarningHistoryCache`), `TodayPageView` digest/sign-in-code loaders (date-windowed & bounded), and `NoReplyFollowUp` reconciliation (fast-exit when inactive, skipping `.messagesUpdated`/Trash/Spam/Drafts, and date-bounding non-Sent & active-reminder queries to the earliest tracked sent window) no longer issue unbounded `limit: Int.max` full-folder SQLite header scans during navigation.
+  - Stopped `MessageDetailView.applyOpenReadPolicy` from triggering a full-folder reload after marking an opened message read, and added local read-echo suppression + incremental unread-count delta propagation in `MailNavigationState` / `BrevMailRootView` so opening unread mail updates read state and unread badges immediately without a reload storm.
+  - Preserved mounted `MessageDetailView` / `WKWebView` instances across iPhone compact message switches (removing `.id(readerIdentity)` destruction in `compactReadingPaneDetailPane`), across macOS folder switches (suppressing transient `TodayPageView` flash via `MailNavigationState.isAwaitingFolderHeaders`), and across thread switches (`ThreadWebViewStoreRecycler` reusing detached warm `WKWebView` stores instead of recreating the render pool).
+  - Memoized reader `body`-path security analysis, remote-content inspection, tracker counts, sign-in code lookup, workflow/follow-up/offline-retention menu lookups, and replaced `AnyView` around `ReaderQuickReplyBar` with a concrete `ReaderQuickReplyFooter` in `MessageDetailView` and `ThreadConversationView`; added O(1) `HTMLBodyContentIdentity` skip-reload checks in `HTMLBodyWebView` and state/attachment diffing in `BrevMailNativeToolbar`.
+  - Batched `BrevSyncEngine.cachedConversation` reply-link traversal into `IN (...)` BFS waves and added folder-filtered `SQLiteSyncStore.threadingCandidates` for `imapThreadingHeaders` so non-target folders contribute indexed links without decoding discarded `header_json` rows.
+
+## [0.3.0] - 2026-11-26
+
+- iOS 26/27 HIG polish and iPhone Duo (`iPhone19,4`) foldable adaptive support:
+  - Added `MailRootSizeClassTransitionPolicy` and live `horizontalSizeClass` handling in `BrevMailRootView` so unfolding from a compact message reader to regular split view clears `compactReaderHeader`, preserves live or fallback selection, restores `.doubleColumn` split visibility when compact navigation had set `.detailOnly`, and renders the active message instead of a blank pane; folding back preserves an actively read message in the compact reader (or keeps `.bottomStack` mounted directly) and returns cleanly to the message list / sidebar when no message is selected.
+  - Replaced `.userInterfaceIdiom == .pad` layout gates with size-class-driven policies (`MailPanePlatformPolicy`, `MessageDetailView.readerLayout`, `FolderSidebar.sidebarMetrics`, and `ComposeLayoutPolicy`) so unfolded foldable phones (`horizontalSizeClass == .regular`, `verticalSizeClass == .regular`) receive split-view column bounds (`220/250/360 pt` sidebar, `280/340/460 pt` message list fitting `669 pt` portrait and `951 pt` landscape cleanly), bounded reader margins, and non-clipping regular-width compose sheets while keeping `MailDetachWindowPolicy` gated to iPad multi-window scenes.
+  - Added reusable iOS 26+ `.brevIOSSoftScrollEdge(edges:)` (`IOSScrollEdgeEffectPolicy`) with single structural view identity across Reduce Transparency toggles, and applied it to iOS `FolderSidebar`, `UnifiedInboxListView`, `MessageListView`, `MessageDetailView`, and `ThreadConversationView`.
+  - Added Apple Mail's native iOS Mailboxes bottom bar (`toolbarSidebar`: quiet centered sync status via `FolderSidebarSyncStatus` + trailing Compose button), kept `Manage Profiles` reachable on single-profile iOS workspaces while falling back to Apple's collapsing `.large` `"Mailboxes"` title when profile management is absent (`MailRootSettingsToolbarPolicy`), and applied themed `.listRowSeparatorTint(theme.separator.color)` on iOS message lists and Mailboxes rows.
+
+- macOS 26/27 sidebar visual hierarchy and indentation polish:
+  - Softened macOS sidebar section titles (`Favorites`, `Smart Views`, and account headings) to `.brevFont(.footnote).fontWeight(.medium)` using `FolderSidebarSectionHeaderStyle.titleColor(in:)` (`theme.textTertiary.color.opacity(0.76)`) and hid the resting `Smart Views` disclosure chevron until hover or keyboard focus (`FolderSidebarSectionHeaderActionVisibility.accountDisclosureChevronOpacity`).
+  - Separated macOS section headers onto an outer left rail (`FolderSidebarLayoutMetrics.macOSSectionHeaderLeadingInset = 4 pt`, shared with the profile switcher pill and whisper footer) and indented all top-level row icons (`Favorites`, `Smart Views` items, `Assistant`, `Outbox`, `Plugins`, and depth-0 folders) cleanly inward past the leading subfolder disclosure gutter (`macOSRowLeadingInset = 18 pt`, 14 pt inward) so subfolder `>` chevrons tuck neatly beneath section titles.
+  - Increased macOS sidebar icon-to-label spacing to `BrevSpacing.sm` (`8 pt`), softened monochrome row icon tones (`theme.textTertiary.color.opacity(0.82)` at rest, `theme.textSecondary.color` when selected), elevated selected row labels to `.semibold`, updated row selection and hover pills to smooth continuous `10 pt` corners (`FolderSidebarSelectionPresentation.cornerRadius`), and added calm `BrevSpacing.md` (`12 pt`) inter-section vertical breathing room (`BrevSpacing.xxs` below section headers).
+
+- Liquid Glass contrast polish (macOS 26/27 & iPadOS 26/27):
+  - Fixed `BrevGlassCapsuleModifier` and untinted `BrevGlassRoundedSurfaceModifier` in `BrevDesign` (`BrevLiquidGlass.swift`) to apply `.glassEffect(...)` directly to `content` instead of wrapping `Color.clear.glassEffect(...)` + an opaque `.overlay` fill inside `.background`, eliminating the gray veil over `ReaderQuickReplyBar` placeholder text and expand icons inside `GlassEffectContainer` while keeping tinted panels (`MailCommandPalette`) high-contrast over mail content.
+  - Applied explicit `prompt: Text(placeholder).foregroundStyle(theme.textSecondary.color)` in `ReaderQuickReplyBar` on both macOS and iOS for consistent placeholder legibility.
+  - Replaced `.buttonStyle(.glass)` on macOS docked inline reply `Later` and `Write` controls (`ComposeView.inlineLaterButton` and `ComposeView.inlineWriteMenu`) with `.buttonStyle(.plain)` + `.composeGlassCapsule(...)` so Dark Mode monochrome accent tinting no longer paints an unreadable white-on-white pill.
+
+- macOS 26 Native Liquid Glass sidebar declutter (Wave 1):
+  - Let macOS 26 `NavigationSplitView`'s native floating Liquid Glass sidebar column shine cleanly (`FolderSidebarSurfacePolicy`, `brevMacSidebarPaneSurface()`, `scrollEdgeEffectStyle(.soft, for: .vertical)`) without painting an opaque flat slab over it, while falling back to the themed surface when Reduce Transparency is enabled or on macOS < 26.
+  - Hid the top macOS profile switcher banner when only a single profile (or All Mailboxes) exists (`FolderSidebarProfileSwitcherPolicy`), keeping `Manage Profiles` accessible in section context menus and Settings, and refined multi-profile switching into a compact native capsule pill.
+  - Replaced permanent trailing `•••` and `+` section-header clutter with hover-revealed actions plus full right-click context menus while preserving VoiceOver and keyboard accessibility.
+  - Promoted each macOS account directly to its own calm `11 pt` semibold collapsible section header (removing the redundant `Accounts` wrapper and trailing `count >` collisions).
+  - Updated macOS sidebar rows to calm regular weight (medium when selected), monochrome muted SF Symbols (`theme.textSecondary.color` unselected, `theme.textPrimary.color` selected), leading subfolder disclosure chevrons aligned to one shared icon rail, and default-collapsed nested subfolders on fresh mailboxes (`FolderDisclosureState`).
+  - Replaced the bordered macOS sidebar footer card with a borderless whisper strip showing quiet sync status and a hover-responsive Settings gear button.
+
+- macOS Assistant crash fix and UI/UX Polish Wave A (#369, #294, #295, #300):
+  - Fixed P1 macOS Assistant `_dispatch_assert_queue_fail` crash on prompt submit (#369) by routing backend resolution through `MailboxChatSearchBridge` on `@MainActor` before running off-main local searches (and removing `@MainActor` `View` captures from iOS `MailboxChatPanel` and macOS `MailContextColumn` search closures).
+  - Polished the macOS Assistant empty state (#294) into a centered hero with a subtle provider trust badge (`"On this Mac"`), concise headline and subtitle, a 2×2 grid of four grounded localized starter prompt cards (`en` + `nb`), and an inline composer that docks to the bottom once conversation turns exist.
+  - Improved the macOS `⌘K` Command Palette (#300) to rank contextual **Mail Actions** (`New Message`, `Reply`, `Archive`, `Snooze`, `Get New Mail`) and **Jump To** (`Assistant`, `Today`, `Inbox`, `Settings…`) ahead of macOS app/window boilerplate (`About…`, `Hide…`, `Hide Others`, `Show All`, `Quit…`), with subtle unfiltered section headers, right-aligned shortcut keycaps, and a theme-token rounded selected-row highlight fill.
+  - Polished macOS Subscriptions and the People/Updates inbox split (#295): moved `Unsubscribe` and `Archive all` onto a non-truncating secondary action row in `SubscriptionsView` so full labels never ellipsize at default 3-pane list widths, classified automated CI/deployment/infra notifications (such as Vercel `"Production deployment succeeded"`) under **Updates** instead of **People** without misclassifying human local parts, and kept subtle date section headers (`Today`, `Yesterday`, `This week`) visible under the `People` filter.
+
+- Native Liquid Glass Wave 2 — shared `BrevDesign` Liquid Glass primitives and floating glass reader/HUD chrome:
+  - Added reusable, `#if compiler(>=6.2)` + OS 26+ availability-guarded Liquid Glass primitives in `BrevDesign` (`BrevLiquidGlassPolicy`, `BrevGlassContainer`, `View.brevGlassCapsule`, `View.brevGlassSurface(cornerRadius:interactive:tint:)`, and `View.brevGlassButtonStyle`) with automatic Reduce Transparency opaque fallbacks and `.regularMaterial` OS < 26 fallbacks.
+  - Upgraded `ReaderQuickReplyBar` into a floating `BrevGlassContainer` dock with an expanding continuous-corner glass reply capsule (housing the borderless field and inline trailing Open in Composer action), a separate circular glass Send button (`34 pt` macOS / `44 pt` iOS), floating glass status/Undo Send countdown pills, and a subtle non-hit-testing bottom scroll fade (`ReaderQuickReplyBottomFade`) behind the bottom `safeAreaInset` dock in `MessageDetailView` and `ThreadConversationView`.
+  - Upgraded the macOS `⌘K` Command Palette (`MailCommandPalette`) to a Spotlight-style continuous-corner (`18 pt`) Liquid Glass surface while preserving theme tinting, text contrast, and selection row highlights.
+  - Upgraded `MailUndoToast` undo, retry, and progress feedback to floating Liquid Glass HUD capsules (`brevGlassCapsule`) while retaining 44 pt iOS touch targets and VoiceOver announcements.
+
+- Rich compose Dark Mode contrast (#361): fixed iOS `UITextView` rich compose
+  body text and typing attributes staying dark when switching from Light to Dark
+  Mode (including `UITraitUserInterfaceStyle` updates and Dark Mode draft
+  reopen), and re-resolved macOS `NSTextTableBlock` header backgrounds, table
+  cell borders, and inline-code/code-block surface colors on appearance switches
+  while preserving explicit user-authored colors and formatting traits.
+
+- macOS reader, dark compose, and Settings polish (#302, #306, #281):
+  - Anchored the macOS reader quick-reply bar (`ReaderQuickReplyBar`) to the bottom edge of both single-message (`MessageDetailView`) and thread (`ThreadConversationView`) panes via `safeAreaInset(edge: .bottom)` so short threads no longer float the reply bar mid-pane.
+  - Normalized macOS reader body copy to regular weight (`font-weight: 400`, `-webkit-font-smoothing: antialiased`) with calmer `1.55` line height across HTML and plain-text messages.
+  - Fixed docked inline reply defaults (#302): matched the `From` sender identity to the addressed account in `To`/`Cc` before falling back to the default account, and placed the initial macOS caret at offset `0` on the leading blank line above the `"On <date> ... wrote:"` attribution line.
+  - Unified the macOS Compose Schedule Send (`Later`) toolbar button inside the glass Send capsule across Light and Dark Mode by propagating `BrevTheme` and `NSAppearance` into `MacComposeToolbarDelegate`, and inset macOS rich-compose `NSTextTable` width/trailing margin so all 4 outer borders render crisply in both modes.
+  - De-duplicated the redundant `"Privacy"` section title beneath `Privacy & Security` segmented tabs, lifted ON-switch contrast in dark monochrome themes (`Brev Mono Dark`, `Brev Mono Grey`) with a theme-token high-contrast switch style, and gated the built-in `Example Plugin` behind an opt-in **Show Example Plugin** toggle in Developer Settings (`BREV_SHOW_EXAMPLE_PLUGIN=1`).
+
+- Native macOS 26 & iOS 26 Liquid Glass Composer (Wave 3):
+  - Elevated the macOS docked inline reply into a continuous 16 pt inset card with subtle hairline border and shadow, upgraded `inlineBottomBar` into a macOS 26 `GlassEffectContainer` grouping prominent accent-tinted `.buttonStyle(.glassProminent)` Send, `.buttonStyle(.glass)` `Later` and `Write ✦`, and an interactive glass `(Attach · Format)` capsule without a full-width top divider, with full `< 26` and Reduce Transparency fallbacks.
+  - Upgraded the detached macOS compose window toolbar (`MacMailAuxiliaryWindowPresenter`) so the macOS 26 `NSToolbar` Send item uses native `.prominent` accent tinting when sendable alongside glass-matched `Later` and a secondary `(Format · Attach · More)` group, and turned the macOS `Aa` rich-text control into a bottom-floating `GlassEffectContainer` formatting pill bar with an AI `Write ✦` cluster that preserves `NSTextView` focus.
+  - Upgraded the iOS 26 Compose sheet chrome (`mobileToolbar`, `mobileUtilityToolbar`, `ComposeLaterButtonView`) with `GlassEffectContainer`-grouped circular glass `✕` Cancel and `↑` Send (`34 pt` visual circle in `44×44` tap target), glass `Later` pill, `.scrollEdgeEffectStyle(.soft, for: .top)`, and a floating bottom utility glass pill cluster (`Attach`, `Format`, `More`, optional `Write ✦`) with no harsh full-width divider.
+
+- SQLite sync-store performance and SQLite 3.54 query-plan fixes (#358, #359):
+  - Added schema v11 `message_search_index` (`(account_id, message_id) -> fts_rowid`, plus `idx_message_search_folder`) and the partial covering index `idx_msg_dirty` (`WHERE is_dirty = 1`) in `SQLiteSyncStore`, with transactional v10→v11 backfill and duplicate-row pruning. Eliminated O(N²) full FTS5 table scans on `UNINDEXED` columns during bulk `upsertHeaders` and O(N) scans during flag-only updates, body updates, deletes, metrics counts, and tokenless body joins (reducing 50k `IMAPHeaderReadBaselineTests` runtime from 399.4 s to 4.03 s and 50k `flag-persist` median latency from 5.587 ms to 0.176 ms in Release on Apple M6 / macOS 27.0 / SQLite 3.54.0).
+  - Pinned `INDEXED BY idx_imap_attachment_headers` on the left `UNION` branch of `SQLiteSyncStore.attachmentOrCachedBodyHeadersSQL` so SQLite 3.54's `MERGE (UNION)` planner cannot regress attachment candidate selection to a folder-wide primary-key scan.
+
+- iOS ergonomics & polish (#281, #360):
+  - Added a subtle theme-aware bottom fade gradient (`MessageListBottomBarFade`, `Color.clear` → `theme.bgPrimary.color`) behind the floating iOS bottom search/compose Liquid Glass dock on both single-folder (`MessageListView`) and unified (`UnifiedInboxListView`) lists so rows glide underneath without sender/snippet collision, and shortened the iOS search prompt to `"Search mail or ask…"` (`nb`: `"Søk i e-post eller spør…"`).
+  - Aligned the expanded iOS `ThreadMessageCard` trailing metadata cluster (timestamp, collapse chevron, and HTML display overflow `⋯` menu) onto a shared vertical center baseline via `VerticalAlignment.threadCardHeaderMetadata` while preserving 44 pt touch targets.
+  - Sized the iOS Compose top bar circular Send (`↑`) pill to a proportionate 34 pt visual diameter centered inside its 44×44 pt tap target (`ComposeLayoutPolicy.sendButtonVisualDiameter`), preventing it from crowding the sheet corner bezel in Landscape while staying aligned with `Cancel`, title, and `Later`.
+  - Upgraded iOS `Mailboxes` (`FolderSidebar`) so the top-left gear button opens Settings directly in 1 tap (`accessibilityLabel("Settings")`) and separated Profile switching (`All Mailboxes`, profiles, `Manage Profiles`) into a dedicated inline `Mailboxes ⌄` navigation title menu (#360).
+  - Applied native iOS 26+ soft top scroll-edge chrome (`scrollEdgeEffectStyle(.soft, for: .top)`) and matching grouped `theme.bgSecondary.color` backdrop across iOS `SettingsView` and `SectionScaffold` panes without altering macOS Settings chrome.
+
+- iOS Settings access, Landscape/AXL layout fixes, and Norwegian AX hints (#360, #362, #363):
+  - Wired `FolderSidebar`'s leading gear menu `onOpenSettings` callback on iOS (iPhone and iPad) via `MailRootSettingsToolbarPolicy.sidebarSettingsAction` so **Settings** is directly reachable from the `Mailboxes` root screen while preserving macOS's footer-only Settings wiring (#360).
+  - Updated `ComposeView` on iOS compact vertical height (iPhone Landscape) to pin the top navigation bar (`Cancel`, title, `Later`, `Send`) and bottom utility bar (`Attach`, `Aa`, `⋯`) at compact 44 pt heights around a scrollable header + body column (`minHeight: 160`, interactive keyboard dismissal) so software keyboards no longer push the top bar off-screen or occlude the body and formatting controls (#362).
+  - Updated `PrivacyOnboardingSheet` at Dynamic Type accessibility sizes (`AXL`+) to scroll header, cards, and full-width wrapping footer actions together, stack card headers above wrapping scope badges (removing rigid single-line horizontal `.fixedSize`), and keep macOS default snapshots unchanged (#362).
+  - Replaced the interpolated English verb in `MessageListDateSectionHeader`'s accessibility hint with two complete localized strings (`"Double-tap to expand this section"` / `"Double-tap to collapse this section"`) with full `en` and `nb` (`"Dobbelttrykk for å utvide denne delen"` / `"Dobbelttrykk for å skjule denne delen"`) entries in `BrevMail`'s String Catalog (#363).
+
+- Native JMAP mail backend (`BrevJMAP`, RFC 8620 / RFC 8621): added the MIT-licensed
+  `packages/BrevJMAP/` SPM package implementing strict-HTTPS session discovery
+  (`/.well-known/jmap` or explicit HTTPS session URL, rejecting non-HTTPS URLs,
+  embedded credentials, and insecure redirects, and stripping `Authorization` headers
+  on cross-origin redirects), batched JSON API calls with `#resultRef` back-references,
+  `Mailbox/get` + `Mailbox/set` folder management, single-round-trip `Email/query` +
+  `Email/get` listing and structured server search, body/attachment/raw-source
+  downloads via percent-encoded `downloadUrl` templates, `Email/set` mutations
+  (read, flag, Apple `$MailFlagBit0..2` flag colors, move, copy, trash/destroy),
+  `Blob/upload` + `Email/set` drafts and batched `EmailSubmission/set` outbound send,
+  `Mailbox/changes` + `Email/changes` delta sync with `cannotCalculateChanges` recovery,
+  RFC 8620 §7.3 `EventSource` SSE live updates with bounded backoff, and RFC 8620 §7.2
+  `PushSubscription/set` WebPush hooks; added Keychain-only `JMAPAccountConnector`
+  wiring across `BrevMail`, `BrevMacOS`, and `BrevIOS`, plus the `JMAPAccountSetupView`
+  (one-click Fastmail preset and custom JMAP server entry) in English and Norwegian (`nb`).
+
+- On-device AI downloaded local models (#304, Slice 2): added
+  `LocalModelCatalog` (curated open-weights models with parameter count,
+  quantization, size, SPDX license, HTTPS URL, RAM note, and SHA-256 digest),
+  `LocalModelDownloadManager` (strictly user-initiated HTTPS streaming downloads
+  with live progress, cancel/delete, streaming SHA-256 verification that deletes
+  partial files on mismatch or cancellation, and backup-excluded storage under
+  `Application Support/Brev/LocalModels/`), `LocalDownloadedModelAIBackend` and
+  `AIProviderKind.onDeviceDownloadedModel` (`"On this Mac (download a model)"`)
+  with zero bundled weights, zero network during inference, and `"On this Mac"`
+  attribution, plus the Local Models management card in Settings → AI Writer.
+- Generic IMAP sign-in code & link detection (#5): added an RFC 8601
+  `Authentication-Results` parser and domain-alignment verifier
+  (`AuthenticationResultsParser`, `IMAPSignInReceiverProvenance`,
+  `AuthenticationResultsSignInTrustAssessor`) in `BrevBackend` and wired
+  `IMAPSMTPBackend` (`SignInTrustAssessing`, `.trustedSignInAssessment`) so
+  opted-in public-hostname IMAP providers (Fastmail, iCloud IMAP, Gmail IMAP,
+  Outlook/Exchange IMAP, Migadu, Mailbox.org, and custom domains) verify the
+  top-most server-prepended `Authentication-Results` header (`dmarc=pass`
+  matching a single `From` domain plus aligned `dkim=pass` or `spf=pass`, with
+  no untrusted `Received` hop above it) via header-only `BODY.PEEK[HEADER]`
+  (never falling back to full `BODY.PEEK[]`) within the 10-minute server
+  `INTERNALDATE` freshness window before reading a fresh Inbox message body.
+  Loopback and IP-literal IMAP hosts (such as default Proton Bridge on
+  `127.0.0.1`) fail closed because receiver provenance cannot be verified from
+  a loopback host. Per-account opt-in remains off by default, and Settings
+  explains the verification rule in English and Norwegian.
+- Closed-app push options with zero Brev proxy (#11): added opt-in, device-local
+  **Settings → Notifications → Closed-App Push (Self-Hosted)** (off by default,
+  excluded from `.brevbackup` and iCloud preference sync) supporting both
+  user-hosted HTTPS push relays and RFC 8620 §7.2 JMAP WebPush
+  `PushSubscription/set` registration with locally generated RFC 8291 P-256
+  encryption keys, Keychain-only bearer and private-key storage, strict HTTPS
+  endpoint validation (rejecting `http://` and embedded URL credentials), and
+  `PushWakeCoordinator` handling opaque wake triggers to run bounded local sync
+  strictly for opted-in accounts.
+- iOS outbound S/MIME signing & encryption (`docs/design/privacy-and-security.md`): added a cross-platform pure-Swift RFC 8551 / RFC 5652 CMS DER encoder (`PureSwiftCMSEncoder` + `ASN1DER` / `X509CertificateParser`) in `BrevCrypto` built solely on Apple's `Security`, `CryptoKit`, and `CommonCrypto` frameworks (SHA-256 detached `SignedData` for RSA and ECDSA signing keys; AES-256-CBC + RSA PKCS#1 `EnvelopedData` for single and multiple recipients), removed the macOS-only gates on `SMIMEOutboundMessagePreparer`, `OutboundMessagePreparerFactory`, `KeychainSMIMEResolver`, and `Settings → Security`, and kept fail-closed local-Keychain behavior on both platforms without downgrading to plaintext.
+- Onboarding privacy & convenience choices: added an optional, plain-language **Privacy & Convenience Choices** walkthrough presented once after first-run account setup (suppressed in demo/mock mode, automated tests, and for existing users) and re-openable anytime from **Settings → Privacy & Security → Privacy → Review Privacy & Convenience Choices…** (also indexed in Settings Search). Every opt-in convenience starts strictly off by default (sender domain/Gravatar avatars, trusted-sender remote images, iCloud preference sync, macOS background mail checks, background recent-mail & attachment indexing, and zero-network on-device Apple Intelligence + optional proactive triage; no cloud/BYOK providers), with explicit **Keep defaults (all off)** and **Save choices** actions and a device-local completion flag excluded from iCloud sync and `.brevbackup` exports.
+- Rich HTML compose beyond MVP (#3):
+  - **Inline images (`cid:`):** Added WebP support alongside PNG, JPEG, and GIF
+    (with magic-byte sniffing, 10 MiB per-image and 25 MiB aggregate caps, and
+    fail-closed format/size validation), local in-memory `cid:` image rendering
+    inside HTML Preview and preserved quote previews with zero external network
+    fetches, lossless draft Save/autosave/reopen restoration of `cid:` inline
+    images, and cleaner RFC 2387 `multipart/related` MIME output (omitting
+    redundant `multipart/mixed` wrappers when only inline images are present).
+  - **Clean rich-HTML paste (`ComposeHTMLPasteSanitizer`):** Wired a linear
+    HTML paste sanitizer into macOS and iOS rich compose editors that preserves
+    semantic formatting (bold, italic, underline, strikethrough, `h1`–`h3`,
+    safe `http`/`https`/`mailto` links, lists, blockquotes, tables, inline
+    `code`, and `<pre><code>` blocks) while stripping scripts, styles, iframes,
+    forms, `on*` handlers, remote images/tracking pixels, unsafe link schemes,
+    and inline color/background CSS so pasted HTML adapts to light and dark
+    themes.
+  - **Tables, code blocks, headings, and strikethrough:** Added Format menu
+    actions and lossless serialization, preview styling, and draft reopening
+    for semantic HTML tables (`<table>`/`<thead>`/`<tbody>`/`<tr>`/`<th>`/`<td>`),
+    `<pre><code>` code blocks, inline `<code>`, `<h1>`–`<h3>` headings, and
+    `<s>` strikethrough while preserving all PR #350 quoted-thread invariants.
+- Opt-in background recent-mail and attachment indexing (#7): added device-local **Settings → Sync & Storage → Mail Storage → Background indexing** (strictly off by default, excluded from iCloud preference sync, included in portable settings backups without enabling `isEnabled` on restore) with 30/90/365-day lookback windows, optional text extraction for eligible non-inline attachments up to 10 MiB (PDF, plain text, RTF, HTML), automatic pausing on cellular/Low Data Mode/Low Power Mode via **Wi-Fi & power friendly**, Trash/Spam exclusion (including multi-label messages), unread-flag preservation, persisted per-account progress cursors, and live status/Pause/Resume/Index now/Reset controls wired into `AppSession` and `BackgroundMailCoordinator`.
+- Proactive opt-in on-device AI summaries and priority triage: added
+  `AIBackend.isOnDeviceZeroNetwork` (enabled only for zero-network on-device
+  backends such as `AppleIntelligenceAIBackend`), the opt-in
+  **Automatic on-device summaries & priority** toggle in Settings → Writing →
+  AI Writer (off by default, disabled for cloud/BYOK providers), a bounded
+  cancellable in-memory `ProactiveOnDeviceTriageEngine` and
+  `OnDeviceThreadTriageStore` (cache-only input, Trash/Spam exclusion, sign-in
+  code redaction, fingerprint invalidation, immediate cache wipe on opt-out),
+  compact `Urgent` / `Needs reply` badges and `"On this Mac"` summary previews
+  in message list rows, and an automatic `"On this Mac"` summary card in the
+  thread conversation header alongside the manual `Summarize` action.
+- Lossless draft reopening for nested, styled, and webmail quoted HTML (#278):
+  drafts containing nested `<blockquote>` threads, Apple Mail `<blockquote type="cite">`,
+  Gmail `.gmail_quote`, Outlook `#divRplyFwdMsg`, or rich webmail tables inside
+  the quoted section now reopen cleanly in rich compose instead of being
+  refused. Brev splits the editable top reply from the quoted thread using a
+  balanced-tag HTML scanner, keeps the quoted HTML tail byte-for-byte intact
+  across Save, autosave, and Send, shows a collapsible non-editable **Quoted
+  message preserved** preview below the editor, and continues to fail closed on
+  malformed quotes, unsupported editable-prefix markup, plain-text mode on rich
+  drafts, and pending/failed/cancelled draft loads.
+- Trusted-sender remote image tier (#8): added opt-in **Settings → Privacy & Security → Privacy → Load remote images for trusted senders** (off by default, excluded from iCloud preference sync) to automatically load remote images from exact addresses in local Contacts or people you have previously emailed/replied to without prompting for Contacts access or making extra network calls, while continuing to strip tracking pixels before rendering in both single-message and thread readers.
+- Local MCP `create_draft` tool (#6): local MCP clients can now propose
+  plain-text drafts (with optional reply threading via an in-scope
+  `in_reply_to_message_id`) behind a mandatory per-call in-app approval sheet
+  showing account, recipients, subject, and a bounded redacted body preview.
+  Approved calls save a draft for manual review via `backend.save(draft:)` and
+  never send mail; `send_message`, `delete_message`, `move_to_trash`,
+  `empty_trash`, and credential/settings mutations remain permanently excluded.
+
+- Replaced the 95-file `ADRs/` directory and protected-path `adr-required` CI
+  gate with 10 living subsystem design documents under `docs/design/`,
+  discarding 24 obsolete/micromanagement records and relaxing overly
+  restrictive policies around rich compose/draft reopening, on-device AI,
+  avatars, background attachment indexing, generic IMAP sign-in codes, iOS
+  outbound S/MIME, closed-app push options, and local MCP draft creation.
+
+- Local MCP agent access on macOS (#305, ADR-0095): added opt-in **Settings →
+  Agent access** (off by default, per-account toggles, device-local only,
+  excluded from backups and iCloud sync), an in-process local MCP broker over a
+  `0600` user-private Unix domain socket with peer-UID verification and zero
+  listening network ports, the `brev-mcp` stdio helper bridge, cache-only read
+  tools (`list_accounts`, `list_folders`, `search_messages`, `read_message`)
+  with ADR-0088 sign-in code redaction, per-call in-app approval sheets for
+  `archive_messages` and `label_messages` (max 25 messages, 60s fail-closed
+  timeout, single active prompt, no send/delete/Trash/Spam tools), and a
+  bounded 1,000-entry local audit log with filtering and one-click clear.
+- On-device AI with Apple Intelligence (#304, ADR-0094 Slice 1): added
+  `AppleIntelligenceAIBackend` backed by Apple's `FoundationModels` framework on
+  macOS 26+ and iOS 26+ with zero network calls, zero API keys, conservative
+  provider-neutral context budgets (`AIBackendContextBudget.onDevice`), live
+  availability gating with plain-language disabled reasons in Settings → AI, and
+  localized `"On this Mac"` / `"On this iPhone"` / `"On this iPad"` transparency
+  labels wherever AI output appears. AI remains off by default.
+- Searching from any mailbox now searches across all visible accounts by default while letting you narrow to the current folder and keeping source-aware result routing (#296).
+- Search for “pdf” or “med PDF” to filter downloaded mail by attachment type.
+- iOS lock-screen-safe sign-in notifications (#239, ADR-0088 accepted iOS
+  amendment): opted-in accounts with `.trustedSignInAssessment` post
+  time-sensitive iOS notifications containing only the sender and generic copy
+  (zero raw codes or links in Notification Center), with biometric-gated
+  background **Copy code** (`.localOnly`, 60-second expiration), foreground
+  host-confirming **Open link**, and automatic Notification Center cleanup on
+  use, consent withdrawal, or 10-minute expiry. Gmail's
+  `.trustedSignInAssessment` capability remains off pending live E1–E5 evidence.
+- Search for messages by sender name and relative date in English or Norwegian, for example “from Maya last week” or “fra Maya forrige uke”. Remove a chip to broaden the results (#296).
+- The reader flags sender domains that resemble a familiar correspondent or brand. Expand the warning to check the address and see why it was flagged (#301).
+- On Mac, press ⌘K to search menu commands, accounts, mailboxes and settings.
+- On Mac, single-key shortcuts act on the selected message while the message list or reader has focus (`E` archive, `R` reply, `S` star, `#` delete, `H` snooze, `J`/`K` next and previous) and pause while typing; toggle them in Settings → Mailbox View (#300).
+- Cached expired snoozed messages outside the loaded Inbox page now reappear
+  on Inbox open and at wake without a timer-triggered provider reload (#297).
+- Conversation snoozing now includes messages stored in local folders, using
+  complete local headers without network access (#297).
+- Snoozing a message now covers its RFC-linked conversation using cached mail,
+  including newly discovered replies; unrelated messages are not grouped by
+  subject or provider thread identifiers (#297).
+- Snoozed messages return to newest-first Inbox ordering when they wake;
+  message timestamps and provider data remain unchanged (#297).
 - Assistant sidebar destination (#294): clicking Assistant in the sidebar or
   "Ask about my mail" on Today now opens a full Assistant view beside the
   sidebar with grounded conversation cards grouped into Needs you, Worth a
@@ -58,10 +319,25 @@ All notable changes to Brev are documented here.
 - Tracking pixels are removed before a message renders, even when remote
   images are allowed, so senders can't tell when you opened their mail. The
   reader shows a quiet "Blocked 2 trackers" note (#299).
+- Privacy adds a default-on "Remove tracking pixels" setting, independent of
+  remote-content permission. The reader reports trackers removed or likely to
+  load according to that setting (#299).
+- Compose Undo Send now shows a compact countdown toast with a ring and Undo
+  action for the configured delay (#297).
 - Add an explicitly approved isolated mock content-QA build option for native
   body rendering and read-only attachment picking; strict and shipping permissions stay unchanged.
+- Full compose now has a localized Later action beside Send on macOS and iOS.
+  Later opens the existing schedule sheet, which explains that delivery needs
+  Brev running and connected. Demo and isolated Mock accounts retain explicitly
+  scheduled messages locally across restarts and deliver them after reconnect.
+  Established Mock schedule data that goes missing or corrupt now surfaces the
+  existing local-storage error during folder and message loading instead of
+  appearing as an empty queue.
 
 ### Changed
+
+- Search accepts folder phrases such as “in Sent” and “i Sendt”. The folder chip
+  uses each mailbox’s own folder and can be removed independently (#296).
 
 - macOS sidebar (#306): the account switcher is now the sidebar's title, an
   Assistant row sits right under it when AI is on, Inbox, Drafts, Archive, Spam
@@ -194,6 +470,15 @@ All notable changes to Brev are documented here.
 
 ### Fixed
 
+- macOS Release/Nightly archives: set `SKIP_INSTALL = YES` on the embedded
+  `BrevMCPHelper` (`brev-mcp`) command-line tool target in
+  `apps/macOS/Project.swift` (and regenerated `BrevMacOS.xcodeproj`) so
+  `xcodebuild archive` produces an Application Archive with
+  `ApplicationProperties` instead of a Generic Xcode Archive containing
+  `Products/usr/local/bin/brev-mcp`, restoring `xcodebuild -exportArchive`
+  Developer ID exports while keeping `Brev.app/Contents/Helpers/brev-mcp`
+  embedded.
+
 - AI Writer speaks Norwegian: the action names (Shorten, Translate and the
   others), Replace Draft, Replace Subject and Replace Selection, and the
   "why is this unavailable" messages now follow the app language.
@@ -291,6 +576,8 @@ All notable changes to Brev are documented here.
   invalidated session.
 
 ### Added
+- Compose (including inline reply) can optionally add a three-day no-reply follow-up reminder; sent copies with an active reminder appear in the **Waiting** smart view and surface in **Today** when overdue, clearing automatically when a reply arrives.
+- Opted-in remote server drafts are saved before sending so canonical draft metadata and follow-up identifiers stay aligned across providers, and Waiting searches filter strictly over source-owned cached Sent messages.
 
 - macOS Today page (#292): with no message open, the reader greets you and
   lists conversations from people that wait on you and sent mail still waiting

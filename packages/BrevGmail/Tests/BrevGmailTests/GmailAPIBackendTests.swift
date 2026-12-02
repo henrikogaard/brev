@@ -13,10 +13,113 @@
 import BrevBackend
 @testable import BrevGmail
 import Foundation
+import SQLite3
 import Testing
 
 @Suite("Gmail API read backend")
 struct GmailAPIBackendTests {
+    @Test("explicit MIME disposition takes precedence over Content-ID for cached PDFs")
+    func pdfDisposition() async throws {
+        let parts = [
+            GmailMessagePart(partID: "1", mimeType: "application/pdf", filename: "inline.pdf",
+                             headers: [.init(name: "content-disposition", value: "Inline; filename=inline.pdf")]),
+            GmailMessagePart(partID: "2", mimeType: "application/pdf", filename: "attached.pdf",
+                             headers: [.init(name: "Content-Disposition", value: "attachment; filename=attached.pdf"),
+                                       .init(name: "Content-ID", value: "<attached>")]),
+        ]
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(id: "report", threadID: "t", labels: ["INBOX"], payload: GmailMessagePart(parts: parts)),
+        ]))
+        let transport = StubGmailTransport()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        let rows = await backend.cachedAttachmentMessages(in: [Folder(id: "INBOX", name: "Inbox", role: .inbox)])
+        let attachments = try #require(rows.first?.body.attachments)
+        #expect(attachments.filter(\.isInline).map(\.name) == ["inline.pdf"])
+        #expect(attachments.filter { !$0.isInline }.map(\.name) == ["attached.pdf"])
+        #expect(attachments.last?.contentID == "attached")
+        #expect(await transport.networkCalls == 0)
+    }
+
+    @Test("CID-referenced images inside multipart/related stay inline even when marked attachment")
+    func relatedImageWithAttachmentDispositionStaysInline() async throws {
+        let related = GmailMessagePart(
+            mimeType: "multipart/related",
+            parts: [
+                GmailMessagePart(partID: "1", mimeType: "text/html"),
+                GmailMessagePart(
+                    partID: "2",
+                    mimeType: "image/png",
+                    filename: "logo.png",
+                    headers: [
+                        .init(name: "Content-Disposition", value: "attachment; filename=logo.png"),
+                        .init(name: "Content-ID", value: "<logo>")
+                    ]
+                ),
+                GmailMessagePart(
+                    partID: "3",
+                    mimeType: "application/pdf",
+                    filename: "invoice.pdf",
+                    headers: [
+                        .init(name: "Content-Disposition", value: "attachment; filename=invoice.pdf"),
+                        .init(name: "Content-ID", value: "<invoice>")
+                    ]
+                ),
+            ]
+        )
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(id: "cid-msg", threadID: "t-cid", labels: ["INBOX"], payload: related),
+        ]))
+        let transport = StubGmailTransport()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        let rows = await backend.cachedAttachmentMessages(in: [Folder(id: "INBOX", name: "Inbox", role: .inbox)])
+        let attachments = try #require(rows.first?.body.attachments)
+        #expect(attachments.filter(\.isInline).map(\.name) == ["logo.png"])
+        #expect(attachments.filter { !$0.isInline }.map(\.name) == ["invoice.pdf"])
+        #expect(await transport.networkCalls == 0)
+    }
+
+    @Test("cached attachment enumeration reads only the requested label without fetching bodies")
+    func cachedAttachmentsStayLocal() async throws {
+        let store = InMemoryGmailAccountStore()
+        let payload = GmailMessagePart(mimeType: "application/pdf", filename: "notes.pdf")
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(id: "hit", threadID: "one", labels: ["INBOX"], payload: payload),
+            Self.message(id: "elsewhere", threadID: "two", labels: ["TRASH"], payload: payload),
+            Self.message(id: "unloaded", threadID: "three", labels: ["INBOX"]),
+        ]))
+        let transport = StubGmailTransport()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        let folders = [Folder(id: "INBOX", name: "Inbox", role: .inbox)]
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let matches = await backend.cachedAttachmentMessages(in: folders, sourceID: source)
+        #expect(matches.map(\.header.id) == ["hit"])
+        #expect(matches.first?.body.attachments.first?.name == "notes.pdf")
+        #expect(await transport.networkCalls == 0)
+    }
+
+    @Test("cached Gmail PDF MIME parts without names retain their independent attachment IDs")
+    func unnamedPDFParts() async throws {
+        let parts = [
+            GmailMessagePart(partID: "1", mimeType: "application/pdf", filename: "", body: .init(attachmentID: "att")),
+            GmailMessagePart(mimeType: "APPLICATION/PDF", body: .init(attachmentID: "second")),
+            GmailMessagePart(mimeType: "text/plain"),
+        ]
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(id: "report", threadID: "t", labels: ["INBOX"], payload: GmailMessagePart(parts: parts)),
+        ]))
+        let transport = StubGmailTransport()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        let rows = await backend.cachedAttachmentMessages(in: [Folder(id: "INBOX", name: "Inbox", role: .inbox)])
+        let row = try #require(rows.first)
+        #expect(row.header.hasAttachments)
+        #expect(row.body.attachments.map(\.id) == ["gmail-attachment:report:1", "gmail-attachment:report:second"])
+        #expect(row.body.attachments.map(\.resource) == ["report|att", "report|second"])
+        #expect(await transport.networkCalls == 0)
+    }
+
     @Test("cached header point lookup respects label membership without network access")
     func cachedHeaderPointLookup() async throws {
         let store = InMemoryGmailAccountStore()
@@ -208,6 +311,192 @@ struct GmailAPIBackendTests {
         await #expect(throws: MailBackendError.self) {
             try await backend.cachedMessageHeaders(in: Folder(id: "projects", name: "Projects", role: .custom),
                                                    sourceID: MailSourceID(accountID: Self.account.id, mailboxID: "other"))
+        }
+    }
+
+    @Test("GmailAPIBackend exposes BoundedCachedHeaderProviding with limit, since, and ALL_MAIL Trash/Spam exclusion")
+    func boundedCachedHeaderProvidingWorksForLabelsAndAllMail() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-backend-bounded-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sqliteStore = try SQLiteGmailAccountStore(databaseURL: directory.appendingPathComponent("mail.sqlite"))
+        let memoryStore = InMemoryGmailAccountStore()
+
+        let baseSeconds: Double = 1_800_000_000
+        func ms(_ hoursOffset: Int) -> String {
+            String(Int64((baseSeconds + Double(hoursOffset * 3600)) * 1000))
+        }
+
+        let snapshot = GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
+                GmailLabel(id: "projects", name: "Projects", type: "user"),
+                GmailLabel(id: "TRASH", name: "Trash", type: "system"),
+                GmailLabel(id: "SPAM", name: "Spam", type: "system")
+            ],
+            messages: [
+                Self.message(id: "m1", threadID: "t1", labels: ["INBOX"], internalDate: ms(1)),
+                Self.message(id: "m2", threadID: "t2", labels: ["INBOX"], internalDate: ms(2)),
+                Self.message(id: "m3", threadID: "t3", labels: ["INBOX", "projects"], internalDate: ms(3)),
+                Self.message(id: "m4", threadID: "t4", labels: ["INBOX"], internalDate: ms(4)),
+                Self.message(id: "m5", threadID: "t5", labels: ["projects"], internalDate: ms(5)),
+                Self.message(id: "m6-trash", threadID: "t6", labels: ["TRASH"], internalDate: ms(6)),
+                Self.message(id: "m7-spam", threadID: "t7", labels: ["SPAM"], internalDate: ms(7))
+            ]
+        )
+        try await sqliteStore.replaceSnapshot(snapshot)
+        try await memoryStore.replaceSnapshot(snapshot)
+
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let projects = Folder(id: "projects", name: "Projects", role: .custom)
+        let allMail = Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)
+        let cutoff = Date(timeIntervalSince1970: baseSeconds + Double(3 * 3600))
+
+        for store in [sqliteStore as any GmailAccountStore, memoryStore as any GmailAccountStore] {
+            let transport = StubGmailTransport()
+            let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+            let bounded = try #require(backend.extensionService(BoundedCachedHeaderProviding.self))
+
+            let topTwoInbox = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 2)
+            #expect(topTwoInbox.map(\.id) == ["m4", "m3"])
+            #expect(topTwoInbox.allSatisfy { $0.folderID == "INBOX" })
+
+            let recentInbox = try await bounded.cachedMessageHeaders(
+                in: inbox,
+                sourceID: source,
+                limit: 10,
+                since: cutoff
+            )
+            #expect(recentInbox.map(\.id) == ["m4", "m3"])
+
+            let recentProjects = try await bounded.cachedMessageHeaders(
+                in: projects,
+                sourceID: source,
+                limit: 1,
+                since: cutoff
+            )
+            #expect(recentProjects.map(\.id) == ["m5"])
+
+            let topThreeAllMail = try await bounded.cachedMessageHeaders(in: allMail, sourceID: source, limit: 3)
+            #expect(topThreeAllMail.map(\.id) == ["m5", "m4", "m3"])
+            #expect(topThreeAllMail.allSatisfy { $0.folderID == "ALL_MAIL" })
+
+            let recentAllMail = try await bounded.cachedMessageHeaders(
+                in: allMail,
+                sourceID: source,
+                limit: 10,
+                since: cutoff
+            )
+            #expect(recentAllMail.map(\.id) == ["m5", "m4", "m3"])
+
+            let zeroLimit = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 0)
+            #expect(zeroLimit.isEmpty)
+
+            let negativeLimit = try await bounded.cachedMessageHeaders(in: allMail, sourceID: source, limit: -1)
+            #expect(negativeLimit.isEmpty)
+
+            await #expect(throws: MailBackendError.self) {
+                _ = try await bounded.cachedMessageHeaders(
+                    in: inbox,
+                    sourceID: MailSourceID(accountID: Self.account.id, mailboxID: "other"),
+                    limit: 5
+                )
+            }
+
+            #expect(await transport.networkCalls == 0)
+        }
+    }
+
+    @Test(
+        "BoundedCachedHeaderProviding applies limit and since against projected RFC 2822 Date when it differs from internalDate"
+    )
+    func boundedCachedHeaderProvidingUsesProjectedRFC2822Date() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-backend-rfc2822-bounded-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sqliteURL = directory.appendingPathComponent("mail.sqlite")
+        let sqliteStore = try SQLiteGmailAccountStore(databaseURL: sqliteURL)
+        let memoryStore = InMemoryGmailAccountStore()
+
+        // Mon, 01 Jun 2026 12:00:00 +0000 = 1780315200
+        let rfc2822Old = "Mon, 01 Jun 2026 08:00:00 +0000"
+        let rfc2822New = "Mon, 01 Jun 2026 16:00:00 +0000"
+        let cutoff = GmailMessageDateOrdering.parseDate(
+            "Mon, 01 Jun 2026 12:00:00 +0000",
+            internalDate: nil
+        )
+
+        // `staleHeader` arrived late (newer internalDate) but its RFC 2822 Date is BEFORE cutoff.
+        let staleHeader = GmailMessage(
+            id: "stale-header",
+            threadID: "t-stale",
+            labelIDs: ["INBOX"],
+            internalDate: "1780336800000", // 18:00 UTC
+            payload: GmailMessagePart(headers: [
+                GmailMessageHeader(name: "From", value: "Alice <alice@example.com>"),
+                GmailMessageHeader(name: "Subject", value: "Old RFC Date"),
+                GmailMessageHeader(name: "Date", value: rfc2822Old)
+            ])
+        )
+        // `freshHeader` has an older internalDate (06:00 UTC) but its RFC 2822 Date is AFTER cutoff (16:00 UTC).
+        let freshHeader = GmailMessage(
+            id: "fresh-header",
+            threadID: "t-fresh",
+            labelIDs: ["INBOX"],
+            internalDate: "1780293600000", // 06:00 UTC
+            payload: GmailMessagePart(headers: [
+                GmailMessageHeader(name: "From", value: "Bob <bob@example.com>"),
+                GmailMessageHeader(name: "Subject", value: "New RFC Date"),
+                GmailMessageHeader(name: "Date", value: rfc2822New)
+            ])
+        )
+        let snapshot = GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            messages: [staleHeader, freshHeader]
+        )
+        try await sqliteStore.replaceSnapshot(snapshot)
+        try await memoryStore.replaceSnapshot(snapshot)
+
+        // Also simulate upgrading a v6 database with NULL `header_date` to verify migration backfill.
+        var rawDB: OpaquePointer?
+        #expect(sqlite3_open(sqliteURL.path, &rawDB) == SQLITE_OK)
+        #expect(sqlite3_exec(rawDB, "UPDATE gmail_messages SET header_date = NULL; PRAGMA user_version = 6;", nil, nil, nil) ==
+            SQLITE_OK)
+        sqlite3_close(rawDB)
+        let migratedSQLiteStore = try SQLiteGmailAccountStore(databaseURL: sqliteURL)
+
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let allMail = Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)
+
+        for store in [migratedSQLiteStore as any GmailAccountStore, memoryStore as any GmailAccountStore] {
+            let backend = GmailAPIBackend(account: Self.account, transport: StubGmailTransport(), store: store)
+            let bounded = try #require(backend.extensionService(BoundedCachedHeaderProviding.self))
+
+            let topOne = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 1)
+            #expect(topOne.map(\.id) == ["fresh-header"])
+
+            let sinceCutoffInbox = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 10, since: cutoff)
+            #expect(sinceCutoffInbox.map(\.id) == ["fresh-header"])
+            #expect(sinceCutoffInbox.allSatisfy { $0.date >= cutoff })
+
+            let sinceCutoffAllMail = try await bounded.cachedMessageHeaders(
+                in: allMail,
+                sourceID: source,
+                limit: 10,
+                since: cutoff
+            )
+            #expect(sinceCutoffAllMail.map(\.id) == ["fresh-header"])
+            #expect(sinceCutoffAllMail.allSatisfy { $0.date >= cutoff })
         }
     }
 
@@ -759,6 +1048,30 @@ struct GmailAPIBackendTests {
 
         #expect(results.map(\.id) == ["message-3"])
         #expect(await transport.lastQuery() == "status:open from:alice@example.com has:attachment is:unread")
+    }
+
+    @Test("quotes multiword sender names in Gmail server search queries")
+    func searchesQuotesMultiwordSenderNames() async throws {
+        let message = Self.message(id: "message-4", threadID: "thread-4", labels: ["INBOX"])
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            pages: [GmailMessagePage(messages: [GmailMessageReference(id: "message-4")])],
+            messages: [message]
+        )
+        let backend = GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: InMemoryGmailAccountStore()
+        )
+        let mailBackend: any MailBackend = backend
+        try await mailBackend.connect()
+
+        _ = try await mailBackend.search(SearchQuery(
+            text: "invoice",
+            from: "Maya Patel"
+        ))
+
+        #expect(await transport.lastQuery() == #"invoice from:"Maya Patel""#)
     }
 
     @Test("paginates server search and scopes native folders")

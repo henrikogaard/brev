@@ -19,8 +19,10 @@ import SwiftUI
 struct AIProviderSettingsPanel: View {
     @Environment(\.brevTheme) private var theme
     @State private var draft = AIProviderSettingsDraft.new(kind: .openAICompatible)
+    @State private var baselineDraft: AIProviderSettingsDraft?
     @State private var configurations: [AIProviderConfiguration] = []
     @State private var selectedProviderID: AIProviderID?
+    @State private var installedLocalModelIDs: Set<String> = []
     @State private var hasLoaded = false
     @State private var isEditingProvider = false
     @State private var isWorking = false
@@ -29,36 +31,112 @@ struct AIProviderSettingsPanel: View {
     private let settingsStore: SettingsPersistenceStore
     private let secretStore: any AIProviderSecretStore
     private let accounts: [BrevAccount]
+    private let appleIntelligenceAvailability: AppleIntelligenceAvailability
+    private let localModelDownloadManager: LocalModelDownloadManager
+    private let isLocalModelPlatformSupported: Bool
+    private let refreshRevision: Int
+    private let installedModelsRevision: Int
     private let onProviderConfigurationChanged: () async -> Void
 
     init(
         settingsStore: SettingsPersistenceStore,
         secretStore: any AIProviderSecretStore,
         accounts: [BrevAccount] = [],
+        appleIntelligenceAvailability: AppleIntelligenceAvailability = .current(),
+        localModelDownloadManager: LocalModelDownloadManager = .shared,
+        isLocalModelPlatformSupported: Bool = DefaultLocalModelInferenceRuntime.isPlatformSupported,
+        refreshRevision: Int = 0,
+        installedModelsRevision: Int = 0,
         onProviderConfigurationChanged: @escaping () async -> Void = {}
     ) {
         self.settingsStore = settingsStore
         self.secretStore = secretStore
         self.accounts = accounts
+        self.appleIntelligenceAvailability = appleIntelligenceAvailability
+        self.localModelDownloadManager = localModelDownloadManager
+        self.isLocalModelPlatformSupported = isLocalModelPlatformSupported
+        self.refreshRevision = refreshRevision
+        self.installedModelsRevision = installedModelsRevision
         self.onProviderConfigurationChanged = onProviderConfigurationChanged
     }
 
     var body: some View {
         SettingsGroup(
             title: String(localized: "AI provider", bundle: .module),
-            subtitle: String(localized: "Choose where Brev sends requests when you invoke an AI feature.", bundle: .module),
+            subtitle: String(localized: "Choose where Brev processes requests when you invoke an AI feature.", bundle: .module),
             symbolName: "server.rack"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
+                onDeviceAppleIntelligenceCard
                 providerContent
             }
             .task {
                 await loadDraftIfNeeded()
+                await refreshInstalledLocalModels()
+            }
+            .onChange(of: refreshRevision) { _, _ in
+                Task {
+                    await handleExternalRefresh()
+                }
+            }
+            .onChange(of: installedModelsRevision) { _, _ in
+                Task {
+                    await refreshInstalledLocalModels()
+                }
+            }
+            .onChange(of: isEditingProvider) { _, editing in
+                if editing {
+                    Task { await refreshInstalledLocalModels() }
+                }
             }
             .onChange(of: selectedProviderID) { _, providerID in
                 Task { await selectProvider(providerID) }
             }
         }
+    }
+
+    private var isAppleIntelligenceActiveDefault: Bool {
+        configurations.contains {
+            $0.kind == .appleIntelligence && $0.isEnabled && $0.isDefault
+        }
+    }
+
+    private var onDeviceAppleIntelligenceCard: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                Image(systemName: "cpu")
+                    .foregroundStyle(
+                        appleIntelligenceAvailability.isSelectable
+                            ? theme.accent.color
+                            : theme.textSecondary.color
+                    )
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    Text(OnDeviceAIPlatformLabel.appleIntelligenceDisplayName)
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                    Text(appleIntelligenceAvailability.settingsStatusMessage)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+                Spacer(minLength: BrevSpacing.sm)
+                if isAppleIntelligenceActiveDefault && appleIntelligenceAvailability.isSelectable {
+                    Text(OnDeviceAIPlatformLabel.transparencyLabel)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.accent.color)
+                } else {
+                    SettingsButton(
+                        String(localized: "Use on this device", bundle: .module),
+                        style: .secondary
+                    ) {
+                        Task { await enableAppleIntelligence() }
+                    }
+                    .disabled(isWorking || !appleIntelligenceAvailability.isSelectable)
+                }
+            }
+        }
+        .padding(BrevSpacing.md)
+        .settingsInlineSurface()
+        .opacity(appleIntelligenceAvailability.isSelectable ? 1 : 0.72)
     }
 
     @ViewBuilder
@@ -160,10 +238,11 @@ struct AIProviderSettingsPanel: View {
                 subtitle: draft.kind.settingsSubtitle,
                 selection: presetBinding
             ) {
-                ForEach(AIProviderKind.allCases, id: \.self) { kind in
+                ForEach(editablePresets, id: \.self) { kind in
                     Text(kind.settingsTitle).tag(kind)
                 }
             }
+            .disabled(draft.kind.isOnDevice)
 
             providerTextField(
                 title: String(localized: "Display name", bundle: .module),
@@ -171,24 +250,53 @@ struct AIProviderSettingsPanel: View {
                 prompt: draft.kind.settingsDisplayName
             )
 
-            providerTextField(
-                title: String(localized: "Endpoint URL", bundle: .module),
-                text: $draft.endpointURLString,
-                prompt: draft.kind.defaultEndpointString
-            )
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            .keyboardType(.URL)
-            #endif
+            if !draft.kind.isOnDevice {
+                providerTextField(
+                    title: String(localized: "Endpoint URL", bundle: .module),
+                    text: $draft.endpointURLString,
+                    prompt: draft.kind.defaultEndpointString
+                )
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                #endif
 
-            providerTextField(
-                title: String(localized: "Model ID", bundle: .module),
-                text: $draft.modelID,
-                prompt: draft.kind.defaultModelID.isEmpty ? "model-name" : draft.kind.defaultModelID
-            )
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            #endif
+                providerTextField(
+                    title: String(localized: "Model ID", bundle: .module),
+                    text: $draft.modelID,
+                    prompt: draft.kind.defaultModelID.isEmpty ? "model-name" : draft.kind.defaultModelID
+                )
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            } else if draft.kind == .onDeviceDownloadedModel {
+                SettingsPickerRow(
+                    symbolName: "arrow.down.circle",
+                    title: String(localized: "Downloaded model", bundle: .module),
+                    subtitle: String(
+                        localized: "Manage model downloads and SHA-256 verification in Local Models below.",
+                        bundle: .module
+                    ),
+                    selection: $draft.modelID
+                ) {
+                    ForEach(LocalModelCatalog.curatedModels) { model in
+                        Text(model.displayName).tag(model.id)
+                    }
+                }
+                if let blockingReason = editorBlockingReason {
+                    SettingsInfoCallout(
+                        symbolName: "exclamationmark.triangle",
+                        message: blockingReason,
+                        tone: .warning
+                    )
+                }
+            } else if !appleIntelligenceAvailability.isSelectable {
+                SettingsInfoCallout(
+                    symbolName: "exclamationmark.triangle",
+                    message: appleIntelligenceAvailability.settingsStatusMessage,
+                    tone: .warning
+                )
+            }
 
             if draft.requiresAPIKey {
                 apiKeyField
@@ -294,6 +402,17 @@ struct AIProviderSettingsPanel: View {
         }
     }
 
+    private var editablePresets: [AIProviderKind] {
+        switch draft.kind {
+        case .appleIntelligence:
+            return [.appleIntelligence]
+        case .onDeviceDownloadedModel:
+            return [.onDeviceDownloadedModel]
+        case .openAICompatible, .ollamaLocal, .customOpenAICompatible:
+            return AIProviderKind.allCases.filter { !$0.isOnDevice }
+        }
+    }
+
     private var presetBinding: Binding<AIProviderKind> {
         Binding(
             get: { draft.kind },
@@ -357,11 +476,24 @@ struct AIProviderSettingsPanel: View {
         }
     }
 
+    private var editorBlockingReason: String? {
+        AIProviderEditorValidation.blockingReason(
+            for: draft,
+            appleIntelligenceAvailability: appleIntelligenceAvailability,
+            isLocalModelPlatformSupported: isLocalModelPlatformSupported,
+            installedLocalModelIDs: installedLocalModelIDs
+        )
+    }
+
     private var saveButton: some View {
         SettingsButton(String(localized: "Save provider", bundle: .module)) {
             Task { await saveDraft() }
         }
-        .disabled(isWorking || !draft.validationIssues.isEmpty)
+        .disabled(
+            isWorking
+                || !draft.validationIssues.isEmpty
+                || editorBlockingReason != nil
+        )
     }
 
     private var cancelButton: some View {
@@ -433,7 +565,9 @@ struct AIProviderSettingsPanel: View {
 
     private func beginAddingProvider() {
         selectedProviderID = nil
-        draft = .new(kind: .openAICompatible)
+        let newDraft = AIProviderSettingsDraft.new(kind: .openAICompatible)
+        draft = newDraft
+        baselineDraft = newDraft
         statusMessage = nil
         isEditingProvider = true
     }
@@ -459,11 +593,49 @@ struct AIProviderSettingsPanel: View {
 
     @MainActor
     private func loadSelectedDraft() async {
-        draft = await AIProviderSettingsPersistence.loadDraft(
+        let loaded = await AIProviderSettingsPersistence.loadDraft(
             providerID: selectedProviderID,
             settingsStore: settingsStore,
             secretStore: secretStore
         )
+        draft = loaded
+        baselineDraft = loaded
+    }
+
+    @MainActor
+    private func refreshInstalledLocalModels() async {
+        let installed = await localModelDownloadManager.installedModels()
+        installedLocalModelIDs = Set(installed.map(\.id))
+        if editorBlockingReason == nil, statusMessage?.tone == .warning {
+            statusMessage = nil
+        }
+    }
+
+    @MainActor
+    private func handleExternalRefresh() async {
+        await refreshInstalledLocalModels()
+        let updatedConfigurations = (try? settingsStore.aiProviderConfigurations()) ?? []
+        let outcome = AIProviderEditorPresentation.stateAfterExternalRefresh(
+            isEditingProvider: isEditingProvider,
+            selectedProviderID: selectedProviderID,
+            currentDraft: draft,
+            baselineDraft: baselineDraft,
+            updatedConfigurations: updatedConfigurations
+        )
+        configurations = updatedConfigurations
+        selectedProviderID = outcome.selectedProviderID
+        if outcome.shouldExitEditing {
+            isEditingProvider = false
+        }
+        if let rebasedDraft = outcome.rebasedDraft {
+            draft = rebasedDraft
+        }
+        if let updatedBaselineDraft = outcome.updatedBaselineDraft {
+            baselineDraft = updatedBaselineDraft
+        }
+        if outcome.shouldReloadDraft {
+            await loadSelectedDraft()
+        }
     }
 
     @MainActor
@@ -473,7 +645,58 @@ struct AIProviderSettingsPanel: View {
     }
 
     @MainActor
+    private func enableAppleIntelligence() async {
+        guard appleIntelligenceAvailability.isSelectable else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let existing = ((try? settingsStore.aiProviderConfigurations()) ?? [])
+                .first { $0.id == AppleIntelligenceAIBackend.providerID }
+            let configuration = AIProviderConfiguration.appleIntelligence(
+                isEnabled: true,
+                isDefault: true,
+                assignedAccountID: existing?.assignedAccountID
+            )
+            let onDeviceDraft = AIProviderSettingsDraft(
+                configuration: configuration,
+                hasSavedAPIKey: false
+            )
+            let saved = try await AIProviderSettingsPersistence.save(
+                onDeviceDraft,
+                settingsStore: settingsStore,
+                secretStore: secretStore
+            )
+            let savedDraft = AIProviderSettingsDraft(configuration: saved, hasSavedAPIKey: false)
+            draft = savedDraft
+            baselineDraft = savedDraft
+            refreshConfigurations(selecting: saved.id)
+            await onProviderConfigurationChanged()
+            isEditingProvider = false
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    localized: "Apple Intelligence selected for on-device AI. Requests stay on this device.",
+                    bundle: .module
+                ),
+                tone: .success
+            )
+        } catch {
+            statusMessage = ProviderStatusMessage(
+                message: safeErrorMessage(error),
+                tone: .warning
+            )
+        }
+    }
+
+    @MainActor
     private func saveDraft() async {
+        await refreshInstalledLocalModels()
+        if let blockingReason = editorBlockingReason {
+            statusMessage = ProviderStatusMessage(
+                message: blockingReason,
+                tone: .warning
+            )
+            return
+        }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -484,10 +707,12 @@ struct AIProviderSettingsPanel: View {
             )
             let hasSavedKey = saved.requiresAPIKey
                 && (draft.hasSavedAPIKey || !draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            draft = AIProviderSettingsDraft(
+            let savedDraft = AIProviderSettingsDraft(
                 configuration: saved,
                 hasSavedAPIKey: hasSavedKey
             )
+            draft = savedDraft
+            baselineDraft = savedDraft
             refreshConfigurations(selecting: saved.id)
             await onProviderConfigurationChanged()
             isEditingProvider = false
@@ -566,13 +791,114 @@ struct AIProviderSettingsPanel: View {
     }
 }
 
-/// Resolves the provider selection after cancelling the Add provider editor.
+/// Resolves the provider selection after cancelling the Add provider editor or refreshing externally.
 enum AIProviderEditorPresentation {
+    struct RefreshOutcome: Equatable {
+        let selectedProviderID: AIProviderID?
+        let rebasedDraft: AIProviderSettingsDraft?
+        let updatedBaselineDraft: AIProviderSettingsDraft?
+        let shouldReloadDraft: Bool
+        let shouldExitEditing: Bool
+    }
+
     static func selectionAfterCancellingAdd(
         selectedProviderID: AIProviderID?,
         configuredProviderIDs: [AIProviderID]
     ) -> AIProviderID? {
         selectedProviderID ?? configuredProviderIDs.first
+    }
+
+    /// Computes how an external configuration refresh (such as selecting or deleting a local model)
+    /// updates the provider panel via a field-level three-way rebase:
+    /// user-edited fields stay intact, untouched fields pull the latest stored values, and
+    /// `updatedBaselineDraft` advances to the latest stored configuration.
+    static func stateAfterExternalRefresh(
+        isEditingProvider: Bool,
+        selectedProviderID: AIProviderID?,
+        currentDraft: AIProviderSettingsDraft,
+        baselineDraft: AIProviderSettingsDraft?,
+        updatedConfigurations: [AIProviderConfiguration]
+    ) -> RefreshOutcome {
+        let fallbackSelection = updatedConfigurations.first(where: \.isDefault)?.id
+            ?? updatedConfigurations.first?.id
+
+        guard isEditingProvider else {
+            let preserved = selectedProviderID.flatMap { id in
+                updatedConfigurations.contains(where: { $0.id == id }) ? id : nil
+            }
+            return RefreshOutcome(
+                selectedProviderID: preserved ?? fallbackSelection,
+                rebasedDraft: nil,
+                updatedBaselineDraft: nil,
+                shouldReloadDraft: true,
+                shouldExitEditing: false
+            )
+        }
+
+        // Adding a new provider: never clobber the unsaved draft.
+        guard let selectedProviderID else {
+            return RefreshOutcome(
+                selectedProviderID: nil,
+                rebasedDraft: nil,
+                updatedBaselineDraft: nil,
+                shouldReloadDraft: false,
+                shouldExitEditing: false
+            )
+        }
+
+        // Edited provider was removed externally: fall back cleanly.
+        guard let latestConfig = updatedConfigurations.first(where: { $0.id == selectedProviderID }) else {
+            return RefreshOutcome(
+                selectedProviderID: fallbackSelection,
+                rebasedDraft: nil,
+                updatedBaselineDraft: nil,
+                shouldReloadDraft: true,
+                shouldExitEditing: updatedConfigurations.isEmpty
+            )
+        }
+
+        let latestDraft = AIProviderSettingsDraft(
+            configuration: latestConfig,
+            hasSavedAPIKey: currentDraft.hasSavedAPIKey
+        )
+        let rebased = rebaseDraft(
+            current: currentDraft,
+            baseline: baselineDraft,
+            latest: latestDraft
+        )
+        return RefreshOutcome(
+            selectedProviderID: selectedProviderID,
+            rebasedDraft: rebased,
+            updatedBaselineDraft: latestDraft,
+            shouldReloadDraft: false,
+            shouldExitEditing: false
+        )
+    }
+
+    /// Performs a field-level three-way merge between `current` (user edits), `baseline`
+    /// (loaded snapshot), and `latest` (updated stored configuration).
+    private static func rebaseDraft(
+        current: AIProviderSettingsDraft,
+        baseline: AIProviderSettingsDraft?,
+        latest: AIProviderSettingsDraft
+    ) -> AIProviderSettingsDraft {
+        guard let baseline else { return current }
+        return AIProviderSettingsDraft(
+            id: latest.id,
+            kind: current.kind != baseline.kind ? current.kind : latest.kind,
+            displayName: current.displayName != baseline.displayName ? current.displayName : latest.displayName,
+            endpointURLString: current.endpointURLString != baseline.endpointURLString
+                ? current.endpointURLString
+                : latest.endpointURLString,
+            modelID: current.modelID != baseline.modelID ? current.modelID : latest.modelID,
+            isEnabled: current.isEnabled != baseline.isEnabled ? current.isEnabled : latest.isEnabled,
+            isDefault: current.isDefault != baseline.isDefault ? current.isDefault : latest.isDefault,
+            assignedAccountID: current.assignedAccountID != baseline.assignedAccountID
+                ? current.assignedAccountID
+                : latest.assignedAccountID,
+            pendingAPIKey: current.pendingAPIKey,
+            hasSavedAPIKey: current.hasSavedAPIKey
+        )
     }
 }
 

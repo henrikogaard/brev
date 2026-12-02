@@ -204,6 +204,41 @@ struct AssistantDestinationTests {
         #expect(!navigation.isAssistantSelected)
     }
 
+    @Test("Empty state hero provides four grounded starter prompts with English and Norwegian copy")
+    func emptyHeroStarterPromptsLocalized() throws {
+        let starters = AssistantStarterPrompt.defaults(locale: Locale(identifier: "en_US"))
+        #expect(starters.count == 4)
+        #expect(starters.map(\.title) == [
+            "What needs me today?",
+            "Who hasn't replied?",
+            "Summarize recent threads",
+            "Find recent attachments",
+        ])
+        #expect(starters.allSatisfy { !$0.subtitle.isEmpty && !$0.icon.isEmpty })
+
+        let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
+        for key in [
+            "On this Mac",
+            "Ask about your mail",
+            "Answers link to real conversations in your cached mail and only run when you press Send.",
+            "What needs me today?",
+            "Flagged and unread mail needing a reply",
+            "Who hasn't replied?",
+            "Threads still waiting on someone else",
+            "Summarize recent threads",
+            "Key decisions and open questions",
+            "Find recent attachments",
+            "PDFs, contracts, and shared files",
+        ] {
+            let entry = try #require(strings[key] as? [String: Any])
+            let locs = try #require(entry["localizations"] as? [String: Any])
+            let en = ((locs["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+            let nb = ((locs["nb"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+            #expect(en?.isEmpty == false)
+            #expect(nb?.isEmpty == false)
+        }
+    }
+
     @Test("Assistant prompt submission gate blocks disabled, unconsented, and missing-backend prompts")
     func availabilityGateBlocksDisabledOrUnconsented() {
         let disabled = MailboxChatAvailabilityState(
@@ -579,5 +614,83 @@ struct AssistantDestinationTests {
             let hasVariations = (nb["variations"] as? [String: Any]) != nil
             #expect((unitValue?.isEmpty == false) || hasVariations, "Missing nb localization for \(key)")
         }
+    }
+
+    @Test("Assistant refreshes controller route across disable and replacement key without mailbox change")
+    func assistantRefreshesRouteAcrossDisableAndKeyReplacement() async {
+        final class SyncCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() { lock.withLock { value += 1 } }
+            var count: Int { lock.withLock { value } }
+        }
+
+        let oldCounter = SyncCounter()
+        let newCounter = SyncCounter()
+        let oldBackend = MockAssistantAI(replyText: "Old key reply") {
+            oldCounter.increment()
+        }
+        let replacementBackend = MockAssistantAI(replyText: "New key reply") {
+            newCounter.increment()
+        }
+
+        actor TestTokenStore: TokenStore {
+            func token(for _: String) -> Token? { nil }
+            func setToken(_: Token, for _: String) {}
+            func clearToken(for _: String) {}
+        }
+
+        // Verify AppSession bumps aiBackendsGeneration whenever AI routes reload (disable & key replacement).
+        let session = AppSession(
+            backend: MockBackend(),
+            aiBackend: oldBackend,
+            accountStore: InMemoryAccountStore(),
+            tokenStore: TestTokenStore()
+        )
+        let gen1 = session.aiBackendsGeneration
+        await session.reloadConfiguredAIBackends()
+        let gen2 = session.aiBackendsGeneration
+        await session.reloadConfiguredAIBackends()
+        let gen3 = session.aiBackendsGeneration
+        #expect(gen1 > 0)
+        #expect(gen2 > gen1)
+        #expect(gen3 > gen2)
+
+        let initialIdentity = AssistantDestinationView.routeIdentity(revision: gen1, backend: oldBackend)
+        let disabledIdentity = AssistantDestinationView.routeIdentity(revision: gen2, backend: nil)
+        let replacedIdentity = AssistantDestinationView.routeIdentity(revision: gen3, backend: replacementBackend)
+        #expect(initialIdentity != disabledIdentity)
+        #expect(disabledIdentity != replacedIdentity)
+        #expect(initialIdentity != replacedIdentity)
+
+        let referenceDate = Self.now
+        let searchClosure: MailboxChatController.Search = { _, _ in
+            [MessageHeader(
+                id: "m1",
+                threadID: "t1",
+                folderID: "inbox",
+                from: Correspondent(name: "Alex", email: "alex@example.org"),
+                subject: "Status",
+                snippet: "Ready",
+                date: referenceDate
+            )]
+        }
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: Self.source,
+            aiBackend: oldBackend,
+            search: searchClosure
+        )
+
+        // Transition to unavailable (provider disabled) without changing sourceID.
+        controller.configure(scope: .account, sourceID: Self.source, aiBackend: nil, search: searchClosure)
+        await controller.send(userText: "Summarize status")
+        #expect(oldCounter.count == 0)
+
+        // Transition back to configured with replacement credentials for the same provider ID.
+        controller.configure(scope: .account, sourceID: Self.source, aiBackend: replacementBackend, search: searchClosure)
+        await controller.send(userText: "Summarize status")
+        #expect(oldCounter.count == 0)
+        #expect(newCounter.count == 1)
     }
 }

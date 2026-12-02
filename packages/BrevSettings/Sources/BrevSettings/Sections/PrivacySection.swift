@@ -26,15 +26,21 @@ struct PrivacySection: View {
     @State private var mailboxSettings: MailboxViewSettings
     @State private var remoteContentPolicy: RemoteContentPolicy
     @State private var spotlightSettings: SpotlightIndexingSettings
+    @State private var isShowingPrivacyOnboarding = false
     #if os(iOS)
     /// The allowlist entry the user asked to remove, awaiting confirmation.
     @State private var pendingRevocation: PendingAllowlistRevocation?
     #endif
 
     private let settingsStore: SettingsPersistenceStore
+    private let onAIProviderConfigurationChanged: () async -> Void
 
-    init(settingsStore: SettingsPersistenceStore = .standard) {
+    init(
+        settingsStore: SettingsPersistenceStore = .standard,
+        onAIProviderConfigurationChanged: @escaping () async -> Void = {}
+    ) {
         self.settingsStore = settingsStore
+        self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
         _avatarSettings = State(initialValue: settingsStore.avatarPrivacySettings())
         _mailboxSettings = State(initialValue: settingsStore.mailboxViewSettings())
         _remoteContentPolicy = State(initialValue: settingsStore.remoteContentPolicy())
@@ -44,7 +50,8 @@ struct PrivacySection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Privacy", bundle: .module),
-            subtitle: String(localized: "Control remote images, sender image sources, and trusted senders.", bundle: .module)
+            subtitle: String(localized: "Control remote images, sender image sources, and trusted senders.", bundle: .module),
+            showsTitle: false
         ) {
             SettingsGroupStack {
                 remoteImagesGroup
@@ -54,11 +61,24 @@ struct PrivacySection: View {
                 privacyDefaults
             }
             .onAppear {
-                avatarSettings = settingsStore.avatarPrivacySettings()
-                mailboxSettings = settingsStore.mailboxViewSettings()
-                remoteContentPolicy = settingsStore.remoteContentPolicy()
-                spotlightSettings = settingsStore.spotlightIndexingSettings()
+                refreshState()
             }
+        }
+        .sheet(isPresented: $isShowingPrivacyOnboarding, onDismiss: refreshState) {
+            PrivacyOnboardingSheet(
+                mode: .reviewFromSettings,
+                settingsStore: settingsStore,
+                onAIProviderConfigurationChanged: onAIProviderConfigurationChanged,
+                onDismiss: {
+                    isShowingPrivacyOnboarding = false
+                    refreshState()
+                }
+            )
+            .environment(\.brevTheme, theme)
+            .tint(theme.accent.color)
+            #if os(iOS)
+                .presentationBackground(theme.bgPrimary.color)
+            #endif
         }
         #if os(iOS)
         .confirmationDialog(
@@ -118,7 +138,7 @@ struct PrivacySection: View {
                     symbolName: "eye.slash",
                     title: String(localized: "Remote content starts blocked", bundle: .module),
                     subtitle: String(
-                        localized: "Images, web fonts, and tracking pixels remain off unless you allow remote content.",
+                        localized: "Images and web fonts stay blocked until you allow remote content; likely tracking images are removed by default.",
                         bundle: .module
                     )
                 )
@@ -138,8 +158,25 @@ struct PrivacySection: View {
                         bundle: .module
                     )
                 )
+
+                SettingsButtonRow {
+                    SettingsButton(
+                        String(localized: "Review Privacy & Convenience Choices…", bundle: .module),
+                        style: .secondary
+                    ) {
+                        isShowingPrivacyOnboarding = true
+                    }
+                    .id(String(localized: "Review Privacy & Convenience Choices…", bundle: .module))
+                }
             }
         }
+    }
+
+    private func refreshState() {
+        avatarSettings = settingsStore.avatarPrivacySettings()
+        mailboxSettings = settingsStore.mailboxViewSettings()
+        remoteContentPolicy = settingsStore.remoteContentPolicy()
+        spotlightSettings = settingsStore.spotlightIndexingSettings()
     }
 
     private var remoteContentAllowlist: some View {
@@ -181,9 +218,30 @@ struct PrivacySection: View {
         }
     }
 
+    static let resourceBundle: Bundle = .module
+
+    static func trustedSendersSubtitle(stripTrackingPixels: Bool) -> String {
+        if stripTrackingPixels {
+            return String(
+                localized: "Automatically load remote images from your Contacts and people you have emailed. Known tracking pixels remain blocked.",
+                bundle: .module
+            )
+        }
+        return String(
+            localized: "Automatically load remote images from your Contacts and people you have emailed. Tracking-pixel removal is currently off.",
+            bundle: .module
+        )
+    }
+
     private var remoteContentStatus: String {
         if mailboxSettings.useRichRenderer, mailboxSettings.allowRemoteContent {
             return String(localized: "Remote images are allowed by default for rich HTML messages.", bundle: .module)
+        }
+        if mailboxSettings.useRichRenderer, mailboxSettings.allowRemoteContentForTrustedSenders {
+            return String(
+                localized: "Remote images load automatically for trusted senders; unknown senders stay blocked.",
+                bundle: .module
+            )
         }
         return String(localized: "Remote images are not loaded by default.", bundle: .module)
     }
@@ -273,6 +331,24 @@ struct PrivacySection: View {
                     subtitle: String(localized: "Allows remote images after rich HTML rendering is enabled.", bundle: .module),
                     isOn: mailboxBinding(for: \.allowRemoteContent),
                     isEnabled: mailboxSettings.useRichRenderer
+                )
+
+                SettingsToggleRow(
+                    symbolName: "person.2",
+                    title: String(localized: "Load remote images for trusted senders", bundle: .module),
+                    subtitle: Self.trustedSendersSubtitle(stripTrackingPixels: mailboxSettings.stripTrackingPixels),
+                    isOn: mailboxBinding(for: \.allowRemoteContentForTrustedSenders),
+                    isEnabled: mailboxSettings.useRichRenderer
+                )
+
+                SettingsToggleRow(
+                    symbolName: "eye.slash",
+                    title: String(localized: "Remove tracking pixels", bundle: .module),
+                    subtitle: String(
+                        localized: "Remove likely tracking images before they render, even when remote content is allowed.",
+                        bundle: .module
+                    ),
+                    isOn: mailboxBinding(for: \.stripTrackingPixels)
                 )
 
                 SettingsInfoCallout(symbolName: "checkmark.shield", message: remoteContentStatus, tone: .info)

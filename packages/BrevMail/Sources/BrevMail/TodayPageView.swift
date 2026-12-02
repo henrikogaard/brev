@@ -13,12 +13,16 @@
 import BrevAvatars
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
 /// The reader's empty state (#292): a calm overview of what needs you and
 /// what you are waiting on, in place of "No message selected".
 struct TodayPageView: View {
+    #if os(macOS)
+    @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var showsKeyHints = true
+    #endif
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 28
@@ -43,6 +47,7 @@ struct TodayPageView: View {
     private let usesFixedClock: Bool
 
     @State private var digest: TodayDigest?
+    @State private var followUpRefreshRevision = 0
 
     /// - Parameter preloaded: A digest to show before `load` returns
     ///   (snapshot tests); nil shows the greeting alone until then.
@@ -108,6 +113,14 @@ struct TodayPageView: View {
                         )
                     }
                 }
+                #if os(macOS)
+                if showsKeyHints {
+                    Text(verbatim: MailSingleKeyShortcut.legend)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                #endif
             }
             .frame(maxWidth: 560, alignment: .leading)
             .padding(.horizontal, BrevSpacing.xl)
@@ -115,9 +128,15 @@ struct TodayPageView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollContentBackground(.hidden)
-        .task(id: refreshKey) {
+        .task(id: "\(refreshKey)-\(followUpRefreshRevision)") {
             guard let loaded = await load(), !Task.isCancelled else { return }
             digest = loaded
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)) { _ in
+            followUpRefreshRevision &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .brevNoReplyFollowUpCacheDidChange)) { _ in
+            followUpRefreshRevision &+= 1
         }
     }
 
@@ -229,7 +248,7 @@ struct TodayPageView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: BrevSpacing.sm)
-                Text(verbatim: Self.timeText(row.header.date, now: now, locale: locale))
+                Text(verbatim: Self.timeText(row.dueAt ?? row.header.date, now: now, locale: locale))
                     .brevFont(.caption)
                     .foregroundStyle(theme.textTertiary.color)
                     .monospacedDigit()

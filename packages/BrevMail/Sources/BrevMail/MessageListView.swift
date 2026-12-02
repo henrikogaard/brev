@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAI
 import BrevAvatars
 import BrevBackend
 import BrevDesign
@@ -47,12 +48,17 @@ public struct MessageListView: View {
     @Environment(\.undoQueue) private var undoQueue
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @Bindable private var navigation: MailNavigationState
     @Binding private var localMessageWorkflowState: LocalMessageWorkflowState
     private let backend: any MailBackend
+    private let currentBackendsProvider: (@MainActor () -> [any MailBackend])?
+    private let currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)?
+    private let sourceSectionsRevisionProvider: (() -> Int)?
+    private let isSourceAvailable: ((MailSourceID) -> Bool)?
     private let sourceID: MailSourceID?
     /// Whether Copy/Move to Local Folder may be offered (ADR-0077, macOS).
     private let canFileLocally: Bool
@@ -74,6 +80,8 @@ public struct MessageListView: View {
     /// server, then reload) so a pull behaves like the Refresh command. It returns nil when
     /// the refresh never reached the backend; nil here reloads the cached list only.
     private let onRefresh: (() async -> Bool?)?
+    private let aiBackend: (any AIBackend)?
+    private let triageStore: OnDeviceThreadTriageStore?
 
     @State private var loadedFolderHeaders: [MessageHeader] = []
     @State private var headers: [MessageHeader] = []
@@ -113,13 +121,6 @@ public struct MessageListView: View {
     @State private var isBulkPermanentDeletePresented = false
     @State private var pendingBlockSenderHeader: MessageHeader?
     @State private var pendingSnoozeHeaders: [MessageHeader] = []
-    /// The field scope picked in the macOS search options bar. On iOS the scope comes
-    /// from a field token in the search field (see `searchScope`).
-    @State private var searchScopeSelection: SearchScope = .all
-    #if os(iOS)
-    /// The folder the mailbox scope was last reset for.
-    @State private var searchScopeFolderIdentity: String?
-    #endif
     /// Progressive disclosure for search execution / scope chips. Expands
     /// automatically when the user leaves the default search options.
     @State private var isSearchOptionsExpanded = false
@@ -161,6 +162,11 @@ public struct MessageListView: View {
     @AppStorage(MailPinnedMessages.storageKey) private var pinnedMessageIDsRaw = ""
     @AppStorage(LocalRulesSettings.Key.isAutomaticExecutionEnabled)
     private var isAutomaticLocalRulesEnabled = false
+    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
+    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    private var proactiveOnDeviceTriageEnabled = false
+    @State private var triageOwnerID = "message-list:\(UUID().uuidString)"
     @State private var activeInboxCategory: InboxCategory = .all
     @State private var activePeopleUpdatesTab: InboxSplitTab = .people
     @State private var inboxCategoryOverrideRevision = 0
@@ -195,12 +201,24 @@ public struct MessageListView: View {
     /// Materializes workflow-state membership once per state change instead
     /// of per row.
     @State private var workflowLookupCache = LocalMessageWorkflowLookupCache()
+    @State private var workflowConversationProjectionCache = LocalMessageWorkflowConversationProjectionCache()
+    @State private var workflowSnoozeLookupTask: Task<Void, Never>?
+    @State private var workflowSnoozeRequestGeneration = 0
     /// Memoizes search-chip detection per (text, folder, execution, scope).
     @State private var searchChipsCache = MessageListSearchChipsCache()
     // Debounce handle for `rebuildThreadCounts`. Rapid `headers` changes (sync
     // bursts, flag-only mutations) coalesce into one O(n) pass instead of
     // rebuilding on every intermediate update.
     @State private var threadCountsRebuildTask: Task<Void, Never>?
+    @State private var snoozeWakeScheduleRevision = 0
+    /// Precomputed per-thread header groups & fingerprints for O(1) per-row proactive triage lookup.
+    @State private var triageThreadIndex = ProactiveTriageThreadIndex.empty
+    /// Unobserved visible-row tracker so scroll appear/disappear never invalidates `List.body`.
+    @State private var triageViewportTracker = ProactiveTriageViewportTracker()
+    /// Memoizes `PeopleUpdatesCounts.compute` per headers buffer + override/signal revision.
+    @State private var peopleUpdatesCountsCache = PeopleUpdatesCountsCache()
+    /// Memoizes `UpdatesSenderBundler.bundle` per filtered headers buffer + overrides.
+    @State private var updatesBundlesCache = UpdatesSenderBundlesCache()
 
     public init(
         navigation: MailNavigationState,
@@ -215,6 +233,7 @@ public struct MessageListView: View {
         allFolders: [Folder] = [],
         searchSyntaxDescription: ServerSearchSyntaxDescription? = nil,
         localMessageWorkflowState: Binding<LocalMessageWorkflowState> = .constant(.defaults),
+        currentWorkflowStateProvider: (@MainActor () -> LocalMessageWorkflowState)? = nil,
         isWorkBlocked: Bool = false,
         isMutationWorkBlocked: Bool = false,
         composeActions: MailComposePresentationActions,
@@ -222,7 +241,12 @@ public struct MessageListView: View {
         onMutation: @escaping (MailEvent) async -> Void = { _ in },
         onUnreadCountChanged: @escaping (Folder.ID, Int) -> Void = { _, _ in },
         onOpenInNewWindow: ((MessageHeader) -> Void)? = nil,
-        onRefresh: (() async -> Bool?)? = nil
+        onRefresh: (() async -> Bool?)? = nil,
+        currentBackendsProvider: (@MainActor () -> [any MailBackend])? = nil,
+        sourceSectionsRevisionProvider: (() -> Int)? = nil,
+        isSourceAvailable: ((MailSourceID) -> Bool)? = nil,
+        aiBackend: (any AIBackend)? = nil,
+        triageStore: OnDeviceThreadTriageStore? = nil
     ) {
         self.navigation = navigation
         _localMessageWorkflowState = localMessageWorkflowState
@@ -244,6 +268,12 @@ public struct MessageListView: View {
         self.onUnreadCountChanged = onUnreadCountChanged
         self.onOpenInNewWindow = onOpenInNewWindow
         self.onRefresh = onRefresh
+        self.currentBackendsProvider = currentBackendsProvider
+        self.currentWorkflowStateProvider = currentWorkflowStateProvider
+        self.sourceSectionsRevisionProvider = sourceSectionsRevisionProvider
+        self.isSourceAvailable = isSourceAvailable
+        self.aiBackend = aiBackend
+        self.triageStore = triageStore
         if !navigation.hasUserSelectedSearchExecution {
             navigation.searchExecution = MessageListSearchExecutionPolicy.defaultExecution(
                 capabilities: backend.capabilities
@@ -254,7 +284,38 @@ public struct MessageListView: View {
     public var body: some View {
         workflowObservedContent
             .onChange(of: localMessageWorkflowState) {
+                snoozeWakeScheduleRevision += 1
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
+            }
+            .onChange(of: workflowSourceID) { _, _ in
+                invalidatePendingSnoozeLookup()
+                snoozeWakeScheduleRevision += 1
+            }
+            .onChange(of: folder?.id) { _, _ in
+                invalidatePendingSnoozeLookup()
+                triageViewportTracker.reset()
+                rebuildProactiveTriageThreadIndex()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                snoozeWakeScheduleRevision += 1
+                reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
+            }
+            .onChange(of: aiEnabled) { _, newValue in
+                if !newValue { triageStore?.clearAll() }
+            }
+            .onChange(of: proactiveOnDeviceTriageEnabled) { _, newValue in
+                if !newValue { triageStore?.clearAll() }
+            }
+            .task(id: proactiveTriageTaskKey) {
+                scheduleProactiveOnDeviceTriageIfEligible()
+            }
+            .onDisappear {
+                triageViewportTracker.cancelPending()
+                triageStore?.cancelScheduledTasks(forOwner: triageOwnerID)
+            }
+            .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
+                applyLocalReadStateMutation(mutation)
             }
             // Not a `.task(id:)`: that also runs on appear, where the `reloadKey` task has
             // already loaded the folder or run the search, and fetched the first page twice.
@@ -266,7 +327,11 @@ public struct MessageListView: View {
                 Task { await reloadForSearchChange() }
             }
         #if os(iOS)
-            .toolbar { selectionToolbar(visibleHeaders: renderedSelectableHeaders(in: presentationSnapshot)) }
+            .toolbar {
+                if navigation.isInSelectionMode {
+                    selectionToolbar(visibleHeaders: renderedSelectableHeaders(in: presentationSnapshot))
+                }
+            }
         #endif
             .confirmationDialog(
                 swipeMoreHeader?.subject ?? "",
@@ -289,22 +354,14 @@ public struct MessageListView: View {
                 if !navigation.bulkSelection.isEmpty {
                     navigation.endSelection()
                 }
-                searchScopeSelection = .all
-                #if os(iOS)
-                // The scope bar stays visible while searching, so a pull to refresh
-                // must not flip "All mailboxes" back; only a real folder switch does.
-                if searchScopeFolderIdentity != folderIdentityKey {
-                    searchScopeFolderIdentity = folderIdentityKey
-                    searchAllFolders = false
-                }
-                #else
-                searchAllFolders = false
-                #endif
                 isSearchOptionsExpanded = false
                 reconcileSearchExecutionWithBackendCapabilities()
                 refreshPinnedMessageIDSet()
                 followUpReminderIndex = FollowUpReminderIndex(settings: .load())
                 await reloadVisibleMessages()
+            }
+            .task(id: snoozeWakeScheduleRevision) {
+                await refreshAtNextSnoozeWake()
             }
             .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)) { _ in
                 followUpReminderIndex = FollowUpReminderIndex(settings: .load())
@@ -335,9 +392,13 @@ public struct MessageListView: View {
             }
             .onChange(of: headers) {
                 refreshPinnedMessageIDSet()
+                rebuildProactiveTriageThreadIndex()
                 scheduleDebouncedThreadCountsRebuild()
             }
-            .onDisappear { searchWork.cancel() }
+            .onDisappear {
+                searchWork.cancel()
+                invalidatePendingSnoozeLookup()
+            }
             .onChange(of: groupByThread) {
                 activeMutationRequest = nil
                 // Cancel any pending debounced rebuild so a stale capture cannot
@@ -638,6 +699,16 @@ public struct MessageListView: View {
         trimmedSearchText.isEmpty ? .active : .search
     }
 
+    private var snoozeWakePromotionEligible: Bool {
+        MessageListSnoozeWakePolicy.shouldPromoteInboxWake(
+            isInbox: folder?.role == .inbox,
+            isNewestFirst: mailboxSortOrder == .newestFirst,
+            hasActiveSearch: !trimmedSearchText.isEmpty,
+            isSmartView: false,
+            isSavedSearch: false
+        )
+    }
+
     private var selectsFirstMessageWhenNeeded: Bool {
         #if os(macOS)
         true
@@ -781,14 +852,19 @@ public struct MessageListView: View {
     }
 
     private var peopleUpdatesCounts: PeopleUpdatesCounts {
-        _ = inboxCategoryOverrideRevision
-        _ = peopleUpdatesSignalsRevision
-        return PeopleUpdatesCounts.compute(
+        peopleUpdatesCountsCache.counts(
             headers: headers,
-            signalsByMessageID: peopleUpdatesSignalsByMessageID,
-            repliedSenderEmails: peopleUpdatesRepliedSenders,
-            senderOverrideStore: senderCategoryOverrideStore
-        )
+            overrideRevision: inboxCategoryOverrideRevision,
+            signalsRevision: peopleUpdatesSignalsRevision,
+            overrideStore: senderCategoryOverrideStore
+        ) {
+            PeopleUpdatesCounts.compute(
+                headers: headers,
+                signalsByMessageID: peopleUpdatesSignalsByMessageID,
+                repliedSenderEmails: peopleUpdatesRepliedSenders,
+                senderOverrideStore: senderCategoryOverrideStore
+            )
+        }
     }
 
     private func peopleUpdatesFilteredHeaders(from candidates: [MessageHeader]) -> [MessageHeader] {
@@ -796,12 +872,13 @@ public struct MessageListView: View {
         _ = inboxCategoryOverrideRevision
         _ = peopleUpdatesSignalsRevision
         let desired: PeopleUpdatesBucket = activePeopleUpdatesTab == .people ? .people : .updates
+        let overrides = senderCategoryOverrideStore.overridesSnapshot()
         return candidates.filter { header in
             PeopleUpdatesClassifier.classify(
                 header: header,
                 signals: peopleUpdatesSignalsByMessageID[header.id] ?? PeopleUpdatesHeaderSignals(),
                 repliedSenderEmails: peopleUpdatesRepliedSenders,
-                senderOverrideStore: senderCategoryOverrideStore
+                overridesSnapshot: overrides
             ).bucket == desired
         }
     }
@@ -841,29 +918,46 @@ public struct MessageListView: View {
         !(showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates)
     }
 
+    private func cachedUpdatesBundles(
+        in presentation: MessageListPresentationSnapshot
+    ) -> [UpdatesSenderBundle] {
+        updatesBundlesCache.bundles(
+            headers: presentation.filteredUngroupedHeaders,
+            sourceID: sourceID,
+            effectiveDateOverrides: presentation.ungroupedDateOverrides
+        )
+    }
+
     private func renderedSelectableHeaders(
         in presentation: MessageListPresentationSnapshot
     ) -> [MessageHeader] {
-        guard showsPeopleUpdatesBar, activePeopleUpdatesTab == .updates else {
-            return presentation.headers
+        if showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates {
+            return UpdatesSenderBundler.selectableHeaders(
+                fromBundles: cachedUpdatesBundles(in: presentation),
+                expandedBundleIDs: expandedUpdateBundleIDs
+            )
         }
-        return UpdatesSenderBundler.selectableHeaders(
-            from: presentation.filteredUngroupedHeaders,
+        return PeopleUpdatesListLayoutPolicy.selectableHeaders(
+            in: presentation,
+            showsPeopleUpdatesBar: showsPeopleUpdatesBar,
+            activeTab: activePeopleUpdatesTab,
+            groupByDate: groupByDate,
             sourceID: sourceID,
-            expandedBundleIDs: expandedUpdateBundleIDs
+            expandedUpdateBundleIDs: expandedUpdateBundleIDs
         )
     }
 
     @ViewBuilder
     private func peopleUpdatesListRows(
         presentation: MessageListPresentationSnapshot,
-        selectedRowID: MessageHeader.ID?
+        selectedRowID: MessageHeader.ID?,
+        signInCodeSettings: SignInCodeSettings
     ) -> some View {
         if activePeopleUpdatesTab == .updates {
             // Build bundles strictly from filtered ungrouped Updates headers
             // before thread-context expansion adds non-Updates conversation
             // siblings, so archiving a bundle never moves People messages (#295).
-            let bundles = UpdatesSenderBundler.bundle(presentation.filteredUngroupedHeaders, sourceID: sourceID)
+            let bundles = cachedUpdatesBundles(in: presentation)
             ForEach(bundles) { bundle in
                 if bundle.headers.count > 1 {
                     UpdatesBundleRowView(
@@ -897,6 +991,7 @@ public struct MessageListView: View {
                                 // duplicated inline or mixed with People thread siblings.
                                 threadChildrenByID: [:],
                                 selectedRowID: selectedRowID,
+                                signInCodeSettings: signInCodeSettings,
                                 allowsInlineThreading: false
                             )
                         }
@@ -909,7 +1004,26 @@ public struct MessageListView: View {
                         visibleCount: presentation.headers.count,
                         threadChildrenByID: [:],
                         selectedRowID: selectedRowID,
+                        signInCodeSettings: signInCodeSettings,
                         allowsInlineThreading: false
+                    )
+                }
+            }
+        } else if PeopleUpdatesListLayoutPolicy.usesDateSectionHeaders(
+            showsPeopleUpdatesBar: showsPeopleUpdatesBar,
+            activeTab: activePeopleUpdatesTab,
+            groupByDate: groupByDate
+        ) {
+            ForEach(presentation.dateSections) { section in
+                dateSectionHeaderRow(section)
+                ForEach(section.visibleHeaders) { header in
+                    messageRow(
+                        for: header,
+                        visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
+                        visibleCount: presentation.headers.count,
+                        threadChildrenByID: presentation.headersByThreadID,
+                        selectedRowID: selectedRowID,
+                        signInCodeSettings: signInCodeSettings
                     )
                 }
             }
@@ -920,7 +1034,8 @@ public struct MessageListView: View {
                     visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
                     visibleCount: presentation.headers.count,
                     threadChildrenByID: presentation.headersByThreadID,
-                    selectedRowID: selectedRowID
+                    selectedRowID: selectedRowID,
+                    signInCodeSettings: signInCodeSettings
                 )
             }
         }
@@ -1206,11 +1321,16 @@ public struct MessageListView: View {
                 }
             }
         } else {
+            let signInCodeSettings = SignInCodeSettings.load(from: .standard)
             Group {
                 ScrollViewReader { proxy in
                     List {
                         if showsPeopleUpdatesBar && activePeopleUpdatesTab != .all {
-                            peopleUpdatesListRows(presentation: presentation, selectedRowID: selectedRowID)
+                            peopleUpdatesListRows(
+                                presentation: presentation,
+                                selectedRowID: selectedRowID,
+                                signInCodeSettings: signInCodeSettings
+                            )
                         } else if groupByDate {
                             ForEach(presentation.dateSections) { section in
                                 dateSectionHeaderRow(section)
@@ -1220,7 +1340,8 @@ public struct MessageListView: View {
                                         visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
                                         visibleCount: presentation.headers.count,
                                         threadChildrenByID: presentation.headersByThreadID,
-                                        selectedRowID: selectedRowID
+                                        selectedRowID: selectedRowID,
+                                        signInCodeSettings: signInCodeSettings
                                     )
                                 }
                             }
@@ -1231,7 +1352,8 @@ public struct MessageListView: View {
                                     visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
                                     visibleCount: presentation.headers.count,
                                     threadChildrenByID: presentation.headersByThreadID,
-                                    selectedRowID: selectedRowID
+                                    selectedRowID: selectedRowID,
+                                    signInCodeSettings: signInCodeSettings
                                 )
                             }
                         }
@@ -1258,6 +1380,7 @@ public struct MessageListView: View {
                         // the gap between date groups.
                         .environment(\.defaultMinListRowHeight, 1)
                         .refreshable { await pullToRefresh() }
+                        .brevIOSSoftScrollEdge()
                         .brevBottomBarScrollInset()
                     #if os(macOS)
                         .onChange(of: [navigation.selectedMessageID, selectedRowID]) { _, _ in
@@ -1283,6 +1406,9 @@ public struct MessageListView: View {
             .focusable()
             .focused($listKeyboardFocus)
             .focusEffectDisabled()
+            .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus) { shortcut in
+                performSingleKeyShortcut(shortcut, presentation: presentation)
+            })
             .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                 listKeyboardFocus = true
                 let delta = press.key == .upArrow ? -1 : 1
@@ -1334,6 +1460,18 @@ public struct MessageListView: View {
         }
     }
 
+    private func applyLocalReadStateMutation(_ mutation: MailNavigationState.LocalReadStateMutation?) {
+        guard let mutation, let folderID = folder?.id, mutation.folderID == folderID else { return }
+        if let sourceID = mutation.sourceID, sourceID.accountID != backend.account.id {
+            return
+        }
+        let updatedIDs = Set(mutation.messageIDs)
+        updateCachedHeaders(ids: updatedIDs) { $0.isRead = mutation.isRead }
+        for id in updatedIDs {
+            navigation.updateHeader(id: id) { $0.isRead = mutation.isRead }
+        }
+    }
+
     private func dateSectionHeaderRow(_ section: MessageListVisibleDateSection) -> some View {
         MessageListDateSectionHeader(
             title: section.title,
@@ -1364,16 +1502,116 @@ public struct MessageListView: View {
         #endif
     }
 
+    private var proactiveTriageSettings: AIWriterSettings {
+        AIWriterSettings(
+            isEnabled: aiEnabled,
+            consentGiven: aiConsentGiven,
+            proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
+        )
+    }
+
+    private func rebuildProactiveTriageThreadIndex() {
+        triageThreadIndex = ProactiveTriageThreadIndex.build(
+            accountID: backend.account.id,
+            headers: headers,
+            folder: folder,
+            allFolders: allFolders
+        )
+    }
+
+    private var isProactiveTriageActive: Bool {
+        proactiveTriageSettings.isProactiveOnDeviceTriageAvailable
+            && aiBackend?.isOnDeviceZeroNetwork == true
+            && !OnDeviceThreadTriageStore.isExcludedFolder(folder)
+            && triageStore != nil
+    }
+
+    private func visibleProactiveTriageBatch() -> [MessageHeader] {
+        let filteredVisible = renderedSelectableHeaders(in: presentationSnapshot)
+        return ProactiveTriageVisibleWindow.selectBatch(
+            from: filteredVisible,
+            visibleIDs: triageViewportTracker.visibleIDs,
+            itemID: \.id,
+            cacheKey: { OnDeviceThreadTriageStore.cacheKey(accountID: backend.account.id, header: $0) }
+        )
+    }
+
+    private var proactiveTriageTaskKey: String {
+        let prefix = "\(backend.account.id)|\(folder?.id ?? "")|\(aiEnabled)|\(aiConsentGiven)|\(proactiveOnDeviceTriageEnabled)|\(aiBackend?.identifier ?? "")"
+        guard proactiveTriageSettings.isProactiveOnDeviceTriageAvailable,
+              aiBackend?.isOnDeviceZeroNetwork == true,
+              !OnDeviceThreadTriageStore.isExcludedFolder(folder)
+        else { return prefix }
+        let selected = visibleProactiveTriageBatch()
+        let entries = selected.map { header -> (cacheKey: String, headerFingerprint: String) in
+            let key = OnDeviceThreadTriageStore.cacheKey(accountID: backend.account.id, header: header)
+            let fp = triageThreadIndex.headerFingerprint(for: key, fallback: header)
+            return (cacheKey: key, headerFingerprint: fp)
+        }
+        return ProactiveTriageVisibleWindow.taskKey(prefix: prefix, selectedKeysAndFingerprints: entries)
+    }
+
+    private func proactiveTriageInsight(for header: MessageHeader) -> ThreadTriageInsight? {
+        guard isProactiveTriageActive,
+              let triageStore,
+              triageStore.hasCachedInsights
+        else { return nil }
+        let key = OnDeviceThreadTriageStore.cacheKey(accountID: backend.account.id, header: header)
+        let headerFP = triageThreadIndex.headerFingerprint(for: key, fallback: header)
+        return triageStore.insightForDisplay(for: key, matchingHeaderFingerprint: headerFP)
+    }
+
+    private func scheduleProactiveOnDeviceTriageIfEligible() {
+        guard let triageStore else { return }
+        let settings = proactiveTriageSettings
+        guard settings.isProactiveOnDeviceTriageAvailable else {
+            triageStore.clearAll()
+            return
+        }
+        guard let aiBackend, aiBackend.isOnDeviceZeroNetwork, !OnDeviceThreadTriageStore.isExcludedFolder(folder) else {
+            triageStore.cancelScheduledTasks(forOwner: triageOwnerID)
+            return
+        }
+        if triageThreadIndex.headersByCacheKey.isEmpty, !headers.isEmpty {
+            rebuildProactiveTriageThreadIndex()
+        }
+        let selected = visibleProactiveTriageBatch()
+        let groups = selected.map { header in
+            let key = OnDeviceThreadTriageStore.cacheKey(accountID: backend.account.id, header: header)
+            return triageThreadIndex.headers(for: key, fallback: header)
+        }
+        triageStore.scheduleVisibleThreads(
+            ownerID: triageOwnerID,
+            accountID: backend.account.id,
+            threadGroups: groups,
+            folder: folder,
+            allFolders: allFolders,
+            settings: settings,
+            backend: aiBackend,
+            cachedBodyProvider: backend.extensionService(CachedMessageBodyProviding.self),
+            sourceID: sourceID
+        )
+    }
+
     @ViewBuilder
     private func parentMessageRow(
         for header: MessageHeader,
         visibleIndex: Int,
         visibleCount: Int,
         selectedRowID: MessageHeader.ID?,
+        signInCodeSettings: SignInCodeSettings,
         allowsInlineThreading: Bool = true
     ) -> some View {
         let followUpReminder = followUpReminderIndex.reminder(for: header.id, sourceID: sourceID)
         let rowThreadCount = allowsInlineThreading ? threadCount(for: header) : 1
+        let signInCode = signInCodeSettings.accountOverrides[backend.account.id]?.codesEnabled == true
+            ? SignInCodeSurfacePolicy.headerCode(
+                for: header,
+                sourceID: sourceID,
+                accountID: backend.account.id,
+                settings: signInCodeSettings
+            )?.code
+            : nil
         MessageListRow(
             header: header,
             threadCount: rowThreadCount,
@@ -1392,12 +1630,8 @@ public struct MessageListView: View {
             showsAbsoluteArrivalTime: showAbsoluteArrivalTime,
             sourceContext: nil,
             matchedAttachmentName: matchedAttachmentName(for: header.id),
-            signInCode: SignInCodeSurfacePolicy.headerCode(
-                for: header,
-                sourceID: sourceID,
-                accountID: backend.account.id,
-                settings: SignInCodeSettings.load(from: .standard)
-            )?.code,
+            signInCode: signInCode,
+            triageInsight: proactiveTriageInsight(for: header),
             isBlockedSender: blockedSenderEmailSet.contains(header.from.email.lowercased()),
             hasFollowUp: followUpReminder != nil,
             followUpDue: followUpReminder?.isDue() == true,
@@ -1444,56 +1678,69 @@ public struct MessageListView: View {
         .draggable(draggablePayload(for: header))
         .listRowInsets(EdgeInsets())
         .listRowSeparator(rowSeparatorVisibility)
-        .messageListThemedRowBackground()
-        // Double-click opens non-drafts in their own window; drafts already
-        // activate the composer on the first click. A simultaneous
-        // high-count tap gesture (rather than a second `onTapGesture(count:)`)
-        // keeps single-click selection instant while still recognizing the
-        // double-click — stacked tap gestures of differing counts do not
-        // disambiguate reliably on macOS List rows.
-        .simultaneousGesture(
-            TapGesture(count: 2).onEnded {
-                guard folder?.role != .drafts else { return }
-                onOpenInNewWindow?(header)
+        #if os(iOS)
+            .listRowSeparatorTint(theme.separator.color)
+        #endif
+            .messageListThemedRowBackground()
+            // Double-click opens non-drafts in their own window; drafts already
+            // activate the composer on the first click. A simultaneous
+            // high-count tap gesture (rather than a second `onTapGesture(count:)`)
+            // keeps single-click selection instant while still recognizing the
+            // double-click — stacked tap gestures of differing counts do not
+            // disambiguate reliably on macOS List rows.
+            .simultaneousGesture(
+                TapGesture(count: 2).onEnded {
+                    guard folder?.role != .drafts else { return }
+                    onOpenInNewWindow?(header)
+                }
+            )
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                ForEach(
+                    MessageCommandPresentation.trailingSwipeActions(
+                        hasArchive: archiveFolder != nil,
+                        isCompact: usesCompactMessageRows
+                    ),
+                    id: \.self
+                ) { action in
+                    trailingSwipeButton(action, for: header)
+                }
             }
-        )
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            ForEach(
-                MessageCommandPresentation.trailingSwipeActions(
-                    hasArchive: archiveFolder != nil,
-                    isCompact: usesCompactMessageRows
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                ForEach(
+                    MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
+                    id: \.self
+                ) { action in
+                    leadingSwipeButton(action, for: header)
+                }
+            }
+            .contextMenu {
+                messageContextMenu(for: header)
+            }
+            .messageListRefreshArrival(
+                isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
+                    headerID: header.id,
+                    arrivalIDs: refreshArrivalIDs,
+                    isSearchActive: !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ),
-                id: \.self
-            ) { action in
-                trailingSwipeButton(action, for: header)
+                delay: refreshArrivalDelay(for: header.id)
+            )
+            .onAppear {
+                triageViewportTracker.rowAppeared(
+                    header.id,
+                    onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
+                )
+                guard shouldLoadMore(
+                    afterAppearingAt: visibleIndex,
+                    totalCount: visibleCount
+                ) else { return }
+                Task { await loadMore() }
             }
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            ForEach(
-                MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
-                id: \.self
-            ) { action in
-                leadingSwipeButton(action, for: header)
+            .onDisappear {
+                triageViewportTracker.rowDisappeared(
+                    header.id,
+                    onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
+                )
             }
-        }
-        .contextMenu {
-            messageContextMenu(for: header)
-        }
-        .messageListRefreshArrival(
-            isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
-                headerID: header.id,
-                arrivalIDs: refreshArrivalIDs,
-                isSearchActive: !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ),
-            delay: refreshArrivalDelay(for: header.id)
-        )
-        .onAppear {
-            guard shouldLoadMore(
-                afterAppearingAt: visibleIndex,
-                totalCount: visibleCount
-            ) else { return }
-            Task { await loadMore() }
-        }
     }
 
     private var usesCompactMessageRows: Bool {
@@ -1705,6 +1952,28 @@ public struct MessageListView: View {
         }
     }
 
+    private func performRowMailAction(_ action: MessageContextMenuAction, for header: MessageHeader) {
+        switch action {
+        case .toggleFlag:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
+            Task { await toggleFlag(for: header) }
+        case .toggleSnooze:
+            if isSnoozed(header) {
+                clearSnooze(headers: [header])
+            } else {
+                pendingSnoozeHeaders = [header]
+            }
+        case .reply:
+            composeActions.reply(header, sourceID: sourceID)
+        case .archive:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+            Task { await archiveRow(header: header) }
+        case .delete:
+            pendingDeleteHeaderID = header.id
+        default: break
+        }
+    }
+
     @ViewBuilder
     private func messageContextMenuButton(
         _ presentation: MessageContextMenuActionPresentation,
@@ -1742,19 +2011,14 @@ public struct MessageListView: View {
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .toggleFlag:
             Button {
-                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
-                Task { await toggleFlag(for: header) }
+                performRowMailAction(.toggleFlag, for: header)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .toggleSnooze:
             Button {
-                if isSnoozed(header) {
-                    clearSnooze(headers: [header])
-                } else {
-                    pendingSnoozeHeaders = [header]
-                }
+                performRowMailAction(.toggleSnooze, for: header)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -1772,7 +2036,7 @@ public struct MessageListView: View {
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .reply:
             Button {
-                composeActions.reply(header, sourceID: sourceID)
+                performRowMailAction(.reply, for: header)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -1793,8 +2057,7 @@ public struct MessageListView: View {
             .disabled(!presentation.isEnabled)
         case .archive:
             Button {
-                performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
-                Task { await archiveRow(header: header) }
+                performRowMailAction(.archive, for: header)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -1861,7 +2124,7 @@ public struct MessageListView: View {
             .disabled(isMutationActionBlocked || !presentation.isEnabled)
         case .delete:
             Button(role: .destructive) {
-                pendingDeleteHeaderID = header.id
+                performRowMailAction(.delete, for: header)
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
@@ -2041,6 +2304,7 @@ public struct MessageListView: View {
         visibleCount: Int,
         threadChildrenByID: [String: [MessageHeader]],
         selectedRowID: MessageHeader.ID?,
+        signInCodeSettings: SignInCodeSettings,
         allowsInlineThreading: Bool = true
     ) -> some View {
         parentMessageRow(
@@ -2048,6 +2312,7 @@ public struct MessageListView: View {
             visibleIndex: visibleIndex,
             visibleCount: visibleCount,
             selectedRowID: selectedRowID,
+            signInCodeSettings: signInCodeSettings,
             allowsInlineThreading: allowsInlineThreading
         )
         if allowsInlineThreading,
@@ -2188,7 +2453,7 @@ public struct MessageListView: View {
 
     private var hasNonDefaultSearchOptions: Bool {
         searchScope != .all
-            || searchAllFolders
+            || !searchAllFolders
             || navigation.hasUserSelectedSearchExecution
             || !naturalLanguageSearchChips.isEmpty
     }
@@ -2217,6 +2482,14 @@ public struct MessageListView: View {
         }
     }
 
+    private var folderScopeSelection: Binding<Bool> {
+        Binding {
+            navigation.searchAllMailboxes
+        } set: { newValue in
+            navigation.setSearchAllMailboxes(newValue)
+        }
+    }
+
     private var searchScopeBar: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             MailSearchOptionsBar(
@@ -2224,8 +2497,8 @@ public struct MessageListView: View {
                 availableExecutions: MessageListSearchExecutionPolicy.availableExecutions(
                     capabilities: backend.capabilities
                 ),
-                folderScope: $navigation.searchAllMailboxes,
-                fieldScope: $searchScopeSelection
+                folderScope: folderScopeSelection,
+                fieldScope: $navigation.searchFieldScope
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {
@@ -2294,6 +2567,7 @@ public struct MessageListView: View {
             workflowVisibilityMode: workflowVisibilityMode,
             workflowState: localMessageWorkflowState,
             sourceID: sourceID,
+            snoozeWakePromotionEligible: snoozeWakePromotionEligible,
             activeInboxCategory: activeInboxCategory,
             showsPeopleUpdatesBar: showsPeopleUpdatesBar,
             activePeopleUpdatesTab: activePeopleUpdatesTab,
@@ -2314,13 +2588,16 @@ public struct MessageListView: View {
             let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Presentation Build")
             defer { MailUIPerformanceDiagnostics.endInterval(interval) }
             let workflowHeaders = workflowVisibleHeaders(from: headers, now: now, calendar: calendar)
-            let presentationHeaders = MessageListSortPolicy.sorted(
-                visibleHeaders(for: workflowHeaders),
+            let dateOverrides = snoozeWakeDateOverrides(for: headers, now: now)
+            let listed = MessageListVisibleHeaders.sortedRows(
+                from: workflowHeaders,
                 by: mailboxSortOrder,
-                pinnedIDs: pinnedMessageIDs
+                groupByThread: groupByThread && backend.groupsMessagesIntoThreads,
+                pinnedIDs: pinnedMessageIDs,
+                effectiveDateOverrides: dateOverrides
             )
             return MessageListPresentationSnapshot(
-                headers: presentationHeaders,
+                headers: listed.headers,
                 pinnedMessageIDs: pinnedMessageIDs,
                 groupByDate: groupByDate,
                 collapsedDateSectionIDs: collapsedDateSectionIDs,
@@ -2328,15 +2605,60 @@ public struct MessageListView: View {
                 calendar: calendar,
                 sourceHeaders: headers,
                 filteredUngroupedHeaders: workflowHeaders,
-                navigationHeaders: MessageListNavigationHeaders.headers(
-                    from: workflowHeaders,
-                    threadContext: groupByThread && backend.groupsMessagesIntoThreads ? headers : [],
-                    pinnedIDs: pinnedMessageIDs
+                navigationHeaders: projectedNavigationHeaders(
+                    from: headers,
+                    workflowHeaders: workflowHeaders,
+                    dateOverrides: dateOverrides
                 ),
                 sourceID: sourceID,
-                groupsThreads: groupByThread && backend.groupsMessagesIntoThreads
+                groupsThreads: groupByThread && backend.groupsMessagesIntoThreads,
+                dateOverrides: listed.dateOverrides,
+                ungroupedDateOverrides: dateOverrides
             )
         }
+    }
+
+    private func snoozeWakeDateOverrides(
+        for headers: [MessageHeader],
+        now: Date
+    ) -> [MessageHeader.ID: Date] {
+        guard snoozeWakePromotionEligible else { return [:] }
+        let sourceScopedOverrides = MessageListSnoozeWakePolicy.effectiveDateOverrides(
+            for: headers.map {
+                MessageListSnoozeWakeEntry(
+                    sourceMessageID: SourceMessageID(sourceID: workflowSourceID, messageID: $0.id),
+                    headerDate: $0.date,
+                    threadID: groupByThread && backend.groupsMessagesIntoThreads ? $0.threadID : nil,
+                    header: $0
+                )
+            },
+            snoozes: localMessageWorkflowState.snoozes,
+            now: now,
+            projection: workflowConversationProjection
+        )
+        return Dictionary(
+            uniqueKeysWithValues: sourceScopedOverrides.map { ($0.key.messageID, $0.value) }
+        )
+    }
+
+    private func projectedNavigationHeaders(
+        from sourceHeaders: [MessageHeader],
+        workflowHeaders: [MessageHeader],
+        dateOverrides: [MessageHeader.ID: Date]
+    ) -> [MessageHeader] {
+        let orderedHeaders = snoozeWakePromotionEligible
+            ? MessageListSortPolicy.sorted(
+                workflowHeaders,
+                by: mailboxSortOrder,
+                pinnedIDs: pinnedMessageIDs,
+                dateOverrides: dateOverrides
+            )
+            : workflowHeaders
+        return MessageListNavigationHeaders.headers(
+            from: orderedHeaders,
+            threadContext: groupByThread && backend.groupsMessagesIntoThreads ? sourceHeaders : [],
+            pinnedIDs: pinnedMessageIDs
+        )
     }
 
     private var selectedBulkHeaders: [MessageHeader] {
@@ -2357,10 +2679,12 @@ public struct MessageListView: View {
         )
         let workflowVisible = LocalMessageWorkflowVisibilityPolicy.headers(
             filtered,
+            candidates: headers,
             sourceID: workflowSourceID,
             mode: workflowVisibilityMode,
             state: localMessageWorkflowState,
-            now: now
+            now: now,
+            projection: workflowConversationProjection
         )
         let categoryFiltered = InboxClassificationVisibilityPolicy.headers(
             workflowVisible,
@@ -2403,7 +2727,7 @@ public struct MessageListView: View {
 
     /// The field scope applied to the typed text: a field token wins over the macOS options bar.
     private var searchScope: SearchScope {
-        navigation.searchScope == .all ? searchScopeSelection : navigation.searchScope
+        navigation.searchScope
     }
 
     /// When true, search spans every folder in the mailbox instead of just
@@ -2478,6 +2802,18 @@ public struct MessageListView: View {
             collapsedDateSectionIDs.remove(sectionID)
         } else {
             collapsedDateSectionIDs.insert(sectionID)
+            let visibleIDs = PeopleUpdatesListLayoutPolicy.visibleBulkRowIDs(
+                in: presentationSnapshot,
+                showsPeopleUpdatesBar: showsPeopleUpdatesBar,
+                activeTab: activePeopleUpdatesTab,
+                groupByDate: groupByDate,
+                sourceID: sourceID,
+                expandedUpdateBundleIDs: expandedUpdateBundleIDs,
+                allowsInlineThreading: allowsInlineThreadDisclosure,
+                groupsThreads: groupByThread && backend.groupsMessagesIntoThreads,
+                expandedThreadIDs: expandedThreadIDs
+            )
+            navigation.bulkSelection.formIntersection(visibleIDs)
         }
     }
 
@@ -2516,15 +2852,10 @@ public struct MessageListView: View {
 
     #if os(macOS)
     /// Row IDs in the order the list shows them, skipping collapsed date
-    /// sections; the order Shift ranges and Select All work in.
+    /// sections and collapsed Updates bundles; the order Shift ranges and
+    /// Select All work in.
     private var visibleRowIDs: [MessageHeader.ID] {
-        let snapshot = presentationSnapshot
-        if showsPeopleUpdatesBar && activePeopleUpdatesTab == .updates {
-            return renderedSelectableHeaders(in: snapshot).map(\.id)
-        }
-        return groupByDate
-            ? snapshot.dateSections.flatMap(\.visibleHeaders).map(\.id)
-            : snapshot.headers.map(\.id)
+        renderedSelectableHeaders(in: presentationSnapshot).map(\.id)
     }
 
     private func applySelection(_ result: MessageListSelectionMath.Result) {
@@ -2569,6 +2900,34 @@ public struct MessageListView: View {
             selectedID: navigation.selectedMessageID,
             order: visibleRowIDs
         ))
+    }
+
+    /// Single-key mail actions with the list focused (#300).
+    private func performSingleKeyShortcut(
+        _ shortcut: MailSingleKeyShortcut,
+        presentation: MessageListPresentationSnapshot
+    ) -> Bool {
+        guard navigation.presentedSheet == nil else { return false }
+        guard let action = shortcut.menuAction else {
+            // J and K follow the plain arrow keys exactly, including Updates sender bundles.
+            collapseBulkSelectionToCursor()
+            if !allowsInlineThreadDisclosure {
+                moveUpdatesKeyboardSelection(delta: shortcut == .previous ? -1 : 1)
+            } else if shortcut == .previous {
+                navigation.selectPreviousHeader()
+            } else {
+                navigation.selectNextHeader()
+            }
+            return true
+        }
+        guard navigation.bulkSelection.isEmpty, !isMutationActionBlocked,
+              let header = presentation.shortcutTarget(
+                  messageID: navigation.selectedMessageID,
+                  source: navigation.selectedSourceID
+              ),
+              contextMenuPresentation(for: header).action(action)?.isEnabled == true else { return false }
+        performRowMailAction(action, for: header)
+        return true
     }
 
     /// Command-A with the list focused.
@@ -2751,6 +3110,8 @@ public struct MessageListView: View {
         let request = MessageListFolderLoadRequest(
             folderID: folder.id,
             sourceID: sourceID,
+            backendIdentity: ObjectIdentifier(backend),
+            sourceRevision: sourceSectionsRevisionProvider?(),
             reloadRequestID: navigation.reloadRequestID
         )
         guard canStartFolderLoad(request) else {
@@ -2772,16 +3133,20 @@ public struct MessageListView: View {
         isLoadingMore = false
         activeLoadMoreRequest = nil
         activeMutationRequest = nil
+        let loadedHeaderIDsAtLoadStart = Set(loadedFolderHeaders.map(\.id))
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Reload")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
             let page = try await messages(in: folder, pageToken: nil)
-            guard canApplyFolderLoadResponse(request) else { return }
+            guard canApplyFolderLoadResponse(request) else {
+                restartFolderLoadIfSupersededBySourceRevision(request)
+                return
+            }
             let finalHeaders = await applyAutomaticLocalRulesIfNeeded(
                 headers: page.headers,
                 folder: folder
             )
-            let mergedHeaders = MessageListRefreshMerge.headers(
+            var mergedHeaders = MessageListRefreshMerge.headers(
                 refreshedFirstPage: finalHeaders,
                 previousLoadedHeaders: loadedFolderHeaders,
                 previousFirstPageHeaderIDs: firstPageHeaderIDs,
@@ -2794,6 +3159,60 @@ public struct MessageListView: View {
                 isSameFolder: isSameFolder
             )
             showRefreshArrivals(arrivalIDs)
+            do {
+                let wakeCandidates = try await loadExpiredInboxWakeCandidates(
+                    folder: folder,
+                    sourceID: request.sourceID ?? workflowSourceID,
+                    loadedHeaders: mergedHeaders,
+                    snoozes: localMessageWorkflowState.snoozes,
+                    now: Date(),
+                    isCurrent: {
+                        guard !Task.isCancelled,
+                              canApplyFolderLoadResponse(request),
+                              snoozeWakePromotionEligible else {
+                            return false
+                        }
+                        return true
+                    }
+                )
+                guard canApplyFolderLoadResponse(request) else {
+                    restartFolderLoadIfSupersededBySourceRevision(request)
+                    return
+                }
+                guard !Task.isCancelled else {
+                    finishFolderLoad(request)
+                    return
+                }
+                if snoozeWakePromotionEligible {
+                    mergedHeaders.append(contentsOf: wakeCandidates)
+                }
+            } catch is CancellationError {
+                guard canApplyFolderLoadResponse(request) else {
+                    restartFolderLoadIfSupersededBySourceRevision(request)
+                    return
+                }
+                guard !Task.isCancelled else {
+                    finishFolderLoad(request)
+                    return
+                }
+            } catch {
+                guard canApplyFolderLoadResponse(request) else {
+                    restartFolderLoadIfSupersededBySourceRevision(request)
+                    return
+                }
+                guard !Task.isCancelled else {
+                    finishFolderLoad(request)
+                    return
+                }
+                if snoozeWakePromotionEligible {
+                    loadMoreErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
+                }
+            }
+            mergedHeaders = MessageListRefreshMerge.preservingConcurrentAppends(
+                refreshedHeaders: mergedHeaders,
+                currentLoadedHeaders: loadedFolderHeaders,
+                baselineHeaderIDs: loadedHeaderIDsAtLoadStart
+            )
             loadedFolderHeaders = mergedHeaders
             headers = mergedHeaders
             // Learn only the refreshed first page. Older loaded rows are
@@ -2947,14 +3366,49 @@ public struct MessageListView: View {
     }
 
     private func canApplyFolderLoadResponse(_ request: MessageListFolderLoadRequest) -> Bool {
-        MessageListFolderLoadResponsePolicy.canApplyFolderLoadResponse(
+        let currentSourceID = navigation.selectedSourceID
+        let currentBackends = currentBackendsProvider?() ?? [backend]
+        let currentBackendIdentity = MessageListFolderLoadResponsePolicy.currentBackendIdentity(
+            currentSourceID: currentSourceID,
+            viewBackendAccountID: backend.account.id,
+            backends: currentBackends.map { (accountID: $0.account.id, identity: ObjectIdentifier($0)) }
+        )
+        guard currentSourceID.map({ isSourceAvailable?($0) ?? true }) ?? true else { return false }
+        return MessageListFolderLoadResponsePolicy.canApplyFolderLoadResponse(
             request: request,
             activeRequest: activeFolderLoadRequest,
-            currentSourceID: navigation.selectedSourceID,
+            currentSourceID: currentSourceID,
             currentFolderID: navigation.selectedFolderID,
             currentReloadRequestID: navigation.reloadRequestID,
-            currentSearchText: navigation.searchText
+            currentSearchText: navigation.searchText,
+            currentBackendIdentity: currentBackendIdentity,
+            currentSourceRevision: sourceSectionsRevisionProvider?()
         )
+    }
+
+    private func restartFolderLoadIfSupersededBySourceRevision(_ request: MessageListFolderLoadRequest) {
+        let currentSourceID = navigation.selectedSourceID
+        let currentBackends = currentBackendsProvider?() ?? [backend]
+        let currentBackendIdentity = MessageListFolderLoadResponsePolicy.currentBackendIdentity(
+            currentSourceID: currentSourceID,
+            viewBackendAccountID: backend.account.id,
+            backends: currentBackends.map { (accountID: $0.account.id, identity: ObjectIdentifier($0)) }
+        )
+        guard currentSourceID.map({ isSourceAvailable?($0) ?? true }) ?? true else { return }
+        guard MessageListFolderLoadResponsePolicy.shouldRestartFolderLoadForSourceRevisionChange(
+            request: request,
+            activeRequest: activeFolderLoadRequest,
+            currentSourceID: currentSourceID,
+            currentFolderID: navigation.selectedFolderID,
+            currentReloadRequestID: navigation.reloadRequestID,
+            currentSearchText: navigation.searchText,
+            currentBackendIdentity: currentBackendIdentity,
+            currentSourceRevision: sourceSectionsRevisionProvider?()
+        ) else {
+            return
+        }
+        finishFolderLoad(request)
+        navigation.requestReload()
     }
 
     private func applyAutomaticLocalRulesIfNeeded(
@@ -3054,7 +3508,8 @@ public struct MessageListView: View {
             selectedFolderID: folder?.id,
             execution: navigation.searchExecution,
             searchAllFolders: searchAllFolders,
-            searchScope: searchScope
+            searchScope: searchScope,
+            folders: allFolders
         )
         let request = searchPlan.request
         guard canStartSearch(request) else {
@@ -3084,16 +3539,26 @@ public struct MessageListView: View {
             return
         }
         isLoading = true
-        activeAttachmentSearchQuery = searchPlan.query.hasAttachments != nil
-            && searchPlan.query.execution != .cacheOnly
-            ? searchPlan.query
-            : nil
         errorMessage = nil
         mutationErrorStatus = nil
         loadMoreErrorStatus = nil
+        guard let resolvedQuery = searchPlan.query else {
+            activeAttachmentSearchQuery = nil
+            searchProgress.apply(MailSearchUpdate(headers: [], coverage: .cached, replacesResults: true, isComplete: true),
+                                 source: progressSource, request: progressRequest)
+            headers = []
+            navigation.replaceCurrentFolderHeaders([], selectFirstIfNeeded: false)
+            finishSearch(request, progressRequest: progressRequest)
+            return
+        }
+        activeAttachmentSearchQuery = !searchPlan.searchesCachedPDFs
+            && resolvedQuery.hasAttachments != nil
+            && resolvedQuery.execution != .cacheOnly
+            ? resolvedQuery : nil
         do {
             let results = try await MailSearchExecution
-                .run(backend: backend, query: searchPlan.query, sourceID: sourceID) { update in
+                .run(backend: backend, query: resolvedQuery, sourceID: sourceID,
+                     cachedPDFFolders: searchPlan.searchesCachedPDFs ? allFolders : nil) { update in
                     await MainActor.run {
                         guard !Task.isCancelled, searchProgress.request == progressRequest, canApplySearchResponse(request),
                               searchProgress.apply(
@@ -3137,7 +3602,7 @@ public struct MessageListView: View {
                 // Backend/server search is temporarily unavailable or rejected;
                 // fall back to the already-loaded page without alarming the user.
                 let resultCount = applyLocalSearchFallback(
-                    searchQuery: searchPlan.query,
+                    searchQuery: resolvedQuery,
                     request: request,
                     progressRequest: progressRequest
                 )
@@ -3732,38 +4197,143 @@ public struct MessageListView: View {
 
     private func snooze(headers targetHeaders: [MessageHeader], until wakeAt: Date) {
         guard !targetHeaders.isEmpty else { return }
-        let previousState = localMessageWorkflowState
-        let sourceMessageIDs = sourceMessageIDs(for: targetHeaders)
-        var nextState = localMessageWorkflowState
-        for sourceMessageID in sourceMessageIDs {
-            nextState = LocalMessageWorkflowStatePolicy.snoozing(
-                sourceMessageID,
-                until: wakeAt,
-                in: nextState
+        guard let folder else { return }
+        let sourceID = workflowSourceID
+        let targetIDs = sourceMessageIDs(for: targetHeaders)
+        let targetCandidates = targetHeaders.map { LocalMessageWorkflowCandidate(sourceID: sourceID, header: $0) }
+        guard targetIDs.allSatisfy({ $0.sourceID == sourceID }),
+              LocalMessageWorkflowSnoozeTargetPolicy.areValid(
+                  targetCandidates,
+                  sourceID: sourceID,
+                  knownFolderIDs: Set(allFolders.map(\.id))
+              ) else {
+            mutationErrorStatus = MessageListPresentation.mutationErrorStatus(
+                for: LocalMessageWorkflowConversationCacheError.incompleteCache
             )
+            return
         }
-        saveLocalMessageWorkflowState(nextState)
-        navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
-        reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
-        pushLocalWorkflowUndo(
-            description: targetHeaders.count == 1 ? "Snoozed" : "Snoozed \(targetHeaders.count) messages",
-            previousState: previousState
-        )
+
+        workflowSnoozeLookupTask?.cancel()
+        workflowSnoozeRequestGeneration += 1
+        let generation = workflowSnoozeRequestGeneration
+        let expectedState = freshWorkflowState()
+        let expectedBackendIdentity = ObjectIdentifier(backend)
+        let expectedFolderID = folder.id
+        let expectedSourceRevision = sourceSectionsRevisionProvider?()
+        mutationErrorStatus = nil
+
+        workflowSnoozeLookupTask = Task { @MainActor in
+            do {
+                let candidates = try await LocalMessageWorkflowConversationCache.candidates(
+                    backend: backend,
+                    sourceID: sourceID,
+                    folders: allFolders,
+                    anchors: targetHeaders,
+                    isCurrent: {
+                        isCurrentWorkflowSnoozeLookup(
+                            generation: generation,
+                            sourceID: sourceID,
+                            backendIdentity: expectedBackendIdentity,
+                            folderID: expectedFolderID,
+                            sourceRevision: expectedSourceRevision
+                        )
+                    }
+                )
+                guard isCurrentWorkflowSnoozeLookup(
+                    generation: generation,
+                    sourceID: sourceID,
+                    backendIdentity: expectedBackendIdentity,
+                    folderID: expectedFolderID,
+                    sourceRevision: expectedSourceRevision
+                ) else { return }
+
+                guard let transaction = LocalMessageWorkflowSnoozeTransaction.applying(
+                    candidates: candidates,
+                    affectedCandidates: targetCandidates,
+                    basedOn: expectedState,
+                    latestState: { freshWorkflowState() },
+                    mutation: { state, projection in
+                        let result = LocalMessageWorkflowConversationMutationPolicy.snoozing(
+                            targetCandidates,
+                            until: wakeAt,
+                            projection: projection,
+                            in: state
+                        )
+                        return (state: result.state, value: result)
+                    }
+                ) else {
+                    workflowSnoozeLookupTask = nil
+                    mutationErrorStatus = MessageListPresentation.mutationErrorStatus(
+                        for: LocalMessageWorkflowConversationCacheError.workflowChanged
+                    )
+                    return
+                }
+                guard isCurrentWorkflowSnoozeLookup(
+                    generation: generation,
+                    sourceID: sourceID,
+                    backendIdentity: expectedBackendIdentity,
+                    folderID: expectedFolderID,
+                    sourceRevision: expectedSourceRevision
+                ) else { return }
+                let result = transaction.value
+                workflowSnoozeLookupTask = nil
+                saveLocalMessageWorkflowState(result.state)
+                navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
+                reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
+                pushLocalWorkflowUndo(
+                    description: targetHeaders.count == 1 ? "Snoozed" : "Snoozed \(targetHeaders.count) messages",
+                    previousState: transaction.previousState
+                )
+                if !result.limitedMessageIDs.isEmpty {
+                    mutationErrorStatus = MessageListFooterStatus(
+                        message: String(
+                            localized: targetHeaders.count == 1
+                                ? "Only this message was snoozed because it has no usable reply identifiers."
+                                : "Messages without usable reply identifiers were snoozed individually.",
+                            bundle: .module
+                        ),
+                        actionTitle: String(localized: "Refresh", bundle: .module)
+                    )
+                }
+            } catch {
+                guard isCurrentWorkflowSnoozeLookup(
+                    generation: generation,
+                    sourceID: sourceID,
+                    backendIdentity: expectedBackendIdentity,
+                    folderID: expectedFolderID,
+                    sourceRevision: expectedSourceRevision
+                ) else { return }
+                workflowSnoozeLookupTask = nil
+                if !(error is CancellationError) {
+                    mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
+                }
+            }
+        }
     }
 
     private func clearSnooze(headers targetHeaders: [MessageHeader]) {
         guard !targetHeaders.isEmpty else { return }
-        let previousState = localMessageWorkflowState
-        let nextState = LocalMessageWorkflowStatePolicy.clearingSnooze(
-            sourceMessageIDs(for: targetHeaders),
-            in: localMessageWorkflowState
-        )
-        saveLocalMessageWorkflowState(nextState)
+        let candidates = targetHeaders.map { LocalMessageWorkflowCandidate(sourceID: workflowSourceID, header: $0) }
+        let currentState = freshWorkflowState()
+        let allCandidates = headers.map { LocalMessageWorkflowCandidate(sourceID: workflowSourceID, header: $0) }
+        guard let transaction = LocalMessageWorkflowSnoozeTransaction.applying(
+            candidates: allCandidates,
+            affectedCandidates: candidates,
+            basedOn: currentState,
+            latestState: { freshWorkflowState() },
+            mutation: { state, projection in
+                let nextState = LocalMessageWorkflowConversationMutationPolicy.clearingSnooze(
+                    candidates, projection: projection, in: state
+                )
+                return (state: nextState, value: ())
+            }
+        ) else { return }
+        saveLocalMessageWorkflowState(transaction.state)
         navigation.bulkSelection.subtract(Set(targetHeaders.map(\.id)))
         reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
         pushLocalWorkflowUndo(
             description: targetHeaders.count == 1 ? "Unsnoozed" : "Unsnoozed \(targetHeaders.count) messages",
-            previousState: previousState
+            previousState: transaction.previousState
         )
     }
 
@@ -3813,9 +4383,50 @@ public struct MessageListView: View {
         workflowLookupCache.lookup(for: localMessageWorkflowState)
     }
 
+    private func freshWorkflowState() -> LocalMessageWorkflowState {
+        currentWorkflowStateProvider?() ?? localMessageWorkflowState
+    }
+
+    private var workflowConversationProjection: LocalMessageWorkflowConversationProjection {
+        workflowConversationProjectionCache.projection(
+            for: headers,
+            sourceID: workflowSourceID,
+            state: localMessageWorkflowState
+        )
+    }
+
+    private func invalidatePendingSnoozeLookup() {
+        workflowSnoozeRequestGeneration += 1
+        workflowSnoozeLookupTask?.cancel()
+        workflowSnoozeLookupTask = nil
+    }
+
+    private func isCurrentWorkflowSnoozeLookup(
+        generation: Int,
+        sourceID: MailSourceID,
+        backendIdentity: ObjectIdentifier,
+        folderID: Folder.ID,
+        sourceRevision: Int?
+    ) -> Bool {
+        guard !Task.isCancelled,
+              workflowSnoozeRequestGeneration == generation,
+              workflowSourceID == sourceID,
+              folder?.id == folderID else { return false }
+        if let sourceSectionsRevisionProvider,
+           sourceSectionsRevisionProvider() != sourceRevision { return false }
+        if let isSourceAvailable, !isSourceAvailable(sourceID) { return false }
+        return LocalMessageWorkflowSnoozeOwnership.isCurrentBackend(
+            backendIdentity: backendIdentity,
+            sourceID: sourceID,
+            in: currentBackendsProvider?() ?? [backend]
+        )
+    }
+
     private func isSnoozed(_ header: MessageHeader) -> Bool {
-        workflowLookup.isSnoozed(
-            SourceMessageID(sourceID: workflowSourceID, messageID: header.id)
+        workflowConversationProjection.isSnoozed(
+            SourceMessageID(sourceID: workflowSourceID, messageID: header.id),
+            header: header,
+            at: Date()
         )
     }
 
@@ -3853,7 +4464,6 @@ public struct MessageListView: View {
 
     private func saveLocalMessageWorkflowState(_ state: LocalMessageWorkflowState) {
         localMessageWorkflowState = state
-        LocalMessageWorkflowStateStorage.save(state)
     }
 
     private func pushLocalWorkflowUndo(
@@ -3863,7 +4473,6 @@ public struct MessageListView: View {
         undoQueue?.push(UndoableMutation(description: description) {
             await MainActor.run {
                 localMessageWorkflowState = previousState
-                LocalMessageWorkflowStateStorage.save(previousState)
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
             }
         })
@@ -3944,24 +4553,113 @@ public struct MessageListView: View {
         )
     }
 
+    private func refreshAtNextSnoozeWake() async {
+        let now = Date()
+        guard let wakeAt = MessageListSnoozeWakePolicy.nearestWakeDate(
+            in: localMessageWorkflowState.snoozes,
+            sourceIDs: [workflowSourceID],
+            after: now
+        ) else { return }
+        do {
+            try await Task.sleep(
+                nanoseconds: MessageListSnoozeWakePolicy.sleepNanoseconds(until: wakeAt, now: now)
+            )
+        } catch {
+            return
+        }
+        guard !Task.isCancelled else { return }
+        await appendExpiredInboxWakeCandidates()
+        guard !Task.isCancelled else { return }
+        reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
+        snoozeWakeScheduleRevision += 1
+    }
+
+    private func loadExpiredInboxWakeCandidates(
+        folder: Folder,
+        sourceID: MailSourceID,
+        loadedHeaders: [MessageHeader],
+        snoozes: [LocalMessageSnooze],
+        now: Date,
+        isCurrent: @MainActor () -> Bool
+    ) async throws -> [MessageHeader] {
+        let folders = allFolders.contains(where: { $0.id == folder.id }) ? allFolders : allFolders + [folder]
+        return try await LocalMessageWorkflowConversationCache.loadExpiredInboxWakeCandidates(
+            backend: backend,
+            sourceID: sourceID,
+            inboxFolder: folder,
+            folders: folders,
+            loadedHeaders: loadedHeaders,
+            snoozes: snoozes,
+            now: now,
+            isEligible: snoozeWakePromotionEligible
+                && backend.extendedCapabilities.contains(.cachedMessageHeaders),
+            isCurrent: isCurrent
+        )
+    }
+
+    private func appendExpiredInboxWakeCandidates() async {
+        guard let folder else { return }
+        let sourceID = workflowSourceID
+        let folderID = folder.id
+        let reloadRequestID = navigation.reloadRequestID
+        let scheduleRevision = snoozeWakeScheduleRevision
+        let activeRequest = activeFolderLoadRequest
+        let backendIdentity = ObjectIdentifier(backend)
+        let state = localMessageWorkflowState
+        let now = Date()
+        let isCurrent: @MainActor () -> Bool = {
+            guard !Task.isCancelled,
+                  self.folder?.id == folderID,
+                  workflowSourceID == sourceID,
+                  navigation.reloadRequestID == reloadRequestID,
+                  snoozeWakeScheduleRevision == scheduleRevision,
+                  activeFolderLoadRequest == activeRequest,
+                  activeSearchRequest == nil,
+                  ObjectIdentifier(backend) == backendIdentity,
+                  snoozeWakePromotionEligible,
+                  isSourceAvailable?(sourceID) ?? true else {
+                return false
+            }
+            let currentBackends = currentBackendsProvider?() ?? [backend]
+            return currentBackends.contains {
+                $0.account.id == sourceID.accountID && ObjectIdentifier($0) == backendIdentity
+            }
+        }
+        do {
+            let wakeCandidates = try await loadExpiredInboxWakeCandidates(
+                folder: folder,
+                sourceID: sourceID,
+                loadedHeaders: loadedFolderHeaders,
+                snoozes: state.snoozes,
+                now: now,
+                isCurrent: isCurrent
+            )
+            guard isCurrent() else { return }
+            let loadedIDs = Set(loadedFolderHeaders.map(\.id))
+            let additions = wakeCandidates.filter { !loadedIDs.contains($0.id) }
+            guard !additions.isEmpty else { return }
+            loadedFolderHeaders.append(contentsOf: additions)
+            let headerIDs = Set(headers.map(\.id))
+            headers.append(contentsOf: additions.filter { !headerIDs.contains($0.id) })
+        } catch is CancellationError {
+            return
+        } catch {
+            guard isCurrent() else { return }
+            loadMoreErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
+        }
+    }
+
     private func navigationHeaders(for headers: [MessageHeader]) -> [MessageHeader] {
         if headers.sharesRetainedBuffer(with: self.headers) {
             // Re-enter the getter at selection time: a retained source buffer
             // does not imply unchanged snooze, calendar-day, or workflow inputs.
             return presentationSnapshot.navigationHeaders
         }
-        return MessageListNavigationHeaders.headers(
-            from: workflowVisibleHeaders(from: headers),
-            threadContext: groupByThread && backend.groupsMessagesIntoThreads ? headers : [],
-            pinnedIDs: pinnedMessageIDs
-        )
-    }
-
-    private func visibleHeaders(for headers: [MessageHeader]) -> [MessageHeader] {
-        MessageListVisibleHeaders.headers(
+        let workflowHeaders = workflowVisibleHeaders(from: headers)
+        return projectedNavigationHeaders(
             from: headers,
-            groupByThread: groupByThread,
-            pinnedIDs: pinnedMessageIDs
+            workflowHeaders: workflowHeaders,
+            dateOverrides: snoozeWakeDateOverrides(for: headers, now: Date())
         )
     }
 
@@ -4089,6 +4787,8 @@ private extension NaturalLanguageSearchChip.Kind {
         switch self {
         case .keyword:
             return "magnifyingglass"
+        case .folder:
+            return "folder"
         case .sender:
             return "person"
         case .subject:
@@ -4097,7 +4797,7 @@ private extension NaturalLanguageSearchChip.Kind {
             return "calendar"
         case .unread:
             return "envelope.badge"
-        case .attachment:
+        case .attachment, .cachedPDF:
             return "paperclip"
         case .flagged:
             return "flag"
@@ -4286,6 +4986,84 @@ struct MailboxFilterMenu: View {
     }
 }
 
+/// Unobserved reference box holding the macOS thread chevron frame so updating
+/// it from `MessageListThreadTogglePreference` never triggers a second
+/// `MessageListRow.body` layout pass on hover or resize.
+@MainActor
+private final class ThreadToggleFrameBox {
+    var frame: CGRect = .zero
+}
+
+/// Memoizes `PeopleUpdatesCounts.compute` per retained headers buffer and
+/// override/signal revision so scrolling or unrelated body evaluations never
+/// re-classify the entire folder.
+@MainActor
+private final class PeopleUpdatesCountsCache {
+    private var storedHeaders: [MessageHeader]?
+    private var overrideRevision: Int?
+    private var signalsRevision: Int?
+    private var overrideStore: InboxSenderCategoryOverrideStore?
+    private var value: PeopleUpdatesCounts?
+
+    func counts(
+        headers: [MessageHeader],
+        overrideRevision: Int,
+        signalsRevision: Int,
+        overrideStore: InboxSenderCategoryOverrideStore,
+        build: () -> PeopleUpdatesCounts
+    ) -> PeopleUpdatesCounts {
+        if let storedHeaders,
+           headers.sharesRetainedBuffer(with: storedHeaders),
+           self.overrideRevision == overrideRevision,
+           self.signalsRevision == signalsRevision,
+           self.overrideStore == overrideStore,
+           let value {
+            return value
+        }
+        let computed = build()
+        storedHeaders = headers
+        self.overrideRevision = overrideRevision
+        self.signalsRevision = signalsRevision
+        self.overrideStore = overrideStore
+        value = computed
+        return computed
+    }
+}
+
+/// Memoizes `UpdatesSenderBundler.bundle` per retained filtered headers buffer,
+/// source ID, and effective-date overrides.
+@MainActor
+private final class UpdatesSenderBundlesCache {
+    private var storedHeaders: [MessageHeader]?
+    private var sourceID: MailSourceID?
+    private var dateOverrides: [MessageHeader.ID: Date]?
+    private var value: [UpdatesSenderBundle]?
+
+    func bundles(
+        headers: [MessageHeader],
+        sourceID: MailSourceID?,
+        effectiveDateOverrides: [MessageHeader.ID: Date]
+    ) -> [UpdatesSenderBundle] {
+        if let storedHeaders,
+           headers.sharesRetainedBuffer(with: storedHeaders),
+           self.sourceID == sourceID,
+           dateOverrides == effectiveDateOverrides,
+           let value {
+            return value
+        }
+        let computed = UpdatesSenderBundler.bundle(
+            headers,
+            sourceID: sourceID,
+            effectiveDateOverrides: effectiveDateOverrides
+        )
+        storedHeaders = headers
+        self.sourceID = sourceID
+        dateOverrides = effectiveDateOverrides
+        value = computed
+        return computed
+    }
+}
+
 /// Reports the thread chevron's frame in the enclosing row's coordinate
 /// space so the row-level tap gesture can route taps to it.
 struct MessageListThreadTogglePreference: PreferenceKey {
@@ -4356,21 +5134,6 @@ private extension View {
         #endif
     }
 
-    /// iOS renders the bottom-bar toolbar as a floating pill the List doesn't
-    /// inset for inside a split-view column, so at rest the pill covers the
-    /// last visible row. Reserve real layout space for it — not just extra
-    /// scroll room — so a row is never born underneath the pill.
-    @ViewBuilder
-    func brevBottomBarScrollInset() -> some View {
-        #if os(iOS)
-        safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear.frame(height: MessageListPresentation.bottomBarScrollInset)
-        }
-        #else
-        self
-        #endif
-    }
-
     @ViewBuilder
     func accessibilityCompactStatusValue(
         _ enabled: Bool,
@@ -4407,6 +5170,51 @@ private extension View {
         }
     }
 }
+
+extension View {
+    /// iOS renders the bottom-bar toolbar as a floating glass pill the List
+    /// doesn't inset for inside a split-view column, so at rest the pill covers
+    /// the last visible row. Reserve real layout space for it and paint a soft
+    /// theme-aware bottom fade behind the glass dock so rows dissolve smoothly
+    /// underneath without sender or snippet collision.
+    @ViewBuilder
+    func brevBottomBarScrollInset() -> some View {
+        #if os(iOS)
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            MessageListBottomBarFade()
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct MessageListBottomBarFade: View {
+    @Environment(\.brevTheme) private var theme
+
+    var body: some View {
+        Color.clear
+            .frame(height: MessageListPresentation.bottomBarScrollInset)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.clear, location: 0.0),
+                        .init(color: theme.bgPrimary.color.opacity(0.75), location: 0.45),
+                        .init(color: theme.bgPrimary.color, location: 0.78),
+                        .init(color: theme.bgPrimary.color, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea(edges: .bottom)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+#endif
 
 struct MessageListRow: View {
     @Environment(\.brevTheme) private var theme
@@ -4447,6 +5255,9 @@ struct MessageListRow: View {
     /// Ephemeral sign-in code for opted-in accounts (#239, ADR-0088 §7); nil
     /// renders nothing and leaves default row geometry unchanged.
     let signInCode: String?
+    /// Cached zero-network on-device triage insight (opt-in proactive AI); nil
+    /// renders the standard raw snippet with zero layout change.
+    let triageInsight: ThreadTriageInsight?
     let isBlockedSender: Bool
     let hasFollowUp: Bool
     let followUpDue: Bool
@@ -4547,7 +5358,7 @@ struct MessageListRow: View {
     }
 
     @State private var isHovered = false
-    @State private var threadToggleFrame: CGRect = .zero
+    @State private var threadToggleFrameBox = ThreadToggleFrameBox()
     /// Status glyphs (answered/forwarded) derived once per render pass;
     /// both the visible icons and the accessibility value read this instead
     /// of rebuilding the array at each call site.
@@ -4575,6 +5386,7 @@ struct MessageListRow: View {
         accountDotColor: Color? = nil,
         matchedAttachmentName: String? = nil,
         signInCode: String? = nil,
+        triageInsight: ThreadTriageInsight? = nil,
         isBlockedSender: Bool,
         hasFollowUp: Bool,
         followUpDue: Bool = false,
@@ -4602,6 +5414,7 @@ struct MessageListRow: View {
         self.accountDotColor = accountDotColor
         self.matchedAttachmentName = matchedAttachmentName
         self.signInCode = signInCode
+        self.triageInsight = triageInsight
         self.isBlockedSender = isBlockedSender
         self.hasFollowUp = hasFollowUp
         self.followUpDue = followUpDue
@@ -4699,7 +5512,19 @@ struct MessageListRow: View {
                 if contentPresentation.showsLabelChips {
                     labelChips
                 }
-                if contentPresentation.previewLineCount > 0 {
+                if let triageInsight {
+                    MessageListRowTriageSnippet(
+                        insight: triageInsight,
+                        isSelected: isSelected,
+                        selectionTextColor: selectionPalette.text.color,
+                        selectionDetailColor: selectionPalette.detail.color,
+                        fontFamily: fontFamily,
+                        detailPointSize: detailPointSize,
+                        captionPointSize: metadataPointSize,
+                        previewLineCount: contentPresentation.previewLineCount,
+                        usesAccessibilityLayout: usesAccessibilityLayout
+                    )
+                } else if contentPresentation.previewLineCount > 0 {
                     Text(MessageListPresentation.previewText(from: header.snippet, subject: header.subject))
                         .font(fontFamily.font(size: detailPointSize))
                         .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
@@ -4728,7 +5553,7 @@ struct MessageListRow: View {
             .contentShape(Rectangle())
             .coordinateSpace(name: Self.rowCoordinateSpace)
             .onPreferenceChange(MessageListThreadTogglePreference.self) { frame in
-                threadToggleFrame = frame
+                threadToggleFrameBox.frame = frame
             }
             .highPriorityGesture(
                 SpatialTapGesture(coordinateSpace: .named(Self.rowCoordinateSpace))
@@ -4746,7 +5571,7 @@ struct MessageListRow: View {
                         #endif
                         switch MessageListRowTapRouting.destination(
                             for: value.location,
-                            threadToggleFrame: threadToggleFrame
+                            threadToggleFrame: threadToggleFrameBox.frame
                         ) {
                         case .toggleThread:
                             onToggleThread()
@@ -4921,70 +5746,80 @@ struct MessageListRow: View {
             .overlay(Capsule().stroke(theme.border.color, lineWidth: 0.5))
     }
 
-    private var dateLabel: String {
-        MessageListDatePresentation.label(
+    @ViewBuilder
+    private var senderMetadataHeader: some View {
+        let now = referenceDate ?? Date()
+        let spokenDate = MessageListDatePresentation.accessibilityLabel(
             for: header.date,
             showsAbsoluteArrivalTime: showsAbsoluteArrivalTime,
-            referenceDate: referenceDate ?? Date(),
+            referenceDate: now,
             calendar: calendar,
             locale: locale,
             timeZone: timeZone
         )
-    }
-
-    private var compactDateLabel: String {
-        MessageListDatePresentation.label(
+        let compactDate = MessageListDatePresentation.label(
             for: header.date,
             showsAbsoluteArrivalTime: showsAbsoluteArrivalTime,
             relativeStyle: .compact,
-            referenceDate: referenceDate ?? Date(),
+            referenceDate: now,
             calendar: calendar,
             locale: locale,
             timeZone: timeZone
         )
-    }
-
-    @ViewBuilder
-    private var senderMetadataHeader: some View {
         if usesAccessibilityLayout {
-            stackedSenderMetadata(dateLabel: compactDateLabel)
+            stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
         } else if isCompactWidth {
             ViewThatFits(in: .horizontal) {
                 senderMetadataRow(
-                    dateLabel: compactDateLabel,
+                    dateLabel: compactDate,
+                    spokenDateLabel: spokenDate,
                     senderMinimumWidth: MessageListSenderPresentation.minimumWidth
                 )
-                stackedSenderMetadata(dateLabel: compactDateLabel)
+                stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
             }
         } else {
+            let primaryDate = MessageListDatePresentation.label(
+                for: header.date,
+                showsAbsoluteArrivalTime: showsAbsoluteArrivalTime,
+                referenceDate: now,
+                calendar: calendar,
+                locale: locale,
+                timeZone: timeZone
+            )
             ViewThatFits(in: .horizontal) {
                 senderMetadataRow(
-                    dateLabel: dateLabel,
+                    dateLabel: primaryDate,
+                    spokenDateLabel: spokenDate,
                     senderMinimumWidth: MessageListSenderPresentation.preferredMinimumWidth
                 )
                 senderMetadataRow(
-                    dateLabel: compactDateLabel,
+                    dateLabel: compactDate,
+                    spokenDateLabel: spokenDate,
                     senderMinimumWidth: MessageListSenderPresentation.minimumWidth
                 )
-                stackedSenderMetadata(dateLabel: compactDateLabel)
+                stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
             }
         }
     }
 
     private func senderMetadataRow(
         dateLabel: String,
+        spokenDateLabel: String,
         senderMinimumWidth: CGFloat
     ) -> some View {
         HStack(spacing: BrevSpacing.xs) {
             senderIdentityRow(senderMinimumWidth: senderMinimumWidth)
-            metadataTail(dateLabel: dateLabel)
+            metadataTail(dateLabel: dateLabel, spokenDateLabel: spokenDateLabel)
         }
     }
 
-    private func stackedSenderMetadata(dateLabel: String) -> some View {
+    private func stackedSenderMetadata(
+        dateLabel: String,
+        spokenDateLabel: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             senderIdentityRow(senderMinimumWidth: MessageListSenderPresentation.minimumWidth)
-            metadataTail(dateLabel: dateLabel)
+            metadataTail(dateLabel: dateLabel, spokenDateLabel: spokenDateLabel)
                 .frame(maxWidth: .infinity, alignment: usesAccessibilityLayout ? .leading : .trailing)
         }
     }
@@ -5012,7 +5847,7 @@ struct MessageListRow: View {
 
     /// The attachment clip, the time and (macOS) the thread toggle share the
     /// row's trailing edge, so the time stays the last thing on the line.
-    private func metadataTail(dateLabel: String) -> some View {
+    private func metadataTail(dateLabel: String, spokenDateLabel: String) -> some View {
         HStack(spacing: BrevSpacing.xs) {
             if header.hasAttachments, !isCompactWidth {
                 Image(systemName: "paperclip")
@@ -5021,7 +5856,7 @@ struct MessageListRow: View {
                     .accessibilityLabel(String(localized: "Has attachments", bundle: .module))
                     .mailDenseListChromeDynamicType()
             }
-            metadataDateLabel(dateLabel)
+            metadataDateLabel(dateLabel, spokenDateLabel: spokenDateLabel)
             #if os(macOS)
             if threadCount > 1 {
                 threadControls
@@ -5076,23 +5911,13 @@ struct MessageListRow: View {
     }
     #endif
 
-    private func metadataDateLabel(_ dateLabel: String) -> some View {
+    private func metadataDateLabel(_ dateLabel: String, spokenDateLabel: String) -> some View {
         Text(dateLabel)
             .font(fontFamily.font(size: metadataPointSize))
             .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel(spokenDateLabel)
-    }
-
-    private var spokenDateLabel: String {
-        MessageListDatePresentation.accessibilityLabel(
-            for: header.date,
-            showsAbsoluteArrivalTime: showsAbsoluteArrivalTime,
-            calendar: calendar,
-            locale: locale,
-            timeZone: timeZone
-        )
     }
 
     @ViewBuilder
@@ -5162,10 +5987,9 @@ struct MessageListDateSectionHeader: View {
                     ? String(localized: "\(title), \(count) messages, collapsed", bundle: .module)
                     : String(localized: "\(title), \(count) messages, expanded", bundle: .module)
             )
-            .accessibilityHint(String(
-                localized: "Double-tap to \(isCollapsed ? "expand" : "collapse") this section",
-                bundle: .module
-            ))
+            .accessibilityHint(
+                MessageListPresentation.sectionHeaderToggleHint(isCollapsed: isCollapsed)
+            )
             .onHover { isHovered = $0 }
             .mailDenseListChromeDynamicType()
         } else {

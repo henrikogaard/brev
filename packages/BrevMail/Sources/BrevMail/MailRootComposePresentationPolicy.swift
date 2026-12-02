@@ -232,19 +232,105 @@ enum MailRootQuickReplyPolicy {
     }
 }
 
+enum MailRootSidebarLeadingControl: Equatable, Sendable {
+    case none
+    case directSettingsButton
+}
+
+enum MailRootSidebarProfileSwitcherPlacement: Equatable, Sendable {
+    case none
+    case navigationTitleMenu
+    case sidebarHeader
+}
+
 enum MailRootSettingsToolbarPolicy {
     static func showsSettingsButton(
         on surface: MailRootToolbarSurface,
         platform: MailRootToolbarPlatform
     ) -> Bool {
         // macOS reaches Settings through the app menu (Cmd-,). On iOS the
-        // sidebar's leading control provides access without a duplicate item.
+        // sidebar's leading gear button provides direct 1-tap access without a
+        // duplicate item.
         switch surface {
         case .sidebar:
             false
         case .messageList, .detail:
             false
         }
+    }
+
+    /// Resolves the `FolderSidebar` Settings action for the current platform (#360).
+    ///
+    /// On iOS (iPhone and iPad), `FolderSidebar` exposes a direct 1-tap
+    /// leading gear button when `onOpenSettings` is provided. On macOS,
+    /// Settings lives in the dedicated `FolderSidebarFooter` and the app menu,
+    /// so the sidebar callback stays `nil`.
+    static func sidebarSettingsAction(
+        platform: MailRootToolbarPlatform,
+        hasExternalSettingsHandler: Bool,
+        presentSettings: @escaping () -> Void
+    ) -> (() -> Void)? {
+        guard platform == .iOS, hasExternalSettingsHandler else { return nil }
+        return presentSettings
+    }
+
+    /// What control occupies the leading navigation-bar slot of `FolderSidebar`.
+    ///
+    /// Separating Settings into a direct 1-tap button avoids burying Settings
+    /// inside the Profile switcher menu on iPhone and iPad (#360).
+    static func sidebarLeadingControl(
+        platform: MailRootToolbarPlatform,
+        hasSettingsAction: Bool
+    ) -> MailRootSidebarLeadingControl {
+        guard platform == .iOS, hasSettingsAction else { return .none }
+        return .directSettingsButton
+    }
+
+    /// Where the Profile switcher (`All Mailboxes`, profiles, `Manage Profiles`)
+    /// is hosted in `FolderSidebar`.
+    ///
+    /// On iOS, keep the inline `Mailboxes ⌄` title menu whenever multiple profiles
+    /// exist or `Manage Profiles` is wired (so users with only `All Mailboxes` can
+    /// still create their first custom profile); fall back to Apple's collapsing
+    /// `.large` `"Mailboxes"` title when neither is active. On macOS, single-profile
+    /// sessions keep `Manage Profiles` in section context menus and omit the top bar.
+    static func sidebarProfileSwitcherPlacement(
+        platform: MailRootToolbarPlatform,
+        profileCount: Int,
+        canManageProfiles: Bool
+    ) -> MailRootSidebarProfileSwitcherPlacement {
+        switch platform {
+        case .iOS:
+            guard profileCount > 1 || canManageProfiles else { return .none }
+            return .navigationTitleMenu
+        case .macOS:
+            guard profileCount > 1 else { return .none }
+            return .sidebarHeader
+        }
+    }
+
+    /// Whether the iOS Mailboxes bar switches to inline title mode so the
+    /// multi-profile `Mailboxes ⌄` title menu sits cleanly between Settings
+    /// and Edit without duplicating a large title directly underneath.
+    static func usesInlineProfileTitleMenu(
+        platform: MailRootToolbarPlatform,
+        profileCount: Int,
+        canManageProfiles: Bool
+    ) -> Bool {
+        sidebarProfileSwitcherPlacement(
+            platform: platform,
+            profileCount: profileCount,
+            canManageProfiles: canManageProfiles
+        ) == .navigationTitleMenu
+    }
+
+    /// Whether the Mailboxes screen mounts Apple Mail's bottom status + Compose
+    /// bar on iOS.
+    static func showsSidebarBottomBar(
+        platform: MailRootToolbarPlatform,
+        hasContent: Bool
+    ) -> Bool {
+        platform == .iOS && hasContent
     }
 }
 

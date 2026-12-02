@@ -92,17 +92,20 @@ public struct MIMEMessageBuilder: Sendable {
     private let from: Correspondent
     private let attachments: [MIMEMessageAttachment]
     private let boundary: String
+    private let includeBccHeader: Bool
 
     public init(
         draft: Draft,
         from: Correspondent,
         attachments: [MIMEMessageAttachment] = [],
-        boundary: String = UUID().uuidString
+        boundary: String = UUID().uuidString,
+        includeBccHeader: Bool = false
     ) {
         self.draft = draft
         self.from = from
         self.attachments = attachments
         self.boundary = boundary
+        self.includeBccHeader = includeBccHeader
     }
 
     /// A stable, draft-derived `Message-ID`.
@@ -112,11 +115,16 @@ public struct MIMEMessageBuilder: Sendable {
     /// instead of showing two copies (the at-least-once send hazard). RFC 5322
     /// §3.6.4 also recommends every message carry one; previously outgoing mail
     /// had none, which hurts deliverability and threading.
-    func messageIDHeaderValue() -> String {
-        let domainSource = from.email.split(separator: "@", maxSplits: 1).last.map(String.init) ?? ""
+    /// Returns the stable wire Message-ID shared by sending and draft identity projection.
+    public static func messageIDHeaderValue(draftID: String, fromEmail: String) -> String {
+        let domainSource = fromEmail.split(separator: "@", maxSplits: 1).last.map(String.init) ?? ""
         let domain = Self.sanitizedMessageIDComponent(domainSource, fallback: "localhost")
-        let localPart = "brev-" + Self.sanitizedMessageIDComponent(draft.id, fallback: "draft")
+        let localPart = "brev-" + Self.sanitizedMessageIDComponent(draftID, fallback: "draft")
         return "<\(localPart)@\(domain)>"
+    }
+
+    func messageIDHeaderValue() -> String {
+        Self.messageIDHeaderValue(draftID: draft.id, fromEmail: from.email)
     }
 
     /// Reduces an arbitrary string to RFC 5322 dot-atom-safe characters so it
@@ -133,9 +141,12 @@ public struct MIMEMessageBuilder: Sendable {
 
         // Headers
         lines.append("From: \(formatAddress(from))")
-        lines.append("To: \(draft.to.map { formatAddress($0) }.joined(separator: ", "))")
+        lines.append(foldedAddressHeader(name: "To", correspondents: draft.to))
         if !draft.cc.isEmpty {
-            lines.append("Cc: \(draft.cc.map { formatAddress($0) }.joined(separator: ", "))")
+            lines.append(foldedAddressHeader(name: "Cc", correspondents: draft.cc))
+        }
+        if includeBccHeader, !draft.bcc.isEmpty {
+            lines.append(foldedAddressHeader(name: "Bcc", correspondents: draft.bcc))
         }
         lines.append("Subject: \(encodeHeader(draft.subject))")
         lines.append("MIME-Version: 1.0")
@@ -162,7 +173,9 @@ public struct MIMEMessageBuilder: Sendable {
 
         let inlineAttachments = attachments.filter { $0.isInline && $0.contentID != nil }
         let regularAttachments = attachments.filter { !$0.isInline }
-        let hasRegular = !regularAttachments.isEmpty || !draft.attachmentIDs.isEmpty
+        let inlineIDs = Set(inlineAttachments.map(\.id))
+        let hasUnresolvedRegularIDs = draft.attachmentIDs.contains { !inlineIDs.contains($0) }
+        let hasRegular = !regularAttachments.isEmpty || hasUnresolvedRegularIDs
         let hasInline = !inlineAttachments.isEmpty
         let hasHTML = !draft.htmlBody.isEmpty
 
@@ -200,7 +213,9 @@ public struct MIMEMessageBuilder: Sendable {
                     lines.append("--\(relatedBoundary)")
                     lines.append("Content-Type: \(attachment.mimeType); \(filenameParameter("name", attachment.filename))")
                     // swiftlint:disable:next force_unwrapping
-                    lines.append("Content-ID: <\(Self.headerSafe(attachment.contentID!))>")
+                    let bareContentID = attachment.contentID!
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+                    lines.append("Content-ID: <\(Self.headerSafe(bareContentID))>")
                     lines.append("Content-Disposition: inline; \(filenameParameter("filename", attachment.filename))")
                     lines.append("Content-Transfer-Encoding: base64")
                     lines.append("")
@@ -233,6 +248,32 @@ public struct MIMEMessageBuilder: Sendable {
     }
 
     // MARK: - Helpers
+
+    /// Folds comma-separated address headers (`To:`, `Cc:`, `Bcc:`) between complete mailboxes
+    /// using RFC 5322 folding whitespace (`\r\n `) so every physical line stays comfortably under
+    /// the 998-byte RFC 5322 line length limit.
+    private func foldedAddressHeader(
+        name: String,
+        correspondents: [Correspondent],
+        maxLineBytes: Int = 768
+    ) -> String {
+        let formatted = correspondents.map { formatAddress($0) }
+        guard let first = formatted.first else { return "\(name): " }
+        var result = "\(name): \(first)"
+        var currentLineBytes = result.utf8.count
+        for address in formatted.dropFirst() {
+            let additionBytes = 2 + address.utf8.count
+            // Reserve 1 extra byte for a trailing comma if a subsequent address folds.
+            if currentLineBytes + additionBytes + 1 > maxLineBytes {
+                result += ",\r\n \(address)"
+                currentLineBytes = 1 + address.utf8.count
+            } else {
+                result += ", \(address)"
+                currentLineBytes += additionBytes
+            }
+        }
+        return result
+    }
 
     private func formatAddress(_ correspondent: Correspondent) -> String {
         // Sanitize the address too — a CR/LF in an email value would otherwise

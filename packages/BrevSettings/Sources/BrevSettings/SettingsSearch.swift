@@ -22,7 +22,8 @@ enum SettingsSearchPlatformAdjustment {
             String(localized: "Cache location", bundle: .module),
             String(localized: "Capabilities and roadmap", bundle: .module),
             String(localized: "Available now", bundle: .module),
-            String(localized: "Import mail", bundle: .module)
+            String(localized: "Import mail", bundle: .module),
+            String(localized: "Single-key shortcuts", bundle: .module)
         ]
     }
 
@@ -122,6 +123,7 @@ extension SettingsSection {
                 String(localized: "Show folder stats", bundle: .module),
                 String(localized: "Inbox classification", bundle: .module),
                 String(localized: "Stats detail", bundle: .module),
+                String(localized: "Single-key shortcuts", bundle: .module),
             ]
         case .compose: return [
                 String(localized: "Compose", bundle: .module),
@@ -196,6 +198,11 @@ extension SettingsSection {
                 String(localized: "Search index", bundle: .module),
                 String(localized: "Search", bundle: .module),
                 String(localized: "Local search", bundle: .module),
+                String(localized: "Background indexing", bundle: .module),
+                String(localized: "Index recent mail & attachments in background", bundle: .module),
+                String(localized: "Indexing window", bundle: .module),
+                String(localized: "Index attachment text", bundle: .module),
+                String(localized: "Wi-Fi & power friendly", bundle: .module),
                 String(localized: "Local retention", bundle: .module),
                 String(localized: "Cache lookback", bundle: .module),
                 String(localized: "Download", bundle: .module),
@@ -248,6 +255,7 @@ extension SettingsSection {
             ]
         case .privacy: return [
                 String(localized: "Always load remote images", bundle: .module),
+                String(localized: "Load remote images for trusted senders", bundle: .module),
                 String(localized: "Sender image sources", bundle: .module),
                 String(localized: "Use Contacts photos", bundle: .module),
                 String(localized: "Use Gravatar", bundle: .module),
@@ -262,6 +270,14 @@ extension SettingsSection {
                 String(localized: "Remote content allowlist", bundle: .module),
                 String(localized: "Spotlight search", bundle: .module),
                 String(localized: "Index cached mail in Spotlight", bundle: .module),
+                String(localized: "Review Privacy & Convenience Choices…", bundle: .module),
+            ]
+        case .agentAccess: return [
+                String(localized: "Agent access", bundle: .module),
+                String(localized: "Local MCP server", bundle: .module),
+                String(localized: "Allow local agents to access mail", bundle: .module),
+                String(localized: "Exposed tools", bundle: .module),
+                String(localized: "Audit log", bundle: .module),
             ]
         case .notifications: return [
                 String(localized: "Notifications", bundle: .module),
@@ -277,6 +293,10 @@ extension SettingsSection {
                 String(localized: "Enable quiet hours", bundle: .module),
                 String(localized: "Starts at", bundle: .module),
                 String(localized: "Ends at", bundle: .module),
+                String(localized: "Closed-App Push (Self-Hosted)", bundle: .module),
+                String(localized: "Enable self-hosted closed-app push", bundle: .module),
+                String(localized: "Push relay URL", bundle: .module),
+                String(localized: "JMAP WebPush", bundle: .module),
             ]
         case .updates: return [
                 String(localized: "Updates", bundle: .module),
@@ -302,6 +322,18 @@ extension SettingsSection {
             ]
         }
     }
+
+    func searchScrollTarget(for controlTitle: String) -> String {
+        guard self == .notifications else { return controlTitle }
+        let pushRelayGroupTitle = String(localized: "Closed-App Push (Self-Hosted)", bundle: .module)
+        let pushRelayAliases: Set<String> = [
+            pushRelayGroupTitle,
+            String(localized: "Enable self-hosted closed-app push", bundle: .module),
+            String(localized: "Push relay URL", bundle: .module),
+            String(localized: "JMAP WebPush", bundle: .module)
+        ]
+        return pushRelayAliases.contains(controlTitle) ? pushRelayGroupTitle : controlTitle
+    }
 }
 
 extension SettingsSearchResult {
@@ -313,7 +345,13 @@ extension SettingsSearchResult {
                 $0.localizedStandardContains(query)
             }
             if !controls.isEmpty {
-                return controls.map { Self(section: section, title: $0, target: $0) }
+                return controls.map {
+                    Self(
+                        section: section,
+                        title: $0,
+                        target: section.searchScrollTarget(for: $0)
+                    )
+                }
             }
             return section.matches(searchQuery: query)
                 ? [Self(section: section, title: section.title, target: nil)] : []

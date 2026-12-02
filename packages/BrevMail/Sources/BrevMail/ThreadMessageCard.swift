@@ -18,6 +18,64 @@ import BrevThemes
 import QuickLook
 import SwiftUI
 
+#if os(iOS)
+/// Aligns the iOS thread-card trailing metadata cluster (timestamp, collapse
+/// chevron, and optional HTML-mode overflow button) onto one vertical center
+/// line regardless of Dynamic Type size or whether the card is expanded.
+private extension VerticalAlignment {
+    private enum ThreadCardHeaderMetadataAlignment: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[VerticalAlignment.center]
+        }
+    }
+
+    static let threadCardHeaderMetadata = VerticalAlignment(ThreadCardHeaderMetadataAlignment.self)
+}
+
+enum ThreadCardHeaderControlKey: Hashable, Sendable {
+    case toggleButton
+    case timestamp
+    case chevron
+    case overflowButton
+}
+
+struct ThreadCardHeaderControlFramesKey: PreferenceKey {
+    static let coordinateSpaceName = "BrevThreadCardHeaderChrome"
+    static let defaultValue: [ThreadCardHeaderControlKey: CGRect] = [:]
+
+    static func reduce(
+        value: inout [ThreadCardHeaderControlKey: CGRect],
+        nextValue: () -> [ThreadCardHeaderControlKey: CGRect]
+    ) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+private extension View {
+    func trackThreadCardHeaderControl(_ key: ThreadCardHeaderControlKey) -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: ThreadCardHeaderControlFramesKey.self,
+                    value: [key: proxy.frame(in: .named(ThreadCardHeaderControlFramesKey.coordinateSpaceName))]
+                )
+            }
+        )
+    }
+}
+#endif
+
+@MainActor
+private final class ThreadCardTrackerMemo {
+    struct Key: Equatable {
+        let messageID: MessageHeader.ID
+        let bodyRevision: Int
+        let htmlUTF8Count: Int
+    }
+
+    var cached: (key: Key, count: Int)?
+}
+
 /// One expandable card in a `ThreadConversationView` conversation stack.
 ///
 /// Body is loaded lazily on first expansion and cached for the view's lifetime.
@@ -28,6 +86,7 @@ struct ThreadMessageCard: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.trustedSenderEvaluator) private var trustedSenderEvaluator
 
     let header: MessageHeader
     let isExpanded: Bool
@@ -37,10 +96,15 @@ struct ThreadMessageCard: View {
     let showsAvatar: Bool
     let isWorkBlocked: Bool
     let dateTextOverride: String?
+    let onBodyLoaded: ((MessageHeader.ID, RenderedBody) -> Void)?
     let onToggle: () -> Void
 
     @State private var renderedBody: RenderedBody?
+    @State private var renderedBodyRevision = 0
+    @State private var trackerMemo = ThreadCardTrackerMemo()
     @State private var renderedHTML: AttributedString?
+    @State private var nativeHTMLImportGeneration = 0
+    @State private var nativeHTMLImportRefreshPending = false
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var parsedInvite: ICSParser.ParsedEvent?
@@ -60,11 +124,12 @@ struct ThreadMessageCard: View {
     /// recycled cell are dropped.
     @State private var inviteDeepLinkMessageID: MessageHeader.ID?
     @State private var showRemoteContent = false
+    @State private var remoteContentPolicy = RemoteContentPolicy.load()
     @State private var htmlRenderingModeOverride: HTMLBodyRenderingMode?
     @State private var htmlRenderingModeOverrideMessageID: MessageHeader.ID?
     @State private var inlineCIDResolvedMessageID: MessageHeader.ID?
     @State private var pendingSuspiciousLink: MessageSecurityLinkWarning?
-    @StateObject private var htmlWebViewStore: HTMLBodyWebViewStore
+    @State private var htmlWebViewStore: HTMLBodyWebViewStore?
     /// The listed attachments' actions and state, shared with the
     /// single-message reader.
     @StateObject private var attachmentController = MessageAttachmentController()
@@ -72,9 +137,14 @@ struct ThreadMessageCard: View {
     /// Shared per-conversation pool: bounds how many WebKit renderers a fully
     /// expanded thread keeps warm and how many body/CID fetches run at once.
     private let renderPool: ThreadConversationRenderPool
+    private let webViewStoreRecycler: ThreadWebViewStoreRecycler?
 
     @AppStorage(MailboxViewPreferenceKey.useRichRenderer) private var useRichRenderer = true
     @AppStorage(MailboxViewPreferenceKey.allowRemoteContent) private var allowRemoteContentDefault = false
+    @AppStorage(MailboxViewPreferenceKey.allowRemoteContentForTrustedSenders)
+    private var allowRemoteContentForTrustedSenders = false
+    @AppStorage(MessageTrackingPixelPreference.storageKey)
+    private var stripTrackingPixels = MessageTrackingPixelPreference.enabledByDefault
     @SectionFontFamily(.reader) private var mailboxFontFamily
     @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
 
@@ -99,7 +169,9 @@ struct ThreadMessageCard: View {
         dateTextOverride: String? = nil,
         initialRenderedBody: RenderedBody? = nil,
         renderPool: ThreadConversationRenderPool? = nil,
+        webViewStoreRecycler: ThreadWebViewStoreRecycler? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
+        onBodyLoaded: ((MessageHeader.ID, RenderedBody) -> Void)? = nil,
         onToggle: @escaping () -> Void
     ) {
         self.header = header
@@ -110,16 +182,18 @@ struct ThreadMessageCard: View {
         self.showsAvatar = showsAvatar
         self.isWorkBlocked = isWorkBlocked
         self.dateTextOverride = dateTextOverride
+        self.onBodyLoaded = onBodyLoaded
         self.onToggle = onToggle
         self.inviteReconciler = inviteReconciler
         let renderPool = renderPool ?? ThreadConversationRenderPool()
         self.renderPool = renderPool
+        self.webViewStoreRecycler = webViewStoreRecycler
         _renderedBody = State(initialValue: initialRenderedBody)
-        // The pool returns a warm store when this card remounts. Checkout
-        // happens eagerly in init so `StateObject`'s thunk only captures an
-        // already-resolved store — the store itself stays lazy about WebKit.
-        let pooledStore = renderPool.checkoutWebViewStore(for: header.id)
-        _htmlWebViewStore = StateObject(wrappedValue: pooledStore)
+        // Never check out from `webViewStoreRecycler` inside `init` because
+        // SwiftUI reconstructs view structs on parent redraws while keeping
+        // existing `@State`. Checkout runs exclusively in `.onAppear` and
+        // `.task(id: isExpanded)` when `htmlWebViewStore == nil`.
+        _htmlWebViewStore = State(initialValue: nil)
     }
 
     private var interfaceDensity: MailboxListDensity {
@@ -133,10 +207,14 @@ struct ThreadMessageCard: View {
         showsAvatar ? 32 + 2 * BrevSpacing.sm : BrevSpacing.md
     }
     #else
-    private var headerLayoutAlignment: VerticalAlignment { .top }
+    private var headerLayoutAlignment: VerticalAlignment { .threadCardHeaderMetadata }
     private var headerLayoutSpacing: CGFloat { 0 }
     private var bodyLeadingInset: CGFloat {
         showsAvatar && !dynamicTypeSize.isAccessibilitySize ? 32 + 2 * BrevSpacing.sm : BrevSpacing.sm
+    }
+
+    private var showsOverflowMenu: Bool {
+        isExpanded && renderedBody?.html?.isEmpty == false
     }
     #endif
 
@@ -151,12 +229,15 @@ struct ThreadMessageCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .modifier(ThreadCardHeaderAffordance(isExpanded: isExpanded))
-                .accessibilityLabel(headerAccessibilityLabel)
-                .accessibilityValue(isExpanded ? String(localized: "Expanded message", bundle: .module) : String(
-                    localized: "Collapsed message",
-                    bundle: .module
-                ))
+                #if os(iOS)
+                    .trackThreadCardHeaderControl(.toggleButton)
+                #endif
+                    .modifier(ThreadCardHeaderAffordance(isExpanded: isExpanded))
+                    .accessibilityLabel(headerAccessibilityLabel)
+                    .accessibilityValue(isExpanded ? String(localized: "Expanded message", bundle: .module) : String(
+                        localized: "Collapsed message",
+                        bundle: .module
+                    ))
                 if isExpanded, renderedBody?.html?.isEmpty == false {
                     Menu {
                         Button(htmlRenderingMode.toggleAccessibilityLabel) { toggleHTMLRenderingMode() }
@@ -165,6 +246,7 @@ struct ThreadMessageCard: View {
                             .foregroundStyle(theme.textSecondary.color)
                         #if os(iOS)
                             .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                         #else
                             .frame(width: 24, height: 28)
                         #endif
@@ -173,9 +255,17 @@ struct ThreadMessageCard: View {
                     .menuIndicator(.hidden)
                     .help(String(localized: "Message display", bundle: .module))
                     .accessibilityLabel(String(localized: "Message display", bundle: .module))
-                    .padding(.trailing, BrevSpacing.md)
+                    #if os(iOS)
+                        .alignmentGuide(.threadCardHeaderMetadata) { $0[VerticalAlignment.center] }
+                        .trackThreadCardHeaderControl(.overflowButton)
+                    #else
+                        .padding(.trailing, BrevSpacing.md)
+                    #endif
                 }
             }
+            #if os(iOS)
+            .coordinateSpace(name: ThreadCardHeaderControlFramesKey.coordinateSpaceName)
+            #endif
 
             if isExpanded {
                 cardBody
@@ -192,19 +282,49 @@ struct ThreadMessageCard: View {
         .padding(.vertical, interfaceDensity.desktopSpacing(BrevSpacing.xs))
         .task(id: isExpanded) {
             guard isExpanded else {
-                // Collapsed cards must not hold a WebKit renderer; the pool
-                // frees the slot so another card can reuse it. Re-expanding
-                // lazily recreates the web view from the same store.
-                renderPool.releaseWebViewStore(for: header.id)
-                htmlWebViewStore.releaseWebView()
+                releaseOwnedWebViewStore()
                 return
             }
+            if htmlWebViewStore == nil {
+                htmlWebViewStore = webViewStoreRecycler?.checkout()
+                    ?? renderPool.checkoutWebViewStore(for: header.id)
+            }
+            syncRemoteContentPolicyFromDefaults()
             guard !isLoading else { return }
             if renderedBody == nil {
                 await loadBody()
             } else {
                 await updateDerivedBodyState()
             }
+        }
+        .onDisappear {
+            releaseOwnedWebViewStore()
+        }
+        .onAppear {
+            if isExpanded, htmlWebViewStore == nil {
+                htmlWebViewStore = webViewStoreRecycler?.checkout()
+                    ?? renderPool.checkoutWebViewStore(for: header.id)
+            }
+            syncRemoteContentPolicyFromDefaults()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: RemoteContentPolicy.didChangeNotification)
+            .receive(on: DispatchQueue.main)) { _ in
+                syncRemoteContentPolicyFromDefaults()
+        }
+        .onChange(of: stripTrackingPixels) { _, _ in
+            refreshNativeHTMLImportIfNeeded()
+        }
+        .onChange(of: useRichRenderer) { _, _ in
+            refreshNativeHTMLImportIfNeeded()
+        }
+        .onChange(of: allowRemoteContentDefault) { _, _ in
+            refreshNativeHTMLImportIfNeeded()
+        }
+        .onChange(of: allowRemoteContentForTrustedSenders) { _, _ in
+            refreshNativeHTMLImportIfNeeded()
+        }
+        .onChange(of: trustedSenderEvaluator) { _, _ in
+            refreshNativeHTMLImportIfNeeded()
         }
         .alert(
             pendingSuspiciousLink?.confirmationTitle ?? "Open suspicious link?",
@@ -271,9 +391,10 @@ struct ThreadMessageCard: View {
                 BrevAvatarView(email: header.from.email, displayName: header.from.name, size: 32)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                // Apple Mail style: the name and a short date share one line;
+                // Apple Mail style: the name and trailing metadata cluster
+                // (short date + collapse chevron) share one centered baseline;
                 // the date drops beneath at accessibility sizes.
-                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                HStack(alignment: .center, spacing: BrevSpacing.xs) {
                     Text(header.from.displayName)
                         .font(mailboxFontFamily.font(
                             size: (mailboxTextSize.listTitlePointSize + 3) * scaledBodyMetric / 100,
@@ -281,13 +402,19 @@ struct ThreadMessageCard: View {
                         ))
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        Spacer(minLength: BrevSpacing.xs)
-                        phoneDateText
+                    Spacer(minLength: BrevSpacing.xs)
+                    HStack(alignment: .center, spacing: BrevSpacing.xs) {
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            phoneDateText
+                                .trackThreadCardHeaderControl(.timestamp)
+                        }
+                        phoneChevronIndicator
                     }
+                    .alignmentGuide(.threadCardHeaderMetadata) { $0[VerticalAlignment.center] }
                 }
                 if dynamicTypeSize.isAccessibilitySize {
                     phoneDateText
+                        .trackThreadCardHeaderControl(.timestamp)
                 }
                 if isExpanded {
                     // The single-message reader's phone header shows "to …",
@@ -302,13 +429,19 @@ struct ThreadMessageCard: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                .font(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-                .frame(minHeight: 44)
         }
-        .padding(.horizontal, BrevSpacing.sm)
+        .frame(minHeight: 44, alignment: .topLeading)
+        .padding(.leading, BrevSpacing.sm)
+        .padding(.trailing, showsOverflowMenu ? BrevSpacing.xxs : BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.sm)
+    }
+
+    private var phoneChevronIndicator: some View {
+        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(theme.textTertiary.color)
+            .trackThreadCardHeaderControl(.chevron)
+            .accessibilityHidden(true)
     }
 
     /// Short date for the phone card header; an explicit override (previews,
@@ -413,6 +546,7 @@ struct ThreadMessageCard: View {
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             securitySummary
+            SenderWarningBanner(header: header, authenticationResults: renderedBody?.authenticationResults)
             inviteContent
             bodyContent
             attachmentsContent
@@ -499,15 +633,18 @@ struct ThreadMessageCard: View {
         case .plainText(let text):
             Text(text)
                 .font(messageBodyFont)
+                .fontWeight(.regular)
+                .lineSpacing(messageBodyStyle.swiftUILineSpacing)
                 .foregroundStyle(theme.textPrimary.color)
                 .textSelection(.enabled)
                 .modifier(MessageReadingColumn(style: messageBodyStyle))
 
         case .attributedHTML(let html):
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                // Shown even when stripping left nothing to import.
+                // Keep the count visible if tracker removal leaves nothing to import.
                 MessageTrackerNote(
-                    removedCount: MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount
+                    trackerCount: memoizedTrackerCount(for: html),
+                    strippingEnabled: stripTrackingPixels
                 )
                 if let renderedHTML {
                     Text(messageBodyStyle.nativeAttributedBody(renderedHTML))
@@ -525,39 +662,51 @@ struct ThreadMessageCard: View {
                 }
             }
 
+        case .remoteBlocked(let text, let isPlainText):
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                remoteContentBlockedBanner
+                if isPlainText {
+                    Text(text)
+                        .font(messageBodyFont)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .textSelection(.enabled)
+                        .modifier(MessageReadingColumn(style: messageBodyStyle))
+                } else {
+                    Text(text.isEmpty ? String(localized: "(No body)", bundle: .module) : text)
+                        .font(messageBodyFont)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
         case .richHTML(let html, let allowRemoteContent, let showsRemoteContentBanner):
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 if showsRemoteContentBanner {
-                    HStack(spacing: BrevSpacing.xs) {
-                        Image(systemName: "eye.slash")
-                        Text("Remote content blocked", bundle: .module)
-                            .brevFont(.caption)
-                        Spacer(minLength: BrevSpacing.sm)
-                        BrevButton(MessageRemoteContentPrivacyPresentation.downloadImagesActionTitle, style: .secondary) {
-                            showRemoteContent = true
-                        }
-                    }
-                    .foregroundStyle(theme.textSecondary.color)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .padding(.vertical, BrevSpacing.xs)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(theme.bgTertiary.color)
-                    )
+                    remoteContentBlockedBanner
                 } else if allowRemoteContent {
                     MessageTrackerNote(
-                        removedCount: MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount
+                        trackerCount: memoizedTrackerCount(for: html),
+                        strippingEnabled: stripTrackingPixels
                     )
                 }
-                HTMLBodyWebView(
-                    store: htmlWebViewStore,
-                    html: html,
-                    allowRemoteContent: allowRemoteContent,
-                    fontFamily: mailboxFontFamily,
-                    textSize: mailboxTextSize,
-                    renderingMode: htmlRenderingMode,
-                    onOpenURL: { handleLink($0, bodyHTML: html) }
-                )
+                if let htmlWebViewStore {
+                    HTMLBodyWebView(
+                        store: htmlWebViewStore,
+                        html: html,
+                        contentIdentity: HTMLBodyContentIdentity(
+                            messageID: header.id,
+                            revision: renderedBodyRevision,
+                            utf8Count: html.utf8.count
+                        ),
+                        allowRemoteContent: allowRemoteContent,
+                        stripTrackingPixels: stripTrackingPixels,
+                        fontFamily: mailboxFontFamily,
+                        textSize: mailboxTextSize,
+                        renderingMode: htmlRenderingMode,
+                        onOpenURL: { handleLink($0, bodyHTML: html) }
+                    )
+                }
             }
 
         case .htmlFallback(let text):
@@ -576,6 +725,41 @@ struct ThreadMessageCard: View {
         case .waiting:
             Color.clear.frame(height: 1)
         }
+    }
+
+    /// Relinquishes this card's exclusive `HTMLBodyWebViewStore` reference
+    /// before returning it to the recycler so no two cards can ever share a store.
+    private func releaseOwnedWebViewStore() {
+        guard let store = htmlWebViewStore else { return }
+        htmlWebViewStore = nil
+        if let webViewStoreRecycler {
+            DispatchQueue.main.async {
+                webViewStoreRecycler.returnDetachedStore(store)
+            }
+        } else {
+            renderPool.releaseWebViewStore(for: header.id)
+            store.releaseWebView()
+        }
+    }
+
+    private var remoteContentBlockedBanner: some View {
+        HStack(spacing: BrevSpacing.xs) {
+            Image(systemName: "eye.slash")
+            Text("Remote content blocked", bundle: .module)
+                .brevFont(.caption)
+            Spacer(minLength: BrevSpacing.sm)
+            BrevButton(MessageRemoteContentPrivacyPresentation.downloadImagesActionTitle, style: .secondary) {
+                showRemoteContent = true
+                refreshNativeHTMLImportIfNeeded()
+            }
+        }
+        .foregroundStyle(theme.textSecondary.color)
+        .padding(.horizontal, BrevSpacing.sm)
+        .padding(.vertical, BrevSpacing.xs)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(theme.bgTertiary.color)
+        )
     }
 
     @ViewBuilder
@@ -663,18 +847,44 @@ struct ThreadMessageCard: View {
         htmlRenderingModeOverride = htmlRenderingMode.toggled
     }
 
+    private func memoizedTrackerCount(for html: String) -> Int {
+        let key = ThreadCardTrackerMemo.Key(
+            messageID: header.id,
+            bodyRevision: renderedBodyRevision,
+            htmlUTF8Count: html.utf8.count
+        )
+        if let cached = trackerMemo.cached, cached.key == key {
+            return cached.count
+        }
+        let count = MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount
+        trackerMemo.cached = (key, count)
+        return count
+    }
+
     // MARK: - Body loading
 
     private func loadBody() async {
+        let messageID = header.id
+        nativeHTMLImportGeneration &+= 1
+        let loadGeneration = nativeHTMLImportGeneration
+        nativeHTMLImportRefreshPending = false
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let raw = try await bodyWithReaderTimeout(for: header.id)
+            let raw = try await bodyWithReaderTimeout(for: messageID)
             let rendered = await bodyRenderer.render(raw)
-            renderedBody = await resolvingInlineCIDImages(in: rendered)
-            inlineCIDResolvedMessageID = header.id
+            let resolved = await resolvingInlineCIDImages(in: rendered)
+            guard nativeHTMLImportGeneration == loadGeneration, header.id == messageID else { return }
+            renderedBody = resolved
+            renderedBodyRevision &+= 1
+            inlineCIDResolvedMessageID = messageID
+            onBodyLoaded?(messageID, resolved)
             await updateDerivedBodyState()
+            while nativeHTMLImportRefreshPending {
+                nativeHTMLImportRefreshPending = false
+                await updateDerivedBodyState()
+            }
         } catch is CancellationError {
             // Task cancelled — normal during scroll off-screen.
         } catch {
@@ -705,24 +915,51 @@ struct ThreadMessageCard: View {
     }
 
     private func updateDerivedBodyState() async {
+        let request = nextNativeHTMLImportRequest()
         if inlineCIDResolvedMessageID != header.id,
            let currentBody = renderedBody {
-            renderedBody = await resolvingInlineCIDImages(in: currentBody)
+            let resolved = await resolvingInlineCIDImages(in: currentBody)
+            guard canApplyNativeHTMLImport(request), renderedBody?.html == currentBody.html else { return }
+            renderedBody = resolved
+            renderedBodyRevision &+= 1
             inlineCIDResolvedMessageID = header.id
         }
+        guard canApplyNativeHTMLImport(request) else { return }
         switch ThreadMessageBodyPresentation.resolve(
             bodyPresentationContext
         ) {
         case .attributedHTML(let html):
-            // This path runs with remote content allowed (or none present),
-            // so tracking pixels go before import (#299).
-            renderedHTML = await MessageHTMLImporter.importAttributedHTML(
-                MessageRemoteContentDetector.strippingLikelyTrackers(html).html
+            // This path runs with remote content allowed (or none present).
+            let importHTML = MessageHTMLImportPolicy.prepareForNativeImport(
+                html,
+                stripTrackingPixels: request.stripTrackingPixels
             )
+            let importedHTML = await MessageHTMLImporter.importAttributedHTML(
+                importHTML
+            )
+            guard canApplyNativeHTMLImport(request) else { return }
+            renderedHTML = importedHTML
         default:
             renderedHTML = nil
         }
         await loadInviteIfNeeded()
+    }
+
+    private func nextNativeHTMLImportRequest() -> MessageHTMLImportRequest {
+        nativeHTMLImportGeneration &+= 1
+        return MessageHTMLImportRequest(
+            generation: nativeHTMLImportGeneration,
+            messageKey: String(describing: header.id),
+            stripTrackingPixels: stripTrackingPixels
+        )
+    }
+
+    private func canApplyNativeHTMLImport(_ request: MessageHTMLImportRequest) -> Bool {
+        request.matchesCurrent(
+            generation: nativeHTMLImportGeneration,
+            messageKey: String(describing: header.id),
+            stripTrackingPixels: stripTrackingPixels
+        )
     }
 
     private func resolvingInlineCIDImages(in rendered: RenderedBody) async -> RenderedBody {
@@ -734,12 +971,27 @@ struct ThreadMessageCard: View {
             }
         )
         guard resolvedHTML != rendered.html else { return rendered }
-        return RenderedBody(
-            html: resolvedHTML,
-            plainText: rendered.plainText,
-            attachments: rendered.attachments,
-            securityState: rendered.securityState
-        )
+        return rendered.replacingHTML(resolvedHTML)
+    }
+
+    private func syncRemoteContentPolicyFromDefaults() {
+        let updated = RemoteContentPolicy.load()
+        guard updated != remoteContentPolicy else { return }
+        remoteContentPolicy = updated
+        // Clear any earlier per-card override when policy changes externally
+        // (for example, revoking an allowance in Settings) so revocation takes
+        // effect immediately on already-mounted cards.
+        showRemoteContent = false
+        refreshNativeHTMLImportIfNeeded()
+    }
+
+    private func refreshNativeHTMLImportIfNeeded() {
+        guard !usesRichHTMLBodyRenderer, isExpanded, renderedBody != nil else { return }
+        if isLoading {
+            nativeHTMLImportRefreshPending = true
+        } else {
+            Task { await updateDerivedBodyState() }
+        }
     }
 
     private var bodyPresentationContext: ThreadMessageBodyPresentation.Context {
@@ -749,6 +1001,13 @@ struct ThreadMessageCard: View {
             renderedBody: renderedBody,
             useRichRenderer: usesRichHTMLBodyRenderer,
             allowRemoteContent: allowRemoteContentDefault,
+            allowRemoteContentForTrustedSenders: allowRemoteContentForTrustedSenders,
+            senderEmail: header.from.email,
+            remoteContentPolicy: remoteContentPolicy,
+            trustedSenders: trustedSenderEvaluator,
+            senderAuthenticationFailed: MessageHeaderAnalyzer.hasSenderAuthenticationFailure(
+                in: renderedBody?.authenticationResults
+            ),
             showRemoteContent: showRemoteContent
         )
     }

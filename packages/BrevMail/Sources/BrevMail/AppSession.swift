@@ -39,8 +39,17 @@ public enum IMAPOAuthProvider: Sendable, Hashable {
 public final class AppSession {
     public var backend: (any MailBackend)?
     public private(set) var backends: [BrevAccount.ID: any MailBackend] = [:]
-    public private(set) var aiBackends: [BrevAccount.ID: any AIBackend] = [:]
+    public private(set) var aiBackends: [BrevAccount.ID: any AIBackend] = [:] {
+        didSet { aiBackendsGeneration &+= 1 }
+    }
+
+    /// Monotonic generation incremented whenever `aiBackends` reloads or changes, so
+    /// long-lived AI surfaces (such as Assistant) refresh credentials even when the
+    /// provider identifier stays the same.
+    public private(set) var aiBackendsGeneration = 0
     public var aiBackend: (any AIBackend)?
+    /// Session-owned local cache and scheduler for opt-in proactive zero-network on-device triage.
+    public let onDeviceThreadTriageStore = OnDeviceThreadTriageStore()
     public var theme: BrevTheme {
         didSet {
             ThemePreferences.save(theme, defaults: themeDefaults)
@@ -73,10 +82,45 @@ public final class AppSession {
     /// in the background" setting is on (ADR-0075). Inert until the app
     /// target calls `start(interval:)`.
     public let backgroundMail: BackgroundMailCoordinator
+    /// Session-owned throttled, power/network-aware recent-mail and attachment
+    /// indexer. Strictly inert and zero-network while `BackgroundIndexingSettings.isEnabled` is false.
+    public let backgroundIndexing: BackgroundRecentIndexingCoordinator
+    private var backgroundIndexingSettingsObserver: NSObjectProtocol?
+    private var backgroundIndexingPowerObserver: NSObjectProtocol?
+    private var backgroundIndexingSyncObserver: NSObjectProtocol?
+    private var backgroundIndexingInvalidationObserver: NSObjectProtocol?
+    /// Handles opaque incoming wakes from an opted-in self-hosted push relay
+    /// or JMAP WebPush subscription (#11). Ignores wakes when disabled.
+    public let pushWakeCoordinator: PushWakeCoordinator
+    private struct PendingJMAPVerificationChallenge {
+        let subscriptionID: String
+        let verificationCode: String
+        let receivedAt: Date
+    }
+
+    private static let maxBufferedJMAPChallenges = 8
+    private static let bufferedJMAPChallengeTTL: TimeInterval = 5 * 60
+    private var bufferedJMAPVerificationChallenges: [String: PendingJMAPVerificationChallenge] = [:]
+    private var pushRelaySettingsStore: SettingsPersistenceStore = .standard
+    private var pushRelaySecretStore: any PushRelaySecretStore = PushRelayKeychainSecretStore()
+    private var pushRelayClient = PushRelayClient()
+    private var pushRelayNow: () -> Date = { Date() }
+    private var pushRelayObservedDefaults: UserDefaults = .standard
+    private var pushRelaySettingsObserverToken: AppSessionNotificationObserverToken?
     /// Session-owned executor for Mark-as-read and Archive notification
     /// actions (#307, ADR-0075). Works even when no mail window is open.
     public let notificationActionExecutor: NotificationActionExecutor
     #if os(macOS)
+    /// Sweeps unlocked/abandoned private local-AI prompt temp directories on macOS launch (#304).
+    public static func cleanupAbandonedLocalAIPromptFiles() {
+        DefaultLocalModelInferenceRuntime.cleanupAbandonedPromptDirectories()
+    }
+
+    /// Synchronously terminates active local-AI subprocesses and deletes their prompt temp files on app quit (#304).
+    public static func terminateLocalAIAndCleanupPromptFiles() {
+        DefaultLocalModelInferenceRuntime.terminateActiveAndCleanupAll()
+    }
+
     /// Session-owned presenter for the opt-in macOS new-mail drop-down panel (#307).
     public let newMailPanelController = NewMailDropDownPanelController()
     private var backgroundPanelSubscriptionTasks: [BrevAccount.ID: (identity: ObjectIdentifier, task: Task<Void, Never>)] = [:]
@@ -103,12 +147,22 @@ public final class AppSession {
     private var hasCompletedInitialRestore = false
     /// Session-owned floating panel presenter for sign-in codes and links (#239, ADR-0088).
     public let signInCodePanelController: SignInCodePanelController
+    /// Session-owned lock-screen-safe iOS sign-in notification presenter (#239, ADR-0088).
+    public let signInCodeNotificationPresenter: SignInCodeNotificationPresenter
     /// Session-owned arrival controller for opted-in, trust-assessed accounts (#239, ADR-0088).
     public let signInCodeArrivalController: SignInCodeArrivalController
     /// Session-owned opt-in CoreSpotlight indexer for cached mail headers.
     public let spotlightIndexer: CoreSpotlightIndexer
     private var spotlightSettingsObserver: NSObjectProtocol?
+    private let notificationCenter: NotificationCenter
+    /// Session-owned approval coordinator for local MCP change tools (#305, ADR-0095).
+    /// Starts with `canDisplayUI = false` until a mailbox window attaches a sheet host.
+    public let mcpApprovalCoordinator = MCPApprovalCoordinator(canDisplayUI: false)
+    /// Session-owned local MCP broker operating strictly on opted-in accounts (#305, ADR-0095).
+    public private(set) var localMCPBroker: LocalMCPBroker?
     #if os(macOS)
+    private var localMCPServer: LocalMCPUnixSocketServer?
+    private var agentAccessSettingsObserver: NSObjectProtocol?
     private var signInCodeSubscriptionTasks: [BrevAccount.ID: (identity: ObjectIdentifier, task: Task<Void, Never>)] = [:]
     private var signInCodeSettingsObserver: NSObjectProtocol?
     /// Tracks whether at least one main mailbox window is currently observing
@@ -146,6 +200,9 @@ public final class AppSession {
         @MainActor (IMAPAccountSetupRequest) async throws -> LoginResult
     public typealias IMAPAccountValidationCoordinator =
         @MainActor (IMAPAccountSetupRequest) async throws -> Void
+    /// Provisions and connects a native JMAP account from a validated setup request.
+    public typealias JMAPAccountSetupCoordinator =
+        @MainActor (JMAPAccountSetupRequest) async throws -> LoginResult
     /// Drives the OAuth2 account provisioning flow for Gmail and Outlook.
     ///
     /// The closure receives an `IMAPOAuthSetupRequest` carrying the access token
@@ -175,7 +232,7 @@ public final class AppSession {
     public typealias GooglePIMEnablementCoordinator =
         @MainActor (BrevAccount.ID, PIMSourceKind, _ write: Bool) async throws -> Void
     public typealias RestoreCoordinator = @MainActor (BrevAccount) async throws -> LoginResult?
-    public typealias DemoLoginCoordinator = @MainActor () async -> LoginResult
+    public typealias DemoLoginCoordinator = @MainActor () async throws -> LoginResult
     public typealias CardDAVContactSyncStarter =
         @MainActor (ContactsSyncCoordinator, CardDAVConfiguration, String) -> Void
 
@@ -189,6 +246,7 @@ public final class AppSession {
     private let loginCoordinator: LoginCoordinator?
     private let imapAccountSetupCoordinator: IMAPAccountSetupCoordinator?
     private let imapAccountValidationCoordinator: IMAPAccountValidationCoordinator?
+    private let jmapAccountSetupCoordinator: JMAPAccountSetupCoordinator?
     private let imapOAuthSetupCoordinator: IMAPOAuthSetupCoordinator?
     private let imapOAuthBrowserCoordinator: IMAPOAuthBrowserCoordinator?
     private let googleOAuthLoginCoordinator: GoogleOAuthLoginCoordinator?
@@ -224,6 +282,17 @@ public final class AppSession {
 
     public var canValidateIMAPAccountSetup: Bool {
         imapAccountValidationCoordinator != nil
+    }
+
+    /// Whether the session can add or repair a native JMAP account.
+    public var canUseJMAPAccountSetup: Bool {
+        jmapAccountSetupCoordinator != nil
+    }
+
+    /// Whether the account awaiting re-authentication uses the native JMAP
+    /// backend and needs an API token update rather than an IMAP password sheet.
+    public var authFailureRequiresJMAPTokenUpdate: Bool {
+        authFailedAccountBackendIdentifier == BrevAccount.jmapBackendIdentifier
     }
 
     public var canUseIMAPOAuthSetup: Bool {
@@ -315,6 +384,14 @@ public final class AppSession {
     /// support.
     public let pimTaskWriteService: PIMTaskWriteService?
 
+    /// Persistent per-source offline PIM write queue for Calendar, Contacts,
+    /// and Tasks (docs/design/calendar-contacts-tasks.md).
+    public let pimOfflineWriteQueue: PIMOfflineWriteQueue?
+
+    /// Replays queued offline PIM writes in FIFO order on reconnect and
+    /// before PIM sync passes.
+    public let pimOfflineWriteReplayer: PIMOfflineWriteReplayer?
+
     /// The opt-in Google Drive attachment feature (#14): scope state,
     /// the enablement coordinator, and account-scoped file operations.
     /// Nil in sessions without a Google configuration provider.
@@ -352,9 +429,11 @@ public final class AppSession {
         accountStore: any AccountStore,
         tokenStore: any TokenStore,
         themeDefaults: UserDefaults = .standard,
+        notificationCenter: NotificationCenter = .default,
         loginCoordinator: LoginCoordinator? = nil,
         imapAccountSetupCoordinator: IMAPAccountSetupCoordinator? = nil,
         imapAccountValidationCoordinator: IMAPAccountValidationCoordinator? = nil,
+        jmapAccountSetupCoordinator: JMAPAccountSetupCoordinator? = nil,
         imapOAuthSetupCoordinator: IMAPOAuthSetupCoordinator? = nil,
         imapOAuthBrowserCoordinator: IMAPOAuthBrowserCoordinator? = nil,
         googleOAuthLoginCoordinator: GoogleOAuthLoginCoordinator? = nil,
@@ -380,6 +459,8 @@ public final class AppSession {
         pimEventWriteService: PIMEventWriteService? = nil,
         pimContactWriteService: PIMContactWriteService? = nil,
         pimTaskWriteService: PIMTaskWriteService? = nil,
+        pimOfflineWriteQueue: PIMOfflineWriteQueue? = nil,
+        pimOfflineWriteReplayer: PIMOfflineWriteReplayer? = nil,
         googleDriveFeature: GoogleDriveFeature? = nil,
         googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator? = nil,
         aiProviderAssignmentCleanup: @escaping AIProviderAssignmentCleanup = { accountID in
@@ -397,9 +478,12 @@ public final class AppSession {
         self.pimEventWriteService = pimEventWriteService
         self.pimContactWriteService = pimContactWriteService
         self.pimTaskWriteService = pimTaskWriteService
+        self.pimOfflineWriteQueue = pimOfflineWriteQueue
+        self.pimOfflineWriteReplayer = pimOfflineWriteReplayer
         self.googleDriveFeature = googleDriveFeature
         self.googlePIMEnablementCoordinator = googlePIMEnablementCoordinator
         self.themeDefaults = themeDefaults
+        self.notificationCenter = notificationCenter
         self.theme = theme ?? ThemePreferences.load(defaults: themeDefaults)
         signInError = initialSignInError
         self.backend = backend
@@ -409,6 +493,7 @@ public final class AppSession {
         self.loginCoordinator = loginCoordinator
         self.imapAccountSetupCoordinator = imapAccountSetupCoordinator
         self.imapAccountValidationCoordinator = imapAccountValidationCoordinator
+        self.jmapAccountSetupCoordinator = jmapAccountSetupCoordinator
         self.imapOAuthSetupCoordinator = imapOAuthSetupCoordinator
         self.imapOAuthBrowserCoordinator = imapOAuthBrowserCoordinator
         self.googleOAuthLoginCoordinator = googleOAuthLoginCoordinator
@@ -424,12 +509,21 @@ public final class AppSession {
         self.pendingMutationCleanup = pendingMutationCleanup
         self.localBackend = localBackend
         backgroundMail = BackgroundMailCoordinator()
+        backgroundIndexing = BackgroundRecentIndexingCoordinator()
+        pushWakeCoordinator = PushWakeCoordinator()
         notificationActionExecutor = NotificationActionExecutor()
         let panelController = SignInCodePanelController()
+        let notificationPresenter = SignInCodeNotificationPresenter()
         signInCodePanelController = panelController
+        signInCodeNotificationPresenter = notificationPresenter
+        #if os(iOS)
+        let arrivalPresenter: any SignInCodePresenting = notificationPresenter
+        #else
+        let arrivalPresenter: any SignInCodePresenting = panelController
+        #endif
         signInCodeArrivalController = SignInCodeArrivalController(
             settings: { SignInCodeSettings.load(from: .standard) },
-            presenter: panelController
+            presenter: arrivalPresenter
         )
         self.spotlightIndexer = spotlightIndexer
         pimSyncScheduler = PIMSyncScheduler()
@@ -444,11 +538,88 @@ public final class AppSession {
             }
         }
         panelController.themeProvider = { [weak self] in self?.theme ?? .brevMonoLight }
+        notificationPresenter.backgroundReextractor = { [weak self] route in
+            await self?.reextractSignInCodeForNotificationAction(route: route)
+        }
         backgroundMail.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
+        backgroundMail.onRefreshCompleted = { [weak self] in
+            self?.backgroundIndexing.reconcile()
+        }
+        backgroundIndexing.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
+        backgroundIndexingSettingsObserver = notificationCenter.addObserver(
+            forName: .brevBackgroundIndexingSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.backgroundIndexing.reconcile()
+            }
+        }
+        backgroundIndexingPowerObserver = notificationCenter.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.backgroundIndexing.handleEnvironmentChanged()
+            }
+        }
+        backgroundIndexingSyncObserver = notificationCenter.addObserver(
+            forName: .brevForegroundMailDidSync,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.backgroundIndexing.notifyNewHeadersAvailable()
+            }
+        }
+        backgroundIndexingInvalidationObserver = notificationCenter.addObserver(
+            forName: .brevBackgroundAttachmentIndexDidInvalidate,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let accountID = note.userInfo?["accountID"] as? String
+            Task { @MainActor [weak self] in
+                guard let self, let accountID else { return }
+                backgroundIndexing.invalidateAttachmentProgress(accountID: accountID)
+            }
+        }
+        pushWakeCoordinator.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
+        pushWakeCoordinator.ensureAccountsRestored = { [weak self] in
+            await self?.ensureAccountsRestored()
+        }
+        pushWakeCoordinator.onJMAPVerificationChallenge = { [weak self] subscriptionID, verificationCode in
+            guard let self else { return }
+            await handleJMAPVerificationChallenge(
+                subscriptionID: subscriptionID,
+                verificationCode: verificationCode
+            )
+        }
+        installPushRelaySettingsObserver()
         notificationActionExecutor.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
         notificationActionExecutor.prepareBackends = { [weak self] in
             await self?.ensureAccountsRestored()
         }
+        let broker = LocalMCPBroker(
+            backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
+            settingsProvider: { AgentAccessSettings.load(from: .standard) },
+            auditStore: .shared,
+            approvalCoordinator: mcpApprovalCoordinator
+        )
+        localMCPBroker = broker
+        #if os(macOS)
+        localMCPServer = LocalMCPUnixSocketServer(broker: broker)
+        agentAccessSettingsObserver = NotificationCenter.default.addObserver(
+            forName: .brevAgentAccessSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.reconcileLocalMCPServer()
+            }
+        }
+        reconcileLocalMCPServer()
+        #endif
         pimSyncScheduler.sourcesProvider = { [weak self] in
             guard let coordinator = self?.pimSourceCoordinator else { return [] }
             let sources = try? await coordinator.allSources()
@@ -475,12 +646,70 @@ public final class AppSession {
     /// launch and keep working when no main window is open (#307, ADR-0075).
     public func installNotificationActionHandlers(on delegate: BrevNotificationDelegate) {
         let executor = notificationActionExecutor
+        let signInPresenter = signInCodeNotificationPresenter
         delegate.onMarkRead = { route in
             _ = await executor.markRead(route: route)
         }
         delegate.onArchive = { route in
             _ = await executor.archive(route: route)
         }
+        delegate.onCopySignInCode = { route in
+            _ = await signInPresenter.handleCopyCodeAction(route: route)
+        }
+        delegate.onOpenSignInLink = { route in
+            _ = await signInPresenter.handleOpenLinkAction(route: route)
+        }
+    }
+
+    private func reextractSignInCodeForNotificationAction(
+        route: NotificationMailRoute
+    ) async -> SignInCodePresentation? {
+        await ensureAccountsRestored()
+        guard let backend = backends[route.accountID],
+              backend.extendedCapabilities.contains(.trustedSignInAssessment),
+              let assessor = backend as? any SignInTrustAssessing
+        else { return nil }
+        let hasDeliveredProvenance = signInCodeNotificationPresenter.hasValidDeliveredProvenance(
+            accountID: route.accountID,
+            messageID: route.messageID
+        )
+        let assessment: SignInTrustAssessment
+        if hasDeliveredProvenance {
+            assessment = await assessor.signInTrustAssessmentForDeliveredNotification(for: route.messageID)
+        } else {
+            assessment = await assessor.signInTrustAssessment(for: route.messageID)
+        }
+        guard case .pass = assessment else {
+            return nil
+        }
+        guard let body = try? await backend.body(for: route.messageID),
+              let plainText = body.plainText,
+              let candidate = SignInCodeDetector.detect(in: plainText)
+        else { return nil }
+        let content: SignInCodePresentation.Content
+        switch candidate {
+        case .code(let code):
+            content = .code(code)
+        case .link(let destination, let host):
+            content = .link(destination: destination, host: host)
+        }
+        var sender = ""
+        let folderList = await (try? backend.folders()) ?? []
+        if let folder = folderList.first(where: { $0.id == route.folderID && $0.role == .inbox }) {
+            let headers = await (try? backend.messages(in: folder, pageToken: nil).headers) ?? []
+            if let header = headers.first(where: { $0.id == route.messageID }) {
+                let name = header.from.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                sender = name.isEmpty ? header.from.email : name
+            }
+        }
+        return SignInCodePresentation(
+            accountID: route.accountID,
+            messageID: route.messageID,
+            folderID: route.folderID,
+            sender: sender,
+            content: content,
+            timeout: SignInCodeSettings.panelTimeout
+        )
     }
 
     /// Ensures stored accounts have been restored at least once, coalescing
@@ -507,7 +736,8 @@ public final class AppSession {
         restoreAccountsTask = nil
     }
 
-    /// Replays pending offline mutations across every currently connected backend.
+    /// Replays pending offline mutations across every currently connected backend
+    /// and queued offline PIM writes across Calendar, Contacts, and Tasks.
     /// Owned at the session lifecycle level so windowless macOS offline actions
     /// drain on reconnect without requiring a mounted mail window (#307, ADR-0075).
     public func replayOfflineMutationsForAllBackends() async {
@@ -515,16 +745,218 @@ public final class AppSession {
         for backend in connected {
             await backend.replayOfflineMutations()
         }
+        await pimOfflineWriteReplayer?.replayAllPendingWrites()
     }
 
-    /// Attaches session-scoped reconnect mutation replay to `monitor` and starts it.
+    /// Reconfigures the push relay verification dependencies and `.brevPushRelaySettingsDidChange`
+    /// observer target for isolated unit tests (#11).
+    func configurePushRelayVerificationForTesting(
+        defaults: UserDefaults,
+        secretStore: any PushRelaySecretStore,
+        client: PushRelayClient,
+        now: @escaping () -> Date = { Date() }
+    ) {
+        pushRelaySettingsStore = SettingsPersistenceStore(defaults: defaults)
+        pushRelaySecretStore = secretStore
+        pushRelayClient = client
+        pushRelayNow = now
+        pushRelayObservedDefaults = defaults
+        installPushRelaySettingsObserver()
+    }
+
+    private func installPushRelaySettingsObserver() {
+        let pushRelayObserver = NotificationCenter.default.addObserver(
+            forName: .brevPushRelaySettingsDidChange,
+            object: pushRelayObservedDefaults,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.consumeBufferedJMAPVerificationChallengeIfNeeded()
+            }
+        }
+        pushRelaySettingsObserverToken = AppSessionNotificationObserverToken(pushRelayObserver)
+    }
+
+    /// Completes an incoming RFC 8620 §7.2.2 JMAP `PushVerification` challenge when it
+    /// matches this device's active `.pendingVerification` JMAP subscription, or briefly
+    /// buffers early challenges (bounded count/TTL, cleared on disable) until registration
+    /// persists the new subscription (#11).
+    func handleJMAPVerificationChallenge(
+        subscriptionID: String,
+        verificationCode: String,
+        settingsStore: SettingsPersistenceStore? = nil,
+        secretStore: (any PushRelaySecretStore)? = nil,
+        client: PushRelayClient? = nil,
+        now: (() -> Date)? = nil
+    ) async {
+        let resolvedStore = settingsStore ?? pushRelaySettingsStore
+        let resolvedSecretStore = secretStore ?? pushRelaySecretStore
+        let resolvedClient = client ?? pushRelayClient
+        let resolvedNow = now ?? pushRelayNow
+
+        let currentTime = resolvedNow()
+        pruneExpiredJMAPVerificationChallenges(now: currentTime)
+
+        let settings = resolvedStore.pushRelaySettings()
+        guard settings.isEnabled else {
+            bufferedJMAPVerificationChallenges.removeAll()
+            return
+        }
+
+        guard let active = settings.activeRegistration,
+              active.mode == .jmapWebPush,
+              active.state == .pendingVerification,
+              active.subscriptionID == subscriptionID
+        else {
+            // Buffer early unmatched challenge in case the JMAP server delivered
+            // PushVerification before `register()` finished persisting `sub-new`.
+            bufferJMAPVerificationChallenge(
+                subscriptionID: subscriptionID,
+                verificationCode: verificationCode,
+                receivedAt: currentTime
+            )
+            return
+        }
+
+        bufferedJMAPVerificationChallenges.removeValue(forKey: subscriptionID)
+        do {
+            let bearerToken = try active.endpointOrigin.flatMap {
+                try resolvedSecretStore.bearerToken(forOrigin: $0)
+            }
+            let verified = try await resolvedClient.verifyJMAPSubscription(
+                endpointURLString: active.endpointURLString,
+                subscriptionID: active.subscriptionID,
+                verificationCode: verificationCode,
+                bearerToken: bearerToken
+            )
+            // Re-read persisted settings after awaiting network so a concurrent
+            // disable or target switch is never overwritten.
+            var latest = resolvedStore.pushRelaySettings()
+            guard latest.isEnabled,
+                  var latestActive = latest.activeRegistration,
+                  latestActive.mode == .jmapWebPush,
+                  latestActive.subscriptionID == subscriptionID
+            else {
+                return
+            }
+            latestActive.state = verified.state
+            latestActive.registeredAt = resolvedNow()
+            latest.activeRegistration = latestActive
+            latest.lastRegistrationError = nil
+            resolvedStore.save(latest)
+        } catch {
+            var latest = resolvedStore.pushRelaySettings()
+            guard latest.activeRegistration?.subscriptionID == subscriptionID else { return }
+            latest.lastRegistrationError = error.localizedDescription
+            resolvedStore.save(latest)
+        }
+    }
+
+    /// Consumes any buffered RFC 8620 §7.2.2 JMAP `PushVerification` challenge matching
+    /// the newly persisted `.pendingVerification` subscription, or clears the buffer if
+    /// closed-app push has been turned off.
+    func consumeBufferedJMAPVerificationChallengeIfNeeded(
+        settingsStore: SettingsPersistenceStore? = nil,
+        secretStore: (any PushRelaySecretStore)? = nil,
+        client: PushRelayClient? = nil,
+        now: (() -> Date)? = nil
+    ) async {
+        let resolvedStore = settingsStore ?? pushRelaySettingsStore
+        let resolvedSecretStore = secretStore ?? pushRelaySecretStore
+        let resolvedClient = client ?? pushRelayClient
+        let resolvedNow = now ?? pushRelayNow
+
+        let currentTime = resolvedNow()
+        pruneExpiredJMAPVerificationChallenges(now: currentTime)
+
+        let settings = resolvedStore.pushRelaySettings()
+        guard settings.isEnabled else {
+            bufferedJMAPVerificationChallenges.removeAll()
+            return
+        }
+        guard let active = settings.activeRegistration,
+              active.mode == .jmapWebPush,
+              active.state == .pendingVerification,
+              let buffered = bufferedJMAPVerificationChallenges.removeValue(forKey: active.subscriptionID)
+        else {
+            return
+        }
+        await handleJMAPVerificationChallenge(
+            subscriptionID: buffered.subscriptionID,
+            verificationCode: buffered.verificationCode,
+            settingsStore: resolvedStore,
+            secretStore: resolvedSecretStore,
+            client: resolvedClient,
+            now: resolvedNow
+        )
+    }
+
+    private func pruneExpiredJMAPVerificationChallenges(now: Date) {
+        let cutoff = now.addingTimeInterval(-Self.bufferedJMAPChallengeTTL)
+        bufferedJMAPVerificationChallenges = bufferedJMAPVerificationChallenges.filter {
+            $0.value.receivedAt >= cutoff
+        }
+    }
+
+    private func bufferJMAPVerificationChallenge(
+        subscriptionID: String,
+        verificationCode: String,
+        receivedAt: Date
+    ) {
+        bufferedJMAPVerificationChallenges[subscriptionID] = PendingJMAPVerificationChallenge(
+            subscriptionID: subscriptionID,
+            verificationCode: verificationCode,
+            receivedAt: receivedAt
+        )
+        while bufferedJMAPVerificationChallenges.count > Self.maxBufferedJMAPChallenges {
+            guard let oldestKey = bufferedJMAPVerificationChallenges
+                .min(by: { $0.value.receivedAt < $1.value.receivedAt })?.key
+            else {
+                break
+            }
+            bufferedJMAPVerificationChallenges.removeValue(forKey: oldestKey)
+        }
+    }
+
+    private final class AppSessionNotificationObserverToken: @unchecked Sendable {
+        private let token: NSObjectProtocol
+
+        init(_ token: NSObjectProtocol) {
+            self.token = token
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    /// Attaches session-scoped reconnect mutation replay and background indexing
+    /// network-metering awareness to `monitor` and starts it.
     public func startReconnectMutationReplay(monitor: NetworkReachabilityMonitor) {
+        attachNetworkMonitor(monitor)
         monitor.onReconnect = { [weak self] in
             Task { @MainActor [weak self] in
                 await self?.replayOfflineMutationsForAllBackends()
             }
         }
         monitor.start()
+    }
+
+    /// Connects `monitor` to session-owned background recent-mail indexing so it
+    /// automatically pauses on offline, cellular/expensive, or Low Data Mode paths.
+    public func attachNetworkMonitor(_ monitor: NetworkReachabilityMonitor) {
+        backgroundIndexing.environmentProvider = { [weak monitor] in
+            BackgroundIndexingEnvironmentSnapshot(
+                isOnline: monitor?.isOnline ?? true,
+                isExpensiveNetwork: monitor?.isExpensive ?? false,
+                isConstrainedNetwork: monitor?.isConstrained ?? false,
+                isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled
+            )
+        }
+        monitor.onPathChange = { [weak self] in
+            self?.backgroundIndexing.handleEnvironmentChanged()
+        }
+        backgroundIndexing.reconcile()
     }
 
     #if os(macOS)
@@ -535,7 +967,7 @@ public final class AppSession {
     /// immediately when either preference is off.
     public func syncBackgroundPanelSubscriptions() {
         if panelSettingsObserver == nil {
-            panelSettingsObserver = NotificationCenter.default.addObserver(
+            panelSettingsObserver = notificationCenter.addObserver(
                 forName: .brevNotificationSettingsDidChange,
                 object: nil,
                 queue: .main
@@ -647,6 +1079,9 @@ public final class AppSession {
     /// the session has no service for the source's kind (a session wiring
     /// gap, not a provider failure the user can act on).
     private func syncPIMSource(_ source: PIMSource) async -> String? {
+        // Replay any pending offline writes for this source before pulling
+        // remote state so optimistic local changes commit cleanly first.
+        _ = await pimOfflineWriteReplayer?.replayPendingWrites(for: source.id)
         do {
             switch source.kind {
             case .calendar:
@@ -689,6 +1124,7 @@ public final class AppSession {
             builtInBackends: builtInAIBackends
         )
         aiBackend = backend.flatMap { aiBackends[$0.account.id] }
+        onDeviceThreadTriageStore.clearAll()
     }
 
     public func signIn(requestInitialMailboxSelection: Bool = true) async {
@@ -739,6 +1175,42 @@ public final class AppSession {
         let existingAccountIDs = await storedAccountIDs()
         do {
             let result = try await imapAccountSetupCoordinator(request)
+            let isNewAccount = !existingAccountIDs.contains(result.account.id)
+            guard canApplySignInResponse(signInRequest) else {
+                await discard(result)
+                return
+            }
+            await install(result)
+            if isNewAccount && requestInitialMailboxSelection {
+                pendingInitialMailboxSelectionAccountID = result.account.id
+            }
+            finishSignIn(signInRequest)
+        } catch is CancellationError {
+            guard canApplySignInResponse(signInRequest) else { return }
+            finishSignIn(signInRequest)
+        } catch {
+            guard canApplySignInResponse(signInRequest) else { return }
+            signInError = AppSessionPresentation.signInErrorMessage(for: error)
+            finishSignIn(signInRequest)
+        }
+    }
+
+    /// Connects and installs a native JMAP account from a user-submitted setup request.
+    public func signIn(
+        with request: JMAPAccountSetupRequest,
+        requestInitialMailboxSelection: Bool = true
+    ) async {
+        guard let jmapAccountSetupCoordinator,
+              !isSigningIn,
+              !isSigningOut else { return }
+        invalidateRestore()
+        let signInRequest = startSignInRequest(kind: .interactive)
+        isSigningIn = true
+        signInError = nil
+        canRetrySessionRestore = false
+        let existingAccountIDs = await storedAccountIDs()
+        do {
+            let result = try await jmapAccountSetupCoordinator(request)
             let isNewAccount = !existingAccountIDs.contains(result.account.id)
             guard canApplySignInResponse(signInRequest) else {
                 await discard(result)
@@ -920,14 +1392,25 @@ public final class AppSession {
         signInError = nil
         canRetrySessionRestore = false
 
-        let result = await demoLoginCoordinator()
-        guard canApplySignInResponse(request) else {
-            await discard(result)
+        do {
+            let result = try await demoLoginCoordinator()
+            guard canApplySignInResponse(request) else {
+                await discard(result)
+                restoreContactsAccessIfNoDemoMailboxRemains()
+                return
+            }
+            await install(result)
+            finishSignIn(request)
+        } catch is CancellationError {
+            guard canApplySignInResponse(request) else { return }
             restoreContactsAccessIfNoDemoMailboxRemains()
-            return
+            finishSignIn(request)
+        } catch {
+            guard canApplySignInResponse(request) else { return }
+            signInError = AppSessionPresentation.signInErrorMessage(for: error)
+            restoreContactsAccessIfNoDemoMailboxRemains()
+            finishSignIn(request)
         }
-        await install(result)
-        finishSignIn(request)
     }
 
     public func restoreCurrentAccount() async {
@@ -1172,6 +1655,7 @@ public final class AppSession {
         // fresh sign-in flow.
         account.backendIdentifier != BrevAccount.imapSMTPBackendIdentifier
             && account.backendIdentifier != BrevAccount.gmailAPIBackendIdentifier
+            && account.backendIdentifier != BrevAccount.jmapBackendIdentifier
     }
 
     private func purgeStoredAccount(_ account: BrevAccount) async {
@@ -1196,6 +1680,7 @@ public final class AppSession {
             canRetrySessionRestore = false
             aiBackends.removeAll()
             builtInAIBackends.removeAll()
+            onDeviceThreadTriageStore.clearAll()
             return
         }
         await signOut(account: account)
@@ -1203,12 +1688,26 @@ public final class AppSession {
 
     public func signOut(account: BrevAccount) async {
         cancelSignInCodeArrival(accountID: account.id, removeConsent: false)
+        backgroundIndexing.cancelAccount(account.id, clearProgress: false)
         await endAccountSession(
             account,
             shouldRunSignOutCoordinator: true,
             deleteLinkedSourceCache: false
         )
     }
+
+    #if os(macOS)
+    /// Starts or stops the user-private Unix domain socket server to match
+    /// `AgentAccessSettings.isEnabled` (off by default, ADR-0095 §1).
+    public func reconcileLocalMCPServer() {
+        let settings = AgentAccessSettings.load(from: .standard)
+        if settings.isEnabled {
+            try? localMCPServer?.start()
+        } else {
+            localMCPServer?.stop()
+        }
+    }
+    #endif
 
     /// Cancels in-flight sign-in code inspections and hides any visible panel
     /// for `accountID` (ADR-0088 §5, §11).
@@ -1238,11 +1737,13 @@ public final class AppSession {
     /// sign-in consent, and `backgroundMailEnabled` (#239, ADR-0088, ADR-0075).
     public func mailboxWindowDidOpen() {
         openMailboxWindowCount += 1
+        mcpApprovalCoordinator.canDisplayUI = openMailboxWindowCount > 0
         syncSignInCodeArrivalSubscriptions()
     }
 
     public func mailboxWindowDidClose() {
         openMailboxWindowCount = max(0, openMailboxWindowCount - 1)
+        mcpApprovalCoordinator.canDisplayUI = openMailboxWindowCount > 0
         syncSignInCodeArrivalSubscriptions()
     }
 
@@ -1258,7 +1759,7 @@ public final class AppSession {
         signInCodeSettings: SignInCodeSettings
     ) {
         if signInCodeSettingsObserver == nil {
-            signInCodeSettingsObserver = NotificationCenter.default.addObserver(
+            signInCodeSettingsObserver = notificationCenter.addObserver(
                 forName: .brevNotificationSettingsDidChange,
                 object: nil,
                 queue: .main
@@ -1295,6 +1796,9 @@ public final class AppSession {
                 continue
             }
             let task = Task { @MainActor [weak self] in
+                if let assessor = backend as? any SignInTrustAssessing {
+                    await assessor.focusInboxForBackgroundSubscription()
+                }
                 for await event in backend.subscribeToChanges() {
                     guard !Task.isCancelled, let self else { break }
                     if case .messagesAdded = event {
@@ -1319,6 +1823,7 @@ public final class AppSession {
         deleteLinkedSourceCache: Bool = false
     ) async {
         cancelSignInCodeArrival(accountID: account.id, removeConsent: true)
+        backgroundIndexing.cancelAccount(account.id, clearProgress: true)
         await endAccountSession(
             account,
             shouldRunSignOutCoordinator: true,
@@ -1511,6 +2016,7 @@ public final class AppSession {
         }
         aiBackends[account.id] = nil
         builtInAIBackends[account.id] = nil
+        onDeviceThreadTriageStore.clearAll()
         if backend?.account.id == account.id {
             backend = nil
             aiBackend = nil

@@ -92,6 +92,7 @@ struct ContactsEditingModelTests {
         }
 
         private(set) var calls: [Call] = []
+        var offlineWriteQueue: PIMOfflineWriteQueue?
 
         func canWrite(
             source: PIMSource,
@@ -459,5 +460,59 @@ struct ContactsEditingModelTests {
         #expect(!model.canAuthor)
         await model.load()
         #expect(model.targets.isEmpty)
+    }
+
+    @Test("offline queue counts, pending contact badges, and conflict discard surface through ContactsEditingModel")
+    func offlineQueueStateSurfacing() async throws {
+        let queue = PIMOfflineWriteQueue.inMemory(now: { Self.fixedNow })
+        let writer = RecordingWriter()
+        writer.offlineWriteQueue = queue
+        let book = Self.collection(id: "book1", sourceID: "s1")
+        let (model, _) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [book]],
+            writer: writer
+        )
+
+        let pendingOp = PIMOfflineWriteOperation(
+            sourceID: "s1",
+            payload: .createContact(
+                contact: Self.contact(id: "offline-c1", sourceID: "s1", collectionID: "book1"),
+                collection: book
+            ),
+            localItemID: "offline-c1",
+            itemTitle: "Offline Contact",
+            createdAt: Self.fixedNow
+        )
+        let conflictOp = PIMOfflineWriteOperation(
+            sourceID: "s1",
+            payload: .updateContact(
+                contact: Self.contact(id: "conflict-c1", sourceID: "s1", collectionID: "book1")
+            ),
+            localItemID: "conflict-c1",
+            itemTitle: "Conflicted Contact",
+            createdAt: Self.fixedNow
+        )
+        try await queue.enqueue(pendingOp)
+        try await queue.recordConflict(
+            PIMOfflineWriteConflict(
+                operation: conflictOp,
+                reason: .preconditionFailed,
+                message: "Contact changed on server",
+                detectedAt: Self.fixedNow
+            )
+        )
+
+        await model.load()
+
+        #expect(model.pendingWriteCount == 1)
+        #expect(model.hasPendingWrites)
+        #expect(model.isPendingSync("offline-c1"))
+        #expect(!model.isPendingSync("other"))
+        #expect(model.conflicts.count == 1)
+
+        await model.discardConflict(model.conflicts[0])
+        #expect(model.conflicts.isEmpty)
+        #expect(!model.hasConflicts)
     }
 }

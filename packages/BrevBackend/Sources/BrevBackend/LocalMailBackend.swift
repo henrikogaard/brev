@@ -87,7 +87,7 @@ public final class LocalMailBackend: MailBackend, MailImporting, @unchecked Send
             .count ?? 0
         cachedHasFolders = count > 0
         var extended: BackendExtendedCapabilities = [
-            .clientSideThreading, .messageCopy, .rawMessageSource, .rawMessageBytes,
+            .cachedMessageHeaders, .clientSideThreading, .messageCopy, .rawMessageSource, .rawMessageBytes,
         ]
         if localSearchIndex != nil {
             extended.insert(.localAttachmentIndex)
@@ -279,6 +279,18 @@ public final class LocalMailBackend: MailBackend, MailImporting, @unchecked Send
         return (Array(headers[offset ..< end]), next)
     }
 
+    /// Returns all headers stored for one validated local folder without paging or network access.
+    public func cachedMessageHeaders(in folder: Folder, sourceID: MailSourceID) async throws -> [MessageHeader] {
+        guard sourceID.accountID == account.id, sourceID.mailboxID == Self.accountID else {
+            throw MailBackendError.notFound(id: sourceID.mailboxID)
+        }
+        let records = try await store.folders()
+        guard let record = records.first(where: { $0.id == folder.id }) else {
+            throw MailBackendError.notFound(id: folder.id)
+        }
+        return try await sortedHeaders(in: record.id)
+    }
+
     public func enumerateMessages(
         in folder: Folder,
         pageToken: String?
@@ -292,6 +304,31 @@ public final class LocalMailBackend: MailBackend, MailImporting, @unchecked Send
             messageID: messageID,
             rawMessage: bodyParser.rawMessageString(from: data)
         )
+    }
+
+    /// Reads attachment metadata from local Maildir files without requiring indexing or remote access.
+    public func cachedAttachmentMessages(in folders: [Folder]) async -> [CachedAttachmentMessage] {
+        var messages: [CachedAttachmentMessage] = []
+        for folder in folders {
+            guard !Task.isCancelled else { return [] }
+            let matches = try? await store
+                .compactMapMessages(folderID: folder.id) { [bodyParser] item -> CachedAttachmentMessage? in
+                    let body = bodyParser.parse(
+                        messageID: Self.messageID(for: item.ref),
+                        rawMessage: bodyParser.rawMessageString(from: item.data)
+                    )
+                    guard !body.attachments.isEmpty else { return nil }
+                    return CachedAttachmentMessage(folder: folder, header: Self.header(from: item), body: body)
+                }
+            messages.append(contentsOf: matches ?? [])
+        }
+        return messages
+    }
+
+    /// Restricts local attachment enumeration to the on-device mailbox.
+    public func cachedAttachmentMessages(in folders: [Folder], sourceID: MailSourceID) async -> [CachedAttachmentMessage] {
+        guard sourceID.accountID == account.id, sourceID.mailboxID == account.id else { return [] }
+        return await cachedAttachmentMessages(in: folders)
     }
 
     public func rawSource(for messageID: String) async throws -> String {

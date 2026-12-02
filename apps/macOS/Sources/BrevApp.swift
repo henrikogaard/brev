@@ -39,6 +39,8 @@ struct BrevApp: App {
     @State private var updateController = MacUpdateController()
     @State private var networkMonitor = NetworkReachabilityMonitor()
     @State private var sessionRestoreAttempted = false
+    @State private var didStartWithoutAccounts = false
+    @State private var isShowingPrivacyOnboardingSheet = false
     @State private var settingsMailboxContext = SettingsMailboxContext()
     @State private var settingsSectionRequest: SettingsSection?
     @State private var isShowingAddAccountSheet = false
@@ -105,12 +107,19 @@ struct BrevApp: App {
                 ) {
                     BrevMailRootView(
                         backends: session.visibleBackends,
+                        currentBackendsProvider: { session.visibleBackends },
                         aiBackends: session.aiBackends,
+                        aiBackendsGeneration: session.aiBackendsGeneration,
+                        onDeviceThreadTriageStore: session.onDeviceThreadTriageStore,
                         onSignOut: { await session.signOut() },
                         onChangeTheme: { newTheme in
                             session.theme = newTheme
                         },
                         onOpenSettings: {
+                            openWindow(id: BrevWindowID.settings)
+                        },
+                        onOpenAccountSettings: {
+                            settingsSectionRequest = settingsSectionAvailability.fallback(for: .accounts)
                             openWindow(id: BrevWindowID.settings)
                         },
                         onRequestReauthentication: { account in
@@ -218,6 +227,42 @@ struct BrevApp: App {
                     addAccountPrefillEmail = ""
                 }
             }
+            .sheet(
+                isPresented: $isShowingPrivacyOnboardingSheet,
+                onDismiss: {
+                    if !PrivacyOnboardingSettings.load().hasCompletedOnboarding {
+                        PrivacyOnboardingChoices.keepPrivacyDefaults()
+                    }
+                }
+            ) {
+                PrivacyOnboardingSheet(
+                    mode: .firstRun,
+                    onAIProviderConfigurationChanged: {
+                        await session.reloadConfiguredAIBackends()
+                    },
+                    onDismiss: {
+                        isShowingPrivacyOnboardingSheet = false
+                    }
+                )
+                .brevTheme(session.theme)
+            }
+            .sheet(
+                item: Binding(
+                    get: { session.mcpApprovalCoordinator.activeRequest },
+                    set: { next in
+                        if next == nil {
+                            session.mcpApprovalCoordinator.denyActiveRequest()
+                        }
+                    }
+                )
+            ) { request in
+                MCPApprovalSheetView(
+                    request: request,
+                    onApprove: { session.mcpApprovalCoordinator.approveActiveRequest() },
+                    onDeny: { session.mcpApprovalCoordinator.denyActiveRequest() }
+                )
+                .brevTheme(session.theme)
+            }
             .task {
                 reconcileBackgroundMail()
                 if !IsolatedMockConfiguration.isRequested() {
@@ -233,6 +278,14 @@ struct BrevApp: App {
                 consumeIntentHandoff()
                 await session.ensureAccountsRestored()
                 sessionRestoreAttempted = true
+                let storedAccountBackendIdentifiers = await (session.accountStore.accounts).map(\.backendIdentifier)
+                didStartWithoutAccounts = PrivacyOnboardingPresentationPolicy.didStartWithoutAccounts(
+                    storedAccountBackendIdentifiers: storedAccountBackendIdentifiers,
+                    visibleBackendIdentifiers: session.visibleBackends.map(\.account.backendIdentifier),
+                    demoBackendIdentifier: BrevAccount.demoBackendIdentifier,
+                    accountRestoreErrorCount: session.accountRestoreErrors.count,
+                    canRetrySessionRestore: session.canRetrySessionRestore
+                )
                 session.installNotificationActionHandlers(on: appDelegate.notificationDelegate)
                 session.startReconnectMutationReplay(monitor: networkMonitor)
                 session.openMainWindowForPanelReply = {
@@ -265,6 +318,21 @@ struct BrevApp: App {
                 BrevMacOSAppDelegate.currentSession = session
                 session.syncBackgroundPanelSubscriptions()
                 session.syncSignInCodeArrivalSubscriptions()
+                presentPrivacyOnboardingIfNeeded()
+            }
+            .onChange(of: session.pendingInitialMailboxSelectionAccountID) { _, _ in
+                presentPrivacyOnboardingIfNeeded()
+            }
+            .onChange(of: session.isSigningIn) { _, _ in
+                presentPrivacyOnboardingIfNeeded()
+            }
+            .onChange(of: session.isRestoringSession) { _, _ in
+                presentPrivacyOnboardingIfNeeded()
+            }
+            .onChange(of: isShowingAddAccountSheet) { _, isPresented in
+                if !isPresented {
+                    presentPrivacyOnboardingIfNeeded()
+                }
             }
             .onReceive(
                 NotificationCenter.default.publisher(for: .brevDidReceiveMailtoURL)
@@ -313,7 +381,10 @@ struct BrevApp: App {
             }
             // Window scenes register themselves in the Window menu's window
             // list automatically — a manual group here produced duplicates.
-            BrevMailCommands()
+            BrevMailCommands(theme: session.theme, settingsSections: settingsSectionAvailability.visibleSections) { section in
+                settingsSectionRequest = settingsSectionAvailability.fallback(for: section)
+                openWindow(id: BrevWindowID.settings)
+            }
         }
 
         Window("Calendar", id: BrevWindowID.calendar) {
@@ -433,7 +504,8 @@ struct BrevApp: App {
                 },
                 onSignInCodeConsentChanged: { accountID in
                     session.cancelSignInCodeArrival(accountID: accountID)
-                }
+                },
+                backgroundIndexingModel: session.backgroundIndexing.statusModel
             )
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)
@@ -507,6 +579,41 @@ struct BrevApp: App {
         session.pimSyncScheduler.start(
             interval: FetchScheduleSettings.load().interval.intervalSeconds
         )
+    }
+
+    @MainActor
+    private func presentPrivacyOnboardingIfNeeded() {
+        guard sessionRestoreAttempted, !isShowingPrivacyOnboardingSheet else { return }
+        let isDeveloperBuild: Bool = {
+            #if DEBUG
+            true
+            #else
+            false
+            #endif
+        }()
+        let hasRealAccount = session.visibleBackends.contains {
+            $0.account.backendIdentifier != BrevAccount.demoBackendIdentifier
+        }
+        let isDemoSession = !session.visibleBackends.isEmpty && !hasRealAccount
+        let shouldPresent = PrivacyOnboardingPresentationPolicy.shouldPresentAfterFirstAccountSetup(
+            hasCompletedOnboarding: PrivacyOnboardingSettings.load().hasCompletedOnboarding,
+            isSuppressedByEnvironment: PrivacyOnboardingPresentationPolicy.isSuppressedByEnvironment(
+                isDeveloperBuild: isDeveloperBuild
+            ),
+            isDemoSession: isDemoSession,
+            didStartWithoutAccounts: didStartWithoutAccounts,
+            hasVisibleRealAccount: hasRealAccount,
+            isSigningIn: session.isSigningIn,
+            isRestoringSession: session.isRestoringSession,
+            hasPendingInitialMailboxSelection: session.pendingInitialMailboxSelectionAccountID != nil,
+            hasOtherModalPresented: isShowingAddAccountSheet
+                || showRestoreErrorAlert
+                || session.mcpApprovalCoordinator.activeRequest != nil,
+            hasExistingCustomizedSettings: PrivacyOnboardingChoices.hasExistingCustomizedSettings()
+        )
+        if shouldPresent {
+            isShowingPrivacyOnboardingSheet = true
+        }
     }
 
     private var browserOpenURLAction: OpenURLAction {
@@ -669,10 +776,22 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
     let notificationDelegate = BrevNotificationDelegate()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppSession.cleanupAbandonedLocalAIPromptFiles()
         applyMacOSAppIcon(AppIconPreferences.load())
         UNUserNotificationCenter.current().delegate = notificationDelegate
-        BrevPluginRegistry.shared.register(BrevExamplePlugin())
+        #if DEBUG
+        let isDeveloperBuild = true
+        #else
+        let isDeveloperBuild = false
+        #endif
+        if DeveloperSettings.isExamplePluginEnabled(isDeveloperBuild: isDeveloperBuild) {
+            BrevPluginRegistry.shared.register(BrevExamplePlugin())
+        }
         startBackgroundScheduler()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppSession.terminateLocalAIAndCleanupPromptFiles()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -892,7 +1011,10 @@ extension AppSession {
     static func makeDefault() -> AppSession {
         #if DEBUG
         if IsolatedMockConfiguration.isRequested() {
-            return AppSessionFactory.makeIsolatedMock()
+            return AppSessionFactory.makeIsolatedMock(
+                mockPersistenceDirectory: applicationSupportURL
+                    .appendingPathComponent("Brev/MockScheduledSends/Isolated", isDirectory: true)
+            )
         }
         #endif
         let gmailConfigurationStore = UserDefaultsGmailAccountConfigurationStore()
@@ -915,7 +1037,13 @@ extension AppSession {
                         databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID)
                     )
                 },
-                makeDemoBackend: { MockBackend(capabilities: .full.union(.smtpOAuth)) },
+                makeDemoBackend: {
+                    MockBackend(
+                        capabilities: .full.union(.smtpOAuth),
+                        persistenceDirectory: applicationSupportURL
+                            .appendingPathComponent("Brev/MockScheduledSends/Demo", isDirectory: true)
+                    )
+                },
                 googleOAuthAccountProvisioningCoordinator: { result in
                     let connected = try await gmailConnector.provision(result)
                     return AppSession.LoginResult(

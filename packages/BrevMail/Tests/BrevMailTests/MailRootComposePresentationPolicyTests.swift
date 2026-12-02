@@ -365,6 +365,110 @@ struct MailRootSettingsToolbarPolicyTests {
             platform: .macOS
         ))
     }
+
+    @Test("iOS Mailboxes sidebar exposes the Settings action when a handler is wired (#360)")
+    func iOSSidebarExposesSettingsActionWhenConfigured() {
+        var didOpenSettings = false
+        let action = MailRootSettingsToolbarPolicy.sidebarSettingsAction(
+            platform: .iOS,
+            hasExternalSettingsHandler: true,
+            presentSettings: { didOpenSettings = true }
+        )
+
+        #expect(action != nil)
+        action?()
+        #expect(didOpenSettings)
+    }
+
+    @Test("iOS sidebar hides Settings without an external handler and macOS keeps footer-only wiring (#360)")
+    func sidebarSettingsActionRespectsPlatformAndHandlerAvailability() {
+        #expect(MailRootSettingsToolbarPolicy.sidebarSettingsAction(
+            platform: .iOS,
+            hasExternalSettingsHandler: false,
+            presentSettings: {}
+        ) == nil)
+        #expect(MailRootSettingsToolbarPolicy.sidebarSettingsAction(
+            platform: .macOS,
+            hasExternalSettingsHandler: true,
+            presentSettings: {}
+        ) == nil)
+    }
+
+    @Test("iOS Mailboxes uses a direct 1-tap Settings gear and separates the profile title menu (#360)")
+    func iOSMailboxesSeparatesDirectSettingsButtonFromProfileTitleMenu() {
+        #expect(MailRootSettingsToolbarPolicy.sidebarLeadingControl(
+            platform: .iOS,
+            hasSettingsAction: true
+        ) == .directSettingsButton)
+        #expect(MailRootSettingsToolbarPolicy.sidebarLeadingControl(
+            platform: .iOS,
+            hasSettingsAction: false
+        ) == .none)
+        #expect(MailRootSettingsToolbarPolicy.sidebarLeadingControl(
+            platform: .macOS,
+            hasSettingsAction: true
+        ) == .none)
+
+        // iOS keeps Manage Profiles reachable through the title menu whenever
+        // profile management or multiple profiles are present, and uses Apple's
+        // collapsing large "Mailboxes" title when neither is active. macOS omits
+        // the top switcher for single-profile workspaces.
+        #expect(MailRootSettingsToolbarPolicy.sidebarProfileSwitcherPlacement(
+            platform: .iOS,
+            profileCount: 0,
+            canManageProfiles: false
+        ) == .none)
+        #expect(MailRootSettingsToolbarPolicy.sidebarProfileSwitcherPlacement(
+            platform: .iOS,
+            profileCount: 1,
+            canManageProfiles: false
+        ) == .none)
+        #expect(MailRootSettingsToolbarPolicy.sidebarProfileSwitcherPlacement(
+            platform: .iOS,
+            profileCount: 1,
+            canManageProfiles: true
+        ) == .navigationTitleMenu)
+        #expect(MailRootSettingsToolbarPolicy.sidebarProfileSwitcherPlacement(
+            platform: .iOS,
+            profileCount: 2,
+            canManageProfiles: false
+        ) == .navigationTitleMenu)
+        #expect(MailRootSettingsToolbarPolicy.sidebarProfileSwitcherPlacement(
+            platform: .macOS,
+            profileCount: 1,
+            canManageProfiles: true
+        ) == .none)
+        #expect(MailRootSettingsToolbarPolicy.sidebarProfileSwitcherPlacement(
+            platform: .macOS,
+            profileCount: 2,
+            canManageProfiles: true
+        ) == .sidebarHeader)
+
+        #expect(!MailRootSettingsToolbarPolicy.usesInlineProfileTitleMenu(
+            platform: .iOS,
+            profileCount: 1,
+            canManageProfiles: false
+        ))
+        #expect(MailRootSettingsToolbarPolicy.usesInlineProfileTitleMenu(
+            platform: .iOS,
+            profileCount: 1,
+            canManageProfiles: true
+        ))
+        #expect(MailRootSettingsToolbarPolicy.usesInlineProfileTitleMenu(
+            platform: .iOS,
+            profileCount: 2,
+            canManageProfiles: true
+        ))
+        #expect(!MailRootSettingsToolbarPolicy.usesInlineProfileTitleMenu(
+            platform: .macOS,
+            profileCount: 2,
+            canManageProfiles: true
+        ))
+
+        #expect(MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: true))
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: false))
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .macOS, hasContent: true))
+    }
 }
 
 @Suite("MailboxFilterControlPolicy")

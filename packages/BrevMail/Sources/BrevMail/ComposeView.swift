@@ -26,6 +26,42 @@ import PhotosUI
 import UIKit
 #endif
 
+#if os(iOS)
+enum ComposeChromeControlKey: Hashable, Sendable {
+    case cancel
+    case send
+    case scrollArea
+    case attach
+    case format
+    case moreActions
+}
+
+struct ComposeChromeControlFramesKey: PreferenceKey {
+    static let coordinateSpaceName = "compose.chrome"
+    static let defaultValue: [ComposeChromeControlKey: CGRect] = [:]
+
+    static func reduce(
+        value: inout [ComposeChromeControlKey: CGRect],
+        nextValue: () -> [ComposeChromeControlKey: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private extension View {
+    func trackComposeChromeControl(_ key: ComposeChromeControlKey) -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: ComposeChromeControlFramesKey.self,
+                    value: [key: proxy.frame(in: .named(ComposeChromeControlFramesKey.coordinateSpaceName))]
+                )
+            }
+        )
+    }
+}
+#endif
+
 private struct ComposeAutoSaveFingerprint: Equatable {
     let senderID: String
     let identityID: String?
@@ -36,7 +72,9 @@ private struct ComposeAutoSaveFingerprint: Equatable {
     let bodyText: String
     let bodyHTML: String?
     let attachmentIDs: [UUID]
+    let inlineImageCIDs: [String]
     let requestReadReceipt: Bool
+    let remindIfNoReply: Bool
 }
 
 private struct ComposeAttachmentRetryRequiredError: LocalizedError {
@@ -49,6 +87,13 @@ enum ComposeRichTextCommand: CaseIterable {
     case bold
     case italic
     case underline
+    case strikethrough
+    case heading1
+    case heading2
+    case heading3
+    case inlineCode
+    case codeBlock
+    case insertTable
     case insertLink
     case bulletedList
     case numberedList
@@ -62,7 +107,12 @@ enum ComposeRichTextCommand: CaseIterable {
     /// target — see `insertSelectedInlineImage`). Undo/redo come from the text
     /// view's own affordances.
     static var iosEssentials: [ComposeRichTextCommand] {
-        [.bold, .italic, .underline, .bulletedList, .numberedList, .insertLink, .clearFormatting, .insertImage]
+        [
+            .bold, .italic, .underline, .strikethrough,
+            .heading1, .heading2, .heading3,
+            .inlineCode, .codeBlock, .insertTable,
+            .bulletedList, .numberedList, .insertLink, .clearFormatting, .insertImage
+        ]
     }
 
     var label: String {
@@ -70,6 +120,13 @@ enum ComposeRichTextCommand: CaseIterable {
         case .bold: return String(localized: "Bold", bundle: .module)
         case .italic: return String(localized: "Italic", bundle: .module)
         case .underline: return String(localized: "Underline", bundle: .module)
+        case .strikethrough: return String(localized: "Strikethrough", bundle: .module)
+        case .heading1: return String(localized: "Heading 1", bundle: .module)
+        case .heading2: return String(localized: "Heading 2", bundle: .module)
+        case .heading3: return String(localized: "Heading 3", bundle: .module)
+        case .inlineCode: return String(localized: "Inline Code", bundle: .module)
+        case .codeBlock: return String(localized: "Code Block", bundle: .module)
+        case .insertTable: return String(localized: "Insert Table", bundle: .module)
         case .insertLink: return String(localized: "Insert Link", bundle: .module)
         case .bulletedList: return String(localized: "Bulleted List", bundle: .module)
         case .numberedList: return String(localized: "Numbered List", bundle: .module)
@@ -85,6 +142,13 @@ enum ComposeRichTextCommand: CaseIterable {
         case .bold: return "bold"
         case .italic: return "italic"
         case .underline: return "underline"
+        case .strikethrough: return "strikethrough"
+        case .heading1: return "textformat.size.larger"
+        case .heading2: return "textformat.size"
+        case .heading3: return "textformat.size.smaller"
+        case .inlineCode: return "chevron.left.forwardslash.chevron.right"
+        case .codeBlock: return "curlybraces"
+        case .insertTable: return "tablecells"
         case .insertLink: return "link"
         case .bulletedList: return "list.bullet"
         case .numberedList: return "list.number"
@@ -103,6 +167,13 @@ enum ComposeRichTextCommand: CaseIterable {
         case .bold: #selector(ComposeBodyEditorRichActions.brevToggleBold(_:))
         case .italic: #selector(ComposeBodyEditorRichActions.brevToggleItalic(_:))
         case .underline: #selector(NSTextView.underline(_:))
+        case .strikethrough: #selector(ComposeBodyEditorRichActions.brevToggleStrikethrough(_:))
+        case .heading1: #selector(ComposeBodyEditorRichActions.brevToggleHeading1(_:))
+        case .heading2: #selector(ComposeBodyEditorRichActions.brevToggleHeading2(_:))
+        case .heading3: #selector(ComposeBodyEditorRichActions.brevToggleHeading3(_:))
+        case .inlineCode: #selector(ComposeBodyEditorRichActions.brevToggleInlineCode(_:))
+        case .codeBlock: #selector(ComposeBodyEditorRichActions.brevToggleCodeBlock(_:))
+        case .insertTable: #selector(ComposeBodyEditorRichActions.brevInsertTable(_:))
         // Handled by the Coordinator in ComposeBodyEditor via ComposeBodyEditorRichActions.
         case .insertLink: #selector(ComposeBodyEditorRichActions.brevInsertLink(_:))
         case .bulletedList: #selector(ComposeBodyEditorRichActions.brevToggleBulletedList(_:))
@@ -127,6 +198,20 @@ enum ComposeRichTextCommand: CaseIterable {
             iosTarget?.toggleItalic()
         case .underline:
             iosTarget?.toggleUnderline()
+        case .strikethrough:
+            iosTarget?.toggleStrikethrough()
+        case .heading1:
+            iosTarget?.toggleHeading(1)
+        case .heading2:
+            iosTarget?.toggleHeading(2)
+        case .heading3:
+            iosTarget?.toggleHeading(3)
+        case .inlineCode:
+            iosTarget?.toggleInlineCode()
+        case .codeBlock:
+            iosTarget?.toggleCodeBlock()
+        case .insertTable:
+            iosTarget?.insertTable()
         case .bulletedList:
             iosTarget?.toggleBulletedList()
         case .numberedList:
@@ -152,9 +237,12 @@ enum ComposeRichTextCommand: CaseIterable {
 public struct ComposeView: View {
     @StateObject private var htmlPreviewWebViewStore = HTMLBodyWebViewStore()
     @Environment(\.brevTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     // Both follow Dynamic Type: a long label like "Subject" keeps to one line,
     // and rows with and without recipient chips stay equally tall.
@@ -163,6 +251,12 @@ public struct ComposeView: View {
     #endif
 
     private let sourceID: MailSourceID?
+    /// Backend and source that own `replyingTo` / `forwardingFrom`. Kept
+    /// separate from `selectedComposeBackend` so cross-account recipient
+    /// matching (or switching From:) never fetches the original message ID
+    /// from the wrong account.
+    private let quotedMessageBackend: any MailBackend
+    private let quotedMessageSourceID: MailSourceID?
     private let senderOptions: [ComposeSenderOption]
     private let fallbackSenderOption: ComposeSenderOption
     private let backendForSenderSource: @MainActor (MailSourceID?) -> any MailBackend
@@ -197,6 +291,7 @@ public struct ComposeView: View {
     /// A window or sheet of its own, or docked under the reader (#302).
     private let hostStyle: ComposeHostStyle
     private let onCompletion: (ComposeCompletion) async -> Void
+    private let onAcceptedSend: ((Draft, SendResult, MailSourceID?, any MailBackend) async -> Void)?
     var inspection: ((ComposeView) -> Void)?
 
     @State private var to: [String] = []
@@ -251,7 +346,9 @@ public struct ComposeView: View {
     @State private var pendingSendGuardWarning: ComposeSendGuardWarning?
     @State private var signMessage: Bool
     @State private var encryptMessage: Bool
+    @State private var hasExplicitSecuritySelection = false
     @State private var requestReadReceipt = false
+    @State private var remindIfNoReply: Bool
     @State private var aliases: [ServerAlias] = []
     @State private var selectedAliasID: String?
     @State private var currentSignatureContext: ComposeSignatureContext?
@@ -292,11 +389,36 @@ public struct ComposeView: View {
     // #155 Undo-send
     @State private var pendingUndoSendTask: Task<Void, Never>?
     @State private var pendingUndoSendCountdown = 0
+    @State private var pendingUndoSendProgress = 0.0
+    @State private var pendingUndoSendStartedAt: TimeInterval?
+    @State private var pendingUndoSendDuration: TimeInterval = 0
+
+    /// Reference-backed inline-attachment and autosave session state so `close()`
+    /// dismissal saves can serialize behind an in-flight autosave, reuse its
+    /// remote draft ID, and read staged inline IDs even after SwiftUI detaches
+    /// `@State` in `.onDisappear`.
+    private final class InlineAttachmentSessionState {
+        var isDismissalSaveInFlight = false
+        var staged: [String: ComposeStagedInlineAttachment] = [:]
+        var activeAutoSaveTask: Task<Void, Never>?
+        var latestSavedRemoteID: String?
+    }
+
+    /// Synchronously captured editor/draft state at `close()` time so a dismissal
+    /// save that waits for an in-flight autosave still persists the final edits
+    /// even after SwiftUI tears down the mounted editor.
+    private struct DismissalSaveSnapshot {
+        let draft: Draft
+        let cidSourceHTML: String
+        let activeCIDs: Set<String>
+    }
 
     // #251 Rich-compose: inline images + link sheet
     /// Owned here so the same registry lives for the whole compose session.
     /// Passed down into `ComposeBodyEditor` so the Coordinator can stage images.
     @State private var inlineImageRegistry = ComposeInlineImageRegistry()
+    @State private var inlineAttachmentSession = InlineAttachmentSessionState()
+    @State private var hasSavedDraftInSession = false
     /// Bridges the mounted platform editor so save/send can publish the latest
     /// coalesced HTML snapshot before building a draft.
     @State private var htmlPublicationFlushBox = ComposeHTMLPublicationFlushBox()
@@ -310,11 +432,8 @@ public struct ComposeView: View {
     #endif
     #if os(macOS)
     @State private var showsHTMLPreview = false
+    @State private var showsFormattingBar = false
     #endif
-    /// Maps each staged inline-image Content-ID to its source-scoped backend attachment.
-    /// Populated lazily in `draftForSend` so we don't touch the backend on
-    /// every autosave. Re-used across retry attempts so staging is idempotent.
-    @State private var stagedInlineAttachments: [String: ComposeStagedInlineAttachment] = [:]
 
     @AppStorage(ComposeBodyAppearance.storageKey) private var bodyAppearanceRaw = ComposeBodyAppearance.system.rawValue
     @AppStorage("compose.messageFormat") private var composeMessageFormatRaw = "automatic"
@@ -324,6 +443,8 @@ public struct ComposeView: View {
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
         .rawValue
     @AppStorage(MailboxViewPreferenceKey.textSize) private var mailboxTextSizeRaw = MailboxTextSize.medium.rawValue
+    @AppStorage(MessageTrackingPixelPreference.storageKey)
+    private var stripTrackingPixels = MessageTrackingPixelPreference.enabledByDefault
     @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
     @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
 
@@ -348,6 +469,7 @@ public struct ComposeView: View {
         isWorkBlocked: Bool = false,
         driveFeature: GoogleDriveFeature? = nil,
         onClose: (() -> Void)? = nil,
+        onAcceptedSend: ((Draft, SendResult, MailSourceID?, any MailBackend) async -> Void)? = nil,
         onCompletion: @escaping (ComposeCompletion) async -> Void = { _ in }
     ) {
         self.init(
@@ -371,6 +493,7 @@ public struct ComposeView: View {
             isWorkBlocked: isWorkBlocked,
             driveFeature: driveFeature,
             onClose: onClose,
+            onAcceptedSend: onAcceptedSend,
             onCompletion: onCompletion
         )
     }
@@ -396,6 +519,7 @@ public struct ComposeView: View {
         isWorkBlocked: Bool = false,
         driveFeature: GoogleDriveFeature? = nil,
         onClose: (() -> Void)? = nil,
+        onAcceptedSend: ((Draft, SendResult, MailSourceID?, any MailBackend) async -> Void)? = nil,
         onCompletion: @escaping (ComposeCompletion) async -> Void = { _ in }
     ) {
         self.init(
@@ -422,6 +546,7 @@ public struct ComposeView: View {
             isWorkBlocked: isWorkBlocked,
             driveFeature: driveFeature,
             onClose: onClose,
+            onAcceptedSend: onAcceptedSend,
             onCompletion: onCompletion
         )
     }
@@ -429,6 +554,8 @@ public struct ComposeView: View {
     init(
         backend: any MailBackend,
         sourceID: MailSourceID? = nil,
+        quotedMessageBackend: (any MailBackend)? = nil,
+        quotedMessageSourceID: MailSourceID? = nil,
         from: Correspondent,
         senderOptions: [ComposeSenderOption],
         initialSenderOption: ComposeSenderOption? = nil,
@@ -459,6 +586,7 @@ public struct ComposeView: View {
         /// An AI Writer preview to show at once; snapshot tests use it.
         initialAIPreview: ComposeAIPreviewState? = nil,
         onClose: (() -> Void)? = nil,
+        onAcceptedSend: ((Draft, SendResult, MailSourceID?, any MailBackend) async -> Void)? = nil,
         onCompletion: @escaping (ComposeCompletion) async -> Void = { _ in }
     ) {
         self.recoveryDefaults = recoveryDefaults
@@ -476,6 +604,10 @@ public struct ComposeView: View {
             ?? fallbackSenderOption
 
         self.sourceID = sourceID
+        self.quotedMessageBackend = quotedMessageBackend ?? backend
+        self.quotedMessageSourceID = quotedMessageBackend != nil
+            ? quotedMessageSourceID
+            : (quotedMessageSourceID ?? sourceID)
         self.senderOptions = resolvedSenderOptions
         self.fallbackSenderOption = fallbackSenderOption
         defaultSenderOptionID = selectedSenderOption.id
@@ -505,6 +637,7 @@ public struct ComposeView: View {
         self.driveFeature = driveFeature
         self.onClose = onClose
         self.onCompletion = onCompletion
+        self.onAcceptedSend = onAcceptedSend
         let initialBodyText: String
         if let replyingTo {
             _to = State(initialValue: ComposeReplyResolver.recipients(
@@ -585,12 +718,14 @@ public struct ComposeView: View {
                 isReplyOrForward: replyingTo != nil || forwardingFrom != nil
             )
         )
-        _signMessage = State(initialValue: composeSecurityDefaults.shouldSignByDefault)
-        _encryptMessage = State(initialValue: composeSecurityDefaults.shouldEncryptByDefault)
+        let initialSecurityDefaults = composeSecurityDefaults.gated(by: backend.extendedCapabilities)
+        _signMessage = State(initialValue: initialSecurityDefaults.shouldSignByDefault)
+        _encryptMessage = State(initialValue: initialSecurityDefaults.shouldEncryptByDefault)
         _draftRecoveryNotice = State(initialValue: nil)
         _isRecoverySession = State(initialValue: recoveredDraft != nil)
         _currentSignatureContext = State(initialValue: signatureContext)
         _selectedSenderID = State(initialValue: selectedSenderOption.id)
+        _remindIfNoReply = State(initialValue: existingDraft?.followUpRequest != nil)
     }
 
     private static func fallbackSenderOption(
@@ -609,13 +744,12 @@ public struct ComposeView: View {
 
     public var body: some View {
         _ = inspection?(self)
-        let content = composeContent
+        let content = composeSurfaceContainer
             .brevDesktopSizing()
             .overlay { dropHighlight }
             .onDrop(of: ComposeAttachmentDrop.acceptedContentTypes, isTargeted: $isDropTargeted) { providers in
                 handleDrop(providers)
             }
-            .background(BrevWindowSurfaceBackground(role: .utility).ignoresSafeArea())
             .frame(minWidth: frameMetrics.minWidth, minHeight: frameMetrics.minHeight)
             // On compact iOS, sheet presentations size to the content's
             // *ideal* width. TextField/UITextView adaptors report their
@@ -636,20 +770,25 @@ public struct ComposeView: View {
                 if hostStyle == .window {
                     ZStack {
                         ComposeWindowTitleBridge(title: windowTitle)
-                        ComposeNativeToolbarContentBridge(items: [
-                            MacComposeToolbarItemIdentifier.send: AnyView(sendButton),
-                            MacComposeToolbarItemIdentifier.format: AnyView(formatMenu),
-                            MacComposeToolbarItemIdentifier.attachment: AnyView(
-                                toolbarButton(
-                                    label: ComposeToolbarAction.attach.accessibilityLabel,
-                                    systemImage: "paperclip",
-                                    isDisabled: isBusy
-                                ) {
-                                    isPickingFile = true
-                                }
-                            ),
-                            MacComposeToolbarItemIdentifier.more: AnyView(composeSecondaryActionsMenu)
-                        ], sendAction: isSendButtonDisabled ? nil : performSendButtonAction)
+                        ComposeNativeToolbarContentBridge(
+                            items: [
+                                MacComposeToolbarItemIdentifier.send: AnyView(sendButton),
+                                MacComposeToolbarItemIdentifier.scheduleSend: AnyView(macToolbarScheduleSendButton),
+                                MacComposeToolbarItemIdentifier.format: AnyView(macWindowFormatToggleButton),
+                                MacComposeToolbarItemIdentifier.attachment: AnyView(
+                                    toolbarButton(
+                                        label: ComposeToolbarAction.attach.accessibilityLabel,
+                                        systemImage: "paperclip",
+                                        isDisabled: isBusy
+                                    ) {
+                                        isPickingFile = true
+                                    }
+                                ),
+                                MacComposeToolbarItemIdentifier.more: AnyView(composeSecondaryActionsMenu)
+                            ],
+                            theme: theme,
+                            sendAction: isSendButtonDisabled ? nil : performSendButtonAction
+                        )
                     }
                     .frame(width: 0, height: 0)
                 }
@@ -702,10 +841,15 @@ public struct ComposeView: View {
             .task { await applyInitialFocusIfNeeded() }
             .onDisappear {
                 // Closing the window without Close also ends crash recovery.
-                forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
+                // If `close()` started a dismissal save, keep inline-image state
+                // and operation validity intact until that task finishes.
+                if !inlineAttachmentSession.isDismissalSaveInFlight {
+                    forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
+                    invalidateComposeOperation()
+                    cleanupInlineImageSession()
+                }
                 cancelDraftRestoration()
                 cancelAutoSaveDraftTask()
-                invalidateComposeOperation()
                 pendingUndoSendTask?.cancel()
                 recipientLookupTask?.cancel()
             }
@@ -803,8 +947,26 @@ public struct ComposeView: View {
         return ComposeLayoutPolicy.frameMetrics(for: composeLayoutPlatform)
     }
 
+    private var isCompactVerticalLayout: Bool {
+        #if os(iOS)
+        verticalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    private var usesScrollableFieldLayout: Bool {
+        ComposeLayoutPolicy.usesScrollableFieldLayout(
+            platform: composeLayoutPlatform,
+            isCompactVertical: isCompactVerticalLayout
+        )
+    }
+
     private var toolbarMetrics: ComposeToolbarMetrics {
-        ComposeLayoutPolicy.toolbarMetrics(for: composeLayoutPlatform)
+        ComposeLayoutPolicy.toolbarMetrics(
+            for: composeLayoutPlatform,
+            isCompactVertical: isCompactVerticalLayout
+        )
     }
 
     private var composeLayoutPlatform: ComposeLayoutPlatform {
@@ -812,7 +974,8 @@ public struct ComposeView: View {
         ComposeLayoutPolicy.platform(
             horizontalSizeClassIsCompact: horizontalSizeClass == .compact,
             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
-            deviceClass: UIDevice.current.userInterfaceIdiom == .phone ? .phone : .pad
+            deviceClass: UIDevice.current.userInterfaceIdiom == .phone ? .phone : .pad,
+            verticalSizeClassIsCompact: isCompactVerticalLayout
         )
         #else
         ComposeLayoutPolicy.platform(
@@ -833,17 +996,82 @@ public struct ComposeView: View {
 
     // MARK: - Sections
 
+    /// Detached windows/sheets paint the full utility surface; the macOS docked
+    /// inline reply floats as a crisp inset card with continuous 16 pt corners.
+    @ViewBuilder
+    private var composeSurfaceContainer: some View {
+        #if os(macOS)
+        if hostStyle == .inline {
+            let cardShape = RoundedRectangle(cornerRadius: ComposeLayout.inlineCardCornerRadius, style: .continuous)
+            composeContent
+                .background(BrevWindowSurfaceBackground(role: .utility))
+                .clipShape(cardShape)
+                .overlay {
+                    cardShape
+                        .strokeBorder(theme.border.color, lineWidth: 1)
+                }
+                .shadow(
+                    color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.30 : 0.08),
+                    radius: 10,
+                    x: 0,
+                    y: 3
+                )
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.sm)
+        } else {
+            composeContent
+                .background(BrevWindowSurfaceBackground(role: .utility).ignoresSafeArea())
+        }
+        #else
+        composeContent
+            .background(BrevWindowSurfaceBackground(role: .utility).ignoresSafeArea())
+        #endif
+    }
+
     @ViewBuilder
     private var composeContent: some View {
+        #if os(macOS)
         VStack(spacing: 0) {
-            if isAccessibilityFieldLayout {
-                toolbar
-                    .disabled(isBusy)
+            if hostStyle == .inline {
+                inlineActionBar
+            }
+            if showsInlineFieldsAndStarters {
+                fieldPanel
+                if showsInlineReplyStarters {
+                    inlineReplyStarters
+                }
+            }
+            composeEditorContent
+            if hostStyle == .inline {
+                inlineBottomBar
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #else
+        // Keep one structural view tree across portrait, landscape, and
+        // accessibility layouts so rotation never destroys/recreates the live
+        // PlatformComposeBodyEditor (UITextView) or drops rich formatting (#366).
+        VStack(spacing: 0) {
+            toolbar
+                .padding(.top, toolbarMetrics.topInset)
+                .overlay(alignment: .bottom) {
+                    if isCompactVerticalLayout {
+                        BrevDivider()
+                    }
+                }
+                .disabled(isBusy)
+            GeometryReader { scrollArea in
                 ScrollView {
                     VStack(spacing: 0) {
                         fieldPanel.disabled(isBusy)
                         composeEditorContent
                     }
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: usesScrollableFieldLayout ? nil : scrollArea.size.height,
+                        maxHeight: usesScrollableFieldLayout ? nil : scrollArea.size.height,
+                        alignment: .topLeading
+                    )
                     // A vertical ScrollView measures its content at ideal
                     // width; intrinsic text widths (recipient/subject
                     // fields, the body editor) exceed the phone viewport
@@ -851,35 +1079,27 @@ public struct ComposeView: View {
                     // scrolling/clipping (#49). Capping the ideal width
                     // keeps the column inside the sheet while finite
                     // proposals still stretch it to the real width.
-                    .frame(idealWidth: ComposeLayout.compactSheetIdealWidth)
+                    .frame(idealWidth: isAccessibilityFieldLayout ? ComposeLayout.compactSheetIdealWidth : nil)
                 }
-            } else {
-                #if os(macOS)
-                if hostStyle == .inline {
-                    inlineActionBar
-                }
-                if showsInlineFieldsAndStarters {
-                    fieldPanel
-                    if showsInlineReplyStarters {
-                        inlineReplyStarters
-                    }
-                }
-                #else
-                header
-                #endif
-                composeEditorContent
-                #if os(macOS)
-                if hostStyle == .inline {
-                    inlineBottomBar
-                }
-                #endif
+                // Avoid `.scrollDisabled(!usesScrollableFieldLayout)`, which
+                // propagates through the environment and disables nested
+                // preview ScrollViews (`aiPreviewBody`,
+                // `ComposePreservedQuoteSection`) in portrait (#366). Pinning
+                // content height to `scrollArea.size.height` in portrait plus
+                // `.scrollBounceBehavior(.basedOnSize)` keeps the outer scroll
+                // view stationary while nested previews stay scrollable.
+                .scrollBounceBehavior(.basedOnSize)
+                .clipped()
+                .scrollDismissesKeyboard(.interactively)
+                .modifier(ComposeSoftTopScrollEdgeModifier())
             }
-            #if os(iOS)
+            .trackComposeChromeControl(.scrollArea)
             mobileUtilityToolbar
                 .disabled(isBusy)
-            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .coordinateSpace(name: ComposeChromeControlFramesKey.coordinateSpaceName)
+        #endif
     }
 
     private var composeEditorContent: some View {
@@ -890,7 +1110,12 @@ public struct ComposeView: View {
                 VStack(spacing: 0) {
                     attachmentsList
                     bodyField
-                        .frame(minHeight: isAccessibilityFieldLayout ? 240 : nil)
+                        .frame(
+                            minHeight: ComposeLayoutPolicy.scrollableBodyMinHeight(
+                                platform: composeLayoutPlatform,
+                                isCompactVertical: isCompactVerticalLayout
+                            )
+                        )
                 }
                 .disabled(isBusy)
                 aiPreviewPanel
@@ -899,6 +1124,7 @@ public struct ComposeView: View {
                     .layoutPriority(hostStyle == .inline ? 1 : 0)
             }
             scheduledSendBanner
+            securityUnsupportedBackendBanner
             errorBanner
         }
     }
@@ -936,9 +1162,27 @@ public struct ComposeView: View {
         }
     }
 
+    private var activeUnsupportedBackendSecurityWarning: String? {
+        ComposeSecurityPresentation.unsupportedBackendWarning(
+            isSigningEnabled: signMessage,
+            isEncryptionEnabled: encryptMessage,
+            supportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
+        )
+    }
+
+    @ViewBuilder
+    private var securityUnsupportedBackendBanner: some View {
+        ComposeSecurityWarningBanner(
+            isSigningEnabled: signMessage,
+            isEncryptionEnabled: encryptMessage,
+            supportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
+        )
+    }
+
     @ViewBuilder
     private var errorBanner: some View {
         if let errorMessage,
+           errorMessage != activeUnsupportedBackendSecurityWarning,
            ComposePresentation.showsErrorBanner(errorMessage: errorMessage, restorationError: draftRestorationError) {
             let status = ComposePresentation.errorStatus(errorMessage)
             BrevDivider()
@@ -966,27 +1210,24 @@ public struct ComposeView: View {
     @ViewBuilder
     private var undoSendBanner: some View {
         if pendingUndoSendTask != nil {
-            BrevDivider()
-            BrevInlineStatus(
-                message: String(localized: "Sending in \(pendingUndoSendCountdown)s…", bundle: .module),
-                tone: .warning,
-                actionTitle: String(localized: "Undo", bundle: .module),
-                onAction: { cancelUndoSend() }
-            )
-        }
-    }
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { _ in
+                let now = ProcessInfo.processInfo.systemUptime
+                let timelineProgress = pendingUndoSendStartedAt.map {
+                    ComposeUndoSendProgress.fraction(
+                        startedAt: $0,
+                        now: now,
+                        duration: pendingUndoSendDuration
+                    )
+                } ?? pendingUndoSendProgress
+                let progress = reduceMotion ? pendingUndoSendProgress : timelineProgress
 
-    @ViewBuilder
-    private var header: some View {
-        VStack(spacing: 0) {
-            toolbar
-            fieldPanel
+                ComposeUndoSendToastView(
+                    remainingSeconds: pendingUndoSendCountdown,
+                    progress: progress,
+                    onUndo: cancelUndoSend
+                )
+            }
         }
-        .padding(.top, toolbarMetrics.topInset)
-        // No opaque chrome background: the toolbar and fields sit directly on the
-        // window's shared (opacity-aware) surface, so the whole compose window is
-        // one continuous colour rather than a header band split off from the body.
-        .disabled(isBusy)
     }
 
     #if os(macOS)
@@ -1026,42 +1267,139 @@ public struct ComposeView: View {
             canScheduleSend: selectedComposeBackend.extensionService(ScheduledSendManaging.self) != nil,
             offersAIWriter: aiAvailability.providerUnavailableReason == nil
         )
-        return HStack(spacing: BrevSpacing.sm) {
+        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
+        let leadingItems = items.filter { $0 == .send || $0 == .later || $0 == .write }
+        let trailingItems = items.filter { $0 == .attach || $0 == .format }
+
+        return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
+            HStack(spacing: BrevSpacing.sm) {
+                ForEach(leadingItems, id: \.self) { item in
+                    switch item {
+                    case .send:
+                        inlineSendButton
+                    case .later:
+                        inlineLaterButton(usesGlass: usesGlass)
+                    case .write:
+                        inlineWriteMenu(usesGlass: usesGlass)
+                    case .attach, .format:
+                        EmptyView()
+                    }
+                }
+                Spacer(minLength: BrevSpacing.sm)
+                if !trailingItems.isEmpty {
+                    inlineTrailingToolsGroup(items: trailingItems, usesGlass: usesGlass)
+                }
+            }
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, usesGlass ? BrevSpacing.sm : BrevSpacing.xs)
+        .overlay(alignment: .top) {
+            if !usesGlass {
+                Rectangle().fill(theme.border.color).frame(height: 0.5)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func inlineLaterButton(usesGlass: Bool) -> some View {
+        let isScheduled = scheduledSendDate != nil
+        let isEnabled = !isInteractionBlocked
+        let helpText = scheduledSendDate == nil
+            ? ComposeToolbarAction.scheduleSend.accessibilityLabel
+            : String(localized: "Edit scheduled send", bundle: .module)
+        if usesGlass {
+            let selectedTintOpacity = 0.18
+            let pillFill = isScheduled
+                ? theme.accent.color.opacity(selectedTintOpacity)
+                : theme.bgSecondary.color.opacity(isEnabled ? 0.32 : 0.20)
+            let pillStroke = isScheduled
+                ? theme.accent.color.opacity(0.60)
+                : theme.border.color.opacity(isEnabled ? 0.40 : 0.25)
+            let foregroundColor: Color = if !isEnabled {
+                theme.textTertiary.color
+            } else if isScheduled {
+                theme.accentTextOnTint(opacity: selectedTintOpacity).color
+            } else {
+                theme.textPrimary.color
+            }
+            Button {
+                isScheduleSheetPresented = true
+            } label: {
+                Label(String(localized: "Later", bundle: .module), systemImage: "clock")
+                    .brevFont(.footnote)
+                    .foregroundStyle(foregroundColor)
+                    .padding(.horizontal, BrevSpacing.sm)
+                    .padding(.vertical, BrevSpacing.xs)
+                    .background(Capsule().fill(pillFill))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(pillStroke, lineWidth: isScheduled ? 1 : 0.75))
+                    .composeGlassCapsule(interactive: isEnabled, clear: isScheduled)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isInteractionBlocked)
+            .help(helpText)
+        } else {
+            Button {
+                isScheduleSheetPresented = true
+            } label: {
+                Label(String(localized: "Later", bundle: .module), systemImage: "clock")
+                    .brevFont(.footnote)
+                    .brevChip(selected: isScheduled)
+            }
+            .buttonStyle(.plain)
+            .disabled(isInteractionBlocked)
+            .help(helpText)
+        }
+    }
+
+    @ViewBuilder
+    private func inlineWriteMenu(usesGlass: Bool) -> some View {
+        if usesGlass {
+            let isEnabled = !aiWriterMenuDisabled
+            Menu {
+                aiWriterMenuContent
+            } label: {
+                Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
+                    .brevFont(.footnote)
+                    .foregroundStyle(isEnabled ? theme.textPrimary.color : theme.textTertiary.color)
+                    .padding(.horizontal, BrevSpacing.sm)
+                    .padding(.vertical, BrevSpacing.xs)
+                    .background(Capsule().fill(theme.bgSecondary.color.opacity(isEnabled ? 0.32 : 0.20)))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(theme.border.color.opacity(isEnabled ? 0.40 : 0.25), lineWidth: 0.75))
+                    .composeGlassCapsule(interactive: isEnabled)
+                    .contentShape(Capsule())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(aiWriterMenuDisabled)
+            .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
+        } else {
+            Menu {
+                aiWriterMenuContent
+            } label: {
+                Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
+                    .brevFont(.footnote)
+                    .brevChip(selected: false)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(aiWriterMenuDisabled)
+            .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
+        }
+    }
+
+    @ViewBuilder
+    private func inlineTrailingToolsGroup(items: [InlineReplyBottomBar.Item], usesGlass: Bool) -> some View {
+        let cluster = HStack(spacing: BrevSpacing.xxs) {
             ForEach(items, id: \.self) { item in
                 switch item {
-                case .send:
-                    inlineSendButton
-                case .later:
-                    Button {
-                        isScheduleSheetPresented = true
-                    } label: {
-                        Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-                            .brevFont(.footnote)
-                            .brevChip(selected: scheduledSendDate != nil)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isInteractionBlocked)
-                    .help(
-                        scheduledSendDate == nil
-                            ? ComposeToolbarAction.scheduleSend.accessibilityLabel
-                            : String(localized: "Edit scheduled send", bundle: .module)
-                    )
-                case .write:
-                    Menu {
-                        aiWriterMenuContent
-                    } label: {
-                        Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
-                            .brevFont(.footnote)
-                            .brevChip(selected: false)
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .disabled(aiWriterMenuDisabled)
-                    .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
                 case .attach:
-                    Spacer(minLength: BrevSpacing.sm)
                     toolbarButton(
                         label: ComposeToolbarAction.attach.accessibilityLabel,
                         systemImage: "paperclip",
@@ -1071,35 +1409,57 @@ public struct ComposeView: View {
                     }
                 case .format:
                     formatMenu
+                case .send, .later, .write:
+                    EmptyView()
                 }
             }
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
-        .overlay(alignment: .top) {
-            Rectangle().fill(theme.border.color).frame(height: 0.5)
+        if usesGlass {
+            cluster
+                .padding(.horizontal, BrevSpacing.xxs)
+                .background(Capsule().fill(theme.bgSecondary.color.opacity(0.32)))
+                .overlay(Capsule().strokeBorder(theme.border.color.opacity(0.4), lineWidth: 0.75))
+                .composeGlassCapsule(interactive: true)
+        } else {
+            cluster
         }
     }
 
     /// A labelled Send for the docked reply; the same action, shortcut and
     /// Undo Send as the window's round Send button.
+    @ViewBuilder
     private var inlineSendButton: some View {
         let isDisabled = isSendButtonDisabled
         let title = pendingUndoSendTask != nil
             ? String(localized: "Cancel Send", bundle: .module)
             : sendButtonLabel
-        return Button(action: performSendButtonAction) {
-            Label(title, systemImage: "paperplane.fill")
-                .brevFont(.footnote)
-                .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
-                .padding(.horizontal, BrevSpacing.md)
-                .padding(.vertical, BrevSpacing.xs)
-                .background(Capsule().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
+        if ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency) {
+            Button(action: performSendButtonAction) {
+                Label(title, systemImage: "paperplane.fill")
+                    .brevFont(.footnote)
+                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
+            }
+            .composeGlassButton(
+                prominent: !isDisabled,
+                tint: isDisabled ? nil : theme.accent.color
+            )
+            .disabled(isDisabled)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help(title)
+        } else {
+            Button(action: performSendButtonAction) {
+                Label(title, systemImage: "paperplane.fill")
+                    .brevFont(.footnote)
+                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
+                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.vertical, BrevSpacing.xs)
+                    .background(Capsule().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
+            }
+            .buttonStyle(.plain)
+            .disabled(isDisabled)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help(title)
         }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .keyboardShortcut(.return, modifiers: .command)
-        .help(title)
     }
 
     private var showsInlineFieldsAndStarters: Bool {
@@ -1181,25 +1541,32 @@ public struct ComposeView: View {
     }
 
     private var mobileToolbar: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            cancelButton
-
-            Spacer(minLength: 0)
-
-            sendButton
-        }
-        // Centre the title like a nav bar: overlaying keeps it visually
-        // centred regardless of the Send label's width.
-        .overlay {
-            // At accessibility sizes Cancel, the title and Send cannot share
-            // one row on a phone; the title yields.
-            if !isAccessibilityFieldLayout {
-                Text(composeTitle)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                    .allowsHitTesting(false)
+        ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
+            HStack(spacing: BrevSpacing.sm) {
+                cancelButton
+                    .fixedSize(horizontal: true, vertical: false)
+                #if os(iOS)
+                    .trackComposeChromeControl(.cancel)
+                #endif
+                Spacer(minLength: 0)
+                if !isAccessibilityFieldLayout {
+                    Text(composeTitle)
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                        .allowsHitTesting(false)
+                }
+                Spacer(minLength: 0)
+                ComposeLiquidGlass.Container(spacing: BrevSpacing.xs) {
+                    HStack(spacing: BrevSpacing.xs) {
+                        scheduleSendButton.fixedSize(horizontal: true, vertical: false)
+                        sendButton
+                        #if os(iOS)
+                        .trackComposeChromeControl(.send)
+                        #endif
+                    }
+                }
             }
         }
         .padding(.leading, BrevSpacing.sm)
@@ -1208,22 +1575,39 @@ public struct ComposeView: View {
         .dynamicTypeSize(denseChromeDynamicTypeRange)
     }
 
-    /// iOS Mail's text "Cancel". On a dirty draft it asks Delete Draft / Save
-    /// Draft; a clean draft just closes.
+    /// iOS Mail's Cancel dismiss control (circular Liquid Glass `xmark` on iOS 26+,
+    /// text "Cancel" fallback on earlier OS / Reduce Transparency). On a dirty draft
+    /// it asks Delete Draft / Save Draft; a clean draft just closes.
     private var cancelButton: some View {
         #if os(iOS)
-        Button {
+        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
+        let circleDiameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform)
+        return Button {
             handleCancelRequest(ComposeDismissalPolicy.decision(for: dismissalState))
         } label: {
-            Text("Cancel", bundle: .module)
-                .brevFont(.body)
-                .foregroundStyle(theme.accent.color)
-                .lineLimit(1)
-                .padding(.horizontal, BrevSpacing.xs)
-                .frame(minHeight: toolbarMetrics.hitTargetSize)
-                .contentShape(Rectangle())
+            if usesGlass {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary.color)
+                    .frame(width: circleDiameter, height: circleDiameter)
+                    .background(Circle().fill(theme.bgSecondary.color.opacity(0.48)))
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(theme.border.color.opacity(0.45), lineWidth: 0.75))
+                    .composeGlassCircle(interactive: true)
+                    .frame(minWidth: toolbarMetrics.hitTargetSize, minHeight: toolbarMetrics.hitTargetSize)
+                    .contentShape(Rectangle())
+            } else {
+                Text("Cancel", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.accent.color)
+                    .lineLimit(1)
+                    .padding(.horizontal, BrevSpacing.xs)
+                    .frame(minHeight: toolbarMetrics.hitTargetSize)
+                    .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Cancel", bundle: .module))
         .disabled(isBusy || pendingUndoSendTask != nil)
         .keyboardShortcut(.cancelAction)
         .confirmationDialog(
@@ -1316,18 +1700,80 @@ public struct ComposeView: View {
 
     #if os(iOS)
     private var mobileUtilityToolbar: some View {
-        HStack(spacing: BrevSpacing.xxs) {
-            attachMenu
-            formatMenu
-            composeActionsMenu
-            Spacer(minLength: 0)
+        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
+        return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
+            HStack(spacing: BrevSpacing.sm) {
+                mobileUtilityControlsPill(usesGlass: usesGlass)
+                Spacer(minLength: 0)
+                if aiAvailability.providerUnavailableReason == nil {
+                    mobileAIWritePill(usesGlass: usesGlass)
+                }
+            }
         }
-        .padding(.horizontal, BrevSpacing.sm)
+        .padding(.horizontal, usesGlass ? BrevSpacing.md : BrevSpacing.sm)
+        .padding(.vertical, usesGlass && !isCompactVerticalLayout ? BrevSpacing.xs : 0)
         .frame(maxWidth: .infinity, minHeight: toolbarMetrics.utilityHeight)
         .overlay(alignment: .top) {
-            BrevDivider()
+            if !usesGlass {
+                BrevDivider()
+            }
         }
         .dynamicTypeSize(denseChromeDynamicTypeRange)
+    }
+
+    @ViewBuilder
+    private func mobileUtilityControlsPill(usesGlass: Bool) -> some View {
+        let controls = HStack(spacing: BrevSpacing.xxs) {
+            attachMenu
+                .trackComposeChromeControl(.attach)
+            formatMenu
+                .trackComposeChromeControl(.format)
+            composeActionsMenu
+                .trackComposeChromeControl(.moreActions)
+        }
+        if usesGlass {
+            controls
+                .padding(.horizontal, BrevSpacing.xs)
+                .background(Capsule().fill(theme.bgSecondary.color.opacity(0.45)))
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(theme.border.color.opacity(0.45), lineWidth: 0.75))
+                .composeGlassCapsule(interactive: true)
+        } else {
+            controls
+        }
+    }
+
+    @ViewBuilder
+    private func mobileAIWritePill(usesGlass: Bool) -> some View {
+        let menu = Menu {
+            aiWriterMenuContent
+        } label: {
+            Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
+                .brevFont(.footnote)
+                .foregroundStyle(aiWriterMenuDisabled ? theme.textTertiary.color : theme.textPrimary.color)
+                .padding(.horizontal, BrevSpacing.md)
+                .frame(minHeight: toolbarMetrics.hitTargetSize)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .disabled(aiWriterMenuDisabled)
+        .opacity(aiWriterMenuDisabled ? 0.45 : 1)
+        .accessibilityLabel(ComposeToolbarAction.aiWriter.accessibilityLabel)
+
+        if usesGlass {
+            menu
+                .background(Capsule().fill(theme.bgSecondary.color.opacity(0.45)))
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(theme.border.color.opacity(0.45), lineWidth: 0.75))
+                .composeGlassCapsule(interactive: !aiWriterMenuDisabled)
+        } else {
+            menu
+                .composeGlassCapsule(
+                    interactive: !aiWriterMenuDisabled,
+                    fallbackFill: theme.bgSecondary.color,
+                    fallbackStroke: theme.border.color
+                )
+        }
     }
 
     /// The paperclip: a menu of attachment sources, like iOS Mail. Sources the
@@ -1449,6 +1895,15 @@ public struct ComposeView: View {
         #endif
     }
 
+    private var noReplyFollowUpToggle: some View {
+        Toggle(
+            String(localized: "Remind me if no reply in 3 days", bundle: .module),
+            isOn: $remindIfNoReply
+        )
+        .disabled(isBusy)
+        .accessibilityIdentifier("brev-compose-no-reply-follow-up")
+    }
+
     /// One overflow menu for the desktop compose actions that do not need
     /// permanent toolbar space.
     private var composeSecondaryActionsMenu: some View {
@@ -1469,7 +1924,13 @@ public struct ComposeView: View {
 
             receiptOptionsMenuContent
 
-            if composeSecurityDefaults.isFeatureEnabled {
+            noReplyFollowUpToggle
+
+            if ComposeSecuritySenderSwitchPolicy.isSecurityMenuVisible(
+                defaults: composeSecurityDefaults,
+                backendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME),
+                currentMode: OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage)
+            ) {
                 Menu(ComposeToolbarAction.security.accessibilityLabel) {
                     securityMenuContent
                 }
@@ -1589,6 +2050,7 @@ public struct ComposeView: View {
             }
 
             receiptOptionsMenuContent
+            noReplyFollowUpToggle
 
             if composeBodyFormat == .richTextHTML {
                 Divider()
@@ -1601,7 +2063,11 @@ public struct ComposeView: View {
                 }
             }
 
-            if composeSecurityDefaults.isFeatureEnabled {
+            if ComposeSecuritySenderSwitchPolicy.isSecurityMenuVisible(
+                defaults: composeSecurityDefaults,
+                backendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME),
+                currentMode: OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage)
+            ) {
                 Menu(ComposeToolbarAction.security.accessibilityLabel) {
                     securityMenuContent
                 }
@@ -1741,6 +2207,32 @@ public struct ComposeView: View {
         }
     }
 
+    private var scheduleSendButton: some View {
+        ComposeLaterButtonView(
+            isScheduled: scheduledSendDate != nil,
+            isEnabled: canPresentScheduleSend,
+            hitTargetSize: toolbarMetrics.hitTargetSize,
+            action: presentScheduleSendSheet
+        )
+    }
+
+    #if os(macOS)
+    private var macToolbarScheduleSendButton: some View {
+        ComposeLaterButtonView(
+            isScheduled: scheduledSendDate != nil,
+            isEnabled: canPresentScheduleSend,
+            hitTargetSize: toolbarMetrics.hitTargetSize,
+            usesToolbarStyle: true,
+            action: presentScheduleSendSheet
+        )
+    }
+    #endif
+
+    private func presentScheduleSendSheet() {
+        guard canPresentScheduleSend else { return }
+        isScheduleSheetPresented = true
+    }
+
     private var isSendButtonDisabled: Bool {
         isInteractionBlocked || (!canSend && pendingUndoSendTask == nil)
     }
@@ -1758,26 +2250,59 @@ public struct ComposeView: View {
 
     private var sendButton: some View {
         let isDisabled = isSendButtonDisabled
+        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         return Button(action: performSendButtonAction) {
             #if os(macOS)
-            Image(systemName: "paperplane.fill")
-                .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
-                .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
-                .background(Circle().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
-                .accessibilityHidden(true)
+            if usesGlass {
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
+                    .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
+                    .contentShape(Circle())
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "paperplane.fill")
+                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
+                    .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
+                    .background(Circle().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
+                    .accessibilityHidden(true)
+            }
             #else
-            Image(systemName: "arrow.up")
-                .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
-                .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
-                .background(Circle().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
-                .contentShape(Rectangle())
+            let circleDiameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform)
+            if usesGlass {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
+                    .frame(width: circleDiameter, height: circleDiameter)
+                    .background(
+                        Circle().fill(
+                            isDisabled
+                                ? theme.bgSecondary.color.opacity(0.48)
+                                : theme.accent.color
+                        )
+                    )
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle().strokeBorder(
+                            theme.border.color.opacity(isDisabled ? 0.45 : 0.15),
+                            lineWidth: 0.75
+                        )
+                    )
+                    .composeGlassCircle(interactive: !isDisabled, clear: !isDisabled)
+                    .frame(minWidth: toolbarMetrics.hitTargetSize, minHeight: toolbarMetrics.hitTargetSize)
+                    .contentShape(Rectangle())
+            } else {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
+                    .frame(width: circleDiameter, height: circleDiameter)
+                    .background(Circle().fill(isDisabled ? theme.bgSecondary.color : theme.accent.color))
+                    .frame(minWidth: toolbarMetrics.hitTargetSize, minHeight: toolbarMetrics.hitTargetSize)
+                    .contentShape(Rectangle())
+            }
             #endif
         }
-        #if os(macOS)
         .buttonStyle(.plain)
-        #else
-        .buttonStyle(.plain)
-        #endif
         .disabled(isDisabled)
         #if !os(macOS)
             .keyboardShortcut(.return, modifiers: .command)
@@ -2474,11 +2999,14 @@ public struct ComposeView: View {
         } else {
             #if os(macOS)
             ZStack {
-                composeBodyEditor
-                    .opacity(showsHTMLPreview ? 0 : 1)
-                    .disabled(showsHTMLPreview)
-                    .allowsHitTesting(!showsHTMLPreview)
-                    .accessibilityHidden(showsHTMLPreview)
+                VStack(spacing: 0) {
+                    composeBodyEditor
+                    preservedQuotedSection
+                }
+                .opacity(showsHTMLPreview ? 0 : 1)
+                .disabled(showsHTMLPreview)
+                .allowsHitTesting(!showsHTMLPreview)
+                .accessibilityHidden(showsHTMLPreview)
                 if showsHTMLPreview {
                     composeHTMLPreview
                         .padding(BrevSpacing.lg)
@@ -2486,11 +3014,37 @@ public struct ComposeView: View {
                         .environment(\.colorScheme, bodyAppearance.colorScheme)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if showsMacFloatingFormattingBar {
+                    macFloatingFormattingBar
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             .background(contrastingBodyBackground)
             #else
-            composeBodyEditor
-                .background(contrastingBodyBackground)
+            VStack(spacing: 0) {
+                composeBodyEditor
+                preservedQuotedSection
+            }
+            .background(contrastingBodyBackground)
             #endif
+        }
+    }
+
+    @ViewBuilder
+    private var preservedQuotedSection: some View {
+        if let restoredBody, let preservedQuotedHTML = restoredBody.preservedQuotedHTML {
+            ComposePreservedQuoteSection(
+                preservedQuotedHTML: preservedQuotedHTML,
+                inheritedDirection: restoredBody.inheritedDirection,
+                leadingContextText: bodyText,
+                inlineImages: inlineImageRegistry.staged,
+                stripTrackingPixels: stripTrackingPixels,
+                fontFamily: composeFontFamily,
+                textSize: MailboxTextSize(rawValue: mailboxTextSizeRaw) ?? .medium,
+                renderingMode: ComposeHTMLPreviewSource.renderingMode(for: bodyAppearance)
+            )
+            .environment(\.colorScheme, bodyAppearance.colorScheme)
         }
     }
 
@@ -2523,6 +3077,9 @@ public struct ComposeView: View {
             fontFamily: composeFontFamily,
             textSize: MailboxTextSize(rawValue: mailboxTextSizeRaw) ?? .medium,
             inlineImageRegistry: inlineImageRegistry,
+            onInlineImageRejected: { message in
+                errorMessage = message
+            },
             onRequestLinkSheet: { input in
                 linkSheetInput = input
             },
@@ -2536,7 +3093,8 @@ public struct ComposeView: View {
             quoteProtection: quoteProtection,
             focusRequest: bodyFocusRequest,
             macRichTextTargetBox: macRichTextTargetBox,
-            restoredAttributedText: restoredBody?.attributedText
+            restoredAttributedText: restoredBody?.attributedText,
+            bottomContentInset: composeBodyBottomContentInset
         )
         .padding(.horizontal, contentHorizontalInset)
         .padding(.vertical, BrevSpacing.lg)
@@ -2551,12 +3109,21 @@ public struct ComposeView: View {
     private var composeHTMLPreview: some View {
         let fontFamily = composeFontFamily
         let textSize = MailboxTextSize(rawValue: mailboxTextSizeRaw) ?? .medium
-        let html = ComposeHTMLPreviewSource.html(richHTML: bodyHTML, plainBody: bodyText)
+        let html = ComposeHTMLPreviewSource.html(
+            richHTML: bodyHTML,
+            plainBody: bodyText,
+            preservedQuotedHTML: restoredBody?.preservedQuotedHTML,
+            quoteSeparatorHTML: restoredBody?.quoteSeparatorHTML ?? "",
+            outerWrapperOpenHTML: restoredBody?.outerWrapperOpenHTML ?? "",
+            outerWrapperCloseHTML: restoredBody?.outerWrapperCloseHTML ?? "",
+            inlineImages: inlineImageRegistry.staged
+        )
         return ScrollView {
             HTMLBodyWebView(
                 store: htmlPreviewWebViewStore,
                 html: html,
                 allowRemoteContent: false,
+                stripTrackingPixels: stripTrackingPixels,
                 fontFamily: fontFamily,
                 textSize: textSize,
                 renderingMode: ComposeHTMLPreviewSource.renderingMode(for: bodyAppearance),
@@ -2567,6 +3134,259 @@ public struct ComposeView: View {
         .accessibilityLabel(String(localized: "HTML preview", bundle: .module))
     }
 
+    #endif
+
+    /// Seeds an initial AI preview state for internal layout tests (#366).
+    func initialAIPreview(_ preview: ComposeAIPreviewState) -> ComposeView {
+        var copy = self
+        copy._aiPreview = State(initialValue: preview)
+        return copy
+    }
+
+    private var composeBodyBottomContentInset: CGFloat {
+        #if os(macOS)
+        ComposeLiquidGlass.macFloatingFormattingBarBottomInset(isVisible: showsMacFloatingFormattingBar)
+        #else
+        0
+        #endif
+    }
+
+    #if os(macOS)
+    /// Seeds whether the macOS floating formatting bar starts visible for layout and snapshot tests.
+    func initialFormattingBarVisible(_ isVisible: Bool) -> ComposeView {
+        var copy = self
+        copy._showsFormattingBar = State(initialValue: isVisible)
+        return copy
+    }
+
+    private var showsMacFloatingFormattingBar: Bool {
+        hostStyle == .window
+            && composeBodyFormat == .richTextHTML
+            && showsFormattingBar
+            && !showsHTMLPreview
+    }
+
+    /// Toolbar `Aa` toggle for the detached macOS compose window; shows or hides
+    /// the bottom-floating Liquid Glass formatting pill bar without moving focus
+    /// out of the editor.
+    @ViewBuilder
+    private var macWindowFormatToggleButton: some View {
+        if composeBodyFormat == .richTextHTML {
+            let isDisabled = ComposeLiquidGlass.isMacFormatToggleDisabled(
+                isInteractionBlocked: isInteractionBlocked,
+                showsHTMLPreview: showsHTMLPreview
+            )
+            let isSelected = showsFormattingBar && !showsHTMLPreview
+            Button {
+                if reduceMotion {
+                    showsFormattingBar.toggle()
+                } else {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        showsFormattingBar.toggle()
+                    }
+                }
+            } label: {
+                Image(systemName: "textformat")
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(isSelected ? theme.accent.color : theme.textSecondary.color)
+                    .frame(width: toolbarMetrics.buttonSize, height: toolbarMetrics.buttonSize)
+                    .background(
+                        Capsule().fill(
+                            isSelected ? theme.accent.color.opacity(0.16) : Color.clear
+                        )
+                    )
+                    .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isDisabled)
+            .opacity(isDisabled ? 0.45 : 1)
+            .accessibilityLabel(ComposeToolbarAction.format.accessibilityLabel)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .help(ComposeToolbarAction.format.accessibilityLabel)
+        }
+    }
+
+    /// Bottom-floating Liquid Glass rich-text formatting pill bar hovering above
+    /// the detached macOS compose canvas alongside an AI `Write` cluster.
+    private var macFloatingFormattingBar: some View {
+        let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
+        return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
+            HStack(spacing: BrevSpacing.sm) {
+                HStack(spacing: BrevSpacing.xxs) {
+                    ForEach(
+                        [ComposeRichTextCommand.bold, .italic, .underline, .strikethrough],
+                        id: \.self
+                    ) { command in
+                        macFormattingBarButton(command)
+                    }
+
+                    macFormattingBarSeparator
+
+                    Menu {
+                        formatMenuSection([.heading1, .heading2, .heading3])
+                    } label: {
+                        Image(systemName: "textformat.size")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(theme.textPrimary.color)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .disabled(isInteractionBlocked)
+                    .accessibilityLabel(String(localized: "Heading", bundle: .module))
+                    .help(String(localized: "Heading", bundle: .module))
+
+                    ForEach(
+                        [ComposeRichTextCommand.bulletedList, .numberedList, .insertLink],
+                        id: \.self
+                    ) { command in
+                        macFormattingBarButton(command)
+                    }
+
+                    macFormattingBarSeparator
+
+                    Menu {
+                        formatMenuSection([.inlineCode, .codeBlock, .insertTable, .insertImage])
+                        Divider()
+                        formatMenuSection([.clearFormatting])
+                        Divider()
+                        formatMenuSection([.undo, .redo])
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(theme.textSecondary.color)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .disabled(isInteractionBlocked)
+                    .accessibilityLabel(ComposeToolbarAction.format.accessibilityLabel)
+                    .help(ComposeToolbarAction.format.accessibilityLabel)
+                }
+                .padding(.horizontal, BrevSpacing.sm)
+                .padding(.vertical, BrevSpacing.xxs)
+                .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
+                .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
+                .composeGlassCapsule(interactive: true)
+                .shadow(
+                    color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.28 : 0.08),
+                    radius: 8,
+                    x: 0,
+                    y: 3
+                )
+
+                if aiAvailability.providerUnavailableReason == nil {
+                    Menu {
+                        aiWriterMenuContent
+                    } label: {
+                        Label(String(localized: "Write", bundle: .module), systemImage: "sparkles")
+                            .brevFont(.footnote)
+                            .foregroundStyle(aiWriterMenuDisabled ? theme.textTertiary.color : theme.textPrimary.color)
+                            .padding(.horizontal, BrevSpacing.sm)
+                            .frame(height: 36)
+                            .contentShape(Capsule())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(aiWriterMenuDisabled)
+                    .help(ComposeToolbarAction.aiWriter.accessibilityLabel)
+                    .background(Capsule().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
+                    .overlay(Capsule().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
+                    .composeGlassCapsule(interactive: !aiWriterMenuDisabled)
+                    .shadow(
+                        color: theme.textPrimary.color.opacity(theme.mode == .dark ? 0.28 : 0.08),
+                        radius: 8,
+                        x: 0,
+                        y: 3
+                    )
+                }
+
+                Button {
+                    if reduceMotion {
+                        showsFormattingBar = false
+                    } else {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            showsFormattingBar = false
+                        }
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary.color)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .background(Circle().fill(theme.bgSecondary.color.opacity(usesGlass ? 0.36 : 1)))
+                .overlay(Circle().strokeBorder(theme.border.color.opacity(usesGlass ? 0.45 : 1), lineWidth: 0.75))
+                .composeGlassCircle(interactive: true)
+                .accessibilityLabel(ComposeToolbarAction.close.accessibilityLabel)
+                .help(ComposeToolbarAction.close.accessibilityLabel)
+            }
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.bottom, BrevSpacing.md)
+    }
+
+    private var macFormattingBarSeparator: some View {
+        Rectangle()
+            .fill(theme.border.color.opacity(0.6))
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, BrevSpacing.xxs)
+            .accessibilityHidden(true)
+    }
+
+    private func macFormattingBarButton(_ command: ComposeRichTextCommand) -> some View {
+        Button {
+            performMacRichTextCommand(command)
+        } label: {
+            Image(systemName: command.systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(theme.textPrimary.color)
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isInteractionBlocked)
+        .accessibilityLabel(command.label)
+        .help(command.label)
+    }
+
+    /// Dispatches a rich-text command through the responder chain first so
+    /// NSTextView keeps first-responder focus, falling back to the mounted
+    /// editor target when focus temporarily moved to a menu or header field.
+    private func performMacRichTextCommand(_ command: ComposeRichTextCommand) {
+        if NSApp.sendAction(command.actionSelector, to: nil, from: nil) {
+            return
+        }
+        guard let target = macRichTextTargetBox.target else { return }
+        switch command {
+        case .bold: target.brevToggleBold(nil)
+        case .italic: target.brevToggleItalic(nil)
+        case .strikethrough: target.brevToggleStrikethrough(nil)
+        case .heading1: target.brevToggleHeading1(nil)
+        case .heading2: target.brevToggleHeading2(nil)
+        case .heading3: target.brevToggleHeading3(nil)
+        case .inlineCode: target.brevToggleInlineCode(nil)
+        case .codeBlock: target.brevToggleCodeBlock(nil)
+        case .insertTable: target.brevInsertTable(nil)
+        case .insertLink: target.brevInsertLink(nil)
+        case .bulletedList: target.brevToggleBulletedList(nil)
+        case .numberedList: target.brevToggleNumberedList(nil)
+        case .insertImage: target.brevInsertImage(nil)
+        case .clearFormatting: target.brevClearFormatting(nil)
+        case .underline, .undo, .redo:
+            break
+        }
+    }
     #endif
 
     @ViewBuilder
@@ -2775,18 +3595,25 @@ public struct ComposeView: View {
     @ViewBuilder
     private var richTextFormattingMenuContent: some View {
         if composeBodyFormat == .richTextHTML {
-            formatMenuSection([.bold, .italic, .underline])
+            formatMenuSection([.bold, .italic, .underline, .strikethrough, .inlineCode])
+            Divider()
+            Menu {
+                formatMenuSection([.heading1, .heading2, .heading3])
+            } label: {
+                Label(String(localized: "Heading", bundle: .module), systemImage: "textformat.size")
+            }
+            .disabled(isInteractionBlocked)
             Divider()
             #if os(macOS)
-            formatMenuSection([.insertLink, .bulletedList, .numberedList, .insertImage])
+            formatMenuSection([
+                .insertLink, .bulletedList, .numberedList, .codeBlock, .insertTable, .insertImage
+            ])
             Divider()
             formatMenuSection([.clearFormatting])
             Divider()
             formatMenuSection([.undo, .redo])
             #else
-            // Inline images stay macOS-only (cid: staging pipeline follow-up,
-            // ADR-0038); undo/redo come from the text view's own affordances.
-            formatMenuSection([.insertLink, .bulletedList, .numberedList])
+            formatMenuSection([.insertLink, .bulletedList, .numberedList, .codeBlock, .insertTable])
             Divider()
             formatMenuSection([.clearFormatting])
             #endif
@@ -2850,17 +3677,40 @@ public struct ComposeView: View {
 
     @ViewBuilder
     private var securityMenuContent: some View {
-        Toggle(isOn: $signMessage) {
+        let supportsOutboundSMIME = selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
+        Toggle(
+            isOn: Binding(
+                get: { signMessage },
+                set: { newValue in
+                    hasExplicitSecuritySelection = true
+                    signMessage = newValue
+                }
+            )
+        ) {
             Label(String(localized: "Sign message", bundle: .module), systemImage: "signature")
         }
-        .disabled(!hasTrustedSigningIdentity)
+        .disabled(!hasTrustedSigningIdentity || (!supportsOutboundSMIME && !signMessage))
 
-        Toggle(isOn: $encryptMessage) {
+        Toggle(
+            isOn: Binding(
+                get: { encryptMessage },
+                set: { newValue in
+                    hasExplicitSecuritySelection = true
+                    encryptMessage = newValue
+                }
+            )
+        ) {
             Label(String(localized: "Encrypt message", bundle: .module), systemImage: "lock")
         }
-        .disabled(!hasTrustedEncryptionIdentity)
+        .disabled(!hasTrustedEncryptionIdentity || (!supportsOutboundSMIME && !encryptMessage))
 
-        if !hasTrustedSigningIdentity || !hasTrustedEncryptionIdentity {
+        if !supportsOutboundSMIME {
+            Divider()
+            Text(
+                "This account doesn't support S/MIME signing or encryption. Switch to a supported account or turn off message security before sending.",
+                bundle: .module
+            )
+        } else if !hasTrustedSigningIdentity || !hasTrustedEncryptionIdentity {
             Divider()
             if !hasTrustedSigningIdentity {
                 Text("No trusted signing identities available.", bundle: .module)
@@ -2916,22 +3766,49 @@ public struct ComposeView: View {
 
     // MARK: - Undo-send
 
-    private func beginUndoSend(action: @escaping () async -> Void) {
+    private func beginUndoSend(action: @escaping @MainActor () async -> Void) {
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
-            Task { await action() }
+            Task { @MainActor in
+                try? await ComposeUndoSendCountdown.run(
+                    delaySeconds: delaySeconds,
+                    onProgress: { _, _ in },
+                    onCountdownComplete: {},
+                    send: action
+                )
+            }
             return
         }
         pendingUndoSendCountdown = delaySeconds
+        pendingUndoSendProgress = 0
+        pendingUndoSendStartedAt = ProcessInfo.processInfo.systemUptime
+        pendingUndoSendDuration = TimeInterval(delaySeconds)
         pendingUndoSendTask = Task { @MainActor in
-            for remaining in ComposeUndoSendPolicy.countdownValues(for: delaySeconds) {
-                guard !Task.isCancelled else { return }
-                pendingUndoSendCountdown = remaining
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            do {
+                try await ComposeUndoSendCountdown.run(
+                    delaySeconds: delaySeconds,
+                    onProgress: { remaining, progress in
+                        pendingUndoSendCountdown = remaining
+                        pendingUndoSendProgress = progress
+                    },
+                    onCountdownComplete: {
+                        pendingUndoSendTask = nil
+                        pendingUndoSendCountdown = 0
+                        pendingUndoSendProgress = 1
+                        pendingUndoSendStartedAt = nil
+                        pendingUndoSendDuration = 0
+                    },
+                    send: action
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                pendingUndoSendTask = nil
+                pendingUndoSendCountdown = 0
+                pendingUndoSendProgress = 0
+                pendingUndoSendStartedAt = nil
+                pendingUndoSendDuration = 0
             }
-            guard !Task.isCancelled else { return }
-            pendingUndoSendTask = nil
-            await action()
         }
     }
 
@@ -2939,6 +3816,9 @@ public struct ComposeView: View {
         pendingUndoSendTask?.cancel()
         pendingUndoSendTask = nil
         pendingUndoSendCountdown = 0
+        pendingUndoSendProgress = 0
+        pendingUndoSendStartedAt = nil
+        pendingUndoSendDuration = 0
     }
 
     // MARK: - AI Writer
@@ -3447,11 +4327,11 @@ public struct ComposeView: View {
     // MARK: - Focus
 
     /// Moves the keyboard like iOS Mail: new mail opens in To, a reply in the
-    /// body. Runs once, after the sheet has finished presenting. iOS only;
-    /// macOS windows keep their own first-responder behaviour.
+    /// body above the quoted attribution line. Runs once when the compose
+    /// surface appears on iOS or when the docked inline reply opens on macOS.
     private func applyInitialFocusIfNeeded() async {
-        #if os(iOS)
         guard !didApplyInitialFocus else { return }
+        #if os(iOS)
         didApplyInitialFocus = true
         let field = ComposeFocusPolicy.initialField(
             hasRecipients: !to.isEmpty,
@@ -3459,6 +4339,16 @@ public struct ComposeView: View {
         )
         // A focus change made while the sheet is still sliding up is dropped.
         try? await Task.sleep(nanoseconds: 450_000_000)
+        guard !Task.isCancelled else { return }
+        moveFocus(to: field)
+        #else
+        guard hostStyle == .inline else { return }
+        didApplyInitialFocus = true
+        let field = ComposeFocusPolicy.initialField(
+            hasRecipients: !to.isEmpty,
+            hasSubject: !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+        await Task.yield()
         guard !Task.isCancelled else { return }
         moveFocus(to: field)
         #endif
@@ -3516,6 +4406,35 @@ public struct ComposeView: View {
         )
     }
 
+    private var fullInlineCIDSourceHTML: String {
+        let editableHTML = composeBodyFormat == .richTextHTML ? (bodyHTML ?? bodyText) : bodyText
+        if let preservedQuote = restoredBody?.preservedQuotedHTML {
+            return editableHTML + preservedQuote
+        }
+        return editableHTML
+    }
+
+    private var activeInlineContentIDs: Set<String> {
+        ComposeInlineImageRegistry.contentIDs(inHTML: fullInlineCIDSourceHTML)
+    }
+
+    private var activeInlineImages: [ComposeInlineImage] {
+        inlineImageRegistry.referencedImages(keepingContentIDs: activeInlineContentIDs)
+    }
+
+    private var hasPersistedDraft: Bool {
+        hasSavedDraftInSession
+            || savedDraftRemoteID != nil
+            || inlineAttachmentSession.latestSavedRemoteID != nil
+            || inlineAttachmentSession.activeAutoSaveTask != nil
+            || restoredDraft != nil
+    }
+
+    private func cleanupInlineImageSession() {
+        inlineImageRegistry.clear()
+        inlineAttachmentSession.staged = [:]
+    }
+
     private var canSave: Bool {
         ComposeDraftBuilder.canSave(
             to: resolvedToRecipients,
@@ -3523,7 +4442,9 @@ public struct ComposeView: View {
             bcc: resolvedBccRecipients,
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
-            hasAttachments: !pendingAttachments.isEmpty
+            hasAttachments: !pendingAttachments.isEmpty,
+            hasPreservedQuotedHTML: restoredBody?.preservedQuotedHTML != nil,
+            hasInlineImages: !activeInlineImages.isEmpty
         ) && !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         )
@@ -3548,6 +4469,13 @@ public struct ComposeView: View {
         isBusy || isWorkBlocked || restorationBlocksWork
     }
 
+    private var canPresentScheduleSend: Bool {
+        ComposePresentation.canPresentScheduleSend(
+            hasCapability: selectedComposeBackend.extensionService(ScheduledSendManaging.self) != nil,
+            isInteractionBlocked: isInteractionBlocked
+        )
+    }
+
     private var restorationBlocksWork: Bool {
         isDraftRestorationPending || isDraftRestorationCancelled || draftRestorationError != nil
     }
@@ -3565,6 +4493,14 @@ public struct ComposeView: View {
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
         guard canStartComposeOperation(kind: .send) else { return }
+        if let unsupportedWarning = ComposeSecurityPresentation.unsupportedBackendWarning(
+            isSigningEnabled: signMessage,
+            isEncryptionEnabled: encryptMessage,
+            supportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
+        ) {
+            errorMessage = unsupportedWarning
+            return
+        }
         if let missingKeyWarning = ComposeSecurityPresentation.missingKeyWarning(
             isSigningEnabled: signMessage,
             hasTrustedSigningIdentity: hasTrustedSigningIdentity,
@@ -3589,9 +4525,12 @@ public struct ComposeView: View {
 
         do {
             let draft = try await draftForSend(request: request)
-            let result = try await send(draft)
+            let backend = selectedComposeBackend
+            let sourceID = selectedComposeSourceID
+            let result = try await send(draft, using: backend, sourceID: sourceID)
+            await onAcceptedSend?(draft, result, sourceID, backend)
             guard canApplyComposeOperationResponse(request) else { return }
-            recordRecentRecipients(from: draft)
+            RecentRecipientStore().recordDelivery(of: draft, result: result, accountID: selectedComposeBackend.account.id)
             await onCompletion(.sentMessage(
                 draft: draft,
                 result: result,
@@ -3659,6 +4598,8 @@ public struct ComposeView: View {
         }
         ComposeDraftRecoveryStore.clear(matching: draft, accountID: backend.account.id, sourceID: sourceID)
         savedDraftRemoteID = nil
+        inlineAttachmentSession.latestSavedRemoteID = nil
+        hasSavedDraftInSession = false
         hasCompletedExplicitOperation = true
         close()
     }
@@ -3706,7 +4647,11 @@ public struct ComposeView: View {
                 } else {
                     return
                 }
-                let body = try await ComposeDraftBodyRestoration.prepare(draft: resolved.draft, format: composeBodyFormat)
+                let body = try await ComposeDraftBodyRestoration.prepare(
+                    draft: resolved.draft,
+                    attachments: resolved.attachments,
+                    format: composeBodyFormat
+                )
                 try Task.checkCancellation()
                 guard !isDraftRestorationCancelled else { return }
                 guard currentComposeOperationSnapshot() == snapshot, selectedComposeSourceID == source else {
@@ -3714,8 +4659,10 @@ public struct ComposeView: View {
                 }
                 let draft = resolved.draft
                 restoredDraft = draft
+                remindIfNoReply = draft.followUpRequest != nil
                 draftID = draft.id
                 savedDraftRemoteID = draft.remoteID
+                inlineAttachmentSession.latestSavedRemoteID = draft.remoteID
                 to = draft.to.map(\.email)
                 cc = draft.cc.map(\.email)
                 bcc = draft.bcc.map(\.email)
@@ -3724,12 +4671,39 @@ public struct ComposeView: View {
                 scheduledSendDate = draft.scheduledFor
                 signMessage = draft.securityMode.requiresSigning
                 encryptMessage = draft.securityMode.requiresEncryption
+                if draft.securityMode != .none {
+                    hasExplicitSecuritySelection = true
+                }
                 requestReadReceipt = draft.readReceiptRequest != nil
                 pendingAttachments = ComposeDraftRestoration.pendingAttachments(from: resolved.attachments)
-                quoteProtection = draft.quoteBoundary.map(ComposeQuoteProtection.init(boundary:))
+                let restoredInline = ComposeDraftRestoration.inlineAttachments(from: resolved.attachments)
+                let restoredComposeImages = restoredInline.compactMap { attachment -> ComposeInlineImage? in
+                    guard let contentID = attachment.contentID else { return nil }
+                    return ComposeInlineImage(
+                        contentID: contentID,
+                        filename: attachment.filename,
+                        mimeType: attachment.mimeType,
+                        data: attachment.data
+                    )
+                }
+                inlineImageRegistry.restore(restoredComposeImages)
+                var seededInline: [String: ComposeStagedInlineAttachment] = [:]
+                for attachment in restoredInline {
+                    guard let contentID = attachment.contentID else { continue }
+                    seededInline[contentID] = ComposeStagedInlineAttachment(
+                        attachmentID: attachment.id,
+                        sourceID: activeComposeSourceID
+                    )
+                }
+                inlineAttachmentSession.staged = seededInline
+                quoteProtection = body.preservedQuotedHTML == nil
+                    ? draft.quoteBoundary.map(ComposeQuoteProtection.init(boundary:))
+                    : nil
                 bodyText = body.attributedText.string
                 bodyHTML = body.initialEditorHTML
                 restoredBody = body
+                let preservedQuoteCIDs = body.preservedQuotedHTML.map(ComposeInlineImageRegistry.contentIDs(inHTML:)) ?? []
+                inlineImageRegistry.setProtectedContentIDs(preservedQuoteCIDs)
                 dismissalBaseline = currentDismissalContent
                 draftRecoveryNotice = recoveredDraft != nil ? .recovered : nil
                 isDraftRestorationPending = false
@@ -3783,11 +4757,14 @@ public struct ComposeView: View {
         isRecoverySession = false
         draftID = UUID().uuidString
         savedDraftRemoteID = nil
+        inlineAttachmentSession.latestSavedRemoteID = nil
+        hasSavedDraftInSession = false
         to = []
         cc = []
         bcc = []
         subject = ""
         pendingAttachments = []
+        cleanupInlineImageSession()
         quoteProtection = nil
         restoredBody = nil
         bodyHTML = nil
@@ -3809,16 +4786,35 @@ public struct ComposeView: View {
     func close() {
         cancelDraftRestoration()
         cancelAutoSaveDraftTask()
+        // Flush any debounced rich HTML edits synchronously while the editor is
+        // still mounted so dismissal saves see the latest body and CID tags.
+        htmlPublicationFlushBox.performFlush()
         // A normal close ends this Draft's crash recovery (ADR-0093). A dismissal
         // save records it again, so forget it only after that save completes.
         let closingDraftID = draftID
         if ComposeAutoSavePolicy.shouldAutoSaveOnDismiss(
             canSave: canSave,
+            hasPersistedDraft: hasPersistedDraft,
             isBusy: isBusy,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         ) {
-            Task {
-                await autoSaveDraftOnDismiss()
+            let dismissalSnapshot = DismissalSaveSnapshot(
+                draft: currentDraft(),
+                cidSourceHTML: fullInlineCIDSourceHTML,
+                activeCIDs: activeInlineContentIDs
+            )
+            let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
+            inlineAttachmentSession.isDismissalSaveInFlight = true
+            Task { @MainActor in
+                defer {
+                    inlineAttachmentSession.isDismissalSaveInFlight = false
+                    invalidateComposeOperation()
+                    cleanupInlineImageSession()
+                }
+                if let inFlightAutoSave {
+                    await inFlightAutoSave.value
+                }
+                await autoSaveDraftOnDismiss(snapshot: dismissalSnapshot)
                 forgetNewMessageRecovery(draftID: closingDraftID, remoteID: nil)
             }
         } else {
@@ -3832,37 +4828,64 @@ public struct ComposeView: View {
     }
 
     func autoSaveDraftOnDismiss() async {
-        await autoSaveDraft(requireApplicableResponse: false)
+        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: nil)
+    }
+
+    private func autoSaveDraftOnDismiss(snapshot: DismissalSaveSnapshot) async {
+        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: snapshot)
     }
 
     func autoSaveDraftAfterInactivity() async {
-        await autoSaveDraft(requireApplicableResponse: true)
+        await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil)
     }
 
-    private func autoSaveDraft(requireApplicableResponse: Bool) async {
-        guard canStartComposeOperation(kind: .autoSaveDraft) else { return }
-        guard ComposeDraftBuilder.canSave(
+    private func autoSaveDraft(
+        requireApplicableResponse: Bool,
+        dismissalSnapshot: DismissalSaveSnapshot?
+    ) async {
+        if dismissalSnapshot != nil {
+            guard !isWorkBlocked, !restorationBlocksWork else { return }
+        } else {
+            guard canStartComposeOperation(kind: .autoSaveDraft) else { return }
+        }
+        let hasContentToSave = ComposeDraftBuilder.canSave(
             to: resolvedToRecipients,
             cc: resolvedCcRecipients,
             bcc: resolvedBccRecipients,
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
-            hasAttachments: !pendingAttachments.isEmpty
-        ) else { return }
+            hasAttachments: !pendingAttachments.isEmpty,
+            hasPreservedQuotedHTML: restoredBody?.preservedQuotedHTML != nil,
+            hasInlineImages: !activeInlineImages.isEmpty
+        )
+        guard dismissalSnapshot != nil || hasContentToSave || hasPersistedDraft else { return }
         let request = startComposeOperation(kind: .autoSaveDraft)
-        defer { finishComposeOperation(request) }
-        do {
-            let saved = try await persistDraft(for: request)
-            if requireApplicableResponse {
-                guard canApplyComposeOperationResponse(request) else { return }
+        let task = Task { @MainActor in
+            defer {
+                finishComposeOperation(request)
+                if activeComposeOperationRequest == nil {
+                    inlineAttachmentSession.activeAutoSaveTask = nil
+                }
             }
-            savedDraftRemoteID = saved.remoteID
-            await onCompletion(.savedDraft(saved))
-        } catch is CancellationError {
-            // Composer dismissed during auto-save — acceptable.
-        } catch {
-            errorMessage = ComposePresentation.saveDraftErrorMessage(for: error)
+            do {
+                let saved = try await persistDraft(for: request, dismissalSnapshot: dismissalSnapshot)
+                if requireApplicableResponse {
+                    guard canApplyComposeOperationResponse(request) else { return }
+                }
+                savedDraftRemoteID = saved.remoteID
+                inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
+                hasSavedDraftInSession = true
+                await onCompletion(.savedDraft(saved))
+            } catch is CancellationError {
+                // Composer dismissed during auto-save — acceptable.
+            } catch {
+                errorMessage = ComposePresentation.saveDraftErrorMessage(for: error)
+            }
         }
+        if dismissalSnapshot == nil {
+            inlineAttachmentSession.activeAutoSaveTask = task
+        }
+        await task.value
     }
 
     private func draftForSend(request: ComposeOperationRequest) async throws -> Draft {
@@ -3872,38 +4895,46 @@ public struct ComposeView: View {
         // before building or persisting the draft so the attachment IDs are
         // available in `currentDraft()`.
         try await stageInlineImages()
+        let requestedDraft = currentDraft()
         guard ComposeSendDraftPersistencePolicy.shouldPersistDraftBeforeSend(
-            hasPendingAttachments: pendingAttachments.contains { restoredDraft == nil || $0.uploadedAttachmentID == nil }
+            hasPendingAttachments: pendingAttachments.contains { restoredDraft == nil || $0.uploadedAttachmentID == nil },
+            hasNoReplyFollowUp: requestedDraft.followUpRequest != nil,
+            hasExistingRemoteDraft: requestedDraft.remoteID != nil
         ) else {
-            return currentDraft()
+            return requestedDraft
         }
-        return try await persistDraft(for: request)
+        var saved = try await persistDraft(for: request)
+        saved.scheduledFor = requestedDraft.scheduledFor
+        saved.followUpRequest = requestedDraft.followUpRequest
+        return saved
     }
 
-    /// Reconciles the inline-image registry against the serialised HTML body,
-    /// then stages any images whose Content-IDs are absent from
-    /// `stagedInlineAttachments` with the backend.
-    private func stageInlineImages() async throws {
+    /// Stages any currently referenced inline images whose Content-IDs are absent
+    /// from `inlineAttachmentSession.staged` with the backend.
+    ///
+    /// Keeps unreferenced entries in `inlineImageRegistry` and
+    /// `inlineAttachmentSession.staged` for the lifetime of the compose session so
+    /// Undo after an autosave still has the image bytes and attachment ID
+    /// available; outgoing drafts only include `activeInlineContentIDs`.
+    private func stageInlineImages(cidSourceHTML: String? = nil) async throws {
         if restorationBlocksWork {
             throw MailBackendError
                 .backendSpecific(message: draftRestorationError ?? ComposeDraftRestoration.recoveryUnavailableMessage)
         }
-        let html = composeBodyFormat == .richTextHTML ? (bodyHTML ?? bodyText) : bodyText
         let images = ComposeDraftBuilder.inlineAttachments(
             fromRegistry: inlineImageRegistry,
             draftID: draftID,
-            bodyHTML: html
+            bodyHTML: cidSourceHTML ?? fullInlineCIDSourceHTML,
+            reconcileRegistry: false
         )
-        if restoredDraft != nil {
-            var remaining = ComposeAttachmentImport.maxAttachmentByteCount
-            let sizes = pendingAttachments.map { ($0.filename, $0.data.count) } + images.map { ($0.filename, $0.data.count) }
-            for (filename, count) in sizes {
-                guard count <= remaining else {
-                    throw MailBackendError
-                        .backendSpecific(message: ComposeAttachmentImport.attachmentBudgetExceededMessage(filename: filename))
-                }
-                remaining -= count
+        var remaining = ComposeAttachmentImport.maxAttachmentByteCount
+        let sizes = pendingAttachments.map { ($0.filename, $0.data.count) } + images.map { ($0.filename, $0.data.count) }
+        for (filename, count) in sizes {
+            guard count <= remaining else {
+                throw MailBackendError
+                    .backendSpecific(message: ComposeAttachmentImport.attachmentBudgetExceededMessage(filename: filename))
             }
+            remaining -= count
         }
         let stagingSourceID = activeComposeSourceID
         let backend = selectedComposeBackend
@@ -3913,7 +4944,7 @@ public struct ComposeView: View {
             // must restage the same Content-ID instead of reusing another
             // account's opaque ID.
             guard ComposeAttachmentUploadState.shouldStageInlineAttachment(
-                stagedInlineAttachments[image.contentID],
+                inlineAttachmentSession.staged[image.contentID],
                 for: stagingSourceID
             ) else { continue }
             let attID: String
@@ -3935,29 +4966,51 @@ public struct ComposeView: View {
                     data: image.data
                 )
             }
-            stagedInlineAttachments[image.contentID] = ComposeStagedInlineAttachment(
+            inlineAttachmentSession.staged[image.contentID] = ComposeStagedInlineAttachment(
                 attachmentID: attID,
                 sourceID: stagingSourceID
             )
         }
-        // Remove any IDs whose images were reconciled away.
-        let stagedCIDs = Set(inlineImageRegistry.staged.map(\.contentID))
-        stagedInlineAttachments = stagedInlineAttachments.filter { stagedCIDs.contains($0.key) }
     }
 
-    private func persistDraft(for request: ComposeOperationRequest) async throws -> Draft {
-        htmlPublicationFlushBox.performFlush()
+    private func persistDraft(
+        for request: ComposeOperationRequest,
+        dismissalSnapshot: DismissalSaveSnapshot? = nil
+    ) async throws -> Draft {
+        if dismissalSnapshot == nil {
+            htmlPublicationFlushBox.performFlush()
+        }
         // Save and autosave must persist CID parts too, not only the send path.
         // The staging method is idempotent for already-known Content-IDs.
-        try await stageInlineImages()
-        let draft = currentDraft()
+        try await stageInlineImages(cidSourceHTML: dismissalSnapshot?.cidSourceHTML)
+        let draft: Draft
+        if var snapshotDraft = dismissalSnapshot?.draft, let activeCIDs = dismissalSnapshot?.activeCIDs {
+            snapshotDraft.remoteID = inlineAttachmentSession.latestSavedRemoteID
+                ?? savedDraftRemoteID
+                ?? snapshotDraft.remoteID
+            snapshotDraft.attachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
+                    from: inlineAttachmentSession.staged,
+                    for: activeComposeSourceID,
+                    activeContentIDs: activeCIDs
+                ),
+                regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: pendingAttachments)
+            )
+            draft = snapshotDraft
+        } else {
+            draft = currentDraft()
+        }
         var saved = try await save(draft)
         // Record the server-assigned id before any bail-out: if the request was
         // superseded by a newer keystroke, the draft we just saved still exists
         // on the server, so the next save must reuse this id to supersede it
         // rather than orphaning it as a duplicate draft.
         savedDraftRemoteID = saved.remoteID
-        guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+        inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
+        hasSavedDraftInSession = true
+        if dismissalSnapshot == nil {
+            guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+        }
         let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(for: request.kind)
         if shouldUploadAttachments,
            ComposeAttachmentUploadState.unresolvedFailureMessage(for: pendingAttachments) != nil {
@@ -3996,6 +5049,7 @@ public struct ComposeView: View {
                 // As above, record the server id before cancellation checks so
                 // a newer operation supersedes the actual latest remote draft.
                 savedDraftRemoteID = saved.remoteID
+                inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
                 guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
             }
         }
@@ -4004,8 +5058,9 @@ public struct ComposeView: View {
 
     private var currentInlineAttachmentIDs: [String] {
         ComposeAttachmentUploadState.inlineAttachmentIDs(
-            from: stagedInlineAttachments,
-            for: activeComposeSourceID
+            from: inlineAttachmentSession.staged,
+            for: activeComposeSourceID,
+            activeContentIDs: activeInlineContentIDs
         )
     }
 
@@ -4016,10 +5071,10 @@ public struct ComposeView: View {
         )
     }
 
-    private func currentDraft() -> Draft {
+    func currentDraft() -> Draft {
         var draft = ComposeDraftBuilder.draft(
             id: draftID,
-            remoteID: savedDraftRemoteID,
+            remoteID: inlineAttachmentSession.latestSavedRemoteID ?? savedDraftRemoteID,
             identityID: selectedAliasID,
             replyingTo: replyingTo,
             forwardingFrom: forwardingFrom,
@@ -4042,6 +5097,14 @@ public struct ComposeView: View {
                 encrypting: encryptMessage
             )
         )
+        if remindIfNoReply {
+            draft.followUpRequest = DraftNoReplyFollowUpRequest(
+                expectedMessageID: MIMEMessageBuilder.messageIDHeaderValue(
+                    draftID: draft.id,
+                    fromEmail: currentFromEmail
+                )
+            )
+        }
         draft.quoteBoundary = quoteProtection?.boundary
         if let restoredDraft {
             // Reopened drafts are neither reply nor forward sessions, but the
@@ -4063,9 +5126,12 @@ public struct ComposeView: View {
             draft.readReceiptResponse = restoredDraft.readReceiptResponse
         }
         if let restoredBody,
-           bodyText == restoredBody.attributedText.string,
-           composeBodyFormat == .plainText || bodyHTML == restoredBody.initialEditorHTML {
-            draft.htmlBody = restoredBody.originalHTML
+           let preservedHTML = restoredBody.htmlBodyForSave(
+               currentBodyText: bodyText,
+               currentBodyHTML: bodyHTML,
+               editedTopHTML: draft.htmlBody
+           ) {
+            draft.htmlBody = preservedHTML
         }
         return draft
     }
@@ -4081,7 +5147,9 @@ public struct ComposeView: View {
             bodyText: bodyTextExcludingManagedSignature,
             bodyHTML: composeBodyFormat == .richTextHTML ? bodyHTML : nil,
             attachmentIDs: pendingAttachments.map(\.id),
-            requestReadReceipt: requestReadReceipt
+            inlineImageCIDs: activeInlineImages.map(\.contentID),
+            requestReadReceipt: requestReadReceipt,
+            remindIfNoReply: remindIfNoReply
         )
     }
 
@@ -4089,6 +5157,7 @@ public struct ComposeView: View {
         cancelAutoSaveDraftTask()
         guard ComposeAutoSavePolicy.shouldScheduleAutoSave(
             canSave: canSave,
+            hasPersistedDraft: hasPersistedDraft,
             isBusy: isBusy,
             isBlocked: isWorkBlocked || restorationBlocksWork
         ) else {
@@ -4163,25 +5232,15 @@ public struct ComposeView: View {
         )
     }
 
-    private func send(_ draft: Draft) async throws -> SendResult {
-        let backend = selectedComposeBackend
-        if let sourceID = selectedComposeSourceID {
+    private func send(
+        _ draft: Draft,
+        using backend: any MailBackend,
+        sourceID: MailSourceID?
+    ) async throws -> SendResult {
+        if let sourceID {
             return try await backend.send(draft: draft, sourceID: sourceID)
         }
         return try await backend.send(draft: draft)
-    }
-
-    private func recordRecentRecipients(from draft: Draft) {
-        let recipients = draft.to + draft.cc + draft.bcc
-        let observations = recipients.map { recipient in
-            RecentRecipientObservation(
-                accountID: selectedComposeBackend.account.id,
-                displayName: recipient.name,
-                email: recipient.email,
-                date: Date()
-            )
-        }
-        RecentRecipientStore().record(observations)
     }
 
     private func startComposeOperation(kind: ComposeOperationKind) -> ComposeOperationRequest {
@@ -4444,18 +5503,8 @@ public struct ComposeView: View {
             return
         }
 
-        let messageBody: MessageBody?
-        do {
-            messageBody = try await selectedComposeBackend.body(
-                for: header.id,
-                sourceID: activeComposeSourceID
-            )
-        } catch {
-            do {
-                messageBody = try await selectedComposeBackend.body(for: header.id)
-            } catch {
-                return
-            }
+        guard let messageBody = await loadQuotedOriginalBody(for: header) else {
+            return
         }
 
         let quoteText = ComposeQuoteTextPolicy.quoteText(
@@ -4475,6 +5524,23 @@ public struct ComposeView: View {
         insertedSignatureBody = ComposeSignatureBodyPolicy.managedSignatureBody(
             from: selectedSignature?.body
         )
+    }
+
+    /// Loads the original message body for reply/forward quoting strictly from
+    /// the backend/source that owns the original message, never from a switched
+    /// sending account.
+    func loadQuotedOriginalBody(for header: MessageHeader) async -> MessageBody? {
+        if let quotedMessageSourceID {
+            do {
+                return try await quotedMessageBackend.body(
+                    for: header.id,
+                    sourceID: quotedMessageSourceID
+                )
+            } catch {
+                return try? await quotedMessageBackend.body(for: header.id)
+            }
+        }
+        return try? await quotedMessageBackend.body(for: header.id)
     }
 
     /// Fetches the server-side alias list once per compose session.
@@ -4504,7 +5570,7 @@ public struct ComposeView: View {
         restoredDraft != nil || isRecoverySession
     }
 
-    private func selectSender(_ option: ComposeSenderOption) {
+    func selectSender(_ option: ComposeSenderOption) {
         guard !isInteractionBlocked else { return }
         guard ComposeDraftRestoration.allowsSender(
             option,
@@ -4517,6 +5583,17 @@ public struct ComposeView: View {
         guard option.id != selectedSenderID else { return }
         selectedSenderID = option.id
         selectedAliasID = nil
+        // Never silently downgrade active S/MIME signing/encryption to plaintext
+        // when switching to a backend without `.outboundSMIME`. Only apply
+        // defaults when switching from `.none` onto a supported backend.
+        let updatedMode = ComposeSecuritySenderSwitchPolicy.modeAfterSenderSwitch(
+            currentMode: OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage),
+            hasExplicitUserSelection: hasExplicitSecuritySelection,
+            defaults: composeSecurityDefaults,
+            newBackendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
+        )
+        signMessage = updatedMode.requiresSigning
+        encryptMessage = updatedMode.requiresEncryption
         recipientSuggestions = [:]
         currentSignatureContext = nil
         applySignatureSelection(nil)
@@ -4524,6 +5601,11 @@ public struct ComposeView: View {
             await loadAliases()
             await reloadServerSignaturesIfPossible()
         }
+    }
+
+    func setNoReplyFollowUpEnabled(_ enabled: Bool) {
+        guard !isInteractionBlocked else { return }
+        remindIfNoReply = enabled
     }
 
     /// Updates the selected alias and (best-effort) reloads the
@@ -4619,14 +5701,16 @@ private struct ComposeWindowTitleBridge: NSViewRepresentable {
 
 private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
     let items: [NSToolbarItem.Identifier: AnyView]
+    let theme: BrevTheme
     let sendAction: (() -> Void)?
 
     func makeNSView(context _: Context) -> ComposeNativeToolbarContentView {
-        ComposeNativeToolbarContentView(items: items, sendAction: sendAction)
+        ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
     }
 
     func updateNSView(_ view: ComposeNativeToolbarContentView, context: Context) {
         view.items = items
+        view.theme = theme
         view.sendAction = sendAction
         view.updateToolbar()
     }
@@ -4635,10 +5719,16 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
 @MainActor
 final class ComposeNativeToolbarContentView: NSView {
     var items: [NSToolbarItem.Identifier: AnyView]
+    var theme: BrevTheme
     var sendAction: (() -> Void)?
 
-    init(items: [NSToolbarItem.Identifier: AnyView], sendAction: (() -> Void)?) {
+    init(
+        items: [NSToolbarItem.Identifier: AnyView],
+        theme: BrevTheme = .brevMonoLight,
+        sendAction: (() -> Void)?
+    ) {
         self.items = items
+        self.theme = theme
         self.sendAction = sendAction
         super.init(frame: .zero)
     }
@@ -4664,7 +5754,7 @@ final class ComposeNativeToolbarContentView: NSView {
               let delegate = toolbar.delegate as? MacComposeToolbarDelegate else {
             return
         }
-        delegate.updateContentViews(items, in: toolbar)
+        delegate.updateContentViews(items, theme: theme, in: toolbar)
         delegate.sendAction = sendAction
     }
 }
@@ -4721,6 +5811,10 @@ private enum ComposeLayout {
     #endif
     static let fieldAccessorySize: CGFloat = 24
     static let aiPreviewMaxHeight: CGFloat = 180
+    static let inlineCardCornerRadius: CGFloat = 16
+    /// Scrollable bottom clearance reserved beneath the detached macOS
+    /// bottom-floating formatting pill bar (36 pt pill + 16 pt margin + 12 pt breathing room).
+    static let macFloatingFormattingBarReservedInset: CGFloat = 64
     /// Ideal width reported for sheet sizing on compact iOS. Matches the
     /// narrowest supported phone viewport so large-type content can never
     /// widen the sheet past the screen (#49).
@@ -4838,5 +5932,269 @@ private struct ComposeWindowTranslucency: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Self-contained macOS 26 & iOS 26 Liquid Glass helpers for Compose chrome
+/// with clean `< 26` and `accessibilityReduceTransparency` fallbacks.
+enum ComposeLiquidGlass {
+    /// Returns `true` when native Liquid Glass APIs are available at compile
+    /// and runtime and Reduce Transparency is off.
+    static func isEnabled(reduceTransparency: Bool) -> Bool {
+        guard !reduceTransparency else { return false }
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, iOS 26.0, *) {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    /// Bottom scrollable inset reserved for the macOS floating formatting bar
+    /// so the last lines and caret scroll completely clear of the overlay.
+    static func macFloatingFormattingBarBottomInset(isVisible: Bool) -> CGFloat {
+        isVisible ? ComposeLayout.macFloatingFormattingBarReservedInset : 0
+    }
+
+    /// Whether the detached macOS Format (`Aa`) toolbar toggle should be disabled.
+    static func isMacFormatToggleDisabled(
+        isInteractionBlocked: Bool,
+        showsHTMLPreview: Bool
+    ) -> Bool {
+        isInteractionBlocked || showsHTMLPreview
+    }
+
+    /// Whether the iOS 26+ compose scroll view uses `.soft` top scroll-edge
+    /// chrome (`.automatic` when Reduce Transparency is on) without changing
+    /// structural view identity.
+    static func usesSoftTopScrollEdge(reduceTransparency: Bool) -> Bool {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            return !reduceTransparency
+        }
+        #endif
+        return false
+    }
+
+    /// Groups adjacent Liquid Glass controls into a shared `GlassEffectContainer`
+    /// on macOS 26 / iOS 26, falling back to a plain transparent container on
+    /// earlier OS versions or when Reduce Transparency is enabled.
+    struct Container<Content: View>: View {
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+        let spacing: CGFloat
+        @ViewBuilder let content: () -> Content
+
+        init(spacing: CGFloat = BrevSpacing.sm, @ViewBuilder content: @escaping () -> Content) {
+            self.spacing = spacing
+            self.content = content
+        }
+
+        @ViewBuilder
+        var body: some View {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, iOS 26.0, *), !reduceTransparency {
+                GlassEffectContainer(spacing: spacing) {
+                    content()
+                }
+            } else {
+                content()
+            }
+            #else
+            content()
+            #endif
+        }
+    }
+}
+
+private struct ComposeGlassButtonStyleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    let prominent: Bool
+    let tint: Color?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, iOS 26.0, *), !reduceTransparency {
+            if prominent {
+                if let tint {
+                    content
+                        .buttonStyle(.glassProminent)
+                        .tint(tint)
+                        .buttonBorderShape(.capsule)
+                } else {
+                    content
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                }
+            } else {
+                if let tint {
+                    content
+                        .buttonStyle(.glass)
+                        .tint(tint)
+                        .buttonBorderShape(.capsule)
+                } else {
+                    content
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                }
+            }
+        } else {
+            content.buttonStyle(.plain)
+        }
+        #else
+        content.buttonStyle(.plain)
+        #endif
+    }
+}
+
+private struct ComposeGlassCapsuleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    let tint: Color?
+    let interactive: Bool
+    let clear: Bool
+    let fallbackFill: Color?
+    let fallbackStroke: Color?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, iOS 26.0, *), !reduceTransparency {
+            let baseGlass: Glass = {
+                var glass: Glass = clear ? .clear : .regular
+                if let tint {
+                    glass = glass.tint(tint)
+                }
+                if interactive {
+                    glass = glass.interactive()
+                }
+                return glass
+            }()
+            content.glassEffect(baseGlass, in: Capsule())
+        } else {
+            fallbackSurface(content)
+        }
+        #else
+        fallbackSurface(content)
+        #endif
+    }
+
+    @ViewBuilder
+    private func fallbackSurface(_ content: Content) -> some View {
+        if let fallbackFill {
+            content
+                .background(Capsule().fill(fallbackFill))
+                .overlay {
+                    if let fallbackStroke {
+                        Capsule().strokeBorder(fallbackStroke, lineWidth: 1)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+private struct ComposeGlassCircleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    let tint: Color?
+    let interactive: Bool
+    let clear: Bool
+    let fallbackFill: Color?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, iOS 26.0, *), !reduceTransparency {
+            let baseGlass: Glass = {
+                var glass: Glass = clear ? .clear : .regular
+                if let tint {
+                    glass = glass.tint(tint)
+                }
+                if interactive {
+                    glass = glass.interactive()
+                }
+                return glass
+            }()
+            content.glassEffect(baseGlass, in: Circle())
+        } else if let fallbackFill {
+            content.background(Circle().fill(fallbackFill))
+        } else {
+            content
+        }
+        #else
+        if let fallbackFill {
+            content.background(Circle().fill(fallbackFill))
+        } else {
+            content
+        }
+        #endif
+    }
+}
+
+struct ComposeSoftTopScrollEdgeModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var environmentReduceTransparency
+    var reduceTransparencyOverride: Bool?
+
+    private var effectiveReduceTransparency: Bool {
+        reduceTransparencyOverride ?? environmentReduceTransparency
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            // Keep one unified structural view identity across Reduce Transparency
+            // toggles so the hosted UITextView body editor is never recreated mid-draft.
+            content.scrollEdgeEffectStyle(effectiveReduceTransparency ? .automatic : .soft, for: .top)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    func composeGlassButton(prominent: Bool, tint: Color?) -> some View {
+        modifier(ComposeGlassButtonStyleModifier(prominent: prominent, tint: tint))
+    }
+
+    func composeGlassCapsule(
+        tint: Color? = nil,
+        interactive: Bool = true,
+        clear: Bool = false,
+        fallbackFill: Color? = nil,
+        fallbackStroke: Color? = nil
+    ) -> some View {
+        modifier(
+            ComposeGlassCapsuleModifier(
+                tint: tint,
+                interactive: interactive,
+                clear: clear,
+                fallbackFill: fallbackFill,
+                fallbackStroke: fallbackStroke
+            )
+        )
+    }
+
+    func composeGlassCircle(
+        tint: Color? = nil,
+        interactive: Bool = true,
+        clear: Bool = false,
+        fallbackFill: Color? = nil
+    ) -> some View {
+        modifier(
+            ComposeGlassCircleModifier(
+                tint: tint,
+                interactive: interactive,
+                clear: clear,
+                fallbackFill: fallbackFill
+            )
+        )
     }
 }

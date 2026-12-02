@@ -12,6 +12,7 @@
 
 #if os(macOS)
 import AppKit
+import BrevThemes
 import SwiftUI
 
 struct MacMailAuxiliaryWindowConfiguration: Equatable {
@@ -243,23 +244,35 @@ struct MacMailAuxiliaryWindowConfiguration: Equatable {
 
 enum MacComposeToolbarItemIdentifier {
     static let send = NSToolbarItem.Identifier("BrevComposeSend")
+    static let scheduleSend = NSToolbarItem.Identifier("BrevComposeScheduleSend")
     static let format = NSToolbarItem.Identifier("BrevComposeFormat")
     static let attachment = NSToolbarItem.Identifier("BrevComposeAttachment")
     static let more = NSToolbarItem.Identifier("BrevComposeMore")
 
     static let defaultOrder: [NSToolbarItem.Identifier] = [
         send,
+        scheduleSend,
         .flexibleSpace,
         format,
         attachment,
         more
     ]
+
+    static func itemWidth(for identifier: NSToolbarItem.Identifier) -> CGFloat {
+        identifier == scheduleSend ? 78 : 42
+    }
 }
 
 @MainActor
 final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
     private var contentViews: [NSToolbarItem.Identifier: AnyView] = [:]
-    var sendAction: (() -> Void)?
+    private var theme: BrevTheme = .brevMonoLight
+    private weak var observedToolbar: NSToolbar?
+    var sendAction: (() -> Void)? {
+        didSet {
+            updateSendToolbarItemProminence(in: observedToolbar)
+        }
+    }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         MacComposeToolbarItemIdentifier.defaultOrder
@@ -274,33 +287,86 @@ final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
         itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
+        observedToolbar = toolbar
         guard let action = action(for: itemIdentifier) else { return nil }
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         item.label = action.accessibilityLabel
         item.paletteLabel = action.accessibilityLabel
+        let width = MacComposeToolbarItemIdentifier.itemWidth(for: itemIdentifier)
+        let size = NSSize(width: width, height: 36)
         let content = contentViews[itemIdentifier] ?? AnyView(EmptyView())
-        let hostingView = NSHostingView(rootView: AnyView(content.frame(width: 42, height: 36)))
-        hostingView.frame = NSRect(x: 0, y: 0, width: 42, height: 36)
+        let hostingView = NSHostingView(rootView: themedRootView(content, width: width))
+        hostingView.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
+        hostingView.frame = NSRect(origin: .zero, size: size)
         item.view = hostingView
+        item.minSize = size
+        item.maxSize = size
+        applyToolbarItemStyle(item)
         return item
     }
 
-    func updateContentViews(_ views: [NSToolbarItem.Identifier: AnyView], in toolbar: NSToolbar?) {
+    func updateContentViews(
+        _ views: [NSToolbarItem.Identifier: AnyView],
+        theme: BrevTheme? = nil,
+        in toolbar: NSToolbar?
+    ) {
+        observedToolbar = toolbar ?? observedToolbar
         contentViews = views
+        if let theme {
+            self.theme = theme
+        }
+        let appearance = NSAppearance(named: self.theme.mode == .dark ? .darkAqua : .aqua)
         for item in toolbar?.items ?? [] {
+            applyToolbarItemStyle(item)
             guard let content = views[item.itemIdentifier],
                   let hostingView = item.view as? NSHostingView<AnyView> else {
                 continue
             }
-            hostingView.rootView = AnyView(content.frame(width: 42, height: 36))
-            hostingView.frame = NSRect(x: 0, y: 0, width: 42, height: 36)
+            let width = MacComposeToolbarItemIdentifier.itemWidth(for: item.itemIdentifier)
+            hostingView.rootView = themedRootView(content, width: width)
+            hostingView.appearance = appearance
+            hostingView.frame = NSRect(x: 0, y: 0, width: width, height: 36)
         }
+    }
+
+    private func updateSendToolbarItemProminence(in toolbar: NSToolbar?) {
+        guard let sendItem = toolbar?.items.first(where: { $0.itemIdentifier == MacComposeToolbarItemIdentifier.send }) else {
+            return
+        }
+        applyToolbarItemStyle(sendItem)
+    }
+
+    private func applyToolbarItemStyle(_ item: NSToolbarItem) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            if item.itemIdentifier == MacComposeToolbarItemIdentifier.send,
+               sendAction != nil,
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                item.style = .prominent
+                item.backgroundTintColor = NSColor(theme.accent.color)
+            } else {
+                item.style = .plain
+                item.backgroundTintColor = nil
+            }
+        }
+        #endif
+    }
+
+    private func themedRootView(_ content: AnyView, width: CGFloat) -> AnyView {
+        AnyView(
+            content
+                .frame(width: width, height: 36)
+                .brevSheetAppearance(theme)
+                .environment(\.colorScheme, theme.mode.colorScheme)
+        )
     }
 
     private func action(for identifier: NSToolbarItem.Identifier) -> ComposeToolbarAction? {
         switch identifier {
         case MacComposeToolbarItemIdentifier.send:
             .send
+        case MacComposeToolbarItemIdentifier.scheduleSend:
+            .scheduleSend
         case MacComposeToolbarItemIdentifier.format:
             .format
         case MacComposeToolbarItemIdentifier.attachment:

@@ -100,6 +100,48 @@ struct UnifiedInboxPaginationTests {
         ])
     }
 
+    @Test("a concurrent wake append survives first-page publication without changing its cursor")
+    func concurrentWakeAppendPreservesFirstPageCursor() throws {
+        let sourceA = Self.sourceID(account: "account-a", mailbox: "mailbox-a")
+        let sourceB = Self.sourceID(account: "account-b", mailbox: "mailbox-b")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let section = Self.section(account: "account-a", mailbox: "mailbox-a", folders: [inbox])
+        let cursor = try #require(UnifiedInboxPageCursor(
+            section: section,
+            inbox: inbox,
+            nextPageToken: "next-page"
+        ))
+        let pageItems = cursor.items(from: [Self.header(id: "newest", folderID: inbox.id)])
+        let staleLoaded = Self.item(
+            sourceID: sourceA,
+            folder: inbox,
+            messageID: "stale",
+            date: Date(timeIntervalSince1970: 5)
+        )
+        let woken = Self.item(
+            sourceID: sourceA,
+            folder: inbox,
+            messageID: "woken",
+            date: Date(timeIntervalSince1970: 10)
+        )
+        let collidingOtherSource = Self.item(
+            sourceID: sourceB,
+            folder: inbox,
+            messageID: "woken",
+            date: Date(timeIntervalSince1970: 20)
+        )
+
+        let published = UnifiedInboxPagination.preservingConcurrentItems(
+            [staleLoaded, pageItems[0], woken, collidingOtherSource],
+            in: pageItems,
+            from: [sourceA],
+            baselineItemIDs: [staleLoaded.id]
+        )
+
+        #expect(published.map(\.id) == [pageItems[0].id, woken.id])
+        #expect(cursor.nextPageToken == "next-page")
+    }
+
     @Test("load more starts near the bottom when a source has another page")
     func loadMoreStartsNearBottomWhenSourceHasAnotherPage() {
         let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
@@ -316,6 +358,38 @@ struct UnifiedInboxPaginationTests {
         ))
     }
 
+    @Test("Sent resolves separately per source; a source without Sent cannot return inbox matches")
+    func sentPhraseScopesToProviderFolderIDs() {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let a = Self.section(account: "a", mailbox: "1", folders: [inbox, Folder(id: "SENT", name: "Sent mail", role: .sent)])
+        let b = Self.section(account: "b", mailbox: "1", folders: [inbox, Folder(id: "Utsendt", name: "Utsendt", role: .sent)])
+        let c = Self.section(account: "c", mailbox: "1", folders: [inbox])
+        for text in ["receipt in Sent", "receipt i Sendt"] {
+            let plans = UnifiedInboxSearchPolicy.searchPlans(
+                text: text,
+                from: [a, b, c],
+                execution: .cacheOnly,
+                capabilities: { _ in [] }
+            ).plans
+            #expect(plans.map(\.source.sourceID) == [a.id, b.id])
+            #expect(plans.map(\.query.folderID) == ["SENT", "Utsendt"])
+            #expect(plans.map(\.query.text) == ["receipt", "receipt"])
+        }
+    }
+
+    @Test("missing folder roles do not cause server-unavailable warnings")
+    func serverOnlyWarningCountsOnlyEligibleSources() {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let sent = Folder(id: "sent", name: "Sent", role: .sent)
+        let eligible = Self.section(account: "work", mailbox: "1", folders: [inbox, sent])
+        let other = Self.section(account: "home", mailbox: "2", folders: [inbox])
+        for execution in [SearchExecution.cacheOnly, .cacheThenServer, .serverOnly] {
+            let result = UnifiedInboxSearchPolicy.searchPlans(text: "in Sent", from: [eligible, other],
+                                                              execution: execution, capabilities: { _ in [] })
+            #expect(result.unavailableServerCount == (execution == .serverOnly ? 1 : 0))
+        }
+    }
+
     @Test("auto search plans use local search for visible sources without server search")
     func autoSearchPlansUseLocalSearchForVisibleSourcesWithoutServerSearch() throws {
         let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
@@ -329,7 +403,7 @@ struct UnifiedInboxPaginationTests {
             capabilities: { sourceID in
                 sourceID == capable.id ? .serverSideSearch : []
             }
-        )
+        ).plans
 
         #expect(plans.map(\.source.sourceID) == [capable.id, unsupported.id])
         #expect(plans.map(\.query.execution) == [.cacheThenServer, .cacheOnly])
@@ -348,13 +422,13 @@ struct UnifiedInboxPaginationTests {
             capabilities: { sourceID in
                 sourceID == capable.id ? .serverSideSearch : []
             }
-        )
+        ).plans
         let cachePlans = UnifiedInboxSearchPolicy.searchPlans(
             text: "with attachments",
             from: [capable, unsupported],
             execution: .cacheOnly,
             capabilities: { _ in .serverSideSearch }
-        )
+        ).plans
 
         #expect(autoPlans.allSatisfy { $0.query.hasAttachments == true })
         #expect(
@@ -384,7 +458,7 @@ struct UnifiedInboxPaginationTests {
             capabilities: { sourceID in
                 sourceID == capable.id ? .serverSideSearch : []
             }
-        )
+        ).plans
 
         let plan = try #require(plans.first)
         #expect(plans.count == 1)
@@ -392,6 +466,93 @@ struct UnifiedInboxPaginationTests {
         #expect(plan.query.text == "receipt")
         #expect(plan.query.folderID == inbox.id)
         #expect(plan.query.execution == .serverOnly)
+    }
+
+    @Test("cross-account default search activates for multi-source folders and spans all folders unless narrowed")
+    func crossAccountDefaultSearchPolicyAndPlans() throws {
+        #expect(MailCrossAccountSearchPolicy.isActive(
+            searchText: "invoice",
+            searchAllMailboxes: true,
+            visibleSourceCount: 2,
+            isSpecialDestination: false
+        ))
+        #expect(!MailCrossAccountSearchPolicy.isActive(
+            searchText: "   ",
+            searchAllMailboxes: true,
+            visibleSourceCount: 2,
+            isSpecialDestination: false
+        ))
+        #expect(!MailCrossAccountSearchPolicy.isActive(
+            searchText: "invoice",
+            searchAllMailboxes: false,
+            visibleSourceCount: 2,
+            isSpecialDestination: false
+        ))
+        #expect(!MailCrossAccountSearchPolicy.isActive(
+            searchText: "invoice",
+            searchAllMailboxes: true,
+            visibleSourceCount: 1,
+            isSpecialDestination: false
+        ))
+        #expect(!MailCrossAccountSearchPolicy.isActive(
+            searchText: "invoice",
+            searchAllMailboxes: true,
+            visibleSourceCount: 2,
+            isSpecialDestination: true
+        ))
+
+        let inboxA = Folder(id: "in-a", name: "Inbox", role: .inbox)
+        let sentA = Folder(id: "sent-a", name: "Sent", role: .sent)
+        let archiveB = Folder(id: "arch-b", name: "Archive", role: .archive)
+        let sentB = Folder(id: "sent-b", name: "Sent Items", role: .sent)
+        let sectionA = Self.section(account: "a", mailbox: "1", folders: [inboxA, sentA])
+        // Source B has no Inbox folder; cross-account all-folders search still includes it.
+        let sectionB = Self.section(account: "b", mailbox: "1", folders: [archiveB, sentB])
+
+        let allPlans = UnifiedInboxSearchPolicy.searchPlans(
+            text: "invoice pdf",
+            from: [sectionA, sectionB],
+            execution: .cacheOnly,
+            searchAllFolders: true,
+            capabilities: { _ in [] }
+        ).plans
+        #expect(allPlans.map(\.source.sourceID) == [sectionA.id, sectionB.id])
+        #expect(allPlans.allSatisfy { $0.query.folderID == nil })
+        #expect(allPlans.allSatisfy { $0.query.text == "invoice" })
+        #expect(allPlans.map(\.cachedPDFFolders) == [sectionA.folders, sectionB.folders])
+
+        // Explicit folder phrases still narrow every source to its matching folder role.
+        let sentPlans = UnifiedInboxSearchPolicy.searchPlans(
+            text: "invoice in Sent",
+            from: [sectionA, sectionB],
+            execution: .cacheOnly,
+            searchAllFolders: true,
+            capabilities: { _ in [] }
+        ).plans
+        #expect(sentPlans.map(\.query.folderID) == ["sent-a", "sent-b"])
+
+        // Field scopes (e.g. From) compose cleanly with cross-account search plans.
+        let fromPlans = UnifiedInboxSearchPolicy.searchPlans(
+            text: "maya",
+            from: [sectionA, sectionB],
+            execution: .cacheOnly,
+            searchAllFolders: true,
+            searchScope: .from,
+            capabilities: { _ in [] }
+        ).plans
+        #expect(fromPlans.allSatisfy { $0.query.from == "maya" && $0.query.text.isEmpty && $0.query.folderID == nil })
+
+        // Chip cache produces natural-language chips in cross-account mode even without an inbox folder ID.
+        let chips = UnifiedInboxSearchChipsCache().chips(
+            text: "invoice from Maya pdf in Sent",
+            isSavedSearch: false,
+            searchAllFolders: true,
+            inboxFolderID: nil,
+            execution: .cacheOnly
+        )
+        #expect(chips.contains { $0.kind == .sender && $0.value == "Maya" })
+        #expect(chips.contains { $0.kind == .cachedPDF })
+        #expect(chips.contains { $0.kind == .folder && $0.value == "in Sent" })
     }
 
     @Test("server search result items preserve source and folder identity")
@@ -448,6 +609,45 @@ struct UnifiedInboxPaginationTests {
             currentSearchText: "quarterly budget",
             currentSourceIDs: [sourceA, sourceB]
         ))
+    }
+
+    @MainActor
+    @Test("Waiting local search rejects cleared, changed-source, and cancelled requests")
+    func waitingLocalSearchRejectsStaleAndCancelledRequests() async {
+        let source = Self.sourceID(account: "account-a", mailbox: "mailbox-a")
+        let otherSource = Self.sourceID(account: "account-b", mailbox: "mailbox-b")
+        let request = UnifiedInboxSearchRequest(
+            query: "quarterly",
+            sourceIDs: [source],
+            execution: .cacheOnly
+        )
+
+        #expect(UnifiedInboxSearchResponsePolicy.canApplySearchResponse(
+            request: request,
+            activeRequest: request,
+            currentSearchText: " quarterly ",
+            currentSourceIDs: [source]
+        ))
+        #expect(!UnifiedInboxSearchResponsePolicy.canApplySearchResponse(
+            request: request,
+            activeRequest: nil,
+            currentSearchText: "",
+            currentSourceIDs: [source]
+        ))
+        #expect(!UnifiedInboxSearchResponsePolicy.canApplySearchResponse(
+            request: request,
+            activeRequest: request,
+            currentSearchText: "quarterly",
+            currentSourceIDs: [otherSource]
+        ))
+
+        let ownership = MailListLoadOwnership()
+        let loadRequest = ownership.begin()
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return ownership.accepts(loadRequest)
+        }
+        #expect(await cancelled.value == false)
     }
 
     private static func sourceID(account: String, mailbox: String) -> MailSourceID {

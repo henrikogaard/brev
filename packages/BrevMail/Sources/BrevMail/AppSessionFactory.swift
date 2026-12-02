@@ -25,6 +25,7 @@ import AuthenticationServices
 import BrevAI
 import BrevBackend
 import BrevCalendar
+import BrevJMAP
 import BrevSettings
 import Foundation
 
@@ -46,6 +47,40 @@ public enum AppSessionFactoryError: Error, Sendable, Equatable, LocalizedError {
 }
 
 /// Builds the app-level session shared by the macOS and iOS targets.
+@MainActor
+private final class PersistentMockBackendRegistry {
+    private var backends: [BrevAccount.ID: MockBackend] = [:]
+
+    func make(_ factory: @MainActor () -> any MailBackend) -> any MailBackend {
+        let backend = factory()
+        if let mock = backend as? MockBackend {
+            backends[mock.account.id] = mock
+        }
+        return backend
+    }
+
+    func login(_ factory: @MainActor () -> any MailBackend) async throws -> AppSession.LoginResult {
+        let backend = factory()
+        do {
+            try await backend.connect()
+        } catch {
+            await backend.disconnect()
+            throw error
+        }
+        if let mock = backend as? MockBackend {
+            backends[mock.account.id] = mock
+        }
+        return AppSession.LoginResult(backend: backend, account: backend.account)
+    }
+
+    func purge(accountID: BrevAccount.ID) async throws -> Bool {
+        guard let backend = backends[accountID] else { return false }
+        try await backend.purgePersistentState()
+        backends[accountID] = nil
+        return true
+    }
+}
+
 public enum AppSessionFactory {
     /// Platform-owned values needed to finish the shared session bootstrap.
     public struct Configuration {
@@ -91,6 +126,15 @@ public enum AppSessionFactory {
         /// Maildir store under `applicationSupportURL/LocalFolders`; tests can
         /// inject a temporary root.
         public let localBackendFactory: (@Sendable () -> LocalMailBackend)?
+        /// Optional override for provisioning a native JMAP account. When nil,
+        /// `AppSessionFactory` uses `JMAPAccountConnector.standard(...)`.
+        public let jmapAccountSetupCoordinator: AppSession.JMAPAccountSetupCoordinator?
+        /// Optional override for restoring stored native JMAP accounts.
+        public let jmapRestoreCoordinator:
+            (@MainActor (BrevAccount) async throws -> AppSession.LoginResult?)?
+        /// Optional override for removing stored native JMAP accounts.
+        public let jmapRemovalCoordinator:
+            (@MainActor (BrevAccount.ID) async throws -> Void)?
 
         /// Creates the platform dependencies for the shared session factory.
         ///
@@ -137,7 +181,12 @@ public enum AppSessionFactory {
             (@Sendable (BrevAccount.ID) async -> GoogleOAuthAccountConfiguration?)? = nil,
             googleDrivePickerDeveloperKey: String = "",
             googleDrivePickerAppID: String = "",
-            localBackendFactory: (@Sendable () -> LocalMailBackend)? = nil
+            localBackendFactory: (@Sendable () -> LocalMailBackend)? = nil,
+            jmapAccountSetupCoordinator: AppSession.JMAPAccountSetupCoordinator? = nil,
+            jmapRestoreCoordinator:
+            (@MainActor (BrevAccount) async throws -> AppSession.LoginResult?)? = nil,
+            jmapRemovalCoordinator:
+            (@MainActor (BrevAccount.ID) async throws -> Void)? = nil
         ) {
             self.applicationSupportURL = applicationSupportURL
             self.oauthPresentationAnchor = oauthPresentationAnchor
@@ -155,23 +204,37 @@ public enum AppSessionFactory {
             self.googleDrivePickerDeveloperKey = googleDrivePickerDeveloperKey
             self.googleDrivePickerAppID = googleDrivePickerAppID
             self.localBackendFactory = localBackendFactory
+            self.jmapAccountSetupCoordinator = jmapAccountSetupCoordinator
+            self.jmapRestoreCoordinator = jmapRestoreCoordinator
+            self.jmapRemovalCoordinator = jmapRemovalCoordinator
         }
     }
 
     #if DEBUG
     /// Creates synthetic mail without production credentials, stores or provider coordinators.
+    /// - Parameters:
+    ///   - themeDefaults: Isolated defaults suite for test-only appearance settings.
+    ///   - mockPersistenceDirectory: Optional app-owned directory for isolated scheduled-send fixtures.
     @MainActor
-    public static func makeIsolatedMock(themeDefaults: UserDefaults = .standard) -> AppSession {
-        let mock = MockBackend(capabilities: .full.union(.smtpOAuth))
+    public static func makeIsolatedMock(
+        themeDefaults: UserDefaults = .standard,
+        mockPersistenceDirectory: URL? = nil
+    ) -> AppSession {
+        let registry = PersistentMockBackendRegistry()
+        let makeMock: @MainActor () -> any MailBackend = {
+            MockBackend(capabilities: .full.union(.smtpOAuth), persistenceDirectory: mockPersistenceDirectory)
+        }
+        let mock = registry.make(makeMock)
         let secrets = IsolatedMockSecretStore()
         return AppSession(
             backend: mock,
             accountStore: InMemoryAccountStore(accounts: [mock.account], current: mock.account),
             tokenStore: secrets,
             themeDefaults: themeDefaults,
-            loginCoordinator: { AppSession.LoginResult(backend: mock, account: mock.account) },
+            loginCoordinator: { try await registry.login(makeMock) },
             googleOAuthIsConfigured: false,
-            demoLoginCoordinator: { AppSession.LoginResult(backend: mock, account: mock.account) },
+            demoLoginCoordinator: { try await registry.login(makeMock) },
+            signOutCoordinator: { account in _ = try await registry.purge(accountID: account.id) },
             aiProviderAssignmentCleanup: { _ in },
             aiProviderBackendResolver: AIProviderBackendResolver(defaults: themeDefaults, secretStore: secrets)
         )
@@ -197,12 +260,16 @@ public enum AppSessionFactory {
         #else
         let davCredentials: any CalDAVCredentialStore = CalDAVKeychainCredentialStore()
         #endif
+        let pimOfflineWriteQueue = PIMOfflineWriteQueue(
+            localDataStore: pimLocalDataStore
+        )
         let pimSourceCoordinator = PIMSourceCoordinator(
             store: JSONPIMSourceStore(
                 fileURL: pimBrevDirectory.appendingPathComponent("pim-sources.json")
             ),
             credentials: davCredentials,
-            localData: pimLocalDataStore
+            localData: pimLocalDataStore,
+            offlineWriteQueue: pimOfflineWriteQueue
         )
         // The JSON stores cache reads in memory per instance, so every
         // consumer must share one instance — a write through a second
@@ -265,6 +332,7 @@ public enum AppSessionFactory {
             collectionStore: pimCollectionStore,
             eventStore: pimEventStore,
             credentials: davCredentials,
+            offlineQueue: pimOfflineWriteQueue,
             googleAccessToken: configuration.googlePIMAccessTokenProvider
         )
 
@@ -276,6 +344,7 @@ public enum AppSessionFactory {
             coordinator: pimSourceCoordinator,
             contactStore: pimContactStore,
             credentials: davCredentials,
+            offlineQueue: pimOfflineWriteQueue,
             googleAccessToken: configuration.googlePIMAccessTokenProvider
         )
 
@@ -303,7 +372,15 @@ public enum AppSessionFactory {
             collectionStore: pimCollectionStore,
             taskStore: pimTaskStore,
             credentials: davCredentials,
+            offlineQueue: pimOfflineWriteQueue,
             googleAccessToken: configuration.googlePIMAccessTokenProvider
+        )
+        let pimOfflineWriteReplayer = PIMOfflineWriteReplayer(
+            queue: pimOfflineWriteQueue,
+            coordinator: pimSourceCoordinator,
+            eventWriteService: pimEventWriteService,
+            contactWriteService: pimContactWriteService,
+            taskWriteService: pimTaskWriteService
         )
 
         // ADR-0072 #14: Drive rides the shared Google grant — the
@@ -330,17 +407,17 @@ public enum AppSessionFactory {
                 )
             }
 
+        let mockRegistry = PersistentMockBackendRegistry()
+
         #if DEBUG
         if configuration.isDemoModeRequested() {
-            let mock = configuration.makeDemoBackend()
+            let mock = mockRegistry.make(configuration.makeDemoBackend)
             let store = InMemoryAccountStore(accounts: [mock.account], current: mock.account)
             return AppSession(
                 backend: mock,
                 accountStore: store,
                 tokenStore: KeychainTokenStore(),
-                loginCoordinator: {
-                    AppSession.LoginResult(backend: mock, account: mock.account)
-                },
+                loginCoordinator: { try await mockRegistry.login(configuration.makeDemoBackend) },
                 imapAccountDiscoveryCoordinator: { emailAddress in
                     // Offline discovery only: the built-in profile table
                     // and manual fallback need no DNS/autoconfig calls, so
@@ -352,6 +429,9 @@ public enum AppSessionFactory {
                         forEmailAddress: emailAddress
                     )
                 },
+                signOutCoordinator: { account in
+                    _ = try await mockRegistry.purge(accountID: account.id)
+                },
                 pimSourceCoordinator: pimSourceCoordinator,
                 pimCollectionService: pimCollectionService,
                 pimEventSyncService: pimEventSyncService,
@@ -360,6 +440,8 @@ public enum AppSessionFactory {
                 pimEventWriteService: pimEventWriteService,
                 pimContactWriteService: pimContactWriteService,
                 pimTaskWriteService: pimTaskWriteService,
+                pimOfflineWriteQueue: pimOfflineWriteQueue,
+                pimOfflineWriteReplayer: pimOfflineWriteReplayer,
                 googleDriveFeature: googleDriveFeature,
                 aiProviderAssignmentCleanup: cleanupAIProviderAssignment
             )
@@ -374,6 +456,10 @@ public enum AppSessionFactory {
                 .appendingPathComponent("Brev/Drafts")
         )
         let tokenStore = KeychainTokenStore()
+        let jmapConnector = JMAPAccountConnector.standard(
+            configurationStore: UserDefaultsJMAPAccountConfigurationStore(),
+            tokenStore: tokenStore
+        )
         let connector = IMAPAccountConnector.standard(
             accountStore: accountStore,
             configurationStore: configurationStore,
@@ -391,8 +477,7 @@ public enum AppSessionFactory {
 
         #if DEBUG
         let demoLoginCoordinator: AppSession.DemoLoginCoordinator? = {
-            let mock = configuration.makeDemoBackend()
-            return AppSession.LoginResult(backend: mock, account: mock.account)
+            try await mockRegistry.login(configuration.makeDemoBackend)
         }
         #else
         let demoLoginCoordinator: AppSession.DemoLoginCoordinator? = nil
@@ -434,6 +519,13 @@ public enum AppSessionFactory {
             imapAccountValidationCoordinator: { request in
                 try await connector.validate(request)
             },
+            jmapAccountSetupCoordinator: configuration.jmapAccountSetupCoordinator ?? { request in
+                let connected = try await jmapConnector.provision(request)
+                return AppSession.LoginResult(
+                    backend: connected.backend,
+                    account: connected.account
+                )
+            },
             imapOAuthSetupCoordinator: { request in
                 let connected = try await connector.provisionAndConnectOAuth(request)
                 return AppSession.LoginResult(
@@ -462,6 +554,16 @@ public enum AppSessionFactory {
                     }
                     return try await googleOAuthRestoreCoordinator(account)
                 }
+                if account.backendIdentifier == BrevAccount.jmapBackendIdentifier {
+                    if let jmapRestoreCoordinator = configuration.jmapRestoreCoordinator {
+                        return try await jmapRestoreCoordinator(account)
+                    }
+                    guard let connected = try await jmapConnector.restore(account) else { return nil }
+                    return AppSession.LoginResult(
+                        backend: connected.backend,
+                        account: connected.account
+                    )
+                }
                 guard let backend = try await connector.restore(account) else {
                     return nil
                 }
@@ -469,11 +571,20 @@ public enum AppSessionFactory {
             },
             demoLoginCoordinator: demoLoginCoordinator,
             signOutCoordinator: { account in
+                if try await mockRegistry.purge(accountID: account.id) { return }
                 if account.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier {
                     guard let coordinator = configuration.googleOAuthRemovalCoordinator else {
                         throw AppSessionFactoryError.missingGoogleOAuthRemovalCoordinator
                     }
                     try await coordinator(account.id)
+                    return
+                }
+                if account.backendIdentifier == BrevAccount.jmapBackendIdentifier {
+                    if let jmapRemovalCoordinator = configuration.jmapRemovalCoordinator {
+                        try await jmapRemovalCoordinator(account.id)
+                    } else {
+                        try await jmapConnector.remove(accountID: account.id)
+                    }
                     return
                 }
                 await connector.removeAccount(account.id)
@@ -486,6 +597,8 @@ public enum AppSessionFactory {
             pimEventWriteService: pimEventWriteService,
             pimContactWriteService: pimContactWriteService,
             pimTaskWriteService: pimTaskWriteService,
+            pimOfflineWriteQueue: pimOfflineWriteQueue,
+            pimOfflineWriteReplayer: pimOfflineWriteReplayer,
             googleDriveFeature: googleDriveFeature,
             googlePIMEnablementCoordinator: configuration.googlePIMEnablementCoordinator,
             aiProviderAssignmentCleanup: cleanupAIProviderAssignment

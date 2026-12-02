@@ -23,6 +23,7 @@ public actor PIMSourceCoordinator {
     private let store: any PIMSourceStore
     private let credentials: any CalDAVCredentialStore
     private let localData: any PIMSourceLocalDataStore
+    private let offlineWriteQueue: PIMOfflineWriteQueue?
     private let davClient: PIMDAVClient
     private let now: () -> Date
     private let changeBroadcaster = PIMSourceChangeBroadcaster()
@@ -33,12 +34,14 @@ public actor PIMSourceCoordinator {
         store: any PIMSourceStore,
         credentials: any CalDAVCredentialStore,
         localData: any PIMSourceLocalDataStore,
+        offlineWriteQueue: PIMOfflineWriteQueue? = nil,
         davClient: PIMDAVClient = PIMDAVClient(),
         now: @escaping () -> Date = Date.init
     ) {
         self.store = store
         self.credentials = credentials
         self.localData = localData
+        self.offlineWriteQueue = offlineWriteQueue
         self.davClient = davClient
         self.now = now
     }
@@ -149,6 +152,9 @@ public actor PIMSourceCoordinator {
         }
         sources?[source.id] = source
         changeBroadcaster.emit()
+        if source.kind == .contacts {
+            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        }
         return source
     }
 
@@ -189,6 +195,9 @@ public actor PIMSourceCoordinator {
         try await store.save(source)
         sources?[source.id] = source
         changeBroadcaster.emit()
+        if source.kind == .contacts {
+            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        }
         return source
     }
 
@@ -303,6 +312,7 @@ public actor PIMSourceCoordinator {
         let source = try await requireSource(sourceID)
         // Mutable data goes first: a retained cache must never resume sync
         // or submit writes for a removed source.
+        try await offlineWriteQueue?.clearPendingWrites(for: sourceID)
         try await localData.deleteSyncAndDraftData(for: sourceID)
         if let credentialAccount = source.credentialAccount {
             try await credentials.deleteCredential(for: credentialAccount)
@@ -315,6 +325,9 @@ public actor PIMSourceCoordinator {
         try await store.deleteSource(id: sourceID)
         sources?[sourceID] = nil
         changeBroadcaster.emit()
+        if source.kind == .contacts {
+            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        }
     }
 
     // MARK: - Internals
@@ -346,6 +359,9 @@ public actor PIMSourceCoordinator {
         try await store.save(source)
         sources?[id] = source
         changeBroadcaster.emit()
+        if source.kind == .contacts {
+            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        }
         return source
     }
 

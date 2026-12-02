@@ -54,8 +54,34 @@ enum MailSearchDatePreset: String, CaseIterable, Hashable, Sendable {
     }
 
     init?(phrase: String) {
-        guard let preset = Self.allCases.first(where: { $0.phrase == phrase.lowercased() }) else { return nil }
+        guard let preset = Self.allCases.first(where: { $0.phrases.contains(phrase.lowercased()) }) else { return nil }
         self = preset
+    }
+
+    /// Accepted query syntax, independent of the system language.
+    var phrases: [String] {
+        switch self {
+        case .today: [phrase, "i dag"]
+        case .yesterday: [phrase, "i går"]
+        case .lastWeek: [phrase, "forrige uke", "sist uke"]
+        case .thisMonth: [phrase, "denne måneden"]
+        case .lastMonth: [phrase, "forrige måned"]
+        }
+    }
+
+    func interval(at date: Date, calendar: Calendar) -> DateInterval? {
+        let component: Calendar.Component
+        let offset: Int
+        switch self {
+        case .today: (component, offset) = (.day, 0)
+        case .yesterday: (component, offset) = (.day, -1)
+        case .lastWeek: (component, offset) = (.weekOfYear, -1)
+        case .thisMonth: (component, offset) = (.month, 0)
+        case .lastMonth: (component, offset) = (.month, -1)
+        }
+        guard let current = calendar.dateInterval(of: component, for: date),
+              let start = calendar.date(byAdding: component, value: offset, to: current.start) else { return nil }
+        return calendar.dateInterval(of: component, for: start)
     }
 
     var title: String {
@@ -77,18 +103,22 @@ enum MailSearchDatePreset: String, CaseIterable, Hashable, Sendable {
 enum MailSearchToken: Hashable, Identifiable, Sendable {
     case field(MailSearchTextField)
     case sender(email: String, name: String?)
+    case folder(SearchFolderPhrase)
     case unread
     case flagged
     case hasAttachment
+    case cachedPDF
     case date(MailSearchDatePreset)
 
     var id: String {
         switch self {
         case .field(let field): "field:\(field.rawValue)"
         case .sender(let email, _): "sender:\(email.lowercased())"
+        case .folder(let phrase): "folder:\(phrase.role.rawValue)"
         case .unread: "unread"
         case .flagged: "flagged"
         case .hasAttachment: "attachment"
+        case .cachedPDF: "cachedPDF"
         case .date(let preset): "date:\(preset.rawValue)"
         }
     }
@@ -98,6 +128,8 @@ enum MailSearchToken: Hashable, Identifiable, Sendable {
         switch self {
         case .field(let field):
             field.title
+        case .folder(let phrase):
+            phrase.title
         case .sender(let email, let name):
             String(format: String(localized: "From: %@", bundle: .module), name?.isEmpty == false ? name! : email)
         case .unread:
@@ -106,6 +138,8 @@ enum MailSearchToken: Hashable, Identifiable, Sendable {
             String(localized: "Flagged", bundle: .module)
         case .hasAttachment:
             String(localized: "Has attachments", bundle: .module)
+        case .cachedPDF:
+            CachedPDFClause.title
         case .date(let preset):
             preset.title
         }
@@ -114,10 +148,11 @@ enum MailSearchToken: Hashable, Identifiable, Sendable {
     var symbolName: String {
         switch self {
         case .field(.from), .sender: "person"
+        case .folder: "folder"
         case .field(.subject): "text.alignleft"
         case .unread: "envelope.badge"
         case .flagged: "flag"
-        case .hasAttachment: "paperclip"
+        case .hasAttachment, .cachedPDF: "paperclip"
         case .date: "calendar"
         }
     }
@@ -126,10 +161,13 @@ enum MailSearchToken: Hashable, Identifiable, Sendable {
     fileprivate var queryPhrase: String? {
         switch self {
         case .field: nil
-        case .sender(let email, _): "from \(email)"
+        case .folder(let phrase): phrase.text
+        case .sender(let email, _):
+            email.contains(where: \.isWhitespace) ? "from \"\(email)\"" : "from \(email)"
         case .unread: "unread"
         case .flagged: "flagged"
         case .hasAttachment: "has attachments"
+        case .cachedPDF: "pdf"
         case .date(let preset): preset.phrase
         }
     }
@@ -183,10 +221,12 @@ enum MailSearchTokens {
         for chip in plan.chips {
             switch chip.kind {
             case .keyword, .subject: break
+            case .folder: if let phrase = plan.folderPhrase { tokens.append(.folder(phrase)) }
             case .sender: tokens.append(.sender(email: chip.value, name: nil))
             case .date: MailSearchDatePreset(phrase: chip.value).map { tokens.append(.date($0)) }
             case .unread: tokens.append(.unread)
             case .attachment: tokens.append(.hasAttachment)
+            case .cachedPDF: tokens.append(.cachedPDF)
             case .flagged: tokens.append(.flagged)
             }
         }

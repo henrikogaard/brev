@@ -23,6 +23,8 @@ public struct BrevAccount: Sendable, Hashable, Identifiable, Codable {
     public static let imapSMTPBackendDisplayName = "IMAP/SMTP"
     public static let gmailAPIBackendIdentifier = "gmail-api"
     public static let gmailAPIBackendDisplayName = "Gmail"
+    public static let jmapBackendIdentifier = "jmap"
+    public static let jmapBackendDisplayName = "JMAP"
     /// Backend identifier of the session-scoped demo/preview mailbox.
     /// Demo accounts are never persisted to the account store — they
     /// cannot be restored, and a persisted record surfaces as a permanent
@@ -52,6 +54,15 @@ public struct BrevAccount: Sendable, Hashable, Identifiable, Codable {
         let normalized = subject
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return "\(gmailAPIBackendIdentifier):\(normalized)"
+    }
+
+    /// Canonical account id for a JMAP account derived from its normalized
+    /// email address.
+    public static func jmapAccountID(forEmailAddress emailAddress: String) -> String {
+        let normalized = emailAddress
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return "\(jmapBackendIdentifier):\(normalized)"
     }
 
     public init(
@@ -127,6 +138,8 @@ public struct BrevAccount: Sendable, Hashable, Identifiable, Codable {
         switch identifier {
         case gmailAPIBackendIdentifier:
             gmailAPIBackendDisplayName
+        case jmapBackendIdentifier:
+            jmapBackendDisplayName
         case imapSMTPBackendIdentifier:
             imapSMTPBackendDisplayName
         default:
@@ -283,6 +296,9 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
     public let subject: String
     public let snippet: String
     public let date: Date
+    /// Server-recorded delivery timestamp (for example IMAP `INTERNALDATE`),
+    /// distinct from the sender-controlled RFC 5322 `Date:` header used for display.
+    public var internalDate: Date?
     public var isRead: Bool
     public var isFlagged: Bool
     public var isAnswered: Bool
@@ -340,6 +356,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
         subject: String,
         snippet: String,
         date: Date,
+        internalDate: Date? = nil,
         isRead: Bool = false,
         isFlagged: Bool = false,
         isAnswered: Bool = false,
@@ -366,6 +383,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
         self.subject = subject
         self.snippet = snippet
         self.date = date
+        self.internalDate = internalDate
         self.isRead = isRead
         self.isFlagged = isFlagged
         self.isAnswered = isAnswered
@@ -389,6 +407,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
         case subject
         case snippet
         case date
+        case internalDate
         case isRead
         case isFlagged
         case isAnswered
@@ -414,6 +433,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
         subject = try container.decode(String.self, forKey: .subject)
         snippet = try container.decode(String.self, forKey: .snippet)
         date = try container.decode(Date.self, forKey: .date)
+        internalDate = try container.decodeIfPresent(Date.self, forKey: .internalDate)
         isRead = try container.decode(Bool.self, forKey: .isRead)
         isFlagged = try container.decode(Bool.self, forKey: .isFlagged)
         isAnswered = try container.decode(Bool.self, forKey: .isAnswered)
@@ -441,6 +461,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
         try container.encode(subject, forKey: .subject)
         try container.encode(snippet, forKey: .snippet)
         try container.encode(date, forKey: .date)
+        try container.encodeIfPresent(internalDate, forKey: .internalDate)
         try container.encode(isRead, forKey: .isRead)
         try container.encode(isFlagged, forKey: .isFlagged)
         try container.encode(isAnswered, forKey: .isAnswered)
@@ -620,6 +641,35 @@ public struct DraftQuoteBoundary: Sendable, Hashable, Codable {
     }
 }
 
+/// Optional user request to create a reminder if a sent message gets no reply.
+public struct DraftNoReplyFollowUpRequest: Sendable, Hashable, Codable {
+    /// The fixed delay chosen by the compose action.
+    public static let threeDayDelay: TimeInterval = 3 * 24 * 60 * 60
+
+    /// The exact RFC Message-ID expected on the outbound message.
+    public let expectedMessageID: String
+    /// The fixed reminder delay in seconds.
+    public let delay: TimeInterval
+
+    /// Creates the fixed three-day request for an exact outbound RFC Message-ID.
+    public init(expectedMessageID: String) {
+        self.expectedMessageID = expectedMessageID
+        delay = Self.threeDayDelay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case expectedMessageID
+        case delay
+    }
+
+    /// Decodes the request while preserving its fixed three-day delay.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        expectedMessageID = try container.decode(String.self, forKey: .expectedMessageID)
+        delay = Self.threeDayDelay
+    }
+}
+
 public struct Draft: Sendable, Hashable, Identifiable, Codable {
     public let id: String // local UUID, stable across remote saves
     public var remoteID: String?
@@ -636,6 +686,8 @@ public struct Draft: Sendable, Hashable, Identifiable, Codable {
     public var htmlBody: String
     public var attachmentIDs: [String]
     public var scheduledFor: Date?
+    /// Optional no-reply request carried through draft saves and sends.
+    public var followUpRequest: DraftNoReplyFollowUpRequest?
     public var readReceiptRequest: ReadReceiptRequest?
     public var readReceiptResponse: ReadReceiptResponse?
     /// Requested end-to-end security for this message (ADR-0021). Carried from
@@ -645,6 +697,7 @@ public struct Draft: Sendable, Hashable, Identifiable, Codable {
     /// Saved quote position, absent for new messages and older saved replies.
     public var quoteBoundary: DraftQuoteBoundary?
 
+    /// Creates a draft with optional no-reply follow-up intent.
     public init(
         id: String,
         remoteID: String? = nil,
@@ -659,6 +712,7 @@ public struct Draft: Sendable, Hashable, Identifiable, Codable {
         htmlBody: String = "",
         attachmentIDs: [String] = [],
         scheduledFor: Date? = nil,
+        followUpRequest: DraftNoReplyFollowUpRequest? = nil,
         readReceiptRequest: ReadReceiptRequest? = nil,
         readReceiptResponse: ReadReceiptResponse? = nil,
         securityMode: OutboundMessageSecurityMode = .none,
@@ -677,14 +731,14 @@ public struct Draft: Sendable, Hashable, Identifiable, Codable {
         self.htmlBody = htmlBody
         self.attachmentIDs = attachmentIDs
         self.scheduledFor = scheduledFor
+        self.followUpRequest = followUpRequest
         self.readReceiptRequest = readReceiptRequest
         self.readReceiptResponse = readReceiptResponse
         self.securityMode = securityMode
         self.quoteBoundary = quoteBoundary
     }
 
-    // Custom decoder so drafts persisted before `securityMode` existed still
-    // decode (defaulting to `.none`) instead of failing with `keyNotFound`.
+    /// Decodes older drafts without requiring fields added in later versions.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -700,6 +754,7 @@ public struct Draft: Sendable, Hashable, Identifiable, Codable {
         htmlBody = try container.decodeIfPresent(String.self, forKey: .htmlBody) ?? ""
         attachmentIDs = try container.decodeIfPresent([String].self, forKey: .attachmentIDs) ?? []
         scheduledFor = try container.decodeIfPresent(Date.self, forKey: .scheduledFor)
+        followUpRequest = try container.decodeIfPresent(DraftNoReplyFollowUpRequest.self, forKey: .followUpRequest)
         readReceiptRequest = try container.decodeIfPresent(
             ReadReceiptRequest.self, forKey: .readReceiptRequest
         )
@@ -861,6 +916,36 @@ public struct SearchQuery: Sendable, Hashable, Codable {
     /// server-side search) and the local SQLite/FTS search index.
     /// Text matching is case- and diacritic-insensitive.
     public func matches(_ header: MessageHeader) -> Bool {
+        guard matchesMetadata(header) else { return false }
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedText.isEmpty {
+            let needle = Self.normalizedSearchString(trimmedText)
+            let matchText = Self.normalizedContains(header.subject, needle)
+                || Self.normalizedContains(header.snippet, needle)
+                || Self.normalizedContains(header.from.email, needle)
+                || Self.normalizedContains(header.from.name ?? "", needle)
+                || header.to.contains {
+                    Self.normalizedContains($0.email, needle)
+                        || Self.normalizedContains($0.name ?? "", needle)
+                }
+                || header.cc.contains {
+                    Self.normalizedContains($0.email, needle)
+                        || Self.normalizedContains($0.name ?? "", needle)
+                }
+                || header.bcc.contains {
+                    Self.normalizedContains($0.email, needle)
+                        || Self.normalizedContains($0.name ?? "", needle)
+                }
+            if !matchText { return false }
+        }
+        return true
+    }
+
+    /// Evaluates every structured filter predicate (`isUnread`, `isFlagged`,
+    /// `hasAttachments`, `folderScope`, `dateRange`, `from`, `to`, `subject`)
+    /// without checking the free-text `text` query. Used when `text` is matched
+    /// separately against cached body text or local attachment FTS hits.
+    public func matchesMetadata(_ header: MessageHeader) -> Bool {
         // Cheap predicates first: folder scope, flags, and the date range
         // reject most rows without paying for string normalization.
         if let isUnread, header.isRead == isUnread { return false }
@@ -903,28 +988,16 @@ public struct SearchQuery: Sendable, Hashable, Codable {
             )
             if !Self.normalizedContains(header.subject, needle) { return false }
         }
-        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedText.isEmpty {
-            let needle = Self.normalizedSearchString(trimmedText)
-            let matchText = Self.normalizedContains(header.subject, needle)
-                || Self.normalizedContains(header.snippet, needle)
-                || Self.normalizedContains(header.from.email, needle)
-                || Self.normalizedContains(header.from.name ?? "", needle)
-                || header.to.contains {
-                    Self.normalizedContains($0.email, needle)
-                        || Self.normalizedContains($0.name ?? "", needle)
-                }
-                || header.cc.contains {
-                    Self.normalizedContains($0.email, needle)
-                        || Self.normalizedContains($0.name ?? "", needle)
-                }
-                || header.bcc.contains {
-                    Self.normalizedContains($0.email, needle)
-                        || Self.normalizedContains($0.name ?? "", needle)
-                }
-            if !matchText { return false }
-        }
         return true
+    }
+
+    /// Returns `true` when `value` contains the normalized free-text `text`
+    /// query (or when `text` is empty).
+    public func matchesText(_ value: String) -> Bool {
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedText.isEmpty else { return true }
+        let needle = Self.normalizedSearchString(trimmedText)
+        return Self.normalizedContains(value, needle)
     }
 
     /// `normalizedNeedle` must already be folded via `normalizedSearchString`;

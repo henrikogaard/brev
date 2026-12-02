@@ -44,6 +44,32 @@ struct LocalMailBackendTests {
         #expect(backend.hasFolders == false)
     }
 
+    @Test("locally stored files contribute attachments only from the selected folder")
+    func localAttachments() async throws {
+        let (backend, store) = Self.makeBackend()
+        let one = try await backend.createFolder(name: "First", parentID: nil)
+        let two = try await backend.createFolder(name: "Second", parentID: nil)
+        let raw = """
+        From: ada@example.org
+        Subject: Notes
+        MIME-Version: 1.0
+        Content-Type: multipart/mixed; boundary="test-boundary"
+
+        --test-boundary
+        Content-Type: application/pdf
+        Content-Disposition: attachment; filename="notes.pdf"
+        Content-Transfer-Encoding: base64
+
+        dGVzdA==
+        --test-boundary--
+        """
+        let ref = try await store.append(rawMessage: Data(raw.utf8), flags: [], folderID: two.id)
+        #expect(await backend.cachedAttachmentMessages(in: [one]).isEmpty)
+        let matches = await backend.cachedAttachmentMessages(in: [two])
+        #expect(matches.map(\.header.id) == [LocalMailBackend.messageID(for: ref)])
+        #expect(matches.first?.body.attachments.first?.name == "notes.pdf")
+    }
+
     @Test("createFolder then folders() lists it and flips hasFolders")
     func folderLifecycle() async throws {
         let (backend, _) = Self.makeBackend()
@@ -80,6 +106,52 @@ struct LocalMailBackendTests {
         #expect(header.messageID == "<m1@example.com>")
         #expect(header.folderID == folder.id)
         #expect(header.id.hasPrefix("\(folder.id):"))
+    }
+
+    @Test("cached headers return the complete local folder and reject foreign scope")
+    func cachedHeadersAreCompleteAndScoped() async throws {
+        let (backend, _) = Self.makeBackend()
+        try await backend.connect()
+        let folder = try await backend.createFolder(name: "Saved", parentID: nil)
+        let messages = (0 ..< 201).map { index in
+            ImportedMessage(
+                headers: [
+                    ("From", "Alice <alice@example.com>"),
+                    ("Subject", "Cached \(index)"),
+                    ("Message-ID", "<cached-\(index)@example.com>"),
+                ],
+                bodyData: Data("body \(index)".utf8)
+            )
+        }
+        let summary = try await backend.importMessages(messages, into: folder)
+        #expect(summary.importedCount == 201)
+        let renamedFolder = try await backend.renameFolder(id: folder.id, name: "Renamed")
+        #expect(renamedFolder.id == folder.id)
+        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: LocalMailBackend.accountID)
+
+        // A folder value retained before rename remains valid by its stable ID.
+        let headers = try await backend.cachedMessageHeaders(in: folder, sourceID: sourceID)
+
+        #expect(headers.count == 201)
+        #expect(headers.allSatisfy { $0.folderID == folder.id })
+        await #expect(throws: (any Error).self) {
+            try await backend.cachedMessageHeaders(
+                in: folder,
+                sourceID: MailSourceID(accountID: "foreign", mailboxID: LocalMailBackend.accountID)
+            )
+        }
+        await #expect(throws: (any Error).self) {
+            try await backend.cachedMessageHeaders(
+                in: Folder(id: "unknown", name: "Foreign", role: .custom),
+                sourceID: sourceID
+            )
+        }
+        await #expect(throws: (any Error).self) {
+            try await backend.cachedMessageHeaders(
+                in: folder,
+                sourceID: MailSourceID(accountID: backend.account.id, mailboxID: "foreign")
+            )
+        }
     }
 
     @Test("body and rawSource return stored bytes")

@@ -157,12 +157,25 @@ if command -v create-dmg >/dev/null 2>&1; then
 else
   echo "  WARN: create-dmg not found; using hdiutil fallback packaging" >&2
   ln -s /Applications "$STAGING_DIR/Applications"
-  hdiutil create \
-    -volname "$VOLUME_NAME" \
-    -srcfolder "$STAGING_DIR" \
-    -ov \
-    -format UDZO \
-    "$DMG_PATH"
+  hdiutil_status=0
+  for attempt in 1 2 3 4 5; do
+    rm -f "$DMG_PATH"
+    if hdiutil create \
+      -volname "$VOLUME_NAME" \
+      -srcfolder "$STAGING_DIR" \
+      -ov \
+      -format UDZO \
+      "$DMG_PATH"; then
+      hdiutil_status=0
+      break
+    else
+      hdiutil_status=$?
+    fi
+    sleep "$attempt"
+  done
+  if [[ "$hdiutil_status" -ne 0 ]]; then
+    exit "$hdiutil_status"
+  fi
 fi
 
 if [[ "$SKIP_NOTARIZE" == "false" ]]; then

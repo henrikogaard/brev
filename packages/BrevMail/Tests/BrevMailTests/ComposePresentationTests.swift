@@ -25,25 +25,49 @@ struct ComposePresentationTests {
         #expect(metrics.minHeight == nil)
     }
 
-    @Test("phone compose chrome stays compact even when the sheet reports regular width")
-    func phoneComposeChromeStaysCompactForRegularSheetWidth() {
+    @Test("phone compose adapts to unfolded regular size classes while keeping landscape compact")
+    func phoneComposeAdaptsToUnfoldedRegularSizeClasses() {
+        // Unfolded foldable (regular width + regular height) gets regular iOS layout.
         #expect(ComposeLayoutPolicy.platform(
             horizontalSizeClassIsCompact: false,
             isAccessibilitySize: false,
-            deviceClass: .phone
+            deviceClass: .phone,
+            verticalSizeClassIsCompact: false
+        ) == .regularIOS)
+        // Standard iPhone Pro Max landscape (regular width + compact height) stays compact.
+        #expect(ComposeLayoutPolicy.platform(
+            horizontalSizeClassIsCompact: false,
+            isAccessibilitySize: false,
+            deviceClass: .phone,
+            verticalSizeClassIsCompact: true
         ) == .compactIOS)
+        // Outer cover / standard portrait stays compact.
+        #expect(ComposeLayoutPolicy.platform(
+            horizontalSizeClassIsCompact: true,
+            isAccessibilitySize: false,
+            deviceClass: .phone,
+            verticalSizeClassIsCompact: false
+        ) == .compactIOS)
+        // Accessibility text sizes always keep the scrollable accessibility layout on iOS.
         #expect(ComposeLayoutPolicy.platform(
             horizontalSizeClassIsCompact: false,
             isAccessibilitySize: true,
-            deviceClass: .phone
+            deviceClass: .phone,
+            verticalSizeClassIsCompact: false
+        ) == .compactIOSAccessibility)
+        #expect(ComposeLayoutPolicy.platform(
+            horizontalSizeClassIsCompact: false,
+            isAccessibilitySize: true,
+            deviceClass: .pad,
+            verticalSizeClassIsCompact: false
         ) == .compactIOSAccessibility)
     }
 
-    @Test("regular iOS compose chrome fits the narrowest regular-width iPad scene")
+    @Test("regular iOS compose lets the system sheet container size without clipping narrow regular scenes")
     func regularIOSComposeChromeFitsNarrowestRegularWidthIPadScene() {
         #expect(ComposeLayoutPolicy.frameMetrics(for: .regularIOS) == ComposeFrameMetrics(
-            minWidth: 660,
-            minHeight: 560
+            minWidth: nil,
+            minHeight: nil
         ))
     }
 
@@ -169,7 +193,7 @@ struct ComposePresentationTests {
     func compactComposeSeparatesPrimaryAndUtilityActions() {
         let layout = ComposePresentation.toolbarActionLayout(for: .compactIOSAccessibility)
 
-        #expect(layout.primaryActions == [.close, .send])
+        #expect(layout.primaryActions == [.close, .scheduleSend, .send])
         #expect(layout.utilityActions == [.attach, .format, .moreActions])
         #expect(layout.overflowActions == [
             .templates,
@@ -199,10 +223,11 @@ struct ComposePresentationTests {
     @Test("regular iPad uses the same primary and utility action split")
     func regularToolbarFitsNarrowIPadScene() {
         let layout = ComposePresentation.toolbarActionLayout(for: .regularIOS)
-        #expect(layout.primaryActions == [.close, .send])
+        #expect(layout.primaryActions == [.close, .scheduleSend, .send])
         #expect(layout.utilityActions == [.attach, .format, .moreActions])
         #expect(layout.overflowActions.contains(.signature))
         #expect(layout.overflowActions.contains(.security))
+        #expect(layout.overflowActions.contains(.scheduleSend))
         #expect(!layout.overflowActions.contains(.attach))
     }
 
@@ -210,7 +235,7 @@ struct ComposePresentationTests {
     func macOSToolbarKeepsOnlyCommonActionsDirect() {
         let layout = ComposePresentation.toolbarActionLayout(for: .macOS)
 
-        #expect(layout.primaryActions == [.attach, .format, .send, .moreActions])
+        #expect(layout.primaryActions == [.attach, .format, .send, .scheduleSend, .moreActions])
         #expect(layout.utilityActions.isEmpty)
         #expect(layout.overflowActions == [
             .templates,
@@ -270,5 +295,56 @@ struct ComposePresentationTests {
         #expect(ComposeToolbarAction.preview.accessibilityLabel == "Preview")
         #expect(ComposeToolbarAction.moreActions.accessibilityLabel == "Compose actions")
         #expect(ComposeToolbarAction.scheduleSend.accessibilityLabel == "Schedule send")
+    }
+
+    @Test("iOS landscape compose scrolls headers with body and compacts vertical bars (#362)")
+    func iOSLandscapeComposeUsesScrollableLayoutAndCompactBars() {
+        #expect(ComposeLayoutPolicy.usesScrollableFieldLayout(platform: .compactIOS, isCompactVertical: true))
+        #expect(ComposeLayoutPolicy.usesScrollableFieldLayout(platform: .regularIOS, isCompactVertical: true))
+        #expect(ComposeLayoutPolicy.usesScrollableFieldLayout(platform: .compactIOSAccessibility, isCompactVertical: false))
+        #expect(!ComposeLayoutPolicy.usesScrollableFieldLayout(platform: .compactIOS, isCompactVertical: false))
+        #expect(!ComposeLayoutPolicy.usesScrollableFieldLayout(platform: .macOS, isCompactVertical: true))
+
+        #expect(ComposeLayoutPolicy.scrollableBodyMinHeight(platform: .compactIOS, isCompactVertical: true) == 160)
+        #expect(ComposeLayoutPolicy.scrollableBodyMinHeight(platform: .compactIOSAccessibility, isCompactVertical: false) == 240)
+        #expect(ComposeLayoutPolicy.scrollableBodyMinHeight(platform: .compactIOS, isCompactVertical: false) == nil)
+        #expect(ComposeLayoutPolicy.scrollableBodyMinHeight(platform: .macOS, isCompactVertical: true) == nil)
+
+        let landscapeMetrics = ComposeLayoutPolicy.toolbarMetrics(for: .compactIOS, isCompactVertical: true)
+        #expect(landscapeMetrics.height == 44)
+        #expect(landscapeMetrics.utilityHeight == 44)
+        #expect(landscapeMetrics.hitTargetSize == 44)
+    }
+
+    @Test("iOS compose Send circle stays proportionate inside a 44 pt tap target")
+    func iOSComposeSendCircleStaysProportionateInsideTapTarget() {
+        for platform in [ComposeLayoutPlatform.compactIOS, .compactIOSAccessibility, .regularIOS] {
+            let diameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: platform)
+            let metrics = ComposeLayoutPolicy.toolbarMetrics(for: platform, isCompactVertical: true)
+            #expect((34 ... 36).contains(diameter))
+            #expect(metrics.hitTargetSize >= 44)
+            #expect(diameter < metrics.hitTargetSize)
+        }
+        #expect(ComposeLayoutPolicy.sendButtonVisualDiameter(for: .macOS) == 36)
+    }
+
+    @Test("ComposeLiquidGlass respects Reduce Transparency accessibility setting")
+    func composeLiquidGlassRespectsReduceTransparency() {
+        #expect(!ComposeLiquidGlass.isEnabled(reduceTransparency: true))
+        #expect(!ComposeLiquidGlass.usesSoftTopScrollEdge(reduceTransparency: true))
+    }
+
+    @Test("macOS floating formatting bar reserves scrollable bottom inset only while visible")
+    func macFloatingFormattingBarBottomInsetTracksVisibility() {
+        #expect(ComposeLiquidGlass.macFloatingFormattingBarBottomInset(isVisible: false) == 0)
+        #expect(ComposeLiquidGlass.macFloatingFormattingBarBottomInset(isVisible: true) > 0)
+    }
+
+    @Test("macOS Format toolbar toggle disables during HTML Preview or blocked interaction")
+    func macFormatToggleDisablesDuringHTMLPreviewAndBlockedInteraction() {
+        #expect(!ComposeLiquidGlass.isMacFormatToggleDisabled(isInteractionBlocked: false, showsHTMLPreview: false))
+        #expect(ComposeLiquidGlass.isMacFormatToggleDisabled(isInteractionBlocked: false, showsHTMLPreview: true))
+        #expect(ComposeLiquidGlass.isMacFormatToggleDisabled(isInteractionBlocked: true, showsHTMLPreview: false))
+        #expect(ComposeLiquidGlass.isMacFormatToggleDisabled(isInteractionBlocked: true, showsHTMLPreview: true))
     }
 }

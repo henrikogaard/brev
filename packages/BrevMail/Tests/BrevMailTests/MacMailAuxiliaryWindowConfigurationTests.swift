@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 @testable import BrevMail
+import BrevThemes
 import SwiftUI
 import Testing
 
@@ -204,11 +205,16 @@ struct MacMailAuxiliaryWindowConfigurationTests {
 
         #expect(MacComposeToolbarItemIdentifier.defaultOrder == [
             MacComposeToolbarItemIdentifier.send,
+            MacComposeToolbarItemIdentifier.scheduleSend,
             .flexibleSpace,
             MacComposeToolbarItemIdentifier.format,
             MacComposeToolbarItemIdentifier.attachment,
             MacComposeToolbarItemIdentifier.more
         ])
+        #expect(
+            MacComposeToolbarItemIdentifier.itemWidth(for: MacComposeToolbarItemIdentifier.scheduleSend)
+                > MacComposeToolbarItemIdentifier.itemWidth(for: MacComposeToolbarItemIdentifier.send)
+        )
         #expect(configuration.title == String(localized: "New Message", bundle: .module))
     }
 
@@ -284,6 +290,88 @@ struct MacMailAuxiliaryWindowConfigurationTests {
             frame,
             visibleFrame: visibleFrame
         ) == frame)
+    }
+
+    @Test("compose toolbar delegate propagates dark and light theme appearance to hosted toolbar items")
+    @MainActor
+    func composeToolbarDelegatePropagatesThemeAppearance() throws {
+        let fixture = ComposeAcceleratorFixture(action: {})
+        let toolbar = try #require(fixture.window.toolbar)
+        fixture.delegate.updateContentViews(
+            [
+                MacComposeToolbarItemIdentifier.scheduleSend: AnyView(
+                    ComposeLaterButtonView(
+                        isScheduled: false,
+                        isEnabled: true,
+                        hitTargetSize: 28,
+                        usesToolbarStyle: true,
+                        action: {}
+                    )
+                )
+            ],
+            theme: .brevMonoDark,
+            in: toolbar
+        )
+        let scheduleItem = try #require(
+            toolbar.items.first { $0.itemIdentifier == MacComposeToolbarItemIdentifier.scheduleSend }
+        )
+        let darkHostingView = try #require(scheduleItem.view as? NSHostingView<AnyView>)
+        #expect(darkHostingView.appearance?.name == .darkAqua)
+
+        fixture.delegate.updateContentViews(
+            [
+                MacComposeToolbarItemIdentifier.scheduleSend: AnyView(
+                    ComposeLaterButtonView(
+                        isScheduled: false,
+                        isEnabled: true,
+                        hitTargetSize: 28,
+                        usesToolbarStyle: true,
+                        action: {}
+                    )
+                )
+            ],
+            theme: .brevMonoLight,
+            in: toolbar
+        )
+        #expect(darkHostingView.appearance?.name == .aqua)
+    }
+
+    @Test("compose toolbar Send item toggles prominent accent style with sendAction on macOS 26+")
+    @MainActor
+    func composeToolbarSendProminenceTracksSendAction() throws {
+        let fixture = ComposeAcceleratorFixture(action: {})
+        defer { fixture.window.close() }
+        let toolbar = try #require(fixture.window.toolbar)
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            fixture.delegate.updateContentViews(
+                [MacComposeToolbarItemIdentifier.send: AnyView(Button("Send") {})],
+                theme: .brevMonoDark,
+                in: toolbar
+            )
+            let sendItem = try #require(
+                toolbar.items.first { $0.itemIdentifier == MacComposeToolbarItemIdentifier.send }
+            )
+            #expect(sendItem.style == .prominent)
+            #expect(sendItem.backgroundTintColor != nil)
+
+            for identifier in [
+                MacComposeToolbarItemIdentifier.scheduleSend,
+                MacComposeToolbarItemIdentifier.format,
+                MacComposeToolbarItemIdentifier.attachment,
+                MacComposeToolbarItemIdentifier.more
+            ] {
+                let item = try #require(toolbar.items.first { $0.itemIdentifier == identifier })
+                #expect(item.style == .plain)
+                #expect(item.backgroundTintColor == nil)
+            }
+
+            fixture.delegate.sendAction = nil
+            #expect(sendItem.style == .plain)
+            #expect(sendItem.backgroundTintColor == nil)
+        }
+        #endif
     }
 }
 

@@ -32,6 +32,57 @@ import UIKit
 ///
 /// Use `BrevMailRootView` to switch between this view and `MessageDetailView`
 /// based on `backend.groupsMessagesIntoThreads` and thread size.
+/// Bounded pool of detached, relinquished `HTMLBodyWebViewStore` instances so
+/// `ThreadConversationView` reuses warm `WKWebView`s across thread switches and
+/// card collapses without ever sharing a store between cards or interrupting a
+/// mounted card when capacity is exceeded.
+@MainActor
+final class ThreadWebViewStoreRecycler {
+    private let capacity: Int
+    private var reusableStores: [HTMLBodyWebViewStore] = []
+    private(set) var reuseHitCount = 0
+
+    init(capacity: Int = ThreadConversationRenderPool.defaultWebViewStoreCapacity) {
+        self.capacity = max(1, capacity)
+    }
+
+    var reusableStoreCount: Int { reusableStores.count }
+
+    /// Checks out a store for exclusive ownership by one mounted, expanded card.
+    func checkout() -> HTMLBodyWebViewStore {
+        if let detachedIndex = reusableStores.firstIndex(where: { $0.isDetached }) {
+            let store = reusableStores.remove(at: detachedIndex)
+            store.prepareForReuse()
+            reuseHitCount += 1
+            return store
+        }
+        return HTMLBodyWebViewStore()
+    }
+
+    /// Accepts a store only after its owning card has relinquished all
+    /// references to it (collapsed or disappeared). Never mutates mounted views.
+    func returnDetachedStore(_ store: HTMLBodyWebViewStore) {
+        guard !reusableStores.contains(where: { $0 === store }) else { return }
+        guard store.isDetached else { return }
+        store.prepareForReuse()
+        if store.isWebViewCreated, reusableStores.count < capacity {
+            reusableStores.append(store)
+        } else {
+            store.releaseWebView()
+        }
+    }
+}
+
+/// Non-observed memo box so `ThreadConversationView` context menus do not
+/// decode workflow JSON or hit `UserDefaults` on every SwiftUI `body` pass.
+@MainActor
+private final class ThreadConversationMenuMemo {
+    var workflowState: (data: Data, value: LocalMessageWorkflowState)?
+    var followUpIndex: (revision: Int, value: FollowUpReminderIndex)?
+    var offlineRetentionRevision = -1
+    var offlineRetentionByID: [SourceMessageID: Bool] = [:]
+}
+
 @MainActor
 public struct ThreadConversationView: View {
     @Environment(\.readerCommandAction) private var readerCommandAction
@@ -65,17 +116,23 @@ public struct ThreadConversationView: View {
     let autoScrollsToExpandedMessage: Bool
     let dateTextProvider: ((MessageHeader) -> String)?
     let readerFooter: AnyView?
+    private let quickReplyFooter: ReaderQuickReplyFooter?
     private let aiBackend: (any AIBackend)?
+    private let triageStore: OnDeviceThreadTriageStore?
+    private let initialProactiveTriageInsight: ThreadTriageInsight?
     /// Shared-calendar RSVP reconciliation (#10); nil leaves the
     /// mail-only confirmation unchanged.
     let inviteReconciler: CalendarInviteReconciler?
     private let bodyRenderer = BodyRenderer()
 
     @State private var expandedMessageIDs: Set<MessageHeader.ID> = []
-    /// One pool per conversation: cards check out shared WebView stores and
-    /// stage body/CID fetches through its permit budget instead of every
-    /// expanded card owning a renderer and fetching in parallel.
+    /// Shared across thread switches: cards stage body/CID fetches through its
+    /// permit budget while `webViewStoreRecycler` keeps warm `WKWebView`s alive.
     @State private var renderPool = ThreadConversationRenderPool()
+    @State private var webViewStoreRecycler = ThreadWebViewStoreRecycler()
+    @State private var menuMemo = ThreadConversationMenuMemo()
+    @State private var followUpSettingsRevision = 0
+    @State private var offlineRetentionRevision = 0
     @State private var showUnreadOnly = false
     @State private var printExportErrorMessage: String?
     #if os(iOS)
@@ -84,14 +141,19 @@ public struct ThreadConversationView: View {
     @State private var exportShareURL: URL?
     #endif
     @State private var showAISummaryConsent = false
-    @State private var activeAISummaryRequest: ThreadAISummaryRequest?
-    @State private var aiSummaryState: ThreadAISummaryState?
+    @State private var aiSummarySession: ThreadAISummarySessionState
+    @State private var manualAISummaryTask: Task<Void, Never>?
+    @State private var loadedPlainTextByMessageID: [MessageHeader.ID: String] = [:]
+    @State private var cachedBodyRevision = 0
     @AppStorage(AIWriterSettings.Key.isEnabled) private var aiEnabled = false
     @AppStorage(AIWriterSettings.Key.consentGiven) private var aiConsentGiven = false
+    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    private var proactiveOnDeviceTriageEnabled = false
     @AppStorage(MailboxViewPreferenceKey.threadMessageOrder)
     private var threadMessageOrderRaw = MailboxThreadOrder.oldestFirst.rawValue
     @AppStorage(LocalMessageWorkflowStateStorage.storageKey)
     private var localWorkflowStateData = Data()
+    @Environment(\.localMessageWorkflowReaderState) private var injectedWorkflowState
 
     /// Creates a conversation reader with per-message actions owned by its mailbox.
     /// - Parameters:
@@ -110,6 +172,8 @@ public struct ThreadConversationView: View {
         allFolders: [Folder] = [],
         canFileLocally: Bool = false,
         aiBackend: (any AIBackend)? = nil,
+        triageStore: OnDeviceThreadTriageStore? = nil,
+        initialProactiveTriageInsight: ThreadTriageInsight? = nil,
         preloadedBodies: [MessageHeader.ID: RenderedBody] = [:],
         showsAvatars: Bool = true,
         autoScrollsToExpandedMessage: Bool = true,
@@ -126,12 +190,72 @@ public struct ThreadConversationView: View {
         self.allFolders = allFolders
         self.canFileLocally = canFileLocally
         self.aiBackend = aiBackend
+        self.triageStore = triageStore
+        self.initialProactiveTriageInsight = initialProactiveTriageInsight
         self.preloadedBodies = preloadedBodies
         self.showsAvatars = showsAvatars
         self.autoScrollsToExpandedMessage = autoScrollsToExpandedMessage
         self.dateTextProvider = dateTextProvider
         self.inviteReconciler = inviteReconciler
         self.readerFooter = readerFooter
+        quickReplyFooter = nil
+        _aiSummarySession = State(
+            initialValue: ThreadAISummarySessionState(
+                conversationIdentity: ThreadAISummarySessionState.conversationIdentity(
+                    sourceID: sourceID,
+                    accountID: backend.account.id,
+                    headers: threadHeaders
+                )
+            )
+        )
+    }
+
+    init(
+        threadHeaders: [MessageHeader],
+        backend: any MailBackend,
+        sourceID: MailSourceID? = nil,
+        mailboxLabel: String? = nil,
+        navigation: MailNavigationState,
+        isWorkBlocked: Bool = false,
+        allFolders: [Folder] = [],
+        canFileLocally: Bool = false,
+        aiBackend: (any AIBackend)? = nil,
+        triageStore: OnDeviceThreadTriageStore? = nil,
+        initialProactiveTriageInsight: ThreadTriageInsight? = nil,
+        preloadedBodies: [MessageHeader.ID: RenderedBody] = [:],
+        showsAvatars: Bool = true,
+        autoScrollsToExpandedMessage: Bool = true,
+        dateTextProvider: ((MessageHeader) -> String)? = nil,
+        inviteReconciler: CalendarInviteReconciler? = nil,
+        quickReplyFooter: ReaderQuickReplyFooter?
+    ) {
+        self.threadHeaders = threadHeaders
+        self.backend = backend
+        self.sourceID = sourceID
+        self.mailboxLabel = mailboxLabel
+        self.navigation = navigation
+        self.isWorkBlocked = isWorkBlocked
+        self.allFolders = allFolders
+        self.canFileLocally = canFileLocally
+        self.aiBackend = aiBackend
+        self.triageStore = triageStore
+        self.initialProactiveTriageInsight = initialProactiveTriageInsight
+        self.preloadedBodies = preloadedBodies
+        self.showsAvatars = showsAvatars
+        self.autoScrollsToExpandedMessage = autoScrollsToExpandedMessage
+        self.dateTextProvider = dateTextProvider
+        self.inviteReconciler = inviteReconciler
+        readerFooter = nil
+        self.quickReplyFooter = quickReplyFooter
+        _aiSummarySession = State(
+            initialValue: ThreadAISummarySessionState(
+                conversationIdentity: ThreadAISummarySessionState.conversationIdentity(
+                    sourceID: sourceID,
+                    accountID: backend.account.id,
+                    headers: threadHeaders
+                )
+            )
+        )
     }
 
     // MARK: - Derived state
@@ -216,13 +340,17 @@ public struct ThreadConversationView: View {
                     RelatedConversationFootnote(horizontalPadding: BrevSpacing.md, bottomPadding: BrevSpacing.sm)
                     #endif
 
-                    if let aiSummaryState {
+                    if let aiSummaryState = aiSummarySession.state {
                         ThreadAISummaryPanel(
                             state: aiSummaryState,
                             onRetry: aiSummaryRetryAction
                         )
                         .padding(.horizontal, BrevSpacing.md)
                         .padding(.bottom, BrevSpacing.sm)
+                    } else if let proactiveInsight = activeProactiveTriageInsight {
+                        ProactiveThreadTriageCard(insight: proactiveInsight)
+                            .padding(.horizontal, BrevSpacing.md)
+                            .padding(.bottom, BrevSpacing.sm)
                     }
 
                     LazyVStack(spacing: 0) {
@@ -238,7 +366,15 @@ public struct ThreadConversationView: View {
                                 dateTextOverride: dateTextProvider?(header),
                                 initialRenderedBody: preloadedBodies[header.id],
                                 renderPool: renderPool,
-                                inviteReconciler: inviteReconciler
+                                webViewStoreRecycler: webViewStoreRecycler,
+                                inviteReconciler: inviteReconciler,
+                                onBodyLoaded: { messageID, rendered in
+                                    if let plain = rendered.plainText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       !plain.isEmpty {
+                                        loadedPlainTextByMessageID[messageID] = plain
+                                    }
+                                    cachedBodyRevision &+= 1
+                                }
                             ) {
                                 animate(.easeInOut(duration: 0.2)) {
                                     if expandedMessageIDs.contains(header.id) {
@@ -260,9 +396,13 @@ public struct ThreadConversationView: View {
                     if hiddenReadCount > 0 {
                         hiddenReadMessagesFooter
                     }
-                    if let readerFooter {
+                    #if !os(macOS)
+                    if let quickReplyFooter {
+                        quickReplyFooter
+                    } else if let readerFooter {
                         readerFooter
                     }
+                    #endif
                 }
                 .padding(.bottom, BrevSpacing.lg)
                 .frame(maxWidth: 840)
@@ -270,10 +410,35 @@ public struct ThreadConversationView: View {
                 .frame(maxWidth: .infinity, alignment: .top)
             }
             .scrollContentBackground(.hidden)
+            .brevIOSSoftScrollEdge()
             #if os(macOS)
                 .scrollClipDisabled()
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let quickReplyFooter {
+                        quickReplyFooter
+                            .background {
+                                ReaderQuickReplyBottomFade()
+                            }
+                    } else if let readerFooter {
+                        readerFooter
+                            .background {
+                                ReaderQuickReplyBottomFade()
+                            }
+                    }
+                }
+                .modifier(ReaderSingleKeyShortcutModifier { key in
+                    let target = visibleHeaders.first { $0.id == navigation.selectedMessageID }
+                    return key.performInReader(navigation: navigation, header: target, sourceID: sourceID) { action, header in
+                        guard readerCommandAction != nil, cardMenuPresentation(for: header).action(action)?.isEnabled == true,
+                              !isCardActionBlocked(action) else { return false }
+                        performCardMenuAction(action, for: header)
+                        return true
+                    }
+                })
             #endif
                 .onAppear {
+                    followUpSettingsRevision &+= 1
+                    offlineRetentionRevision &+= 1
                     let defaultID = ThreadConversationExpansionPolicy.expandedID(
                         selectedID: navigation.readerExpansionSelectionID,
                         in: visibleHeaders
@@ -289,12 +454,31 @@ public struct ThreadConversationView: View {
                         }
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)
+                    .receive(on: DispatchQueue.main)) { _ in
+                        followUpSettingsRevision &+= 1
+                }
+                .onReceive(NotificationCenter.default.publisher(
+                    for: MessageOfflineRetentionOverrideStore.didChangeNotification
+                ).receive(on: DispatchQueue.main)) { _ in
+                    offlineRetentionRevision &+= 1
+                }
                 // Re-initialise when the selected thread changes.
+                .onChange(of: conversationIdentity) { _, newIdentity in
+                    if aiSummarySession.switchConversation(to: newIdentity) {
+                        manualAISummaryTask?.cancel()
+                        manualAISummaryTask = nil
+                    }
+                    loadedPlainTextByMessageID.removeAll()
+                    cachedBodyRevision = 0
+                }
+                .onDisappear {
+                    manualAISummaryTask?.cancel()
+                    manualAISummaryTask = nil
+                    aiSummarySession.cancelInFlightRequest()
+                }
                 .onChange(of: threadHeaders.first?.threadID) { _, newThreadID in
                     guard newThreadID != nil else { return }
-                    // Drop the previous thread's pooled renderers — their card
-                    // identities are gone, so nothing still needs them warm.
-                    renderPool = ThreadConversationRenderPool()
                     let defaultID = ThreadConversationExpansionPolicy.expandedID(
                         selectedID: navigation.readerExpansionSelectionID,
                         in: visibleHeaders
@@ -335,6 +519,15 @@ public struct ThreadConversationView: View {
                             proxy.scrollTo(expandedID, anchor: .top)
                         }
                     }
+                }
+                .onChange(of: aiEnabled) { _, newValue in
+                    if !newValue { triageStore?.clearAll() }
+                }
+                .onChange(of: proactiveOnDeviceTriageEnabled) { _, newValue in
+                    if !newValue { triageStore?.clearAll() }
+                }
+                .task(id: proactiveThreadTriageTaskID) {
+                    await refreshProactiveThreadTriageIfEligible()
                 }
                 .focusedSceneValue(\.mailPrintExportActions, printExportActions)
                 .brevViewMessageHandoff(header: activeHandoffHeader, backend: backend)
@@ -412,8 +605,13 @@ public struct ThreadConversationView: View {
             mailboxID: backend.account.id
         )
         let workflowID = SourceMessageID(sourceID: workflowSourceID, messageID: header.id)
-        let lookup = LocalMessageWorkflowLookup(
-            state: LocalMessageWorkflowStateStorage.decode(localWorkflowStateData) ?? .defaults
+        let state = injectedWorkflowState ?? memoizedLocalWorkflowState()
+        let lookup = LocalMessageWorkflowLookup(state: state)
+        let projection = LocalMessageWorkflowConversationProjection(
+            candidates: (threadHeaders + [header]).map {
+                LocalMessageWorkflowCandidate(sourceID: workflowSourceID, header: $0)
+            },
+            state: state
         )
         let moveCandidates = MessageCommandPresentation.moveFolderCandidates(
             from: allFolders,
@@ -423,9 +621,9 @@ public struct ThreadConversationView: View {
         let canPresentSheets = navigation.presentedSheet == nil
         return MessageCommandPresentation.readerMenu(
             for: header,
-            isSnoozed: lookup.isSnoozed(workflowID),
+            isSnoozed: projection.isSnoozed(workflowID, header: header),
             isDone: lookup.isDone(workflowID),
-            isKeptOffline: MessageOfflineRetentionOverrideStore().isKeptOffline(workflowID),
+            isKeptOffline: memoizedIsKeptOffline(workflowID),
             hasNote: lookup.note(for: workflowID) != nil,
             canOpenInNewWindow: canOpenCardInNewWindow,
             canArchive: allFolders.contains { $0.role == .archive && $0.id != header.folderID },
@@ -444,7 +642,7 @@ public struct ThreadConversationView: View {
             canCreateMeeting: canPresentSheets,
             canAddNote: canPresentSheets,
             canFollowUp: canPresentSheets,
-            hasFollowUp: FollowUpReminderIndex(settings: FollowUpSettings.load())
+            hasFollowUp: memoizedFollowUpReminderIndex()
                 .reminder(for: header.id, sourceID: sourceID) != nil,
             // A docked reply holds the one composer (#302).
             canReply: canPresentSheets && !isWorkBlocked && navigation.inlineReply == nil,
@@ -454,6 +652,37 @@ public struct ThreadConversationView: View {
             extendedCapabilities: backend.extendedCapabilities,
             canExportEML: true
         )
+    }
+
+    private func memoizedLocalWorkflowState() -> LocalMessageWorkflowState {
+        if let cached = menuMemo.workflowState, cached.data == localWorkflowStateData {
+            return cached.value
+        }
+        let decoded = LocalMessageWorkflowStateStorage.decode(localWorkflowStateData) ?? .defaults
+        menuMemo.workflowState = (localWorkflowStateData, decoded)
+        return decoded
+    }
+
+    private func memoizedFollowUpReminderIndex() -> FollowUpReminderIndex {
+        if let cached = menuMemo.followUpIndex, cached.revision == followUpSettingsRevision {
+            return cached.value
+        }
+        let index = FollowUpReminderIndex(settings: FollowUpSettings.load())
+        menuMemo.followUpIndex = (followUpSettingsRevision, index)
+        return index
+    }
+
+    private func memoizedIsKeptOffline(_ workflowID: SourceMessageID) -> Bool {
+        if menuMemo.offlineRetentionRevision != offlineRetentionRevision {
+            menuMemo.offlineRetentionRevision = offlineRetentionRevision
+            menuMemo.offlineRetentionByID.removeAll(keepingCapacity: true)
+        }
+        if let cached = menuMemo.offlineRetentionByID[workflowID] {
+            return cached
+        }
+        let kept = MessageOfflineRetentionOverrideStore().isKeptOffline(workflowID)
+        menuMemo.offlineRetentionByID[workflowID] = kept
+        return kept
     }
 
     /// "Open in New Window" on a card: never offered on iPhone/compact (the
@@ -716,13 +945,16 @@ public struct ThreadConversationView: View {
         guard ThreadAISummaryAvailability.disabledReason(in: aiSummaryAvailabilityState) == nil else {
             return
         }
-        let includedHeaders = ThreadAISummaryContextBuilder.includedHeaders(from: threadHeaders)
+        let budget = aiBackend.contextBudget ?? .standard
+        let includedHeaders = ThreadAISummaryContextBuilder.includedHeaders(
+            from: threadHeaders,
+            maxMessages: budget.maxSourceMessages
+        )
         let request = ThreadAISummaryRequest(
             threadID: threadHeaders.last?.threadID,
             messageIDs: includedHeaders.map(\.id)
         )
-        activeAISummaryRequest = request
-        aiSummaryState = .loading(providerLabel: aiBackend.transparencyLabel)
+        aiSummarySession.beginRequest(request, providerLabel: aiBackend.transparencyLabel)
 
         do {
             var bodies: [MessageHeader.ID: MessageBody] = [:]
@@ -737,42 +969,47 @@ public struct ThreadConversationView: View {
                     listUnsubscribe: loaded.listUnsubscribe
                 )
             }
-            guard activeAISummaryRequest == request else {
+            guard aiSummarySession.isActive(request) else {
                 return
             }
             guard let context = ThreadAISummaryContextBuilder.context(
                 headers: threadHeaders,
-                bodies: bodies
+                bodies: bodies,
+                maxMessages: budget.maxSourceMessages,
+                maxCharacters: budget.maxTotalContextBytes,
+                maxUTF8Bytes: budget.maxTotalContextBytes
             ) else {
-                aiSummaryState = .failure(
-                    message: "Couldn't summarize this thread.",
-                    providerLabel: aiBackend.transparencyLabel
+                aiSummarySession.finishRequest(
+                    request,
+                    state: .failure(
+                        message: "Couldn't summarize this thread.",
+                        providerLabel: aiBackend.transparencyLabel
+                    )
                 )
-                activeAISummaryRequest = nil
                 return
             }
             let response = try await aiBackend.generateReply(
                 to: context.messages,
                 instruction: context.instruction
             )
-            guard activeAISummaryRequest == request else { return }
-            aiSummaryState = .success(ThreadAISummaryPresentation.make(
-                responseText: response.text,
-                providerLabel: aiBackend.transparencyLabel,
-                wasTruncated: context.wasTruncated
-            ))
-            activeAISummaryRequest = nil
-        } catch is CancellationError {
-            guard activeAISummaryRequest == request else { return }
-            aiSummaryState = nil
-            activeAISummaryRequest = nil
-        } catch {
-            guard activeAISummaryRequest == request else { return }
-            aiSummaryState = .failure(
-                message: ThreadAISummaryErrorPresentation.message(for: error),
-                providerLabel: aiBackend.transparencyLabel
+            aiSummarySession.finishRequest(
+                request,
+                state: .success(ThreadAISummaryPresentation.make(
+                    responseText: response.text,
+                    providerLabel: aiBackend.transparencyLabel,
+                    wasTruncated: context.wasTruncated
+                ))
             )
-            activeAISummaryRequest = nil
+        } catch is CancellationError {
+            aiSummarySession.cancelRequest(request)
+        } catch {
+            aiSummarySession.finishRequest(
+                request,
+                state: .failure(
+                    message: ThreadAISummaryErrorPresentation.message(for: error),
+                    providerLabel: aiBackend.transparencyLabel
+                )
+            )
         }
     }
 
@@ -948,7 +1185,7 @@ public struct ThreadConversationView: View {
             }
         } else if let aiBackend {
             Button {
-                Task { await summarizeThread(with: aiBackend) }
+                startManualThreadSummary(with: aiBackend)
             } label: {
                 Label(String(localized: "Summarize Thread", bundle: .module), systemImage: "wand.and.stars")
             }
@@ -958,10 +1195,7 @@ public struct ThreadConversationView: View {
     }
 
     private var aiSummaryMenuDisabled: Bool {
-        if case .loading = aiSummaryState {
-            return true
-        }
-        return false
+        aiSummarySession.state?.isLoading == true
     }
 
     private var shouldShowAISummaryMenu: Bool {
@@ -970,11 +1204,93 @@ public struct ThreadConversationView: View {
 
     private var aiSummaryAvailabilityState: ThreadAISummaryAvailabilityState {
         ThreadAISummaryAvailabilityState(
-            settings: AIWriterSettings(isEnabled: aiEnabled, consentGiven: aiConsentGiven),
+            settings: AIWriterSettings(
+                isEnabled: aiEnabled,
+                consentGiven: aiConsentGiven,
+                proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
+            ),
             hasProviderBackend: aiBackend != nil,
             isBusy: isWorkBlocked,
-            hasActiveRequest: activeAISummaryRequest != nil,
+            hasActiveRequest: aiSummarySession.activeRequest != nil,
             messageCount: threadHeaders.count
+        )
+    }
+
+    private var conversationIdentity: String {
+        ThreadAISummarySessionState.conversationIdentity(
+            sourceID: sourceID,
+            accountID: backend.account.id,
+            headers: threadHeaders
+        )
+    }
+
+    private func startManualThreadSummary(with aiBackend: any AIBackend) {
+        manualAISummaryTask?.cancel()
+        manualAISummaryTask = Task {
+            await summarizeThread(with: aiBackend)
+        }
+    }
+
+    private var eligibleProactiveHeaders: [MessageHeader] {
+        OnDeviceThreadTriageStore.eligibleHeaders(
+            from: threadHeaders,
+            folder: nil,
+            allFolders: allFolders
+        )
+    }
+
+    private var proactiveTriageSettings: AIWriterSettings {
+        AIWriterSettings(
+            isEnabled: aiEnabled,
+            consentGiven: aiConsentGiven,
+            proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
+        )
+    }
+
+    private var proactiveThreadTriageTaskID: String {
+        let fingerprint = OnDeviceThreadTriageStore.headerFingerprint(for: eligibleProactiveHeaders)
+        return "\(backend.account.id)|\(aiEnabled)|\(aiConsentGiven)|\(proactiveOnDeviceTriageEnabled)|\(aiBackend?.identifier ?? "")|\(fingerprint)|\(cachedBodyRevision)"
+    }
+
+    private var activeProactiveTriageInsight: ThreadTriageInsight? {
+        let eligible = eligibleProactiveHeaders
+        let ordered = OnDeviceThreadTriageStore.sortedChronologically(eligible)
+        guard proactiveTriageSettings.isProactiveOnDeviceTriageAvailable,
+              let aiBackend,
+              aiBackend.isOnDeviceZeroNetwork,
+              let latest = ordered.last
+        else { return nil }
+        if let initialProactiveTriageInsight {
+            return initialProactiveTriageInsight
+        }
+        guard let triageStore else { return nil }
+        let key = OnDeviceThreadTriageStore.cacheKey(accountID: backend.account.id, header: latest)
+        let headerFP = OnDeviceThreadTriageStore.headerFingerprint(forOrderedHeaders: ordered)
+        return triageStore.cachedInsight(for: key, matchingHeaderFingerprint: headerFP)
+    }
+
+    private func refreshProactiveThreadTriageIfEligible() async {
+        guard initialProactiveTriageInsight == nil, let triageStore else { return }
+        let settings = proactiveTriageSettings
+        guard settings.isProactiveOnDeviceTriageAvailable else {
+            triageStore.clearAll()
+            return
+        }
+        guard let aiBackend, aiBackend.isOnDeviceZeroNetwork else { return }
+        var preloadedPlain = preloadedBodies.compactMapValues(\.plainText)
+        for (messageID, plain) in loadedPlainTextByMessageID {
+            preloadedPlain[messageID] = plain
+        }
+        _ = await triageStore.triageIfEligible(
+            accountID: backend.account.id,
+            headers: threadHeaders,
+            folder: nil,
+            allFolders: allFolders,
+            settings: settings,
+            backend: aiBackend,
+            cachedBodyProvider: backend.extensionService(CachedMessageBodyProviding.self),
+            preloadedPlainTextByID: preloadedPlain,
+            sourceID: sourceID
         )
     }
 
@@ -982,11 +1298,11 @@ public struct ThreadConversationView: View {
     /// failure is transient and the summary request can actually run again
     /// (provider present, consent/settings OK, no work or request in flight).
     private var aiSummaryRetryAction: (() -> Void)? {
-        guard case .failure = aiSummaryState,
+        guard case .failure = aiSummarySession.state,
               let aiBackend,
               ThreadAISummaryAvailability.disabledReason(in: aiSummaryAvailabilityState) == nil
         else { return nil }
-        return { Task { await summarizeThread(with: aiBackend) } }
+        return { startManualThreadSummary(with: aiBackend) }
     }
 
     // MARK: - Participant summary
@@ -1022,7 +1338,7 @@ public struct ThreadConversationView: View {
             if needsConsent {
                 showAISummaryConsent = true
             } else if let aiBackend {
-                Task { await summarizeThread(with: aiBackend) }
+                startManualThreadSummary(with: aiBackend)
             }
         } label: {
             Label(String(localized: "Summarize", bundle: .module), systemImage: "wand.and.stars")

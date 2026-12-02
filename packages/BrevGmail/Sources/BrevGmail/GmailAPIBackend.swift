@@ -41,7 +41,8 @@ public enum GmailAccountIdentity {
 public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderLabelCatalogManaging,
     ServerSearchSyntaxProviding, MailboxBackgroundRefreshing, SyncHealthReporting,
     MutationApplying, OutboxManaging, SyncConflictManaging, ScheduledSendEditing, ProgressiveMailSearching,
-    CachedMessageHeaderProviding, CachedConversationProviding, RelatedConversationLoading, @unchecked Sendable {
+    CachedMessageHeaderProviding, BoundedCachedHeaderProviding, CachedConversationProviding, RelatedConversationLoading,
+    @unchecked Sendable {
     private static let pageSize = 50
 
     /// The account this adapter serves.
@@ -629,6 +630,51 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
 
     // MARK: Read operations
 
+    /// Reads attachment metadata from locally stored payloads or parsed bodies, without fetching a message.
+    public func cachedAttachmentMessages(in folders: [Folder]) async -> [CachedAttachmentMessage] {
+        guard !folders.isEmpty else { return [] }
+        let labels = await (try? store.labels(accountID: account.id)) ?? []
+        var cursor: String?
+        var result: [CachedAttachmentMessage] = []
+        while !Task.isCancelled, let page = try? await store.cachedSearchPage(
+            accountID: account.id,
+            afterMessageID: cursor,
+            limit: 100
+        ),
+            let lastID = page.last?.id, cursor.map({ $0 < lastID }) ?? true {
+            cursor = lastID
+            for message in page {
+                guard !Task.isCancelled else { return [] }
+                let matches = folders.filter { folder in
+                    folder.id == "ALL_MAIL" ? !message.labelIDs.contains("SPAM") && !message.labelIDs.contains("TRASH")
+                        : message.labelIDs.contains(folder.id)
+                }
+                guard !matches.isEmpty else { continue }
+                let body: MessageBody
+                if Self.hasAttachments(message.payload) {
+                    body = Self.body(from: message)
+                } else if let cached = try? await readCache?.cachedBody(accountID: account.id, messageID: message.id) {
+                    body = cached
+                } else { continue }
+                guard !body.attachments.isEmpty else { continue }
+                for folder in matches {
+                    result.append(CachedAttachmentMessage(
+                        folder: folder,
+                        header: Self.header(from: message, folderID: folder.id, labels: labels),
+                        body: body
+                    ))
+                }
+            }
+        }
+        return result
+    }
+
+    /// Restricts cache reads to this Gmail account's mailbox.
+    public func cachedAttachmentMessages(in folders: [Folder], sourceID: MailSourceID) async -> [CachedAttachmentMessage] {
+        guard sourceID.accountID == account.id, sourceID.mailboxID == account.id else { return [] }
+        return await cachedAttachmentMessages(in: folders)
+    }
+
     public func body(for messageID: String) async throws -> MessageBody {
         try requireConnected()
         if let cached = try await readCache?.cachedBody(accountID: account.id, messageID: messageID) {
@@ -719,19 +765,40 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         return Self.header(from: message, folderID: folderID, labels: labels)
     }
 
+    /// Returns unexpired Gmail History fresh-delivery message IDs observed at or after `since`.
+    public func freshDeliveryMessageIDs(since: Date) async -> Set<MessageHeader.ID> {
+        freshDeliveryRegistry.messageIDs(since: since)
+    }
+
     /// Reads cached label membership without fetching MIME data or using the primary folder.
     public func cachedMessageHeaders(in folder: Folder, sourceID: MailSourceID) async throws -> [MessageHeader] {
+        try await cachedMessageHeaders(in: folder, sourceID: sourceID, limit: Int.max, since: nil)
+    }
+
+    /// Returns at most `limit` newest cached headers in `folder` without network access, optionally bounded by `since`.
+    public func cachedMessageHeaders(
+        in folder: Folder,
+        sourceID: MailSourceID,
+        limit: Int,
+        since: Date?
+    ) async throws -> [MessageHeader] {
         try validateSource(sourceID)
         guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
+        guard limit > 0 else { return [] }
+        try Task.checkCancellation()
         let labels = try await store.labels(accountID: account.id)
         let cached: [GmailMessage]
-        if folder.role == .allMail {
-            cached = try await store.messages(accountID: account.id).filter {
-                !$0.labelIDs.contains("TRASH") && !$0.labelIDs.contains("SPAM")
-            }
+        if folder.role == .allMail || folder.id == "ALL_MAIL" {
+            cached = try await store.allMailMessages(accountID: account.id, since: since, limit: limit)
         } else {
-            cached = try await store.messages(accountID: account.id, labelID: folder.id, offset: 0, limit: Int.max)
+            cached = try await store.boundedMessages(
+                accountID: account.id,
+                labelID: folder.id,
+                since: since,
+                limit: limit
+            )
         }
+        try Task.checkCancellation()
         return cached.map { Self.header(from: $0, folderID: folder.id, labels: labels) }
     }
 
@@ -952,10 +1019,174 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             throw Self.providerNeutralError(error)
         }
         try checkSearch(generation)
+        if query.execution != .serverOnly {
+            let localAttachmentHits = try await localAttachmentSearchMatches(
+                for: query,
+                scope: scope,
+                labels: labels,
+                excluding: seen,
+                generation: generation
+            )
+            if !localAttachmentHits.isEmpty {
+                result.append(contentsOf: localAttachmentHits)
+                await onUpdate?(MailSearchUpdate(headers: localAttachmentHits, coverage: .server))
+            }
+        }
+        try checkSearch(generation)
         await onUpdate?(MailSearchUpdate(headers: [], coverage: .server, isComplete: true))
         try Task.checkCancellation()
         try requireConnectionGeneration(generation)
         return result
+    }
+
+    private func localAttachmentSearchMatches(
+        for query: SearchQuery,
+        scope: SearchScope,
+        labels: [GmailLabel],
+        excluding seen: Set<MessageHeader.ID>,
+        generation: UUID
+    ) async throws -> [MessageHeader] {
+        let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedText.isEmpty,
+              Self.isPlainPositiveSearchText(trimmedText),
+              let localSearchIndex
+        else { return [] }
+        let attachmentHitIDs = await localSearchIndex.matchingAttachmentMessageIDs(
+            for: query,
+            account: account
+        )
+        try checkSearch(generation)
+        let candidateIDs = attachmentHitIDs.subtracting(seen)
+        guard !candidateIDs.isEmpty else { return [] }
+
+        var matches: [MessageHeader] = []
+        for messageID in candidateIDs {
+            try checkSearch(generation)
+            guard let message = try? await store.message(accountID: account.id, messageID: messageID) else {
+                continue
+            }
+            if !scope.includeSpamTrash {
+                guard !message.labelIDs.contains("SPAM"), !message.labelIDs.contains("TRASH") else { continue }
+            }
+            if let folderID = query.folderID, !folderID.isEmpty, folderID != "ALL_MAIL" {
+                guard message.labelIDs.contains(folderID) else { continue }
+            }
+            let header = Self.header(
+                from: message,
+                folderID: query.folderID ?? Self.primaryFolderID(for: message, labels: labels),
+                labels: labels
+            )
+            guard query.matchesMetadata(header) else { continue }
+            matches.append(header)
+        }
+        return matches.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
+    }
+
+    /// Returns `true` only when free-text search terms contain plain positive keywords
+    /// or balanced quoted phrases without backslash escapes (no negations like `-draft`,
+    /// exact-word `+budget`, Gmail boolean/grouping syntax like `OR`/`{}`/`()`, inline
+    /// Gmail operators like `from:`/`subject:`/`has:`/`label:` outside double quotes,
+    /// backslash-escaped quotes inside phrases, or unbalanced quotes).
+    private static func isPlainPositiveSearchText(_ text: String) -> Bool {
+        var inQuotes = false
+        var currentUnquoted = ""
+        var currentQuoted = ""
+        var hasContent = false
+
+        func isValidUnquotedSegment(_ segment: String) -> Bool {
+            if segment.contains(where: { $0 == "(" || $0 == ")" || $0 == "{" || $0 == "}" }) {
+                return false
+            }
+            for rawToken in segment.split(whereSeparator: \.isWhitespace) {
+                let token = String(rawToken)
+                if token.hasPrefix("-") || token.hasPrefix("+") { return false }
+                if token == "OR" || token == "AND" || token == "NOT" { return false }
+                if token.range(of: #"^[A-Za-z][A-Za-z0-9_-]*:"#, options: .regularExpression) != nil {
+                    return false
+                }
+                hasContent = true
+            }
+            return true
+        }
+
+        for char in text {
+            if inQuotes {
+                if char == "\\" {
+                    // Local FTS phrase tokenizers split on `"` without unescaping `\"`;
+                    // defer backslash-escaped phrases to Gmail's server search.
+                    return false
+                } else if char == "\"" {
+                    if !currentQuoted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        hasContent = true
+                    }
+                    currentQuoted = ""
+                    inQuotes = false
+                } else {
+                    currentQuoted.append(char)
+                }
+            } else if char == "\"" {
+                if currentUnquoted.hasSuffix("-") || currentUnquoted.hasSuffix("+") || currentUnquoted.hasSuffix(":") {
+                    return false
+                }
+                guard isValidUnquotedSegment(currentUnquoted) else { return false }
+                currentUnquoted = ""
+                inQuotes = true
+            } else {
+                currentUnquoted.append(char)
+            }
+        }
+        guard !inQuotes else { return false }
+        guard isValidUnquotedSegment(currentUnquoted) else { return false }
+        return hasContent
+    }
+
+    /// Returns `true` when `text` contains an unquoted Gmail Spam/Trash scope operator
+    /// (`in:anywhere`, `in:spam`, `in:trash`, `is:spam`, or `is:trash`). Operators inside
+    /// double-quoted phrases (e.g. `"memo in:anywhere examples"`) are ignored, and
+    /// backslash-escaped quotes inside quoted strings (`\"`, `\\`) are tracked cleanly.
+    private static func containsUnquotedSpamOrTrashOperator(in text: String) -> Bool {
+        let spamTrashOperators: Set<String> = [
+            "in:anywhere",
+            "in:spam",
+            "in:trash",
+            "is:spam",
+            "is:trash"
+        ]
+        var inQuotes = false
+        var escaping = false
+        var unquoted = ""
+        let delimiters = CharacterSet(charactersIn: "(){}")
+
+        func segmentMatches(_ segment: String) -> Bool {
+            for rawToken in segment.split(whereSeparator: \.isWhitespace) {
+                let trimmed = rawToken
+                    .trimmingCharacters(in: delimiters)
+                    .lowercased()
+                if spamTrashOperators.contains(trimmed) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        for char in text {
+            if inQuotes {
+                if escaping {
+                    escaping = false
+                } else if char == "\\" {
+                    escaping = true
+                } else if char == "\"" {
+                    inQuotes = false
+                }
+            } else if char == "\"" {
+                if segmentMatches(unquoted) { return true }
+                unquoted = ""
+                inQuotes = true
+            } else {
+                unquoted.append(char)
+            }
+        }
+        return !inQuotes && segmentMatches(unquoted)
     }
 
     private func checkSearch(_ generation: UUID) throws {
@@ -983,6 +1214,17 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         previewOnly: Bool,
         onUpdate: MailSearchProgressHandler?
     ) async throws -> [MessageHeader] {
+        let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachmentHitIDs: Set<MessageHeader.ID>
+        if !trimmedText.isEmpty, Self.isPlainPositiveSearchText(trimmedText), let localSearchIndex {
+            attachmentHitIDs = await localSearchIndex.matchingAttachmentMessageIDs(
+                for: query,
+                account: account
+            )
+        } else {
+            attachmentHitIDs = []
+        }
+
         var cursor: String?
         var results: [MessageHeader] = []
         var first = true
@@ -1003,7 +1245,15 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                     folderID: query.folderID ?? Self.primaryFolderID(for: message, labels: labels),
                     labels: labels
                 )
-                if query.matches(header) { batch.append(header) }
+                if query.matches(header) {
+                    batch.append(header)
+                } else if !trimmedText.isEmpty, query.matchesMetadata(header) {
+                    if attachmentHitIDs.contains(message.id) {
+                        batch.append(header)
+                    } else if await cachedBodyMatchesQuery(messageID: message.id, query: query) {
+                        batch.append(header)
+                    }
+                }
             }
             results.append(contentsOf: batch)
             if !previewOnly || !batch.isEmpty {
@@ -1023,6 +1273,22 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             try checkSearch(generation)
         }
         return results.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
+    }
+
+    private func cachedBodyMatchesQuery(
+        messageID: MessageHeader.ID,
+        query: SearchQuery
+    ) async -> Bool {
+        guard let body = await cachedBody(for: messageID, sourceID: nil) else { return false }
+        if let plain = body.plainText, !plain.isEmpty, query.matchesText(plain) {
+            return true
+        }
+        if let html = body.html, !html.isEmpty,
+           let stripped = try? HTMLTextStripper.visibleText(from: Data(html.utf8)),
+           query.matchesText(stripped) {
+            return true
+        }
+        return false
     }
 
     private func searchHeaders(
@@ -1093,7 +1359,8 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         let MIME = try await MIMEMessageBuilder(
             draft: draft,
             from: sender(for: draft),
-            attachments: stagedMIMEAttachments(for: draft)
+            attachments: stagedMIMEAttachments(for: draft),
+            includeBccHeader: true
         ).build()
         try await draftOperations.check(lease)
         let remote: GmailDraft
@@ -1731,12 +1998,16 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     public func extensionService<Service>(_ type: Service.Type) -> Service? {
         switch ObjectIdentifier(type) {
         case ObjectIdentifier(CachedMessageHeaderProviding.self),
+             ObjectIdentifier(BoundedCachedHeaderProviding.self),
              ObjectIdentifier(CachedMessageBodyProviding.self),
              ObjectIdentifier(CachedListUnsubscribeProviding.self),
              ObjectIdentifier(CachedConversationProviding.self):
             return self as? Service
         case ObjectIdentifier(RelatedConversationLoading.self):
             guard relatedConversationConsent != nil else { return nil }
+            return self as? Service
+        case ObjectIdentifier(LocalAttachmentTextIndexing.self):
+            guard localSearchIndex != nil else { return nil }
             return self as? Service
         case ObjectIdentifier(ProgressiveMailSearching.self),
              ObjectIdentifier(LocalDraftAttachmentProviding.self),
@@ -2593,28 +2864,43 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         messageID: String,
         plain: inout String?,
         html: inout String?,
-        attachments: inout [Attachment]
+        attachments: inout [Attachment],
+        path: String = "mime:0",
+        inRelatedContainer: Bool = false
     ) {
-        for child in part
-            .parts {
-            collectParts(child, messageID: messageID, plain: &plain, html: &html, attachments: &attachments)
-        }
         let mimeType = part.mimeType?.lowercased() ?? ""
+        let childInRelated = inRelatedContainer || mimeType == "multipart/related"
+        for (index, child) in part.parts.enumerated() {
+            collectParts(
+                child,
+                messageID: messageID,
+                plain: &plain,
+                html: &html,
+                attachments: &attachments,
+                path: "\(path).\(index)",
+                inRelatedContainer: childInRelated
+            )
+        }
         if mimeType == "text/plain", let data = part.body?.data.flatMap(decodeBase64URL) {
             plain = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         } else if mimeType == "text/html", let data = part.body?.data.flatMap(decodeBase64URL) {
             html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         }
-        if let filename = part.filename, !filename.isEmpty {
-            let contentID = part.headers.first { $0.name.caseInsensitiveCompare("Content-ID") == .orderedSame }?.value
-            let providerAttachmentID = part.body?.attachmentID ?? part.partID ?? filename
+        if let filename = part.attachmentFilename, let key = part.attachmentKey(at: path) {
+            let headers = headerMap(part.headers)
+            let contentID = headers["content-id"]
+            let normalizedContentID = contentID?.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+            let disposition = headers["content-disposition"]?.components(separatedBy: ";").first?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let providerAttachmentID = part.body?.attachmentID ?? key
+            let isRelatedImage = inRelatedContainer && mimeType.hasPrefix("image/") && normalizedContentID != nil
             attachments.append(Attachment(
-                id: "gmail-attachment:\(messageID):\(part.partID ?? filename)",
+                id: "gmail-attachment:\(messageID):\(key)",
                 name: filename,
                 mimeType: part.mimeType ?? "application/octet-stream",
                 sizeBytes: part.body?.size ?? 0,
-                isInline: contentID != nil,
-                contentID: contentID?.trimmingCharacters(in: CharacterSet(charactersIn: "<>")),
+                isInline: isRelatedImage || (disposition.map { $0 == "inline" } ?? (normalizedContentID != nil)),
+                contentID: normalizedContentID,
                 resource: "\(messageID)|\(providerAttachmentID)"
             ))
         }
@@ -2622,14 +2908,14 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
 
     private static func hasAttachments(_ part: GmailMessagePart?) -> Bool {
         guard let part else { return false }
-        return (part.filename?.isEmpty == false) || part.parts.contains(where: hasAttachments)
+        return part.attachmentFilename != nil || part.parts.contains(where: hasAttachments)
     }
 
-    private static func part(in root: GmailMessagePart?, id: String) -> GmailMessagePart? {
+    private static func part(in root: GmailMessagePart?, id: String, path: String = "mime:0") -> GmailMessagePart? {
         guard let root else { return nil }
-        if root.partID == id || root.body?.attachmentID == id { return root }
-        for child in root.parts where Self.part(in: child, id: id) != nil {
-            return Self.part(in: child, id: id)
+        if root.partID == id || root.body?.attachmentID == id || root.attachmentKey(at: path) == id { return root }
+        for (index, child) in root.parts.enumerated() {
+            if let match = Self.part(in: child, id: id, path: "\(path).\(index)") { return match }
         }
         return nil
     }
@@ -2648,23 +2934,8 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     private static func parseDate(_ value: String?, internalDate: String?) -> Date {
-        if let value {
-            if let date = rfc2822DateFormatter.date(from: value) { return date }
-        }
-        if let internalDate, let milliseconds = Double(internalDate) {
-            return Date(timeIntervalSince1970: milliseconds / 1000)
-        }
-        return .distantPast
+        GmailMessageDateOrdering.parseDate(value, internalDate: internalDate)
     }
-
-    /// Shared RFC 2822 parser for message Date headers. `DateFormatter`
-    /// construction is expensive and this runs once per synced message.
-    private static let rfc2822DateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        return formatter
-    }()
 
     /// Shared `yyyy/MM/dd` writer for Gmail search query date ranges.
     private static let searchQueryDateFormatter: DateFormatter = {
@@ -2681,12 +2952,21 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         }
     }
 
+    private static func gmailOperatorValue(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains(where: \.isWhitespace),
+              !(trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"") && trimmed.count >= 2)
+        else { return trimmed }
+        let escaped = trimmed.replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
+    }
+
     private static func gmailQuery(from query: SearchQuery) -> String {
         var terms = [String]()
         if !query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { terms.append(query.text) }
-        if let from = query.from, !from.isEmpty { terms.append("from:\(from)") }
-        if let to = query.to, !to.isEmpty { terms.append("to:\(to)") }
-        if let subject = query.subject, !subject.isEmpty { terms.append("subject:\(subject)") }
+        if let from = query.from, !from.isEmpty { terms.append("from:\(gmailOperatorValue(from))") }
+        if let to = query.to, !to.isEmpty { terms.append("to:\(gmailOperatorValue(to))") }
+        if let subject = query.subject, !subject.isEmpty { terms.append("subject:\(gmailOperatorValue(subject))") }
         if query.hasAttachments == true { terms.append("has:attachment") }
         if query.isUnread == true { terms.append("is:unread") }
         if query.isFlagged == true { terms.append("is:starred") }
@@ -2707,9 +2987,9 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     private static func searchScope(for query: SearchQuery) -> SearchScope {
         var terms = [String]()
         if !query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { terms.append(query.text) }
-        if let from = query.from, !from.isEmpty { terms.append("from:\(from)") }
-        if let to = query.to, !to.isEmpty { terms.append("to:\(to)") }
-        if let subject = query.subject, !subject.isEmpty { terms.append("subject:\(subject)") }
+        if let from = query.from, !from.isEmpty { terms.append("from:\(gmailOperatorValue(from))") }
+        if let to = query.to, !to.isEmpty { terms.append("to:\(gmailOperatorValue(to))") }
+        if let subject = query.subject, !subject.isEmpty { terms.append("subject:\(gmailOperatorValue(subject))") }
         if let value = query.hasAttachments { terms.append(value ? "has:attachment" : "-has:attachment") }
         if let value = query.isUnread { terms.append(value ? "is:unread" : "is:read") }
         if let value = query.isFlagged { terms.append(value ? "is:starred" : "-is:starred") }
@@ -2733,8 +3013,9 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             }
         }
         let joined = terms.joined(separator: " ")
-        let includeSpamTrash = joined
-            .range(of: #"(?:^|\s)in:(?:anywhere|spam|trash)(?:\s|$)"#, options: .regularExpression) != nil
+        let includeSpamTrash = query.folderID == "SPAM"
+            || query.folderID == "TRASH"
+            || Self.containsUnquotedSpamOrTrashOperator(in: joined)
         return SearchScope(labelID: labelID, query: joined, includeSpamTrash: includeSpamTrash)
     }
 
@@ -2840,14 +3121,27 @@ extension GmailAPIBackend: SignInTrustAssessing {
     /// failure is closed; no caller is wired until the E1-E5 evidence is
     /// recorded, so this is reachable from tests only.
     public func signInTrustAssessment(for messageID: String) async -> SignInTrustAssessment {
+        await evaluateSignInTrust(for: messageID, requireLiveFreshDelivery: true)
+    }
+
+    public func signInTrustAssessmentForDeliveredNotification(for messageID: String) async -> SignInTrustAssessment {
+        await evaluateSignInTrust(for: messageID, requireLiveFreshDelivery: false)
+    }
+
+    private func evaluateSignInTrust(
+        for messageID: String,
+        requireLiveFreshDelivery: Bool
+    ) async -> SignInTrustAssessment {
         guard account.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier else {
             return .unavailable(.unsupportedAccount)
         }
         guard let generation = lock.withLock({ isConnected ? connectionGeneration : nil }) else {
             return .unavailable(.notFreshDelivery)
         }
-        guard freshDeliveryRegistry.contains(messageID) else {
-            return .unavailable(.notFreshDelivery)
+        if requireLiveFreshDelivery {
+            guard freshDeliveryRegistry.contains(messageID) else {
+                return .unavailable(.notFreshDelivery)
+            }
         }
         guard let cached = try? await store.message(accountID: account.id, messageID: messageID) else {
             return .unavailable(.notFreshDelivery)
@@ -2935,5 +3229,35 @@ extension GmailAPIBackend: CachedListUnsubscribeProviding {
             precedence: headers["precedence"],
             autoSubmitted: headers["auto-submitted"]
         )
+    }
+}
+
+extension GmailAPIBackend: LocalAttachmentTextIndexing {
+    /// Stores extracted searchable text for a Gmail message attachment in the local FTS index.
+    public func indexAttachmentText(
+        messageID: MessageHeader.ID,
+        folderID: Folder.ID,
+        attachmentID: String,
+        name: String,
+        text: String
+    ) async throws {
+        try await localSearchIndex?.indexAttachmentText(
+            accountID: account.id,
+            messageID: messageID,
+            folderID: folderID,
+            attachmentID: attachmentID,
+            name: name,
+            text: text
+        )
+    }
+
+    /// Returns message IDs that already have indexed attachment text for this Gmail account.
+    public func indexedAttachmentMessageIDs() async -> Set<MessageHeader.ID> {
+        await localSearchIndex?.indexedAttachmentMessageIDs(accountID: account.id) ?? []
+    }
+
+    /// Returns per-message sets of attachment IDs currently indexed for this Gmail account.
+    public func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] {
+        await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
     }
 }

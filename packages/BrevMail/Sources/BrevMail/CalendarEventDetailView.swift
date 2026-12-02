@@ -57,6 +57,10 @@ public struct CalendarEventDetailView: View {
     /// The series is not fully projected (unsupported rule, exceptions,
     /// or limits) — the pane notes the incomplete coverage.
     let seriesCoverageLimited: Bool
+    /// Whether this event has a queued offline edit waiting to sync.
+    let isPendingSync: Bool
+    /// Valid delete scopes when `isRecurring` is true.
+    let recurringDeleteScopes: [CalendarRecurringEditScope]
 
     @State private var showsDeleteConfirmation = false
 
@@ -71,7 +75,9 @@ public struct CalendarEventDetailView: View {
         eligibleSaveAttachments: Set<PIMEventAttachment>? = nil,
         isRecurring: Bool = false,
         laterOccurrenceReadOnly: Bool = false,
-        seriesCoverageLimited: Bool = false
+        seriesCoverageLimited: Bool = false,
+        isPendingSync: Bool = false,
+        recurringDeleteScopes: [CalendarRecurringEditScope] = CalendarRecurringEditScope.allCases
     ) {
         self.event = event
         self.occurrence = occurrence
@@ -84,6 +90,8 @@ public struct CalendarEventDetailView: View {
         self.isRecurring = isRecurring
         self.laterOccurrenceReadOnly = laterOccurrenceReadOnly
         self.seriesCoverageLimited = seriesCoverageLimited
+        self.isPendingSync = isPendingSync
+        self.recurringDeleteScopes = recurringDeleteScopes
     }
 
     public var body: some View {
@@ -154,14 +162,21 @@ public struct CalendarEventDetailView: View {
             isPresented: $showsDeleteConfirmation,
             titleVisibility: .visible
         ) {
-            if isRecurring {
+            if isRecurring, recurringDeleteScopes.count > 1 {
                 ForEach(
-                    CalendarRecurringEditScope.allCases,
+                    recurringDeleteScopes,
                     id: \.self
                 ) { scope in
                     Button(scope.title, role: .destructive) {
                         onDelete?(scope)
                     }
+                }
+            } else if isRecurring, let onlyScope = recurringDeleteScopes.first {
+                Button(
+                    String(localized: "Delete Event", bundle: .module),
+                    role: .destructive
+                ) {
+                    onDelete?(onlyScope)
                 }
             } else {
                 Button(
@@ -176,10 +191,10 @@ public struct CalendarEventDetailView: View {
                 role: .cancel
             ) {}
         } message: {
-            if isRecurring {
+            if isRecurring, recurringDeleteScopes.count > 1 {
                 Text(String(
                     localized:
-                    "This is a repeating event. You can delete the whole series or end it before this date.",
+                    "This is a repeating event. Choose whether to delete only this occurrence, this and future events, or all events.",
                     bundle: .module
                 ))
             }
@@ -283,6 +298,9 @@ public struct CalendarEventDetailView: View {
                         .background(
                             Capsule().fill(theme.bgSecondary.color)
                         )
+                }
+                if isPendingSync {
+                    PIMPendingSyncBadge()
                 }
             }
 

@@ -14,6 +14,9 @@ import BrevBackend
 import BrevSettings
 import Foundation
 import Observation
+#if os(macOS)
+import Combine
+#endif
 
 /// Top-level mutable navigation state shared by the mail UI.
 ///
@@ -33,6 +36,8 @@ public final class MailNavigationState {
     public nonisolated static let doneSmartViewFolderID = "__brev_smart_done"
     public nonisolated static let vipSmartViewFolderID = "__brev_smart_vip"
     public nonisolated static let subscriptionsSmartViewFolderID = "__brev_smart_subscriptions"
+    /// Stable navigation identifier for the cache-backed Waiting view.
+    public nonisolated static let waitingSmartViewFolderID = "__brev_smart_waiting"
     public nonisolated static let allAttachmentsSmartViewFolderID = "__brev_smart_all_attachments"
     public nonisolated static let assistantDestinationFolderID = "__brev_assistant"
     private static let savedSearchFolderIDPrefix = "__brev_saved_search_"
@@ -123,11 +128,34 @@ public final class MailNavigationState {
         didSet { if oldValue != searchTokens { restoredSelectionHeader = nil } }
     }
 
-    /// The field scope an active field token applies to the typed text.
-    var searchScope: SearchScope { MailSearchTokens.searchScope(for: searchTokens) }
+    /// Field scope chosen in the search options menu (shared across folder and
+    /// cross-account search surfaces so changing mailbox scope preserves it).
+    var searchFieldScope: SearchScope = .all
 
-    /// Search every mailbox instead of the open one. Reset when the list reloads for another folder.
-    var searchAllMailboxes = false
+    /// The field scope applied to the typed text: an iOS field token wins over
+    /// the options-bar selection.
+    var searchScope: SearchScope {
+        let tokenScope = MailSearchTokens.searchScope(for: searchTokens)
+        return tokenScope == .all ? searchFieldScope : tokenScope
+    }
+
+    /// Search every mailbox across visible accounts by default (#296).
+    /// Narrowing to "This folder" / "Current mailbox" flips this to `false`;
+    /// clearing search or switching folders restores the default `true`.
+    var searchAllMailboxes = true
+
+    /// True while `BrevMailRootView` is hosting cross-account search in
+    /// `UnifiedInboxListView` rather than a single-account `MessageListView`.
+    var isCrossAccountSearchListActive = false
+
+    /// Updates the mailbox search scope, restoring the origin folder when
+    /// narrowing back from a cross-account search result (#296, ADR-0041).
+    func setSearchAllMailboxes(_ searchAll: Bool) {
+        searchAllMailboxes = searchAll
+        if !searchAll {
+            restoreSearchOriginIfNeeded()
+        }
+    }
 
     /// Turns predicates typed into the field into tokens, as iOS Mail does when you submit.
     func commitSearch(now: Date = Date(), calendar: Calendar = .current) {
@@ -142,11 +170,33 @@ public final class MailNavigationState {
         searchFreeText = extraction.remainingText
     }
 
-    /// Clears the query, its tokens and the mailbox scope.
+    /// Clears the query, its tokens, and resets the mailbox and field scopes to default.
     func clearSearch() {
         searchTokens = []
         searchFreeText = ""
-        searchAllMailboxes = false
+        searchFieldScope = .all
+        searchAllMailboxes = true
+        restoreSearchOriginIfNeeded()
+    }
+
+    /// Restores the physical folder the user was browsing before opening a
+    /// cross-account search result, clearing stale reader state only when the
+    /// open message belongs to another source or folder.
+    func restoreSearchOriginIfNeeded() {
+        guard let origin = searchOriginSourceFolderID else { return }
+        let sameOrigin = selectedSourceID == origin.sourceID && selectedFolderID == origin.folderID
+        searchOriginSourceFolderID = nil
+        selectedCollectionFolderID = nil
+        selectedSourceID = origin.sourceID
+        selectedFolderID = origin.folderID
+        if !sameOrigin {
+            selectedMessageID = nil
+            readerExpansionSelectionID = nil
+            currentFolderHeaders = []
+            restoredSelectionHeader = nil
+            isAwaitingFolderHeaders = true
+            endSelection()
+        }
     }
 
     // A confirmed restored message may sit outside the first refreshed page.
@@ -297,9 +347,57 @@ public final class MailNavigationState {
     /// whenever the selection changes, which is also when the pane renders.
     @ObservationIgnored var bulkSelectionActions: MailBulkSelectionActions?
 
+    #if os(macOS)
+    /// A reader key asks this scene's mounted merged list to step in its live display order.
+    let unifiedReaderStep = PassthroughSubject<Bool, Never>()
+    #endif
+
     /// Incremented when a command or toolbar action asks the current
     /// message list to reload its visible folder.
     public var reloadRequestID: Int
+
+    /// True after a folder or mailbox switch clears `selectedMessageID` and
+    /// before the new folder delivers its first header page. Prevents the
+    /// macOS reading pane from tearing down `MessageDetailView` / `WKWebView`
+    /// and launching a `TodayPageView` digest scan during the transient gap.
+    public private(set) var isAwaitingFolderHeaders = false
+
+    /// Incremental unread-count delta emitted by a locally initiated read-flag
+    /// update (such as `applyOpenReadPolicy`) so the root can adjust sidebar
+    /// and Dock badges immediately without a full folder reload.
+    public struct LocalUnreadCountDelta: Equatable, Sendable {
+        public let sequence: Int
+        public let sourceID: MailSourceID?
+        public let folderID: Folder.ID
+        public let delta: Int
+    }
+
+    /// Locally initiated read-flag mutation so `MessageListView` and
+    /// `UnifiedInboxListView` patch their in-memory arrays in place without
+    /// waiting for a full folder reload.
+    public struct LocalReadStateMutation: Equatable, Sendable {
+        public let sequence: Int
+        public let sourceID: MailSourceID?
+        public let folderID: Folder.ID
+        public let messageIDs: [MessageHeader.ID]
+        public let isRead: Bool
+    }
+
+    public private(set) var lastLocalUnreadCountDelta: LocalUnreadCountDelta?
+    public private(set) var lastLocalReadStateMutation: LocalReadStateMutation?
+
+    private struct LocalReadEcho {
+        let accountID: String?
+        let folderID: Folder.ID
+        var messageIDs: Set<MessageHeader.ID>
+        let recordedAt: ContinuousClock.Instant
+    }
+
+    @ObservationIgnored private var localUnreadDeltaSequence = 0
+    @ObservationIgnored private var localReadMutationSequence = 0
+    @ObservationIgnored private var pendingLocalReadEchoes: [LocalReadEcho] = []
+    private static let localReadEchoWindow: Duration = .seconds(5)
+    private static let maxLocalReadEchoes = 64
 
     public init(
         selectedSourceID: MailSourceID? = nil,
@@ -341,6 +439,11 @@ public final class MailNavigationState {
     /// The virtual collection being browsed while the reader targets a physical source.
     public private(set) var selectedCollectionFolderID: Folder.ID?
 
+    /// The physical folder the user was browsing before opening a cross-account
+    /// search result, kept so narrowing scope or clearing search returns there
+    /// cleanly (#296, ADR-0041).
+    public private(set) var searchOriginSourceFolderID: SourceFolderID?
+
     var browsingFolderID: Folder.ID? {
         selectedCollectionFolderID ?? (selectedSourceID == nil ? selectedFolderID : nil)
     }
@@ -348,6 +451,12 @@ public final class MailNavigationState {
     public var selectedSourceFolderID: SourceFolderID? {
         guard let selectedSourceID, let selectedFolderID else { return nil }
         return SourceFolderID(sourceID: selectedSourceID, folderID: selectedFolderID)
+    }
+
+    /// The physical folder being browsed in the sidebar — prefers the saved
+    /// cross-account search origin while viewing a result from another account.
+    var browsingSourceFolderID: SourceFolderID? {
+        searchOriginSourceFolderID ?? selectedSourceFolderID
     }
 
     public var isUnifiedInboxSelected: Bool {
@@ -376,6 +485,11 @@ public final class MailNavigationState {
 
     public var isSubscriptionsSelected: Bool {
         browsingFolderID == Self.subscriptionsSmartViewFolderID
+    }
+
+    /// Whether the cache-backed Waiting smart view is selected.
+    public var isWaitingSmartViewSelected: Bool {
+        browsingFolderID == Self.waitingSmartViewFolderID
     }
 
     public var isAllAttachmentsSelected: Bool {
@@ -409,15 +523,20 @@ public final class MailNavigationState {
             || isSnoozedSmartViewSelected
             || isDoneSmartViewSelected
             || isVIPSmartViewSelected
+            || isWaitingSmartViewSelected
     }
 
     public func selectUnifiedInbox() {
         selectedCollectionFolderID = nil
+        searchOriginSourceFolderID = nil
+        searchFieldScope = .all
+        searchAllMailboxes = true
         selectedSourceID = nil
         selectedFolderID = Self.unifiedInboxFolderID
         selectedMessageID = nil
         readerExpansionSelectionID = nil
         currentFolderHeaders = []
+        isAwaitingFolderHeaders = true
         endSelection()
         mailboxFilter = .none
     }
@@ -471,6 +590,11 @@ public final class MailNavigationState {
         selectSmartView(folderID: Self.subscriptionsSmartViewFolderID)
     }
 
+    /// Selects the built-in view for active no-reply follow-ups.
+    public func selectWaitingSmartView() {
+        selectSmartView(folderID: Self.waitingSmartViewFolderID)
+    }
+
     public func selectAllAttachmentsSmartView() {
         selectSmartView(folderID: Self.allAttachmentsSmartViewFolderID)
     }
@@ -507,11 +631,15 @@ public final class MailNavigationState {
     // into the next list (and vice versa).
     func selectSmartView(folderID: Folder.ID) {
         selectedCollectionFolderID = nil
+        searchOriginSourceFolderID = nil
+        searchFieldScope = .all
+        searchAllMailboxes = true
         selectedSourceID = nil
         selectedFolderID = folderID
         selectedMessageID = nil
         readerExpansionSelectionID = nil
         currentFolderHeaders = []
+        isAwaitingFolderHeaders = folderID != Self.todaySmartViewFolderID
         endSelection()
         mailboxFilter = .none
     }
@@ -519,18 +647,29 @@ public final class MailNavigationState {
     /// Select a folder within a specific account/mailbox source.
     public func selectFolder(_ folderID: Folder.ID?, in sourceID: MailSourceID?) {
         selectedCollectionFolderID = nil
+        searchOriginSourceFolderID = nil
+        searchFieldScope = .all
+        searchAllMailboxes = true
         selectedSourceID = sourceID
         selectedFolderID = folderID
         selectedMessageID = nil
         readerExpansionSelectionID = nil
         currentFolderHeaders = []
+        isAwaitingFolderHeaders = folderID != nil
         endSelection()
         mailboxFilter = .none
     }
 
     /// Clears a reader whose account left the profile without leaving the virtual collection.
     public func reconcileReaderSources(_ sourceIDs: Set<MailSourceID>) {
+        if let origin = searchOriginSourceFolderID, !sourceIDs.contains(origin.sourceID) {
+            searchOriginSourceFolderID = nil
+        }
         guard let source = selectedSourceID, !sourceIDs.contains(source) else { return }
+        if let origin = searchOriginSourceFolderID, sourceIDs.contains(origin.sourceID) {
+            restoreSearchOriginIfNeeded()
+            return
+        }
         let collection = selectedCollectionFolderID
         selectedSourceID = nil
         selectedFolderID = collection
@@ -549,6 +688,7 @@ public final class MailNavigationState {
         expandsSelectedMessage: Bool = true
     ) {
         restoredSelectionHeader = nil
+        isAwaitingFolderHeaders = false
         if !headers.sharesRetainedBuffer(with: currentFolderHeaders) { currentFolderHeaders = headers }
         readerExpansionSelectionID = expandsSelectedMessage ? header.id : nil
         selectedMessageID = header.id
@@ -563,6 +703,14 @@ public final class MailNavigationState {
         expandsSelectedMessage: Bool = true
     ) {
         restoredSelectionHeader = nil
+        isAwaitingFolderHeaders = false
+        if browsingFolderID == nil,
+           searchOriginSourceFolderID == nil,
+           !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           isCrossAccountSearchListActive
+           || selectedSourceFolderID != SourceFolderID(sourceID: sourceID, folderID: header.folderID) {
+            searchOriginSourceFolderID = selectedSourceFolderID
+        }
         selectedCollectionFolderID = browsingFolderID
         selectedSourceID = sourceID
         selectedFolderID = header.folderID
@@ -607,6 +755,7 @@ public final class MailNavigationState {
         _ headers: [MessageHeader],
         selectFirstIfNeeded: Bool = false
     ) {
+        isAwaitingFolderHeaders = false
         let selectedIndex = selectedMessageID.flatMap { currentFolderIndex(of: $0) }
         currentFolderHeaders = headers
         if let restored = restoredSelectionHeader, restored.id == selectedMessageID {
@@ -749,14 +898,94 @@ public final class MailNavigationState {
         }
     }
 
+    /// Records a locally initiated read-flag update so its backend
+    /// `.messagesUpdated` echo can be suppressed without triggering a redundant
+    /// full-folder reload, propagates the read value to mounted lists, and
+    /// publishes any incremental unread-count delta.
+    func recordLocalReadChange(
+        folderID: Folder.ID,
+        sourceID: MailSourceID?,
+        messageIDs: [MessageHeader.ID],
+        isRead: Bool? = nil,
+        unreadDelta: Int,
+        now: ContinuousClock.Instant = .now
+    ) {
+        pruneExpiredLocalReadEchoes(now: now)
+        if !messageIDs.isEmpty {
+            if pendingLocalReadEchoes.count >= Self.maxLocalReadEchoes {
+                pendingLocalReadEchoes.removeFirst()
+            }
+            pendingLocalReadEchoes.append(LocalReadEcho(
+                accountID: sourceID?.accountID,
+                folderID: folderID,
+                messageIDs: Set(messageIDs),
+                recordedAt: now
+            ))
+            if let isRead {
+                localReadMutationSequence &+= 1
+                lastLocalReadStateMutation = LocalReadStateMutation(
+                    sequence: localReadMutationSequence,
+                    sourceID: sourceID,
+                    folderID: folderID,
+                    messageIDs: messageIDs,
+                    isRead: isRead
+                )
+            }
+        }
+        if unreadDelta != 0 {
+            localUnreadDeltaSequence &+= 1
+            lastLocalUnreadCountDelta = LocalUnreadCountDelta(
+                sequence: localUnreadDeltaSequence,
+                sourceID: sourceID,
+                folderID: folderID,
+                delta: unreadDelta
+            )
+        }
+    }
+
+    /// Returns `true` and consumes the matching local read record when `event`
+    /// is purely the `.messagesUpdated` echo of a recent local read mutation.
+    func consumeMatchingLocalReadEcho(
+        for event: MailEvent,
+        accountID: String? = nil,
+        now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        guard case .messagesUpdated(let folderID, let messageIDs) = event,
+              !messageIDs.isEmpty
+        else { return false }
+        pruneExpiredLocalReadEchoes(now: now)
+        let incoming = Set(messageIDs)
+        guard let index = pendingLocalReadEchoes.firstIndex(where: { echo in
+            let accountMatches = echo.accountID == nil || accountID == nil || echo.accountID == accountID
+            return accountMatches && echo.folderID == folderID && incoming.isSubset(of: echo.messageIDs)
+        }) else {
+            return false
+        }
+        pendingLocalReadEchoes[index].messageIDs.subtract(incoming)
+        if pendingLocalReadEchoes[index].messageIDs.isEmpty {
+            pendingLocalReadEchoes.remove(at: index)
+        }
+        return true
+    }
+
+    private func pruneExpiredLocalReadEchoes(now: ContinuousClock.Instant) {
+        pendingLocalReadEchoes.removeAll { echo in
+            echo.recordedAt + Self.localReadEchoWindow <= now
+        }
+    }
+
     /// Clear state tied to the active mailbox before rebuilding the
     /// folder/message surface for a newly selected mailbox.
     public func resetForMailboxSwitch() {
         selectedCollectionFolderID = nil
+        searchOriginSourceFolderID = nil
+        searchFieldScope = .all
+        searchAllMailboxes = true
         selectedSourceID = nil
         selectedFolderID = nil
         selectedMessageID = nil
         currentFolderHeaders = []
+        isAwaitingFolderHeaders = false
         endSelection()
     }
 
@@ -846,12 +1075,18 @@ public final class MailNavigationState {
 
     /// Docks a reply to `header` under the reader. Does nothing while a sheet
     /// or another docked reply is open, like the compose sheet.
-    public func presentInlineReply(to header: MessageHeader, sourceID: MailSourceID?, prefillBodyText: String?) {
+    public func presentInlineReply(
+        to header: MessageHeader,
+        sourceID: MailSourceID?,
+        quotedMessageSourceID: MailSourceID? = nil,
+        prefillBodyText: String?
+    ) {
         guard canPresentCompose else { return }
         composePresentationID += 1
         inlineReply = InlineReplyContext(
             replyTo: header,
             sourceID: sourceID,
+            quotedMessageSourceID: quotedMessageSourceID ?? sourceID,
             prefill: prefillBodyText.flatMap { $0.isEmpty ? nil : ComposePrefill(bodyText: $0) },
             presentationID: composePresentationID
         )
@@ -884,8 +1119,11 @@ private extension Array {
 public struct InlineReplyContext: Equatable, Sendable {
     /// The message being answered.
     public let replyTo: MessageHeader
-    /// The source the reply was opened from; it decides the sending account.
+    /// The source the reply is sent from (may differ from `quotedMessageSourceID`
+    /// when recipient matching selects another configured account).
     public let sourceID: MailSourceID?
+    /// The source that owns `replyTo` for original-body quote retrieval.
+    public let quotedMessageSourceID: MailSourceID?
     /// Text carried over from the quick reply field.
     public let prefill: ComposePrefill?
     /// The `composePresentationID` this reply was opened with.

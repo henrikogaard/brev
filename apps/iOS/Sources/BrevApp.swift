@@ -49,6 +49,8 @@ struct BrevApp: App {
     @State private var pendingComposePrefill: ComposePrefill?
     @State private var pendingNotificationRoute: NotificationMailRoute?
     @State private var sessionRestoreAttempted = false
+    @State private var didStartWithoutAccounts = false
+    @State private var isShowingPrivacyOnboardingSheet = false
     @State private var settingsMailboxContext = SettingsMailboxContext()
     @State private var isShowingAddAccountSheet = false
     @State private var showRestoreErrorAlert = false
@@ -157,6 +159,7 @@ struct BrevApp: App {
             onSignInCodeConsentChanged: { accountID in
                 session.cancelSignInCodeArrival(accountID: accountID)
             },
+            backgroundIndexingModel: session.backgroundIndexing.statusModel,
             onClose: { showSettings = false }
         )
         .environment(\.openURL, browserOpenURLAction)
@@ -185,7 +188,10 @@ struct BrevApp: App {
                 ) {
                     BrevMailRootView(
                         backends: session.visibleBackends,
+                        currentBackendsProvider: { session.visibleBackends },
                         aiBackends: session.aiBackends,
+                        aiBackendsGeneration: session.aiBackendsGeneration,
+                        onDeviceThreadTriageStore: session.onDeviceThreadTriageStore,
                         onSignOut: { await session.signOut() },
                         onChangeTheme: { newTheme in
                             session.theme = newTheme
@@ -228,6 +234,7 @@ struct BrevApp: App {
                         initialMailboxSelectionAccountID: session.pendingInitialMailboxSelectionAccountID,
                         onFinishInitialMailboxSelection: session.finishInitialMailboxSelection(for:),
                         notificationActionExecutor: session.notificationActionExecutor,
+                        signInCodeArrivalController: session.signInCodeArrivalController,
                         pimSyncScheduler: session.pimSyncScheduler,
                         localBackend: session.localBackend,
                         onLocalFoldersChanged: { session.refreshLocalFolders() },
@@ -311,12 +318,63 @@ struct BrevApp: App {
                     "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account."
                 )
             }
+            .alert(
+                session.signInCodeNotificationPresenter.pendingLinkConfirmation?.alertTitle ?? "",
+                isPresented: Binding(
+                    get: { session.signInCodeNotificationPresenter.pendingLinkConfirmation != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
+                        }
+                    }
+                ),
+                presenting: session.signInCodeNotificationPresenter.pendingLinkConfirmation
+            ) { confirmation in
+                Button(confirmation.openButtonTitle) {
+                    if let url = confirmation.destinationURL {
+                        _ = browserLinkOpener.open(url)
+                    }
+                    session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
+                }
+                Button(confirmation.cancelButtonTitle, role: .cancel) {
+                    session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
+                }
+            } message: { confirmation in
+                Text(confirmation.alertMessage)
+            }
             // While Settings is open it presents the add-account sheet itself.
             .sheet(isPresented: Binding(
                 get: { isShowingAddAccountSheet && !showSettings },
                 set: { isShowingAddAccountSheet = $0 }
             )) {
                 addAccountSheet
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: {
+                        isShowingPrivacyOnboardingSheet
+                            && !showSettings
+                            && !isShowingAddAccountSheet
+                            && readerCommandHandoff == nil
+                    },
+                    set: { isShowingPrivacyOnboardingSheet = $0 }
+                ),
+                onDismiss: {
+                    if !PrivacyOnboardingSettings.load().hasCompletedOnboarding {
+                        PrivacyOnboardingChoices.keepPrivacyDefaults()
+                    }
+                }
+            ) {
+                PrivacyOnboardingSheet(
+                    mode: .firstRun,
+                    onAIProviderConfigurationChanged: {
+                        await session.reloadConfiguredAIBackends()
+                    },
+                    onDismiss: {
+                        isShowingPrivacyOnboardingSheet = false
+                    }
+                )
+                .brevRootAppearance(session: session)
             }
             .fullScreenCover(isPresented: $showCalendar) {
                 // No NavigationStack wrapper: the root view is itself a
@@ -373,7 +431,16 @@ struct BrevApp: App {
                 applyIOSAppIcon(appIconVariant)
                 await session.ensureAccountsRestored()
                 sessionRestoreAttempted = true
+                let storedAccountBackendIdentifiers = await (session.accountStore.accounts).map(\.backendIdentifier)
+                didStartWithoutAccounts = PrivacyOnboardingPresentationPolicy.didStartWithoutAccounts(
+                    storedAccountBackendIdentifiers: storedAccountBackendIdentifiers,
+                    visibleBackendIdentifiers: session.visibleBackends.map(\.account.backendIdentifier),
+                    demoBackendIdentifier: BrevAccount.demoBackendIdentifier,
+                    accountRestoreErrorCount: session.accountRestoreErrors.count,
+                    canRetrySessionRestore: session.canRetrySessionRestore
+                )
                 session.installNotificationActionHandlers(on: appDelegate.notificationDelegate)
+                session.attachNetworkMonitor(networkMonitor)
                 BrevIOSAppDelegate.currentBackends = session.visibleBackends
                 if session.visibleBackends.isEmpty {
                     installUnavailableNotificationReplyHandler()
@@ -398,6 +465,21 @@ struct BrevApp: App {
             }
             .onChange(of: session.visibleBackends.map(\.account.id)) { _, _ in
                 BrevIOSAppDelegate.currentBackends = session.visibleBackends
+                presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
+            }
+            .onChange(of: session.pendingInitialMailboxSelectionAccountID) { _, _ in
+                presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
+            }
+            .onChange(of: session.isSigningIn) { _, _ in
+                presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
+            }
+            .onChange(of: session.isRestoringSession) { _, _ in
+                presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
+            }
+            .onChange(of: isShowingAddAccountSheet) { _, isPresented in
+                if !isPresented {
+                    presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
+                }
             }
             .onOpenURL { url in
                 handleIncomingURL(url)
@@ -411,6 +493,7 @@ struct BrevApp: App {
                     // Foreground: cancel any pending background-refresh request and
                     // let the foreground MailFetchScheduler drive refreshes instead.
                     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: BrevBackgroundRefreshCoordinator.taskIdentifier)
+                    session.signInCodeNotificationPresenter.pruneExpired()
                 case .background:
                     // Background: flush deferred cache writes before suspension
                     // (disconnect() never runs), keep the delegate's backend list
@@ -437,8 +520,19 @@ struct BrevApp: App {
         WindowGroup(for: DetachedReaderWindowPayload.self) { $payload in
             if let payload {
                 DetachedReaderWindowView(
-                    payload: payload, backends: session.visibleBackends,
-                    canFileLocally: session.localBackend != nil
+                    payload: payload,
+                    backends: session.visibleBackends,
+                    canFileLocally: session.localBackend != nil,
+                    contactActions: MailSenderContactActions(
+                        coordinator: session.pimSourceCoordinator,
+                        contactSyncService: session.pimContactSyncService,
+                        collectionService: session.pimCollectionService,
+                        editing: ContactsEditingModel(
+                            writeService: session.pimContactWriteService,
+                            coordinator: session.pimSourceCoordinator,
+                            collectionService: session.pimCollectionService
+                        )
+                    )
                 )
                 .environment(\.openURL, browserOpenURLAction)
                 // A detached scene is its own root, so it resolves the persisted
@@ -456,6 +550,7 @@ struct BrevApp: App {
                 DetachedComposeWindowView(
                     payload: payload,
                     backends: session.visibleBackends,
+                    currentBackendsProvider: { session.visibleBackends },
                     aiBackends: session.aiBackends,
                     signatureContextProvider: { account in
                         AppSessionFactory.composeSignatureContext(for: account)
@@ -543,6 +638,44 @@ struct BrevApp: App {
     }
 
     @MainActor
+    private func presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: Bool) {
+        guard sessionRestoreAttempted, !isShowingPrivacyOnboardingSheet, !hasReaderCommandHandoff else { return }
+        let isDeveloperBuild: Bool = {
+            #if DEBUG
+            true
+            #else
+            false
+            #endif
+        }()
+        let hasRealAccount = session.visibleBackends.contains {
+            $0.account.backendIdentifier != BrevAccount.demoBackendIdentifier
+        }
+        let isDemoSession = !session.visibleBackends.isEmpty && !hasRealAccount
+        let shouldPresent = PrivacyOnboardingPresentationPolicy.shouldPresentAfterFirstAccountSetup(
+            hasCompletedOnboarding: PrivacyOnboardingSettings.load().hasCompletedOnboarding,
+            isSuppressedByEnvironment: PrivacyOnboardingPresentationPolicy.isSuppressedByEnvironment(
+                isDeveloperBuild: isDeveloperBuild
+            ),
+            isDemoSession: isDemoSession,
+            didStartWithoutAccounts: didStartWithoutAccounts,
+            hasVisibleRealAccount: hasRealAccount,
+            isSigningIn: session.isSigningIn,
+            isRestoringSession: session.isRestoringSession,
+            hasPendingInitialMailboxSelection: session.pendingInitialMailboxSelectionAccountID != nil,
+            hasOtherModalPresented: isShowingAddAccountSheet
+                || showSettings
+                || showRestoreErrorAlert
+                || showCalendar
+                || showContacts
+                || showTasks,
+            hasExistingCustomizedSettings: PrivacyOnboardingChoices.hasExistingCustomizedSettings()
+        )
+        if shouldPresent {
+            isShowingPrivacyOnboardingSheet = true
+        }
+    }
+
+    @MainActor
     private func installUnavailableNotificationReplyHandler() {
         let notificationCenter = BrevLocalNotificationCenter()
         appDelegate.notificationDelegate.onReply = { route, _ in
@@ -586,9 +719,38 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = notificationDelegate
         Self.sharedSession.installNotificationActionHandlers(on: notificationDelegate)
-        BrevPluginRegistry.shared.register(BrevExamplePlugin())
+        #if DEBUG
+        let isDeveloperBuild = true
+        #else
+        let isDeveloperBuild = false
+        #endif
+        if DeveloperSettings.isExamplePluginEnabled(isDeveloperBuild: isDeveloperBuild) {
+            BrevPluginRegistry.shared.register(BrevExamplePlugin())
+        }
         BrevBackgroundRefreshCoordinator.register()
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard let payload = PushWakePayload(userInfo: userInfo) else {
+            completionHandler(.noData)
+            return
+        }
+        Task { @MainActor in
+            let result = await Self.sharedSession.pushWakeCoordinator.handleWake(payload)
+            switch result.fetchOutcome {
+            case .newData:
+                completionHandler(.newData)
+            case .noData:
+                completionHandler(.noData)
+            case .failed:
+                completionHandler(.failed)
+            }
+        }
     }
 }
 
@@ -765,7 +927,13 @@ extension AppSession {
                 localSearchIndex: { accountID in
                     makeLocalSearchIndex(accountID: accountID)
                 },
-                makeDemoBackend: { MockBackend(capabilities: .full.union(.smtpOAuth)) },
+                makeDemoBackend: {
+                    MockBackend(
+                        capabilities: .full.union(.smtpOAuth),
+                        persistenceDirectory: applicationSupportURL
+                            .appendingPathComponent("Brev/MockScheduledSends/Demo", isDirectory: true)
+                    )
+                },
                 googleOAuthAccountProvisioningCoordinator: { result in
                     let connected = try await gmailConnector.provision(result)
                     return AppSession.LoginResult(

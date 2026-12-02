@@ -18,9 +18,11 @@ struct NaturalLanguageSearchChip: Equatable, Identifiable, Sendable {
         case keyword
         case sender
         case subject
+        case folder
         case date
         case unread
         case attachment
+        case cachedPDF
         case flagged
     }
 
@@ -36,10 +38,30 @@ struct NaturalLanguageSearchPlan: Equatable, Sendable {
     let query: SearchQuery
     let chips: [NaturalLanguageSearchChip]
     let requiresAI: Bool
+    let folderPhrase: SearchFolderPhrase?
+
+    var searchesCachedPDFs: Bool { chips.contains { $0.kind == .cachedPDF } }
+
+    /// A missing role cannot silently broaden a request to every folder.
+    func resolvedQuery(in folders: [Folder]) -> SearchQuery? {
+        guard let folderPhrase else { return query }
+        guard let folder = folders.first(where: { $0.role == folderPhrase.role }) else { return nil }
+        var resolved = query
+        resolved.folderID = folder.id
+        return resolved
+    }
 }
 
 enum NaturalLanguageSearchPlanner {
     private static let emailPattern = #"[A-Z0-9._%+\-']+@[A-Z0-9.\-]+\.[A-Z]{2,}"#
+    fileprivate static let senderPrefix = #"\b(?:from|fra)(?:\s*:\s*|\s+)"#
+    fileprivate static let unreadPattern = #"\b(is unread|unread|uleste?)\b"#
+    fileprivate static let attachmentPattern = #"\b((?:with|has) attachments?|(?:med|har) vedlegg)\b"#
+    fileprivate static let flaggedPattern = #"\b(is flagged|flagged|starred|flagget|stjernemerket)\b"#
+
+    fileprivate static func datePattern(_ phrase: String) -> String {
+        #"\b(?:(?:from|fra)\s+)?"# + NSRegularExpression.escapedPattern(for: phrase) + #"\b"#
+    }
 
     static func plan(
         for text: String,
@@ -52,33 +74,46 @@ enum NaturalLanguageSearchPlanner {
         var workingText = originalText
         var query = SearchQuery(folderID: folderID, execution: execution)
         var parsedChips: [NaturalLanguageSearchChip] = []
+        // Extract quoted sender clauses first so folder/date/filter keywords
+        // inside quotes (e.g. `from "USA TODAY"`) are preserved verbatim.
+        var parsedSender: String?
+        if let quotedSenderParse = quotedSender(in: workingText) {
+            parsedSender = quotedSenderParse.value
+            workingText = quotedSenderParse.remainingText
+        }
+
+        let folderPhrase = SearchFolderPhrase.extract(from: &workingText)
+        if let folderPhrase {
+            parsedChips.append(.init(kind: .folder, label: folderPhrase.title, value: folderPhrase.text))
+        }
 
         if let dateParse = dateRange(in: workingText, now: now, calendar: calendar) {
             query.dateRange = dateParse.range
-            workingText = removing(dateParse.matchedText, from: workingText)
+            workingText = removingPattern(datePattern(dateParse.matchedText), from: workingText)
             parsedChips.append(.init(
                 kind: .date,
-                label: String(format: String(localized: "Date: %@", bundle: .module), dateParse.label),
-                value: dateParse.label
+                label: String(format: String(localized: "Date: %@", bundle: .module), dateParse.matchedText),
+                value: dateParse.matchedText
             ))
         }
 
-        if let senderParse = sender(in: workingText) {
-            query.from = senderParse.email
+        if parsedSender == nil, let senderParse = unquotedSender(in: workingText) {
+            parsedSender = senderParse.value
             workingText = senderParse.remainingText
+        }
+
+        if let senderValue = parsedSender {
+            query.from = senderValue
             parsedChips.append(.init(
                 kind: .sender,
-                label: String(format: String(localized: "From: %@", bundle: .module), senderParse.email),
-                value: senderParse.email
+                label: String(format: String(localized: "From: %@", bundle: .module), senderValue),
+                value: senderValue
             ))
         }
 
-        if containsPhrase(in: workingText, patterns: [
-            #"\bis unread\b"#,
-            #"\bunread\b"#,
-        ]) {
+        if workingText.range(of: unreadPattern, options: [.regularExpression, .caseInsensitive]) != nil {
             query.isUnread = true
-            workingText = removingPattern(#"\b(is unread|unread)\b"#, from: workingText)
+            workingText = removingPattern(unreadPattern, from: workingText)
             parsedChips.append(.init(
                 kind: .unread,
                 label: String(localized: "Unread", bundle: .module),
@@ -86,12 +121,9 @@ enum NaturalLanguageSearchPlanner {
             ))
         }
 
-        if containsPhrase(in: workingText, patterns: [
-            #"\bwith attachments?\b"#,
-            #"\bhas attachments?\b"#,
-        ]) {
+        if workingText.range(of: attachmentPattern, options: [.regularExpression, .caseInsensitive]) != nil {
             query.hasAttachments = true
-            workingText = removingPattern(#"\b(with|has) attachments?\b"#, from: workingText)
+            workingText = removingPattern(attachmentPattern, from: workingText)
             parsedChips.append(.init(
                 kind: .attachment,
                 label: String(localized: "Has attachments", bundle: .module),
@@ -99,13 +131,9 @@ enum NaturalLanguageSearchPlanner {
             ))
         }
 
-        if containsPhrase(in: workingText, patterns: [
-            #"\bis flagged\b"#,
-            #"\bflagged\b"#,
-            #"\bstarred\b"#,
-        ]) {
+        if workingText.range(of: flaggedPattern, options: [.regularExpression, .caseInsensitive]) != nil {
             query.isFlagged = true
-            workingText = removingPattern(#"\b(is flagged|flagged|starred)\b"#, from: workingText)
+            workingText = removingPattern(flaggedPattern, from: workingText)
             parsedChips.append(.init(
                 kind: .flagged,
                 label: String(localized: "Flagged", bundle: .module),
@@ -113,6 +141,10 @@ enum NaturalLanguageSearchPlanner {
             ))
         }
 
+        if let range = workingText.range(of: CachedPDFClause.pattern, options: [.regularExpression, .caseInsensitive]) {
+            parsedChips.append(.init(kind: .cachedPDF, label: CachedPDFClause.title, value: String(workingText[range])))
+            workingText.replaceSubrange(range, with: " ")
+        }
         query.text = cleanedKeywordText(workingText)
 
         var chips: [NaturalLanguageSearchChip] = []
@@ -122,7 +154,8 @@ enum NaturalLanguageSearchPlanner {
             originalText: originalText,
             query: query,
             chips: chips,
-            requiresAI: false
+            requiresAI: false,
+            folderPhrase: folderPhrase
         )
     }
 
@@ -139,80 +172,97 @@ enum NaturalLanguageSearchPlanner {
         in text: String,
         now: Date,
         calendar: Calendar
-    ) -> (range: ClosedRange<Date>, matchedText: String, label: String)? {
-        let normalized = text.lowercased()
-        if normalized.range(of: #"\blast month\b"#, options: .regularExpression) != nil,
-           let currentMonth = calendar.dateInterval(of: .month, for: now),
-           let previousMonthStart = calendar.date(byAdding: .month, value: -1, to: currentMonth.start),
-           let previousMonth = calendar.dateInterval(of: .month, for: previousMonthStart) {
-            return (
-                previousMonth.start ... previousMonth.end.addingTimeInterval(-0.001),
-                "last month",
-                "last month"
-            )
-        }
-        if normalized.range(of: #"\bthis month\b"#, options: .regularExpression) != nil,
-           let currentMonth = calendar.dateInterval(of: .month, for: now) {
-            return (
-                currentMonth.start ... currentMonth.end.addingTimeInterval(-0.001),
-                "this month",
-                "this month"
-            )
-        }
-        if normalized.range(of: #"\btoday\b"#, options: .regularExpression) != nil,
-           let today = calendar.dateInterval(of: .day, for: now) {
-            return (
-                today.start ... today.end.addingTimeInterval(-0.001),
-                "today",
-                "today"
-            )
-        }
-        if normalized.range(of: #"\byesterday\b"#, options: .regularExpression) != nil,
-           let today = calendar.dateInterval(of: .day, for: now),
-           let yesterdayStart = calendar.date(byAdding: .day, value: -1, to: today.start),
-           let yesterday = calendar.dateInterval(of: .day, for: yesterdayStart) {
-            return (
-                yesterday.start ... yesterday.end.addingTimeInterval(-0.001),
-                "yesterday",
-                "yesterday"
-            )
-        }
-        if normalized.range(of: #"\blast week\b"#, options: .regularExpression) != nil,
-           let currentWeek = calendar.dateInterval(of: .weekOfYear, for: now),
-           let previousWeekStart = calendar.date(byAdding: .weekOfYear, value: -1, to: currentWeek.start),
-           let previousWeek = calendar.dateInterval(of: .weekOfYear, for: previousWeekStart) {
-            return (
-                previousWeek.start ... previousWeek.end.addingTimeInterval(-0.001),
-                "last week",
-                "last week"
-            )
+    ) -> (range: ClosedRange<Date>, matchedText: String)? {
+        for preset in MailSearchDatePreset.allCases {
+            for phrase in preset.phrases where text.range(
+                of: datePattern(phrase),
+                options: [.regularExpression, .caseInsensitive]
+            ) != nil {
+                if let interval = preset.interval(at: now, calendar: calendar) {
+                    return (interval.start ... interval.end.addingTimeInterval(-0.001), phrase)
+                }
+            }
         }
         return nil
     }
 
-    private static func sender(in text: String) -> (email: String, remainingText: String)? {
+    private static func quotedSender(in text: String) -> (value: String, remainingText: String)? {
+        let pattern = senderPrefix + #""([^"]+)"(?=\s|$)"#
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex ..< text.endIndex, in: text)
+        guard let match = expression.firstMatch(in: text, range: range),
+              let fullRange = Range(match.range(at: 0), in: text),
+              let valueRange = Range(match.range(at: 1), in: text)
+        else {
+            return nil
+        }
+        let value = String(text[valueRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        var remaining = text
+        remaining.removeSubrange(fullRange)
+        return (value.contains("@") ? value.lowercased() : value, cleanedKeywordText(remaining))
+    }
+
+    private static let leadingFilterPatterns: [String] = {
+        let staticFilters = [unreadPattern, attachmentPattern, flaggedPattern]
+        let dateFilters = MailSearchDatePreset.allCases.flatMap(\.phrases).map { datePattern($0) }
+        return (staticFilters + dateFilters).map { #"^\s*(?:"# + $0 + ")" }
+    }()
+
+    private static func startsWithFilterPhrase(_ tail: Substring) -> Bool {
+        let candidate = String(tail)
+        return leadingFilterPatterns.contains { pattern in
+            candidate.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+    }
+
+    private static func unquotedSender(in text: String) -> (value: String, remainingText: String)? {
+        let singleWordPattern = #"[\p{L}][\p{L}\p{M}'’-]*"#
+        let pattern = senderPrefix + "(" + emailPattern + "|" + singleWordPattern + #")(?=\s|$)"#
         guard let expression = try? NSRegularExpression(
-            pattern: #"\bfrom(?:\s*:\s*|\s+)("# + emailPattern + #")\b"#,
+            pattern: pattern,
             options: [.caseInsensitive]
         ) else {
             return nil
         }
         let range = NSRange(text.startIndex ..< text.endIndex, in: text)
         guard let match = expression.firstMatch(in: text, range: range),
-              match.numberOfRanges > 1,
-              let emailRange = Range(match.range(at: 1), in: text),
-              let fullRange = Range(match.range(at: 0), in: text)
+              let fullRange = Range(match.range(at: 0), in: text),
+              let firstValueRange = Range(match.range(at: 1), in: text)
         else {
             return nil
         }
-        let email = String(text[emailRange]).lowercased()
+        let firstWord = String(text[firstValueRange])
+        var endIndex = fullRange.upperBound
+        // Extend unquoted title-cased sender names up to 4 words, stopping before any
+        // recognized filter phrase (e.g. `from Maya Is Unread`, `fra Maya Med Vedlegg`).
+        if !firstWord.contains("@"),
+           firstWord.range(of: #"^[\p{Lu}][\p{Ll}\p{M}'’-]+$"#, options: .regularExpression) != nil {
+            let nextWordRegex = try? NSRegularExpression(
+                pattern: #"^\s+([\p{Lu}][\p{Ll}\p{M}'’-]+)(?=\s|$)"#
+            )
+            var extraWords = 0
+            while extraWords < 3, let nextWordRegex {
+                let tail = text[endIndex...]
+                guard !startsWithFilterPhrase(tail) else { break }
+                let tailString = String(tail)
+                let tailRange = NSRange(tailString.startIndex ..< tailString.endIndex, in: tailString)
+                guard let nextMatch = nextWordRegex.firstMatch(in: tailString, range: tailRange),
+                      let matchedSubrange = Range(nextMatch.range(at: 0), in: tailString)
+                else { break }
+                let distance = tailString.distance(from: tailString.startIndex, to: matchedSubrange.upperBound)
+                endIndex = text.index(endIndex, offsetBy: distance)
+                extraWords += 1
+            }
+        }
+        let value = String(text[firstValueRange.lowerBound ..< endIndex])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
         var remaining = text
-        remaining.removeSubrange(fullRange)
-        return (email, cleanedKeywordText(remaining))
-    }
-
-    private static func removing(_ phrase: String, from text: String) -> String {
-        removingPattern(#"\b"# + NSRegularExpression.escapedPattern(for: phrase) + #"\b"#, from: text)
+        remaining.removeSubrange(fullRange.lowerBound ..< endIndex)
+        return (value.contains("@") ? value.lowercased() : value, cleanedKeywordText(remaining))
     }
 
     private static func removingPattern(_ pattern: String, from text: String) -> String {
@@ -225,12 +275,6 @@ enum NaturalLanguageSearchPlanner {
             range: range,
             withTemplate: " "
         )
-    }
-
-    private static func containsPhrase(in text: String, patterns: [String]) -> Bool {
-        patterns.contains { pattern in
-            text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
-        }
     }
 
     private static func cleanedKeywordText(_ text: String) -> String {
@@ -303,8 +347,10 @@ final class UnifiedInboxSearchChipsCache {
     private struct Input: Equatable {
         let text: String
         let isSavedSearch: Bool
+        let searchAllFolders: Bool
         let inboxFolderID: Folder.ID?
         let execution: SearchExecution
+        let searchScope: SearchScope
         let dayStart: Date
     }
 
@@ -314,16 +360,20 @@ final class UnifiedInboxSearchChipsCache {
     func chips(
         text: String,
         isSavedSearch: Bool,
+        searchAllFolders: Bool = false,
         inboxFolderID: Folder.ID?,
         execution: SearchExecution,
+        searchScope: SearchScope = .all,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [NaturalLanguageSearchChip] {
         let input = Input(
             text: text,
             isSavedSearch: isSavedSearch,
+            searchAllFolders: searchAllFolders,
             inboxFolderID: inboxFolderID,
             execution: execution,
+            searchScope: searchScope,
             dayStart: calendar.startOfDay(for: now)
         )
         if input != lastInput {
@@ -332,6 +382,15 @@ final class UnifiedInboxSearchChipsCache {
                 lastChips = NaturalLanguageSearchPlanner.plan(
                     for: text,
                     execution: .cacheOnly,
+                    now: now,
+                    calendar: calendar
+                ).chips
+            } else if searchAllFolders {
+                lastChips = MessageListSearchQueryPolicy.plan(
+                    text: text,
+                    folderID: nil,
+                    execution: execution,
+                    searchScope: searchScope,
                     now: now,
                     calendar: calendar
                 ).chips
@@ -423,7 +482,8 @@ enum MessageListSearchQueryPolicy {
             originalText: parsedPlan.originalText,
             query: query,
             chips: chips,
-            requiresAI: parsedPlan.requiresAI
+            requiresAI: parsedPlan.requiresAI,
+            folderPhrase: parsedPlan.folderPhrase
         )
     }
 
@@ -470,19 +530,85 @@ enum NaturalLanguageSearchChipEditing {
         from text: String
     ) -> String {
         switch chip.kind {
+        case .folder:
+            return removingFolderOutsideQuotedSender(matching: chip.value, from: text)
+        case .cachedPDF:
+            let tokens = chip.value.split(whereSeparator: \.isWhitespace)
+                .map { NSRegularExpression.escapedPattern(for: String($0)) }
+            let pattern = #"(?<!\S)"# + tokens.joined(separator: #"\s+"#) + #"(?=\s|$)"#
+            return removingPatternOutsideQuotedSender(pattern, from: text)
         case .keyword, .subject:
             return removingLiteral(chip.value, from: text)
         case .sender:
-            return removingPattern(#"\bfrom\s+"# + emailPattern(for: chip.value) + #"\b"#, from: text)
+            let escaped = NSRegularExpression.escapedPattern(for: chip.value)
+            return removingPattern(
+                NaturalLanguageSearchPlanner.senderPrefix
+                    + #"(?:"\s*"# + escaped + #"\s*"|"# + escaped + #")(?=\s|$)"#,
+                from: text
+            )
         case .date:
-            return removingLiteral(chip.value, from: text)
+            return removingPatternOutsideQuotedSender(NaturalLanguageSearchPlanner.datePattern(chip.value), from: text)
         case .unread:
-            return removingPattern(#"\b(is unread|unread)\b"#, from: text)
+            return removingPatternOutsideQuotedSender(NaturalLanguageSearchPlanner.unreadPattern, from: text)
         case .attachment:
-            return removingPattern(#"\b(with|has) attachments?\b"#, from: text)
+            return removingPatternOutsideQuotedSender(NaturalLanguageSearchPlanner.attachmentPattern, from: text)
         case .flagged:
-            return removingPattern(#"\b(is flagged|flagged|starred)\b"#, from: text)
+            return removingPatternOutsideQuotedSender(NaturalLanguageSearchPlanner.flaggedPattern, from: text)
         }
+    }
+
+    private static func removingFolderOutsideQuotedSender(matching expectedText: String, from text: String) -> String {
+        let normalizedExpected = cleaned(expectedText).lowercased()
+        let quotedSenderPattern = NaturalLanguageSearchPlanner.senderPrefix + #""[^"]+"(?=\s|$)"#
+        if let quotedExpr = try? NSRegularExpression(pattern: quotedSenderPattern, options: [.caseInsensitive]),
+           let match = quotedExpr.firstMatch(
+               in: text,
+               range: NSRange(text.startIndex ..< text.endIndex, in: text)
+           ),
+           let quotedRange = Range(match.range(at: 0), in: text) {
+            var prefix = String(text[..<quotedRange.lowerBound])
+            let preserved = String(text[quotedRange])
+            var suffix = String(text[quotedRange.upperBound...])
+            if let prefixPhrase = SearchFolderPhrase.extract(from: &prefix),
+               cleaned(prefixPhrase.text).lowercased() == normalizedExpected {
+                return [cleaned(prefix), preserved, cleaned(suffix)]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+            }
+            if let suffixPhrase = SearchFolderPhrase.extract(from: &suffix),
+               cleaned(suffixPhrase.text).lowercased() == normalizedExpected {
+                return [cleaned(prefix), preserved, cleaned(suffix)]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+            }
+            return text
+        }
+        var edited = text
+        guard let phrase = SearchFolderPhrase.extract(from: &edited),
+              cleaned(phrase.text).lowercased() == normalizedExpected
+        else { return text }
+        return cleaned(edited)
+    }
+
+    private static func removingPatternOutsideQuotedSender(_ pattern: String, from text: String) -> String {
+        let quotedSenderPattern = NaturalLanguageSearchPlanner.senderPrefix + #""[^"]+"(?=\s|$)"#
+        guard let quotedExpr = try? NSRegularExpression(pattern: quotedSenderPattern, options: [.caseInsensitive]),
+              let match = quotedExpr.firstMatch(
+                  in: text,
+                  range: NSRange(text.startIndex ..< text.endIndex, in: text)
+              ),
+              let quotedRange = Range(match.range(at: 0), in: text)
+        else {
+            return removingPattern(pattern, from: text)
+        }
+        let prefix = String(text[..<quotedRange.lowerBound])
+        let preserved = String(text[quotedRange])
+        let suffix = String(text[quotedRange.upperBound...])
+        let editedPrefix = removingPattern(pattern, from: prefix)
+        let editedSuffix = removingPattern(pattern, from: suffix)
+        return [editedPrefix, preserved, editedSuffix]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     private static func removingLiteral(_ literal: String, from text: String) -> String {
@@ -503,10 +629,6 @@ enum NaturalLanguageSearchChipEditing {
             withTemplate: " "
         )
         return cleaned(edited)
-    }
-
-    private static func emailPattern(for email: String) -> String {
-        NSRegularExpression.escapedPattern(for: email)
     }
 
     private static func cleaned(_ text: String) -> String {

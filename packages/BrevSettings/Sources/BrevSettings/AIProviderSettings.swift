@@ -69,8 +69,17 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     }
 
     static func new(kind: AIProviderKind) -> AIProviderSettingsDraft {
-        AIProviderSettingsDraft(
-            id: AIProviderID("provider-\(UUID().uuidString)"),
+        let providerID: AIProviderID
+        switch kind {
+        case .appleIntelligence:
+            providerID = AppleIntelligenceAIBackend.providerID
+        case .onDeviceDownloadedModel:
+            providerID = LocalDownloadedModelAIBackend.providerID
+        case .openAICompatible, .ollamaLocal, .customOpenAICompatible:
+            providerID = AIProviderID("provider-\(UUID().uuidString)")
+        }
+        return AIProviderSettingsDraft(
+            id: providerID,
             kind: kind,
             displayName: kind.settingsDisplayName,
             endpointURLString: kind.defaultEndpointString,
@@ -82,7 +91,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     }
 
     var requiresAPIKey: Bool {
-        kind != .ollamaLocal
+        kind != .ollamaLocal && !kind.isOnDevice
     }
 
     var validationIssues: [AIProviderConfigurationValidationIssue] {
@@ -90,10 +99,11 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         if displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(.displayNameRequired)
         }
-        if !hasValidHTTPEndpoint {
+        if !kind.isOnDevice, !hasValidHTTPEndpoint {
             issues.append(.httpEndpointRequired)
         }
-        if modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if kind != .appleIntelligence,
+           modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(.modelIDRequired)
         }
         return issues
@@ -101,12 +111,26 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
 
     var configuration: AIProviderConfiguration? {
         guard validationIssues.isEmpty else { return nil }
+        let resolvedEndpoint: URL?
+        let resolvedModelID: String
+        switch kind {
+        case .appleIntelligence:
+            resolvedEndpoint = AIProviderConfiguration.appleIntelligenceEndpointURL
+            resolvedModelID = "system-default"
+        case .onDeviceDownloadedModel:
+            resolvedEndpoint = AIProviderConfiguration.onDeviceDownloadedModelEndpointURL
+            let trimmed = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            resolvedModelID = trimmed.isEmpty ? LocalModelCatalog.defaultModelID : trimmed
+        case .openAICompatible, .ollamaLocal, .customOpenAICompatible:
+            resolvedEndpoint = URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines))
+            resolvedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         return AIProviderConfiguration(
             id: id,
             kind: kind,
             displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
-            endpointURL: URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)),
-            modelID: modelID.trimmingCharacters(in: .whitespacesAndNewlines),
+            endpointURL: resolvedEndpoint,
+            modelID: resolvedModelID,
             isEnabled: isEnabled,
             isDefault: isDefault,
             assignedAccountID: assignedAccountID
@@ -114,6 +138,9 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     }
 
     var transparencyPreview: String {
+        if kind.isOnDevice {
+            return OnDeviceAIPlatformLabel.transparencyLabel
+        }
         let providerName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? kind.settingsDisplayName
             : displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -124,6 +151,9 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     }
 
     var apiKeyStatusText: String {
+        if kind.isOnDevice {
+            return String(localized: "Runs on this device with no API key or network requests.", bundle: .module)
+        }
         if !requiresAPIKey {
             return String(localized: "No API key required for local providers.", bundle: .module)
         }
@@ -162,12 +192,16 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     }
 
     mutating func applyPreset(_ newKind: AIProviderKind) {
+        // Keep each on-device profile separate from generic HTTP profiles
+        // so switching presets never overwrites another profile's identity, routing, or API key,
+        // while still allowing an on-device profile to restore its own default preset.
+        guard kind == newKind || (!kind.isOnDevice && !newKind.isOnDevice) else { return }
         kind = newKind
         displayName = newKind.settingsDisplayName
         endpointURLString = newKind.defaultEndpointString
         modelID = newKind.defaultModelID
         pendingAPIKey = ""
-        if newKind == .ollamaLocal {
+        if newKind == .ollamaLocal || newKind.isOnDevice {
             hasSavedAPIKey = false
         }
     }
@@ -297,9 +331,44 @@ enum AIProviderSettingsError: Error, LocalizedError, Sendable {
     }
 }
 
+/// Evaluates platform and installation gates before saving a provider draft in Settings.
+enum AIProviderEditorValidation {
+    static func blockingReason(
+        for draft: AIProviderSettingsDraft,
+        appleIntelligenceAvailability: AppleIntelligenceAvailability,
+        isLocalModelPlatformSupported: Bool,
+        installedLocalModelIDs: Set<String>
+    ) -> String? {
+        switch draft.kind {
+        case .appleIntelligence:
+            return appleIntelligenceAvailability.isSelectable
+                ? nil
+                : appleIntelligenceAvailability.settingsStatusMessage
+        case .onDeviceDownloadedModel:
+            guard draft.isEnabled else { return nil }
+            if !isLocalModelPlatformSupported {
+                return DefaultLocalModelInferenceRuntime.platformUnsupportedMessage
+            }
+            if !installedLocalModelIDs.contains(draft.modelID) {
+                return String(
+                    localized: "Download this model in Local Models below before enabling it.",
+                    bundle: .module
+                )
+            }
+            return nil
+        case .openAICompatible, .ollamaLocal, .customOpenAICompatible:
+            return nil
+        }
+    }
+}
+
 extension AIProviderKind {
     var settingsDisplayName: String {
         switch self {
+        case .appleIntelligence:
+            return OnDeviceAIPlatformLabel.appleIntelligenceDisplayName
+        case .onDeviceDownloadedModel:
+            return OnDeviceAIPlatformLabel.downloadedModelDisplayName
         case .openAICompatible:
             return String(localized: "OpenAI", bundle: .module)
         case .ollamaLocal:
@@ -311,6 +380,10 @@ extension AIProviderKind {
 
     var settingsTitle: String {
         switch self {
+        case .appleIntelligence:
+            return OnDeviceAIPlatformLabel.appleIntelligenceDisplayName
+        case .onDeviceDownloadedModel:
+            return OnDeviceAIPlatformLabel.downloadedModelDisplayName
         case .openAICompatible:
             return String(localized: "OpenAI-compatible", bundle: .module)
         case .ollamaLocal:
@@ -322,6 +395,13 @@ extension AIProviderKind {
 
     var settingsSubtitle: String {
         switch self {
+        case .appleIntelligence:
+            return String(localized: "Built-in on-device language model; works offline with no API key.", bundle: .module)
+        case .onDeviceDownloadedModel:
+            return String(
+                localized: "Open-weights model downloaded on demand; verified by SHA-256 and runs offline with no API key.",
+                bundle: .module
+            )
         case .openAICompatible:
             return String(localized: "Hosted provider with a compatible chat-completions API.", bundle: .module)
         case .ollamaLocal:
@@ -338,13 +418,17 @@ extension AIProviderKind {
                 localized: "On macOS, localhost is this Mac. On iOS devices and Simulator, localhost may not be your Mac-hosted Ollama server.",
                 bundle: .module
             )
-        case .openAICompatible, .customOpenAICompatible:
+        case .appleIntelligence, .onDeviceDownloadedModel, .openAICompatible, .customOpenAICompatible:
             return nil
         }
     }
 
     var defaultEndpointString: String {
         switch self {
+        case .appleIntelligence:
+            return AIProviderConfiguration.appleIntelligenceEndpointURL.absoluteString
+        case .onDeviceDownloadedModel:
+            return AIProviderConfiguration.onDeviceDownloadedModelEndpointURL.absoluteString
         case .openAICompatible:
             return "https://api.openai.com/v1"
         case .ollamaLocal:
@@ -356,6 +440,10 @@ extension AIProviderKind {
 
     var defaultModelID: String {
         switch self {
+        case .appleIntelligence:
+            return "system-default"
+        case .onDeviceDownloadedModel:
+            return LocalModelCatalog.defaultModelID
         case .openAICompatible:
             return "gpt-4.1-mini"
         case .ollamaLocal:

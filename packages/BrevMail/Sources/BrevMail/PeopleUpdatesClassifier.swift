@@ -119,6 +119,23 @@ final class InboxSenderCategoryOverrideStore: Equatable, @unchecked Sendable {
         }
     }
 
+    /// Reads all remembered People/Updates overrides once so batch classification
+    /// avoids taking `defaultsLock` and querying `UserDefaults` per message.
+    func overridesSnapshot() -> [String: PeopleUpdatesBucket] {
+        Self.defaultsLock.withLock {
+            guard let current = defaults.dictionary(forKey: Self.key) as? [String: String],
+                  !current.isEmpty else { return [:] }
+            var result: [String: PeopleUpdatesBucket] = [:]
+            result.reserveCapacity(current.count)
+            for (email, raw) in current {
+                if let bucket = PeopleUpdatesBucket(rawValue: raw) {
+                    result[email] = bucket
+                }
+            }
+            return result
+        }
+    }
+
     /// Remembers `bucket` for every message from `email`, merging with any
     /// concurrent writes from other windows.
     func set(_ bucket: PeopleUpdatesBucket, forSenderEmail email: String) {
@@ -149,24 +166,124 @@ final class InboxSenderCategoryOverrideStore: Equatable, @unchecked Sendable {
     }
 }
 
+/// Determines whether the message list renders date section headers and which
+/// rows are currently visible and selectable under the active People / Updates / All
+/// inbox split (#295, #370).
+enum PeopleUpdatesListLayoutPolicy {
+    static func usesDateSectionHeaders(
+        showsPeopleUpdatesBar: Bool,
+        activeTab: InboxSplitTab,
+        groupByDate: Bool
+    ) -> Bool {
+        guard groupByDate else { return false }
+        if showsPeopleUpdatesBar && activeTab == .updates {
+            return false
+        }
+        return true
+    }
+
+    /// Returns the exact visible, selectable headers matching what is currently
+    /// rendered in the list — excluding rows hidden inside collapsed date
+    /// sections (People, All, or standard list) and preserving the sender-bundle
+    /// projection for Updates (#295, #370).
+    static func selectableHeaders(
+        in presentation: MessageListPresentationSnapshot,
+        showsPeopleUpdatesBar: Bool,
+        activeTab: InboxSplitTab,
+        groupByDate: Bool,
+        sourceID: MailSourceID?,
+        expandedUpdateBundleIDs: Set<String>
+    ) -> [MessageHeader] {
+        if showsPeopleUpdatesBar && activeTab == .updates {
+            return UpdatesSenderBundler.selectableHeaders(
+                from: presentation.filteredUngroupedHeaders,
+                sourceID: sourceID,
+                expandedBundleIDs: expandedUpdateBundleIDs,
+                effectiveDateOverrides: presentation.ungroupedDateOverrides
+            )
+        }
+        if usesDateSectionHeaders(
+            showsPeopleUpdatesBar: showsPeopleUpdatesBar,
+            activeTab: activeTab,
+            groupByDate: groupByDate
+        ) {
+            return presentation.dateSections.flatMap(\.visibleHeaders)
+        }
+        return presentation.headers
+    }
+
+    /// Returns the full set of currently rendered message IDs that may stay in
+    /// `bulkSelection` — including both visible top-level rows AND visible
+    /// inline thread children inside expanded threads in open date sections,
+    /// while excluding rows and children hidden by collapsed sections or
+    /// collapsed Updates bundles (#370).
+    static func visibleBulkRowIDs(
+        in presentation: MessageListPresentationSnapshot,
+        showsPeopleUpdatesBar: Bool,
+        activeTab: InboxSplitTab,
+        groupByDate: Bool,
+        sourceID: MailSourceID?,
+        expandedUpdateBundleIDs: Set<String>,
+        allowsInlineThreading: Bool,
+        groupsThreads: Bool,
+        expandedThreadIDs: Set<String>
+    ) -> Set<MessageHeader.ID> {
+        let topLevel = selectableHeaders(
+            in: presentation,
+            showsPeopleUpdatesBar: showsPeopleUpdatesBar,
+            activeTab: activeTab,
+            groupByDate: groupByDate,
+            sourceID: sourceID,
+            expandedUpdateBundleIDs: expandedUpdateBundleIDs
+        )
+        var visibleIDs = Set(topLevel.map(\.id))
+        guard allowsInlineThreading, groupsThreads else { return visibleIDs }
+        for header in topLevel where expandedThreadIDs.contains(header.threadID) {
+            if let members = presentation.headersByThreadID[header.threadID] {
+                for member in members {
+                    visibleIDs.insert(member.id)
+                }
+            }
+        }
+        return visibleIDs
+    }
+}
+
 /// Deterministic, local-only classifier for the People / Updates inbox split (ADR-0035 amendment).
 enum PeopleUpdatesClassifier {
-    private static let automatedLocalPartPatterns = [
+    private static let automatedLocalPartSubstrings = [
         "noreply",
         "no-reply",
         "donotreply",
         "do-not-reply",
         "mailer-daemon",
-        "notifications@",
-        "notification@",
-        "newsletter@",
-        "newsletters@",
-        "updates@",
-        "notices@",
-        "receipts@",
-        "billing@",
-        "marketing@",
-        "digest@",
+    ]
+
+    private static let automatedExactLocalParts: Set<String> = [
+        "notifications",
+        "notification",
+        "newsletter",
+        "newsletters",
+        "updates",
+        "notices",
+        "receipts",
+        "billing",
+        "marketing",
+        "digest",
+        "deployments",
+        "deploy",
+        "builds",
+        "build",
+        "ci",
+        "alerts",
+        "alert",
+        "status",
+        "releases",
+        "release",
+        "bot",
+        "automated",
+        "devops",
+        "monitoring",
     ]
 
     private static let updateKeywords = [
@@ -187,7 +304,29 @@ enum PeopleUpdatesClassifier {
         "discount",
         "coupon",
         "statement",
+        "production deployment",
+        "preview deployment",
+        "deployment succeeded",
+        "deployment failed",
+        "deployment ready",
+        "deploy succeeded",
+        "deploy failed",
+        "build succeeded",
+        "build failed",
+        "pipeline succeeded",
+        "pipeline failed",
+        "workflow run",
     ]
+
+    private static func isAutomatedSenderEmail(_ senderEmail: String) -> Bool {
+        let localPart = senderEmail.split(separator: "@", maxSplits: 1).first.map(String.init) ?? ""
+        guard !localPart.isEmpty else { return false }
+        if automatedLocalPartSubstrings.contains(where: { localPart.contains($0) }) {
+            return true
+        }
+        let baseLocalPart = localPart.split(separator: "+", maxSplits: 1).first.map(String.init) ?? localPart
+        return automatedExactLocalParts.contains(baseLocalPart)
+    }
 
     static func classify(
         header: MessageHeader,
@@ -196,8 +335,43 @@ enum PeopleUpdatesClassifier {
         senderOverrideStore: InboxSenderCategoryOverrideStore = InboxSenderCategoryOverrideStore()
     ) -> PeopleUpdatesClassificationResult {
         let senderEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let override = senderEmail.isEmpty ? nil : senderOverrideStore.bucket(forSenderEmail: senderEmail)
+        return classifyNormalized(
+            header: header,
+            senderEmail: senderEmail,
+            override: override,
+            signals: signals,
+            repliedSenderEmails: repliedSenderEmails
+        )
+    }
 
-        if let override = senderOverrideStore.bucket(forSenderEmail: senderEmail) {
+    /// Batch classification using a pre-snapshotted override dictionary so callers
+    /// avoid taking `UserDefaults` locks once per message.
+    static func classify(
+        header: MessageHeader,
+        signals: PeopleUpdatesHeaderSignals = PeopleUpdatesHeaderSignals(),
+        repliedSenderEmails: Set<String> = [],
+        overridesSnapshot: [String: PeopleUpdatesBucket]
+    ) -> PeopleUpdatesClassificationResult {
+        let senderEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let override = senderEmail.isEmpty ? nil : overridesSnapshot[senderEmail]
+        return classifyNormalized(
+            header: header,
+            senderEmail: senderEmail,
+            override: override,
+            signals: signals,
+            repliedSenderEmails: repliedSenderEmails
+        )
+    }
+
+    private static func classifyNormalized(
+        header: MessageHeader,
+        senderEmail: String,
+        override: PeopleUpdatesBucket?,
+        signals: PeopleUpdatesHeaderSignals,
+        repliedSenderEmails: Set<String>
+    ) -> PeopleUpdatesClassificationResult {
+        if let override {
             return PeopleUpdatesClassificationResult(
                 bucket: override,
                 signal: .senderOverride(override)
@@ -218,7 +392,7 @@ enum PeopleUpdatesClassifier {
             )
         }
 
-        if automatedLocalPartPatterns.contains(where: { senderEmail.contains($0) }) {
+        if isAutomatedSenderEmail(senderEmail) {
             return PeopleUpdatesClassificationResult(
                 bucket: .updates,
                 signal: .automatedSenderAddress
@@ -267,6 +441,7 @@ struct PeopleUpdatesCounts: Equatable, Sendable {
         repliedSenderEmails: Set<String> = [],
         senderOverrideStore: InboxSenderCategoryOverrideStore = InboxSenderCategoryOverrideStore()
     ) -> PeopleUpdatesCounts {
+        let overrides = senderOverrideStore.overridesSnapshot()
         var people = 0
         var updates = 0
         for header in headers {
@@ -274,7 +449,7 @@ struct PeopleUpdatesCounts: Equatable, Sendable {
                 header: header,
                 signals: signalsByMessageID[header.id] ?? PeopleUpdatesHeaderSignals(),
                 repliedSenderEmails: repliedSenderEmails,
-                senderOverrideStore: senderOverrideStore
+                overridesSnapshot: overrides
             ).bucket
             switch bucket {
             case .people: people += 1
@@ -327,13 +502,16 @@ struct UpdatesSenderBundle: Identifiable, Equatable, Sendable {
 enum UpdatesSenderBundler {
     static func bundle(
         _ headers: [MessageHeader],
-        sourceID: MailSourceID?
+        sourceID: MailSourceID?,
+        effectiveDateOverrides: [MessageHeader.ID: Date] = [:]
     ) -> [UpdatesSenderBundle] {
         var grouped: [String: [MessageHeader]] = [:]
         var orderedKeys: [String] = []
 
         let sorted = headers.sorted { lhs, rhs in
-            if lhs.date != rhs.date { return lhs.date > rhs.date }
+            let lhsDate = effectiveDateOverrides[lhs.id] ?? lhs.date
+            let rhsDate = effectiveDateOverrides[rhs.id] ?? rhs.date
+            if lhsDate != rhsDate { return lhsDate > rhsDate }
             return lhs.id < rhs.id
         }
 
@@ -369,9 +547,21 @@ enum UpdatesSenderBundler {
     static func selectableHeaders(
         from headers: [MessageHeader],
         sourceID: MailSourceID?,
+        expandedBundleIDs: Set<String>,
+        effectiveDateOverrides: [MessageHeader.ID: Date] = [:]
+    ) -> [MessageHeader] {
+        let bundles = bundle(
+            headers,
+            sourceID: sourceID,
+            effectiveDateOverrides: effectiveDateOverrides
+        )
+        return selectableHeaders(fromBundles: bundles, expandedBundleIDs: expandedBundleIDs)
+    }
+
+    static func selectableHeaders(
+        fromBundles bundles: [UpdatesSenderBundle],
         expandedBundleIDs: Set<String>
     ) -> [MessageHeader] {
-        let bundles = bundle(headers, sourceID: sourceID)
         var result: [MessageHeader] = []
         for entry in bundles where entry.headers.count == 1 || expandedBundleIDs.contains(entry.id) {
             result.append(contentsOf: entry.headers)

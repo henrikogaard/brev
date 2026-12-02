@@ -22,7 +22,26 @@ struct ComposeCopyLocalizationTests {
         "Display text",
         "Cc/Bcc",
         "Save the current message as a template\nto reuse it in future conversations.",
-        "Your last draft couldn't be reopened here. Any saved copy is still in Drafts."
+        "Your last draft couldn't be reopened here. Any saved copy is still in Drafts.",
+        "Remind me if no reply in 3 days",
+        "Quoted message preserved",
+        "Kept intact when saving or sending",
+        "Show quoted message",
+        "Hide quoted message",
+        "Strikethrough",
+        "Heading",
+        "Heading 1",
+        "Heading 2",
+        "Heading 3",
+        "Inline Code",
+        "Code Block",
+        "Insert Table",
+        "Header 1",
+        "Header 2",
+        "Cell 1",
+        "Cell 2",
+        "Only PNG, JPEG, GIF, and WebP images can be inserted inline.",
+        "That image exceeds the inline image size limit."
     ]
 
     @Test("compose copy has a Norwegian translation", arguments: keys)

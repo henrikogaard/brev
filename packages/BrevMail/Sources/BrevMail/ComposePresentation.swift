@@ -44,16 +44,15 @@ enum ComposeLayoutPolicy {
     static func platform(
         horizontalSizeClassIsCompact: Bool,
         isAccessibilitySize: Bool,
-        deviceClass: ComposeDeviceClass
+        deviceClass: ComposeDeviceClass,
+        verticalSizeClassIsCompact: Bool = false
     ) -> ComposeLayoutPlatform {
         switch deviceClass {
-        case .phone:
-            return isAccessibilitySize ? .compactIOSAccessibility : .compactIOS
-        case .pad:
-            if horizontalSizeClassIsCompact {
+        case .phone, .pad:
+            if horizontalSizeClassIsCompact || verticalSizeClassIsCompact {
                 return isAccessibilitySize ? .compactIOSAccessibility : .compactIOS
             }
-            return .regularIOS
+            return isAccessibilitySize ? .compactIOSAccessibility : .regularIOS
         case .mac:
             return .macOS
         }
@@ -61,24 +60,27 @@ enum ComposeLayoutPolicy {
 
     static func frameMetrics(for platform: ComposeLayoutPlatform) -> ComposeFrameMetrics {
         switch platform {
-        case .compactIOS, .compactIOSAccessibility:
+        case .compactIOS, .compactIOSAccessibility, .regularIOS:
+            // Let UIKit's native sheet container size compose on iPhone, iPad,
+            // and unfolded foldables (e.g. 669 pt iPhone Duo where modal form
+            // sheets are ~540–620 pt wide and a 660 pt floor would clip).
             ComposeFrameMetrics(minWidth: nil, minHeight: nil)
-        case .regularIOS:
-            // ~660 fits the narrowest regular-width iPad scene (~678 pt).
-            ComposeFrameMetrics(minWidth: 660, minHeight: 560)
         case .macOS:
             ComposeFrameMetrics(minWidth: 680, minHeight: 560)
         }
     }
 
-    static func toolbarMetrics(for platform: ComposeLayoutPlatform) -> ComposeToolbarMetrics {
+    static func toolbarMetrics(
+        for platform: ComposeLayoutPlatform,
+        isCompactVertical: Bool = false
+    ) -> ComposeToolbarMetrics {
         switch platform {
         case .compactIOS, .compactIOSAccessibility, .regularIOS:
             ComposeToolbarMetrics(
                 buttonSize: 26,
                 hitTargetSize: 44,
-                height: 52,
-                utilityHeight: 48,
+                height: isCompactVertical ? 44 : 52,
+                utilityHeight: isCompactVertical ? 44 : 48,
                 leadingInset: 0,
                 topInset: 0
             )
@@ -91,6 +93,58 @@ enum ComposeLayoutPolicy {
                 leadingInset: 76,
                 topInset: 0
             )
+        }
+    }
+
+    /// Visual diameter of the circular Send pill.
+    ///
+    /// On iOS, drawing the filled circle at the full 44 pt hit target makes the
+    /// button oversized in portrait and nearly touch the sheet corner bezel in
+    /// 44 pt landscape. A 34 pt visual circle centered inside the 44 pt tap
+    /// target stays proportionate with Cancel, title, and Later.
+    static func sendButtonVisualDiameter(for platform: ComposeLayoutPlatform) -> CGFloat {
+        switch platform {
+        case .compactIOS, .compactIOSAccessibility, .regularIOS:
+            34
+        case .macOS:
+            36
+        }
+    }
+
+    /// Whether header fields and the body share a scrollable column between the
+    /// pinned top navigation bar and bottom utility bar (#362).
+    ///
+    /// True at iOS accessibility text sizes (stacked tall headers) and in
+    /// compact vertical height (iPhone Landscape), where fixed headers plus the
+    /// software keyboard otherwise push the top bar off-screen and occlude the
+    /// body and formatting controls.
+    static func usesScrollableFieldLayout(
+        platform: ComposeLayoutPlatform,
+        isCompactVertical: Bool
+    ) -> Bool {
+        switch platform {
+        case .compactIOSAccessibility:
+            true
+        case .compactIOS, .regularIOS:
+            isCompactVertical
+        case .macOS:
+            false
+        }
+    }
+
+    /// Minimum body-editor height inside the scrollable iOS compose layout so
+    /// the message body stays reachable below the header fields (#362).
+    static func scrollableBodyMinHeight(
+        platform: ComposeLayoutPlatform,
+        isCompactVertical: Bool
+    ) -> CGFloat? {
+        switch platform {
+        case .compactIOSAccessibility:
+            240
+        case .compactIOS, .regularIOS:
+            isCompactVertical ? 160 : nil
+        case .macOS:
+            nil
         }
     }
 }
@@ -208,11 +262,18 @@ enum ComposePresentation {
         isSending || isSavingDraft || isAIWorking
     }
 
+    static func canPresentScheduleSend(
+        hasCapability: Bool,
+        isInteractionBlocked: Bool
+    ) -> Bool {
+        hasCapability && !isInteractionBlocked
+    }
+
     static func toolbarActionLayout(for platform: ComposeLayoutPlatform) -> ComposeToolbarActionLayout {
         switch platform {
         case .compactIOS, .compactIOSAccessibility, .regularIOS:
             ComposeToolbarActionLayout(
-                primaryActions: [.close, .send],
+                primaryActions: [.close, .scheduleSend, .send],
                 utilityActions: [.attach, .format, .moreActions],
                 overflowActions: [
                     .templates,
@@ -228,7 +289,7 @@ enum ComposePresentation {
             )
         case .macOS:
             ComposeToolbarActionLayout(
-                primaryActions: [.attach, .format, .send, .moreActions],
+                primaryActions: [.attach, .format, .send, .scheduleSend, .moreActions],
                 utilityActions: [],
                 overflowActions: [
                     .templates,

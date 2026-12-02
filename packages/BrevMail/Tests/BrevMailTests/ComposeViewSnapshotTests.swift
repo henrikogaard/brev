@@ -61,7 +61,7 @@ struct ComposeViewSnapshotTests {
     @Test("Empty compose renders with header fields and toolbar in default theme")
     func emptyCompose() {
         let theme = BrevTheme.brevPaper
-        let backend = MockBackend()
+        let backend = MockBackend(supportsScheduledSend: false)
         #expect(backend.account.emailAddress == "henrik@ogard.example")
         let view = ComposeView(
             backend: backend,
@@ -88,7 +88,7 @@ struct ComposeViewSnapshotTests {
     @Test("Long recipient address truncates inside the compact field")
     func longRecipientAddress() {
         let theme = BrevTheme.brevPaper
-        let backend = MockBackend()
+        let backend = MockBackend(supportsScheduledSend: false)
         let view = ComposeView(
             backend: backend,
             from: backend.account,
@@ -125,7 +125,7 @@ struct ComposeViewSnapshotTests {
             ComposeReplyFormatter.timeZoneOverride = nil
         }
         let theme = BrevTheme.brevPaper
-        let backend = MockBackend()
+        let backend = MockBackend(supportsScheduledSend: false)
         let header = MessageHeader(
             id: "m1",
             threadID: "thread-standup",
@@ -175,6 +175,32 @@ struct ComposeViewSnapshotTests {
         defer { plugin.isEnabled = false }
 
         let theme = BrevTheme.brevPaper
+        let backend = MockBackend(supportsScheduledSend: false)
+        let view = VStack {
+            ComposeView(backend: backend, from: backend.account)
+                .compactComposeActionsMenuContent
+        }
+        .frame(width: 960, height: 780)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+
+        let host = UIHostingController(rootView: view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 960, height: 780))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.loadViewIfNeeded()
+        host.view.frame = CGRect(x: 0, y: 0, width: 960, height: 780)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let markerCount = countViews(withAccessibilityIdentifier: "brev-compose-toolbar-marker", in: host.view)
+        #expect(markerCount == 1)
+    }
+
+    @Test("compact compose overflow exposes the no-reply follow-up toggle")
+    func compactOverflowExposesNoReplyFollowUpToggle() {
+        let theme = BrevTheme.brevPaper
         let backend = MockBackend()
         let view = VStack {
             ComposeView(backend: backend, from: backend.account)
@@ -194,14 +220,13 @@ struct ComposeViewSnapshotTests {
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()
 
-        let markerCount = countMarkerViews(in: host.view)
-        #expect(markerCount == 1)
+        #expect(countViews(withAccessibilityIdentifier: "brev-compose-no-reply-follow-up", in: host.view) == 1)
     }
 
-    private func countMarkerViews(in view: UIView) -> Int {
-        let ownCount = view.accessibilityIdentifier == "brev-compose-toolbar-marker" ? 1 : 0
+    private func countViews(withAccessibilityIdentifier identifier: String, in view: UIView) -> Int {
+        let ownCount = view.accessibilityIdentifier == identifier ? 1 : 0
         return ownCount + view.subviews.reduce(0) { count, subview in
-            count + countMarkerViews(in: subview)
+            count + countViews(withAccessibilityIdentifier: identifier, in: subview)
         }
     }
 }

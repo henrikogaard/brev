@@ -1,0 +1,30 @@
+# Calendar, Contacts & Tasks
+
+> Consolidates former ADRs `0007`, `0072`, `0084`, and `0089`.
+
+## Scope & Architecture
+
+Brev integrates provider-neutral **Calendar**, **Contacts**, and **Tasks** inside `packages/BrevCalendar/` for connected **Google** (Calendar, People, Tasks) and **standards-based DAV** (CalDAV / CardDAV) sources. All sources are explicit opt-in, cached locally, and rendered via capability flags—never provider type-checks.
+
+- **Mail invitations (iMIP, RFC 6047):** `BrevCalendar` parses `.ics` attachments (`METHOD:REQUEST`, RFC 5545 line-unfolding, UTC/floating/all-day, `ORGANIZER`/`ATTENDEE`) and renders an inline RSVP banner in the reader (Accept / Maybe / Decline gated on `serverSideCalendarReply` or configured CalDAV invite write) plus one-off "Create Meeting from Message" EventKit handoff.
+- **Dedicated surfaces:** macOS auxiliary Calendar, Contacts, and Tasks windows; iOS full-screen covers. Read-only browsing works as soon as a source syncs; authoring controls appear only when the user enables **Editing** on a writable source.
+- **System calendars:** Device-local Apple EventKit calendars are not browsed inside Brev; EventKit stays scoped to one-off message-to-event creation.
+
+## Sync & Authoring Rules
+
+- **Discovery:** CalDAV/CardDAV supports RFC 6764 `.well-known` discovery and manual URLs with `PROPFIND` principal/collection discovery; Google uses incremental OAuth scopes (`calendar.events`, `contacts`, `tasks`) requested only when enabled.
+- **Precondition-safe writes:** Every create/edit/delete carries ETag preconditions (`If-Match` / `If-None-Match`), merges CardDAV vCard edits into stored raw payloads so unknown fields survive intact, and surfaces 412 conflicts clearly for user resolution.
+- **Google Drive attachments:** Opt-in `drive.file` picker/save integration lets users attach Drive files or save mail/event attachments to Drive without sending file bytes to the calendar server.
+
+## Bounded Calendar Recurrence Projection
+
+- Recurring `VEVENT` rules (`RRULE`, `RDATE`, `EXDATE`, and `RECURRENCE-ID` exception instances) are expanded deterministically over a **bounded visible query window** rather than materializing unbounded infinite series into storage.
+- The event editor and detail surface support **this event only**, **this and future events**, and **all events** edits and deletes across all projected occurrences:
+  - **CalDAV:** single-occurrence deletes add `EXDATE` matching the master's value type (`VALUE=DATE`, `TZID`, or UTC) and remove any detached `RECURRENCE-ID` subcomponent for that timestamp; single-occurrence edits upsert a detached `RECURRENCE-ID` `VEVENT` carrying the master `UID`, clear any conflicting `EXDATE`, and preserve unrelated sibling exceptions, `VTIMEZONE` blocks, and unknown RFC 5545 properties under `If-Match` preconditions.
+  - **Google Calendar:** single-occurrence edits and deletes target the concrete recurring instance ID (`<masterEventId>_<YYYYMMDDTHHMMSSZ>` or `<masterEventId>_<YYYYMMDD>` for all-day / existing detached exception ID) via the instance `PATCH` / `DELETE` endpoints with `If-Match` ETag preconditions and record cancelled instance markers locally so projection stays accurate immediately.
+
+## Offline PIM Write Queue
+
+- Calendar event (including single-occurrence), Contact, and Task creates, edits, moves, and deletes that fail due to offline/unreachable transport errors are captured in `PIMOfflineWriteQueue` (file-backed per `sourceID` under `<sourceID>/write-queue/` with iOS `completeFileProtectionUntilFirstUserAuthentication` data protection; never queuing auth, 400 validation, or read-only errors).
+- Optimistic local cache updates apply immediately with a **Pending sync** badge and inline queue status banner across Calendar, Contacts, and Tasks.
+- `PIMOfflineWriteReplayer` replays queued writes in strict FIFO order per source on network reconnect (`AppSession.replayOfflineMutationsForAllBackends`) and before scheduled or manual PIM syncs, propagating re-keyed IDs and refreshed ETags across chained operations, purging per-source queues on source removal (`clearPendingWrites(for:)`), and surfacing HTTP 412 precondition conflicts as `PIMOfflineWriteConflict` entries with explicit **Retry** and **Discard** actions so user edits are never silently lost.

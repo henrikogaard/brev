@@ -12,6 +12,7 @@
 
 import BrevBackend
 import CoreGraphics
+import Foundation
 
 enum MessageListSearchFieldPlatform: Equatable, Sendable {
     case iOS
@@ -31,6 +32,20 @@ struct MessageListSearchFieldConfiguration: Equatable, Sendable {
 }
 
 enum MessageListSearchFieldPolicy {
+    /// Search placeholder copy for each platform.
+    ///
+    /// Compact iPhone widths truncate the longer desktop example phrase inside
+    /// the floating Liquid Glass search capsule, so iOS uses a concise prompt
+    /// while macOS keeps the wider natural-language hint.
+    static func searchPrompt(platform: MessageListSearchFieldPlatform) -> String {
+        switch platform {
+        case .iOS:
+            String(localized: "Search mail or ask…", bundle: .module)
+        case .macOS:
+            String(localized: "Search, like “from Maya last week”", bundle: .module)
+        }
+    }
+
     static func configuration(platform: MessageListSearchFieldPlatform) -> MessageListSearchFieldConfiguration {
         switch platform {
         case .iOS:
@@ -144,7 +159,8 @@ struct MessageListSearchRequest: Equatable, Sendable {
 
 struct MessageListSearchPlan: Equatable, Sendable {
     let request: MessageListSearchRequest
-    let query: SearchQuery
+    let query: SearchQuery?
+    let searchesCachedPDFs: Bool
 }
 
 enum MessageListAttachmentSearchDisclosurePolicy {
@@ -171,7 +187,8 @@ enum MessageListSearchPlanPolicy {
         selectedFolderID: Folder.ID?,
         execution: SearchExecution,
         searchAllFolders: Bool,
-        searchScope: SearchScope
+        searchScope: SearchScope,
+        folders: [Folder] = []
     ) -> MessageListSearchPlan {
         let request = MessageListSearchRequest(
             query: text,
@@ -181,13 +198,17 @@ enum MessageListSearchPlanPolicy {
             folderID: selectedFolderID,
             execution: execution
         )
-        let query = MessageListSearchQueryPolicy.query(
+        let plan = MessageListSearchQueryPolicy.plan(
             text: text,
             folderID: searchAllFolders ? nil : selectedFolderID,
             execution: execution,
             searchScope: searchScope
         )
-        return MessageListSearchPlan(request: request, query: query)
+        return MessageListSearchPlan(
+            request: request,
+            query: plan.resolvedQuery(in: folders),
+            searchesCachedPDFs: plan.searchesCachedPDFs
+        )
     }
 }
 

@@ -39,6 +39,9 @@ enum FolderSidebarDestinationActivation {
 /// navigation state; the parent observes that to update the list pane.
 public struct FolderSidebar: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
@@ -60,17 +63,42 @@ public struct FolderSidebar: View {
     @AppStorage(MailboxFavorites.storageKey) private var favoritesData = Data()
     @State private var showsFavoritesEditor = false
     #if os(macOS)
+    private enum SidebarFocusedHeaderControl: Hashable {
+        case favoritesActions
+        case smartViewsHeader
+        case smartViewsActions
+        case accountHeader(MailSourceID)
+        case addAccount
+    }
+
     @State private var selectedFavoriteID: MailboxFavoriteID?
+    @FocusState private var focusedHeaderControl: SidebarFocusedHeaderControl?
+
+    private struct SelectedPhysicalFolderTarget: Equatable {
+        let sourceID: MailSourceID?
+        let folderID: Folder.ID
+    }
+
+    @State private var lastRevealedFolderTarget: SelectedPhysicalFolderTarget?
     #endif
+
+    private static var defaultSubfoldersCollapsed: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
     /// In-memory copy of the disclosure state used for rendering. Decoding the
     /// stored JSON on every render (once per source section) made expand/collapse
     /// feel sluggish; the cache is seeded on appear and updated in place on toggle,
     /// so a disclosure change is an immediate, local state mutation.
-    @State private var disclosureState = FolderDisclosureState()
+    @State private var disclosureState = FolderDisclosureState(usesDefaultCollapsed: defaultSubfoldersCollapsed)
     @State private var expandedSourceIDs: Set<MailSourceID> = []
 
     private func loadDisclosureState() -> FolderDisclosureState {
-        (try? JSONDecoder().decode(FolderDisclosureState.self, from: disclosureStateData)) ?? FolderDisclosureState()
+        FolderDisclosureState.load(from: disclosureStateData, defaultCollapsed: Self.defaultSubfoldersCollapsed)
     }
 
     private func saveDisclosureState(_ state: FolderDisclosureState) {
@@ -91,8 +119,6 @@ public struct FolderSidebar: View {
     /// Focus on the sidebar — while held, arrow keys drive the selection
     /// through the visible destinations (Mail.app behavior).
     @FocusState private var sidebarKeyboardFocus: Bool
-    /// Footer avatar diameter; grows with the text size like the label beside it.
-    @ScaledMetric(relativeTo: .caption) private var footerAvatarSize: CGFloat = 26
     #endif
     @Bindable private var navigation: MailNavigationState
     private let folders: [Folder]
@@ -142,9 +168,12 @@ public struct FolderSidebar: View {
     /// Opens the mail assistant from its row under the account switcher
     /// (#306). Nil hides the row, e.g. when no AI backend is enabled.
     private var onOpenAssistant: (() -> Void)?
-    /// Starts adding an account from the "+" beside the Accounts header.
+    /// Starts adding an account from the "+" beside the first account header.
     /// Nil hides the button.
     private var onAddAccount: (() -> Void)?
+    /// Opens Settings directly to the Accounts pane from Account Settings
+    /// context menus. Nil falls back to generic `onOpenSettings`.
+    private var onOpenAccountSettings: (() -> Void)?
     /// The macOS footer with identity, sync state and Settings. Nil hides it.
     private var footer: FolderSidebarFooter?
 
@@ -232,11 +261,13 @@ public struct FolderSidebar: View {
     func sidebarChrome(
         onOpenAssistant: (() -> Void)?,
         onAddAccount: (() -> Void)?,
+        onOpenAccountSettings: (() -> Void)? = nil,
         footer: FolderSidebarFooter?
     ) -> FolderSidebar {
         var copy = self
         copy.onOpenAssistant = onOpenAssistant
         copy.onAddAccount = onAddAccount
+        copy.onOpenAccountSettings = onOpenAccountSettings
         copy.footer = footer
         return copy
     }
@@ -246,9 +277,38 @@ public struct FolderSidebar: View {
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         #if os(iOS)
+            .navigationBarTitleDisplayMode(
+                MailRootSettingsToolbarPolicy.usesInlineProfileTitleMenu(
+                    platform: .iOS,
+                    profileCount: profiles.count,
+                    canManageProfiles: onManageProfiles != nil
+                ) ? .inline : .large
+            )
             .toolbar {
-                if !profiles.isEmpty || onManageProfiles != nil || onOpenSettings != nil {
+                if MailRootSettingsToolbarPolicy.sidebarLeadingControl(
+                    platform: .iOS,
+                    hasSettingsAction: onOpenSettings != nil
+                ) == .directSettingsButton, let onOpenSettings {
                     ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onOpenSettings) {
+                            Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(theme.accent.color)
+                                .frame(
+                                    minWidth: sidebarMetrics.profilePickerMinimumHeight,
+                                    minHeight: sidebarMetrics.profilePickerMinimumHeight
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(String(localized: "Settings", bundle: .module))
+                    }
+                }
+                if MailRootSettingsToolbarPolicy.sidebarProfileSwitcherPlacement(
+                    platform: .iOS,
+                    profileCount: profiles.count,
+                    canManageProfiles: onManageProfiles != nil
+                ) == .navigationTitleMenu {
+                    ToolbarItem(placement: .principal) {
                         profileSwitcher
                     }
                 }
@@ -266,12 +326,24 @@ public struct FolderSidebar: View {
                 disclosureState = loadDisclosureState()
                 restoreSourceExpansion()
                 #if os(macOS)
+                revealSelectedFolderAncestorsIfNeeded()
                 // Mail starts cold with the mailbox column as the key view,
                 // so its selection renders in the active tint at launch.
                 sidebarKeyboardFocus = true
                 #endif
             }
             .onChange(of: disclosureStateData) { disclosureState = loadDisclosureState() }
+        #if os(macOS)
+            .onChange(of: selectedPhysicalFolderTarget) { _, _ in
+                revealSelectedFolderAncestorsIfNeeded()
+            }
+            .onChange(of: sourceSections.count) { _, _ in
+                revealSelectedFolderAncestorsIfNeeded()
+            }
+            .onChange(of: folders.count) { _, _ in
+                revealSelectedFolderAncestorsIfNeeded()
+            }
+        #endif
             .onChange(of: expandedSourceIDs) {
                 mailboxDisclosureData = (try? JSONEncoder().encode(expandedSourceIDs)) ?? Data()
             }
@@ -282,7 +354,8 @@ public struct FolderSidebar: View {
             }
             .onChange(of: navigation.selectedSourceID) { _, selectedSourceID in
                 #if os(macOS)
-                guard let selectedSourceID, navigation.browsingFolderID == nil,
+                guard navigation.searchOriginSourceFolderID == nil,
+                      let selectedSourceID, navigation.browsingFolderID == nil,
                       activeDesktopFavoriteID == nil else { return }
                 expandedSourceIDs = FolderSidebarSourceExpansionPolicy.expandingSelection(
                     selectedSourceID,
@@ -349,15 +422,23 @@ public struct FolderSidebar: View {
         mailboxesList
         #else
         VStack(spacing: 0) {
-            if !profiles.isEmpty || onManageProfiles != nil {
-                profileSwitcher
-                    .padding(.horizontal, sidebarMetrics.sidebarPadding)
-                    .padding(.top, BrevSpacing.xs)
-                    .padding(.bottom, BrevSpacing.xs)
+            if FolderSidebarProfileSwitcherPolicy.showsTopBar(profileCount: profiles.count) {
+                HStack(spacing: 0) {
+                    profileSwitcher
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, sidebarMetrics.sidebarPadding)
+                .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
+                .padding(.top, BrevSpacing.xs)
+                .padding(.bottom, BrevSpacing.xs)
             }
             if let onOpenAssistant {
                 assistantRow(onOpenAssistant)
                     .padding(.horizontal, sidebarMetrics.sidebarPadding)
+                    .padding(
+                        .top,
+                        FolderSidebarProfileSwitcherPolicy.showsTopBar(profileCount: profiles.count) ? 0 : BrevSpacing.xs
+                    )
                     .padding(.bottom, BrevSpacing.xs)
             }
             ScrollViewReader { proxy in
@@ -377,6 +458,7 @@ public struct FolderSidebar: View {
                     }
                     .padding(sidebarMetrics.sidebarPadding)
                 }
+                .folderSidebarScrollEdgeEffect()
                 // focusSection puts the sidebar in the Tab key loop so the
                 // keyboard focus ring below can actually engage.
                 .focusSection()
@@ -442,7 +524,12 @@ public struct FolderSidebar: View {
                 isSelected: navigation.isAssistantSelected,
                 leading: {
                     Image(systemName: "sparkles")
-                        .foregroundStyle(theme.accent.color)
+                        .foregroundStyle(
+                            FolderSidebarIconTint.macOSRowColor(
+                                isSelected: navigation.isAssistantSelected,
+                                in: theme
+                            )
+                        )
                         .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
@@ -454,62 +541,48 @@ public struct FolderSidebar: View {
         .help(String(localized: "Ask about your mail", bundle: .module))
     }
 
-    /// Pinned footer: who is signed in, whether mail is current, and
-    /// Settings. Sync state always has the same home (#306).
+    /// Borderless whisper footer: calm muted sync status and a quiet Settings
+    /// button so the floating Liquid Glass sidebar flows to its bottom edge.
     private func sidebarFooter(_ footer: FolderSidebarFooter) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            if let identity = footer.identity {
-                Text(verbatim: identity.initials)
+        let statusHelp = footer.identity.map { "\($0.name) — \(footer.status.title)" } ?? footer.status.title
+        return HStack(spacing: BrevSpacing.xs) {
+            HStack(spacing: BrevSpacing.xs) {
+                footerStatusIndicator(for: footer.status)
+                Text(verbatim: footer.status.title)
                     .brevFont(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: footerAvatarSize, height: footerAvatarSize)
-                    .background(Circle().fill(theme.bgTertiary.color))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                if let identity = footer.identity {
-                    Text(verbatim: identity.name)
-                        .brevFont(.callout)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                HStack(spacing: BrevSpacing.xxs) {
-                    Image(systemName: footer.status.symbolName)
-                        .brevFont(.caption)
-                        .imageScale(footer.status == .upToDate ? .small : .medium)
-                        .scaleEffect(footer.status == .upToDate ? 0.6 : 1)
-                        .foregroundStyle(footer.status.tint.color(in: theme))
-                        .accessibilityHidden(true)
-                    Text(verbatim: footer.status.title)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                        .lineLimit(1)
-                }
+                    .foregroundStyle(theme.textTertiary.color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .accessibilityElement(children: .combine)
+            .help(statusHelp)
             Spacer(minLength: BrevSpacing.xs)
             if let onOpenSettings = footer.onOpenSettings {
-                Button(action: onOpenSettings) {
-                    Image(systemName: "gearshape")
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Settings", bundle: .module))
-                .help(String(localized: "Settings", bundle: .module))
+                SidebarSettingsFooterButton(
+                    hitSize: sidebarMetrics.disclosureHitSize,
+                    action: onOpenSettings
+                )
             }
         }
-        .padding(.horizontal, sidebarMetrics.sidebarPadding + BrevSpacing.xs)
-        .padding(.vertical, BrevSpacing.sm)
+        .padding(.leading, sidebarMetrics.sidebarPadding + sidebarMetrics.macOSSectionHeaderLeadingInset)
+        .padding(.trailing, sidebarMetrics.sidebarPadding + sidebarMetrics.folderRowTrailingPadding)
+        .padding(.top, BrevSpacing.xs)
+        .padding(.bottom, BrevSpacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(theme.separator.color)
-                .frame(height: 0.5)
+    }
+
+    @ViewBuilder
+    private func footerStatusIndicator(for status: FolderSidebarSyncStatus) -> some View {
+        if status == .upToDate {
+            Circle()
+                .fill(status.tint.color(in: theme).opacity(0.8))
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: status.symbolName)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(status.tint.color(in: theme))
+                .accessibilityHidden(true)
         }
     }
     #endif
@@ -546,6 +619,7 @@ public struct FolderSidebar: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
+        .brevIOSSoftScrollEdge()
         .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
         .sheet(item: $selectedPluginContribution) { definition in
             if let view = BrevPluginRegistry.shared.view(for: definition) {
@@ -605,6 +679,7 @@ public struct FolderSidebar: View {
             accessory: accessory()
         )
         .listRowBackground(listRowSurface(isSelected: isSelected))
+        .listRowSeparatorTint(theme.separator.color)
         // The row owns its 44 pt height; the default insets would add to it.
         .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
     }
@@ -931,24 +1006,48 @@ public struct FolderSidebar: View {
             sidebarStatus(status)
                 .listRowBackground(theme.bgPrimary.color)
         } else {
+            let collapsedIDs = collapsedFolderIDs(for: sourceID)
+            let hasCollapsibleFolders = !FolderDisclosureState.collapsibleFolderIDs(in: folders).isEmpty
             let rows = FolderSidebarPresentation.visibleRows(
                 folders: folders,
                 visibility: effectiveFolderVisibility(for: sourceID),
-                collapsedFolderIDs: collapsedFolderIDs(for: sourceID)
+                collapsedFolderIDs: collapsedIDs
             )
             if let sourceID {
                 ForEach(rows.map { ScopedFolderRow(row: $0, sourceID: sourceID) }) { scoped in
-                    folderListRow(scoped.row, sourceID: sourceID)
+                    folderListRow(
+                        scoped.row,
+                        sourceID: sourceID,
+                        contextMetrics: FolderContextMenuMetrics(
+                            hasChildren: scoped.row.hasChildren,
+                            isExpanded: !collapsedIDs.contains(scoped.row.folder.id),
+                            canExpandAll: !collapsedIDs.isEmpty,
+                            canCollapseAll: hasCollapsibleFolders
+                        )
+                    )
                 }
             } else {
                 ForEach(rows) { row in
-                    folderListRow(row, sourceID: nil)
+                    folderListRow(
+                        row,
+                        sourceID: nil,
+                        contextMetrics: FolderContextMenuMetrics(
+                            hasChildren: row.hasChildren,
+                            isExpanded: !collapsedIDs.contains(row.folder.id),
+                            canExpandAll: !collapsedIDs.isEmpty,
+                            canCollapseAll: hasCollapsibleFolders
+                        )
+                    )
                 }
             }
         }
     }
 
-    private func folderListRow(_ row: FolderSidebarRow, sourceID: MailSourceID?) -> some View {
+    private func folderListRow(
+        _ row: FolderSidebarRow,
+        sourceID: MailSourceID?,
+        contextMetrics: FolderContextMenuMetrics
+    ) -> some View {
         let folder = row.folder
         return destinationRow(
             title: displayName(for: folder, sourceID: sourceID),
@@ -961,7 +1060,7 @@ public struct FolderSidebar: View {
             showsChevron: !row.hasChildren,
             accessory: {
                 if row.hasChildren {
-                    disclosureControl(for: row, sourceID: sourceID)
+                    disclosureControl(for: row, sourceID: sourceID, isExpanded: contextMetrics.isExpanded)
                 }
             },
             action: { select(folder, in: sourceID) }
@@ -970,7 +1069,7 @@ public struct FolderSidebar: View {
             handleDrop(representations, on: folder, sourceID: sourceID)
         }
         .contextMenu {
-            folderContextMenu(folder: folder, sourceID: sourceID)
+            folderContextMenu(folder: folder, sourceID: sourceID, metrics: contextMetrics)
         }
     }
     #endif
@@ -987,11 +1086,10 @@ public struct FolderSidebar: View {
                 VStack(alignment: .leading, spacing: 0) {
                     smartViewsSection
                 }
-                .padding(.top, sidebarMetrics.sectionSpacing)
+                .padding(.top, BrevSpacing.md)
             }
             outboxButton
         }
-        .padding(.bottom, sidebarMetrics.sectionSpacing)
 
         if sourceSections.isEmpty {
             if normalizedActiveProfileID == MailProfile.allMailboxesID {
@@ -1014,32 +1112,9 @@ public struct FolderSidebar: View {
             }
         }
 
-        if !sourceSections.isEmpty {
-            HStack {
-                Text("Accounts", bundle: .module)
-                    .brevFont(.caption).fontWeight(.semibold)
-                    .foregroundStyle(theme.textSecondary.color)
-                Spacer()
-                if let onAddAccount {
-                    Button(action: onAddAccount) {
-                        Image(systemName: "plus")
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Add account", bundle: .module))
-                    .help(String(localized: "Add account", bundle: .module))
-                }
-            }
-            .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-            .padding(.top, BrevSpacing.sm)
-            .padding(.bottom, BrevSpacing.xs)
-        }
-        ForEach(sourceSections) { section in
-            VStack(alignment: .leading, spacing: 0) {
-                mailboxDisclosureHeader(section)
+        ForEach(Array(sourceSections.enumerated()), id: \.element.id) { index, section in
+            LazyVStack(alignment: .leading, spacing: 0) {
+                accountSectionHeader(section, isFirstAccount: index == 0)
                 if expandedSourceIDs.contains(section.id) {
                     folderList(
                         folders: section.folders,
@@ -1049,6 +1124,7 @@ public struct FolderSidebar: View {
                     )
                 }
             }
+            .padding(.top, BrevSpacing.md)
         }
         // Plugin-contributed sidebar panels live at the bottom, after the user's
         // own mailboxes and folders, so third-party extensions never sit above
@@ -1065,16 +1141,6 @@ public struct FolderSidebar: View {
 
     private var profileSwitcher: some View {
         Menu {
-            #if os(iOS)
-            if let onOpenSettings {
-                Button(action: onOpenSettings) {
-                    Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
-                }
-                if !profiles.isEmpty || onManageProfiles != nil {
-                    Divider()
-                }
-            }
-            #endif
             ForEach(profiles) { profile in
                 Button { onSelectProfile?(profile.id) } label: {
                     menuChoice(profile.name, isSelected: profile.id == normalizedActiveProfileID)
@@ -1082,43 +1148,52 @@ public struct FolderSidebar: View {
                 .disabled(onSelectProfile == nil)
             }
             if let onManageProfiles {
-                Divider()
+                if !profiles.isEmpty {
+                    Divider()
+                }
                 Button(action: onManageProfiles) {
                     Label(String(localized: "Manage Profiles", bundle: .module), systemImage: "person.crop.rectangle.stack")
                 }
             }
         } label: {
             #if os(iOS)
-            Image(systemName: "gearshape")
-                .foregroundStyle(theme.accent.color)
-                .frame(minWidth: sidebarMetrics.profilePickerMinimumHeight, minHeight: sidebarMetrics.profilePickerMinimumHeight)
-                .contentShape(Rectangle())
-                .accessibilityLabel(String(localized: "Settings", bundle: .module))
-            #else
-            // A real title for the window, not a section caption: the
-            // switcher names what the whole sidebar shows (#306).
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: "tray.2.fill")
+            HStack(spacing: BrevSpacing.xxs) {
+                Text(verbatim: profileHeaderTitle)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.onAccent.color)
-                    .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: BrevRadius.sm).fill(theme.accent.color))
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, BrevSpacing.xs)
+            .frame(minHeight: sidebarMetrics.profilePickerMinimumHeight)
+            .contentShape(Rectangle())
+            #else
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "tray.2")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theme.textSecondary.color)
                     .accessibilityHidden(true)
                 Text(verbatim: profileHeaderTitle)
-                    .brevFont(.body)
-                    .fontWeight(.semibold)
+                    .brevFont(.footnote)
+                    .fontWeight(.medium)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(theme.textTertiary.color)
                     .accessibilityHidden(true)
             }
-            .padding(.leading, sidebarMetrics.folderRowBaseLeadingPadding)
-            .padding(.trailing, sidebarMetrics.sourceHeaderHorizontalPadding)
-            .padding(.vertical, sidebarMetrics.sourceHeaderVerticalPadding)
-            .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
-            .contentShape(Rectangle())
+            .padding(.horizontal, BrevSpacing.sm)
+            .padding(.vertical, BrevSpacing.xs)
+            .background {
+                Capsule()
+                    .fill(theme.textPrimary.color.opacity(0.06))
+            }
+            .contentShape(Capsule())
             #endif
         }
         #if os(macOS)
@@ -1144,7 +1219,7 @@ public struct FolderSidebar: View {
     private func isFavoriteSelected(_ id: MailboxFavoriteID) -> Bool {
         switch id {
         case .allInboxes: navigation.isUnifiedInboxSelected
-        case .folder(let destination): navigation.browsingFolderID == nil && navigation.selectedSourceFolderID == destination
+        case .folder(let destination): navigation.browsingFolderID == nil && navigation.browsingSourceFolderID == destination
         }
     }
 
@@ -1172,14 +1247,6 @@ public struct FolderSidebar: View {
         }
     }
 
-    /// All Inboxes reads as an inbox; folder favorites take their role's tint.
-    private func favoriteIconTint(_ id: MailboxFavoriteID) -> FolderSidebarIconTint {
-        switch id {
-        case .allInboxes: .accent
-        case .folder: favoriteFolder(id).map { FolderSidebarIconTint.tint(for: $0.folder.role) } ?? .neutral
-        }
-    }
-
     private func favoriteFolder(_ id: MailboxFavoriteID) -> (folder: Folder, sourceID: MailSourceID)? {
         guard case .folder(let destination) = id,
               let folder = sourceSections.first(where: { $0.id == destination.sourceID })?
@@ -1188,30 +1255,61 @@ public struct FolderSidebar: View {
     }
 
     private func desktopFavoritesSection(activeFavoriteID: MailboxFavoriteID?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Favorites", bundle: .module)
-                    .brevFont(.caption).fontWeight(.semibold)
-                    .foregroundStyle(theme.textSecondary.color)
-                Spacer()
-                favoritesActions
+        let isActionFocused = focusedHeaderControl == .favoritesActions
+        return VStack(alignment: .leading, spacing: 0) {
+            SidebarHoverableSectionHeader { isHovered in
+                HStack(spacing: BrevSpacing.xs) {
+                    Text("Favorites", bundle: .module)
+                        .brevFont(.footnote)
+                        .fontWeight(.medium)
+                        .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: BrevSpacing.xs)
+                    favoritesActions
+                        .focused($focusedHeaderControl, equals: .favoritesActions)
+                        .opacity(
+                            FolderSidebarSectionHeaderActionVisibility.trailingActionOpacity(
+                                isHovered: isHovered,
+                                isFocused: isActionFocused
+                            )
+                        )
+                        .animation(.easeOut(duration: 0.14), value: isHovered || isActionFocused)
+                }
+                .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
+                .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
+                .padding(.bottom, BrevSpacing.xxs)
+                .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-            .frame(minHeight: sidebarMetrics.sourceHeaderMinimumHeight)
+            .contextMenu {
+                Button(String(localized: "Edit Favorites", bundle: .module)) { showsFavoritesEditor = true }
+                if let onManageProfiles {
+                    Divider()
+                    Button(action: onManageProfiles) {
+                        Label(
+                            String(localized: "Manage Profiles", bundle: .module),
+                            systemImage: "person.crop.rectangle.stack"
+                        )
+                    }
+                }
+            }
             ForEach(visibleFavorites) { favorite in
+                let isSelected = activeFavoriteID == favorite.id
                 Button { selectFavorite(favorite.id) } label: {
                     sidebarActionRow(
                         title: [favorite.title, favorite.subtitle].compactMap { $0 }.joined(separator: " · "),
-                        isSelected: activeFavoriteID == favorite.id
+                        isSelected: isSelected
                     ) {
                         if showSidebarIcons {
                             Image(systemName: favorite.symbol)
                                 .brevFont(.body)
-                                .foregroundStyle(favoriteIconTint(favorite.id).color(in: theme))
+                                .foregroundStyle(
+                                    FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme)
+                                )
                                 .frame(width: sidebarMetrics.iconWidth)
                         }
                     } trailing: {
-                        unreadBadge(favorite.count)
+                        unreadBadge(favorite.count, isSelected: isSelected)
                     }
                 }
                 .buttonStyle(.plain)
@@ -1220,7 +1318,7 @@ public struct FolderSidebar: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel([favorite.title, favorite.subtitle].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityValue(favorite.count > 0 ? favorite.countDescription : "")
-                .accessibilityAddTraits(activeFavoriteID == favorite.id ? .isSelected : [])
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .help([favorite.title, favorite.subtitle, favorite.count > 0 ? favorite.countDescription : nil]
                     .compactMap { $0 }.joined(separator: "\n"))
                 .dropDestination(for: String.self) { representations, _ in
@@ -1229,6 +1327,14 @@ public struct FolderSidebar: View {
                 }
                 .contextMenu {
                     Button(String(localized: "Edit Favorites", bundle: .module)) { showsFavoritesEditor = true }
+                    if let onManageProfiles {
+                        Button(action: onManageProfiles) {
+                            Label(
+                                String(localized: "Manage Profiles", bundle: .module),
+                                systemImage: "person.crop.rectangle.stack"
+                            )
+                        }
+                    }
                     if let destination = favoriteFolder(favorite.id) {
                         Divider()
                         folderContextMenu(folder: destination.folder, sourceID: destination.sourceID)
@@ -1249,47 +1355,89 @@ public struct FolderSidebar: View {
     }
 
     #if os(macOS)
-    private func mailboxDisclosureHeader(_ section: MailSourceSection) -> some View {
+    /// Calm Apple-Mail-style collapsible account section header: renders each
+    /// account directly as a quiet muted footnote header without an outer
+    /// "Accounts" wrapper, revealing chevron and Add-account controls on hover.
+    private func accountSectionHeader(_ section: MailSourceSection, isFirstAccount: Bool) -> some View {
         let isExpanded = expandedSourceIDs.contains(section.id)
-        return Button {
-            expandedSourceIDs = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
-        } label: {
-            HStack(spacing: folderLabelSpacing) {
-                Image(systemName: section.account.id == LocalMailBackend.accountID ? "internaldrive" : "envelope")
-                    .foregroundStyle(theme.textSecondary.color)
-                    .brevFont(.body)
-                    .frame(width: sidebarMetrics.iconWidth, alignment: .center)
-                Text(verbatim: section.title)
-                    .brevFont(.body)
-                    .fontWeight(.regular)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: BrevSpacing.sm)
-                if section.loadError != nil {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(theme.warning.color)
-                } else if !isExpanded {
-                    unreadBadge(section.folders.first { $0.role == .inbox }?.unreadCount ?? 0)
+        let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
+        let isHeaderFocused = focusedHeaderControl == .accountHeader(section.id)
+            || (isFirstAccount && focusedHeaderControl == .addAccount)
+        let isAddFocused = isFirstAccount && focusedHeaderControl == .addAccount
+        return SidebarHoverableSectionHeader { isHovered in
+            HStack(spacing: BrevSpacing.xs) {
+                Button {
+                    expandedSourceIDs = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
+                } label: {
+                    HStack(spacing: BrevSpacing.xs) {
+                        Text(verbatim: section.title)
+                            .brevFont(.footnote)
+                            .fontWeight(.medium)
+                            .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(theme.textTertiary.color)
+                            .opacity(
+                                FolderSidebarSectionHeaderActionVisibility.accountDisclosureChevronOpacity(
+                                    isHovered: isHovered,
+                                    isFocused: isHeaderFocused
+                                )
+                            )
+                            .animation(.easeOut(duration: 0.14), value: isHovered || isHeaderFocused)
+                            .accessibilityHidden(true)
+                        Spacer(minLength: BrevSpacing.xs)
+                        if section.loadError != nil {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(theme.warning.color)
+                        } else if !isExpanded {
+                            unreadBadge(inboxUnread)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .accessibilityHidden(true)
+                .buttonStyle(.plain)
+                .focused($focusedHeaderControl, equals: .accountHeader(section.id))
+                .help("\(section.title)\n\(section.subtitle)")
+                .accessibilityLabel("\(section.title), \(section.subtitle)")
+                .accessibilityValue(
+                    FolderSidebarAccessibility.accountHeaderValue(
+                        isExpanded: isExpanded,
+                        unreadCount: inboxUnread
+                    )
+                )
+                .accessibilityAddTraits(.isHeader)
+
+                if isFirstAccount, let onAddAccount {
+                    Button(action: onAddAccount) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(theme.textSecondary.color)
+                            .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focused($focusedHeaderControl, equals: .addAccount)
+                    .opacity(
+                        FolderSidebarSectionHeaderActionVisibility.trailingActionOpacity(
+                            isHovered: isHovered,
+                            isFocused: isAddFocused
+                        )
+                    )
+                    .animation(.easeOut(duration: 0.14), value: isHovered || isAddFocused)
+                    .accessibilityLabel(String(localized: "Add account", bundle: .module))
+                    .help(String(localized: "Add account", bundle: .module))
+                }
             }
-            .foregroundStyle(theme.textSecondary.color)
-            .padding(.leading, sidebarMetrics.folderRowLeadingPadding(depth: 0))
+            .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
             .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-            .padding(.vertical, sidebarMetrics.folderRowVerticalPadding)
-            .frame(maxWidth: .infinity, minHeight: sidebarMetrics.folderRowMinimumHeight, alignment: .leading)
+            .padding(.bottom, BrevSpacing.xxs)
+            .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help("\(section.title)\n\(section.subtitle)")
-        .accessibilityLabel("\(section.title), \(section.subtitle)")
-        .accessibilityValue(isExpanded
-            ? String(localized: "Expanded mailbox", bundle: .module)
-            : String(localized: "Collapsed mailbox", bundle: .module))
         .contextMenu {
             // The local account's account-level menu (ADR-0077).
             if section.account.id == LocalMailBackend.accountID,
@@ -1301,6 +1449,29 @@ public struct FolderSidebar: View {
                         String(localized: "New Local Folder…", bundle: .module),
                         systemImage: "folder.badge.plus"
                     )
+                }
+            }
+            if let onAddAccount {
+                Button(action: onAddAccount) {
+                    Label(String(localized: "Add account", bundle: .module), systemImage: "plus")
+                }
+            }
+            if let onManageProfiles {
+                Button(action: onManageProfiles) {
+                    Label(
+                        String(localized: "Manage Profiles", bundle: .module),
+                        systemImage: "person.crop.rectangle.stack"
+                    )
+                }
+            }
+            if let openAccountSettings = FolderSidebarAccountSettingsAction.resolve(
+                onOpenAccountSettings: onOpenAccountSettings,
+                footerOpenSettings: footer?.onOpenSettings,
+                fallbackOpenSettings: onOpenSettings
+            ) {
+                Divider()
+                Button(action: openAccountSettings) {
+                    Label(String(localized: "Account Settings…", bundle: .module), systemImage: "gearshape")
                 }
             }
         }
@@ -1358,61 +1529,91 @@ public struct FolderSidebar: View {
             userExpanded: smartViewsUserExpanded,
             hasSelectedSmartView: hasSelectedSmartView
         )
-        HStack(spacing: BrevSpacing.xs) {
-            Button {
-                smartViewsUserExpanded = FolderSidebarSmartViewPresentation.toggled(
-                    userExpanded: smartViewsUserExpanded,
-                    hasSelectedSmartView: hasSelectedSmartView
+        let isHeaderFocused = focusedHeaderControl == .smartViewsHeader || focusedHeaderControl == .smartViewsActions
+        let isActionsFocused = focusedHeaderControl == .smartViewsActions
+        SidebarHoverableSectionHeader { isHovered in
+            HStack(spacing: BrevSpacing.xs) {
+                Button {
+                    smartViewsUserExpanded = FolderSidebarSmartViewPresentation.toggled(
+                        userExpanded: smartViewsUserExpanded,
+                        hasSelectedSmartView: hasSelectedSmartView
+                    )
+                } label: {
+                    HStack(spacing: BrevSpacing.xs) {
+                        Text("Smart Views", bundle: .module)
+                            .brevFont(.footnote)
+                            .fontWeight(.medium)
+                            .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
+                            .lineLimit(1)
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(theme.textTertiary.color)
+                            .opacity(
+                                FolderSidebarSectionHeaderActionVisibility.accountDisclosureChevronOpacity(
+                                    isHovered: isHovered,
+                                    isFocused: isHeaderFocused
+                                )
+                            )
+                            .animation(.easeOut(duration: 0.14), value: isHovered || isHeaderFocused)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focused($focusedHeaderControl, equals: .smartViewsHeader)
+                .folderSidebarTouchTarget(minHeight: sidebarMetrics.disclosureHitSize)
+                .accessibilityLabel(String(localized: "Smart Views", bundle: .module))
+                .accessibilityValue(
+                    isExpanded
+                        ? String(localized: "Expanded", bundle: .module)
+                        : String(localized: "Collapsed", bundle: .module)
                 )
-            } label: {
-                HStack(spacing: BrevSpacing.xxs) {
-                    Text("Smart Views", bundle: .module)
-                        .brevFont(.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.textTertiary.color)
-                        .accessibilityHidden(true)
-                }
-            }
-            .buttonStyle(.plain)
-            .folderSidebarTouchTarget(minHeight: sidebarMetrics.disclosureHitSize)
-            .accessibilityLabel(String(localized: "Smart Views", bundle: .module))
-            .accessibilityValue(
-                isExpanded
-                    ? String(localized: "Expanded", bundle: .module)
-                    : String(localized: "Collapsed", bundle: .module)
-            )
-            .accessibilityHint(
-                isExpanded
-                    ? String(localized: "Collapse Smart Views", bundle: .module)
-                    : String(localized: "Expand Smart Views", bundle: .module)
-            )
+                .accessibilityHint(
+                    isExpanded
+                        ? String(localized: "Collapse Smart Views", bundle: .module)
+                        : String(localized: "Expand Smart Views", bundle: .module)
+                )
+                .accessibilityAddTraits(.isHeader)
 
-            Spacer(minLength: BrevSpacing.sm)
-
-            Menu {
-                Button(String(localized: "New Smart View", bundle: .module)) {
-                    savedSearchEditorTarget = .create
+                Menu {
+                    Button(String(localized: "New Smart View", bundle: .module)) {
+                        savedSearchEditorTarget = .create
+                    }
+                    Button(String(localized: "Manage Smart Views", bundle: .module)) {
+                        showsSmartViewSettings = true
+                    }
+                } label: {
+                    sidebarActionsLabel
                 }
-                Button(String(localized: "Manage Smart Views", bundle: .module)) {
-                    showsSmartViewSettings = true
-                }
-            } label: {
-                sidebarActionsLabel
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .focused($focusedHeaderControl, equals: .smartViewsActions)
+                .opacity(
+                    FolderSidebarSectionHeaderActionVisibility.trailingActionOpacity(
+                        isHovered: isHovered,
+                        isFocused: isActionsFocused
+                    )
+                )
+                .animation(.easeOut(duration: 0.14), value: isHovered || isActionsFocused)
+                .accessibilityLabel(String(localized: "Smart View Actions", bundle: .module))
+                .help(String(localized: "Smart View Actions", bundle: .module))
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .accessibilityLabel(String(localized: "Smart View Actions", bundle: .module))
-            .help(String(localized: "Smart View Actions", bundle: .module))
+            .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
+            .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
+            .padding(.bottom, BrevSpacing.xxs)
+            .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .padding(.leading, sidebarMetrics.folderRowLeadingPadding(depth: 0))
-        .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-        .frame(minHeight: sidebarMetrics.folderRowMinimumHeight)
-        .padding(.vertical, sidebarMetrics.folderRowVerticalPadding)
+        .contextMenu {
+            Button(String(localized: "New Smart View", bundle: .module)) {
+                savedSearchEditorTarget = .create
+            }
+            Button(String(localized: "Manage Smart Views", bundle: .module)) {
+                showsSmartViewSettings = true
+            }
+        }
 
         if isExpanded {
             ForEach(settings.orderedEntries.filter(\.isEnabled)) { entry in
@@ -1454,15 +1655,16 @@ public struct FolderSidebar: View {
     #if os(macOS)
     @ViewBuilder
     private func smartViewButton(_ smartView: MailboxSmartView) -> some View {
+        let isSelected = smartView.isSelected(in: navigation)
         Button {
             activateDestination { smartView.select(in: navigation) }
         } label: {
             sidebarActionRow(
                 title: smartView.title,
-                isSelected: smartView.isSelected(in: navigation),
+                isSelected: isSelected,
                 leading: {
                     Image(systemName: smartView.symbolName)
-                        .foregroundStyle(theme.textSecondary.color)
+                        .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
                         .imageScale(.small)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
@@ -1482,15 +1684,16 @@ public struct FolderSidebar: View {
     private func customSmartViewButtons(settings: SmartMailboxSettings) -> some View {
         let rows = SavedSearchSidebarPresentation.rows(from: settings.mailboxes)
         ForEach(rows) { row in
+            let isSelected = navigation.isSavedSearchSelected(id: row.id)
             Button {
                 activateDestination { navigation.selectSavedSearch(id: row.id) }
             } label: {
                 sidebarActionRow(
                     title: row.title,
-                    isSelected: navigation.isSavedSearchSelected(id: row.id),
+                    isSelected: isSelected,
                     leading: {
                         Image(systemName: row.symbolName)
-                            .foregroundStyle(theme.textSecondary.color)
+                            .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
                             .imageScale(.small)
                             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     },
@@ -1507,15 +1710,16 @@ public struct FolderSidebar: View {
 
     #if os(macOS)
     private var subscriptionsButton: some View {
-        Button {
+        let isSelected = navigation.isSubscriptionsSelected
+        return Button {
             activateDestination { navigation.selectSubscriptionsSmartView() }
         } label: {
             sidebarActionRow(
                 title: String(localized: "Subscriptions", bundle: .module),
-                isSelected: navigation.isSubscriptionsSelected,
+                isSelected: isSelected,
                 leading: {
                     Image(systemName: "newspaper")
-                        .foregroundStyle(theme.textSecondary.color)
+                        .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
                         .imageScale(.small)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
@@ -1530,15 +1734,16 @@ public struct FolderSidebar: View {
     }
 
     private var allAttachmentsButton: some View {
-        Button {
+        let isSelected = navigation.isAllAttachmentsSelected
+        return Button {
             activateDestination { navigation.selectAllAttachmentsSmartView() }
         } label: {
             sidebarActionRow(
                 title: String(localized: "All Attachments", bundle: .module),
-                isSelected: navigation.isAllAttachmentsSelected,
+                isSelected: isSelected,
                 leading: {
                     Image(systemName: "paperclip")
-                        .foregroundStyle(theme.textSecondary.color)
+                        .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
                         .imageScale(.small)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
@@ -1628,7 +1833,7 @@ public struct FolderSidebar: View {
                         isSelected: false,
                         leading: {
                             Image(systemName: contribution.sfSymbolName)
-                                .foregroundStyle(theme.textSecondary.color)
+                                .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme))
                                 .imageScale(.small)
                                 .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                         },
@@ -1654,24 +1859,19 @@ public struct FolderSidebar: View {
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
-        // Global rows (All Inboxes, smart views, plugin panels) carry no
-        // disclosure control, so their icon/label column sits flush at the
-        // row's leading edge — the same edge the section headers use.
-        let leadingPadding = sidebarMetrics.folderRowLeadingPadding(depth: 0)
-
-        return HStack(spacing: BrevSpacing.xs) {
+        HStack(spacing: folderLabelSpacing) {
             if showSidebarIcons {
                 leading()
             }
             Text(verbatim: title)
                 .brevFont(.body)
-                .fontWeight(.regular)
+                .fontWeight(isSelected ? .semibold : .regular)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
             Spacer(minLength: BrevSpacing.sm)
             trailing()
         }
-        .padding(.leading, leadingPadding)
+        .padding(.leading, sidebarMetrics.macOSRowLeadingInset)
         .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
         .padding(.vertical, sidebarMetrics.folderRowVerticalPadding)
         .frame(
@@ -1681,13 +1881,15 @@ public struct FolderSidebar: View {
         )
         .background {
             if isSelected {
-                RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius)
+                RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
                     .fill(globalActionSelectionColor)
             } else {
                 SidebarRowHoverFill()
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius))
+        .contentShape(
+            RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
+        )
     }
     #endif
 
@@ -1848,23 +2050,54 @@ public struct FolderSidebar: View {
         ) {
             sidebarStatus(status)
         } else {
+            let collapsedIDs = collapsedFolderIDs(for: sourceID)
+            let hasCollapsibleFolders = !FolderDisclosureState.collapsibleFolderIDs(in: folders).isEmpty
             let rows = FolderSidebarPresentation.visibleRows(
                 folders: folders,
                 visibility: effectiveFolderVisibility(for: sourceID),
-                collapsedFolderIDs: collapsedFolderIDs(for: sourceID)
+                collapsedFolderIDs: collapsedIDs
             )
             if let sourceID {
                 ForEach(rows.map { ScopedFolderRow(row: $0, sourceID: sourceID) }) { scoped in
-                    folderRow(scoped.row, sourceID: sourceID, activeFavoriteID: activeFavoriteID)
+                    folderRow(
+                        scoped.row,
+                        sourceID: sourceID,
+                        activeFavoriteID: activeFavoriteID,
+                        contextMetrics: FolderContextMenuMetrics(
+                            hasChildren: scoped.row.hasChildren,
+                            isExpanded: !collapsedIDs.contains(scoped.row.folder.id),
+                            canExpandAll: !collapsedIDs.isEmpty,
+                            canCollapseAll: hasCollapsibleFolders
+                        )
+                    )
                 }
             } else {
                 ForEach(rows) { row in
-                    folderRow(row, sourceID: nil, activeFavoriteID: activeFavoriteID)
+                    folderRow(
+                        row,
+                        sourceID: nil,
+                        activeFavoriteID: activeFavoriteID,
+                        contextMetrics: FolderContextMenuMetrics(
+                            hasChildren: row.hasChildren,
+                            isExpanded: !collapsedIDs.contains(row.folder.id),
+                            canExpandAll: !collapsedIDs.isEmpty,
+                            canCollapseAll: hasCollapsibleFolders
+                        )
+                    )
                 }
             }
         }
     }
     #endif
+
+    /// Precomputed per-account folder-tree flags passed to `folderContextMenu` so
+    /// each row avoids O(F) child and disclosure scans.
+    private struct FolderContextMenuMetrics {
+        let hasChildren: Bool
+        let isExpanded: Bool
+        let canExpandAll: Bool
+        let canCollapseAll: Bool
+    }
 
     /// Provider folder IDs can repeat in another expanded mailbox.
     private struct ScopedFolderRow: Identifiable {
@@ -1874,16 +2107,54 @@ public struct FolderSidebar: View {
     }
 
     #if os(macOS)
-    /// Pointer-hover fill for sidebar rows — invisible until the pointer
-    /// enters, matching the message list's hover feedback. Selection
-    /// renders instead, so this only shows on unselected rows.
+    /// Isolates section-header hover state so pointer movement over section headers
+    /// never invalidates `FolderSidebar.body`.
+    private struct SidebarHoverableSectionHeader<Content: View>: View {
+        @State private var isHovered = false
+        let content: (Bool) -> Content
+
+        init(@ViewBuilder content: @escaping (Bool) -> Content) {
+            self.content = content
+        }
+
+        var body: some View {
+            content(isHovered)
+                .onHover { isHovered = $0 }
+        }
+    }
+
+    /// Isolates the Settings footer button hover state from `FolderSidebar.body`.
+    private struct SidebarSettingsFooterButton: View {
+        @Environment(\.brevTheme) private var theme
+        @State private var isHovered = false
+        let hitSize: CGFloat
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                Image(systemName: "gearshape")
+                    .brevFont(.footnote)
+                    .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textTertiary.color)
+                    .frame(minWidth: hitSize, minHeight: hitSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .accessibilityLabel(String(localized: "Settings", bundle: .module))
+            .help(String(localized: "Settings", bundle: .module))
+        }
+    }
+
+    /// Pointer-hover fill for sidebar rows — translucent wash so unselected
+    /// row hover reads cleanly over both Liquid Glass and solid surfaces.
     private struct SidebarRowHoverFill: View {
         @Environment(\.brevTheme) private var theme
         @State private var isHovered = false
 
         var body: some View {
-            RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius)
-                .fill(theme.bgSecondary.color)
+            RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
+                .fill(theme.textPrimary.color.opacity(0.06))
                 .opacity(isHovered ? 1 : 0)
                 .onHover { isHovered = $0 }
                 .animation(.easeOut(duration: 0.12), value: isHovered)
@@ -1893,7 +2164,7 @@ public struct FolderSidebar: View {
 
     #if os(macOS)
     private var folderLabelSpacing: CGFloat {
-        BrevSpacing.xs
+        BrevSpacing.sm
     }
     #endif
 
@@ -1901,34 +2172,39 @@ public struct FolderSidebar: View {
     private func folderRow(
         _ row: FolderSidebarRow,
         sourceID: MailSourceID?,
-        activeFavoriteID: MailboxFavoriteID?
+        activeFavoriteID: MailboxFavoriteID?,
+        contextMetrics: FolderContextMenuMetrics
     ) -> some View {
         let folder = row.folder
         let title = displayName(for: folder, sourceID: sourceID)
-        return HStack(spacing: folderRowControlSpacing) {
+        let selected = isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID)
+        return HStack(spacing: FolderSidebarLayoutMetrics.macOSDisclosureToIconSpacing) {
+            if row.hasChildren {
+                disclosureControl(for: row, sourceID: sourceID, isExpanded: contextMetrics.isExpanded)
+            } else {
+                Color.clear
+                    .frame(width: sidebarMetrics.disclosureHitSize, height: sidebarMetrics.disclosureHitSize)
+            }
             Button {
                 select(folder, in: sourceID)
             } label: {
                 HStack(spacing: folderLabelSpacing) {
                     if showSidebarIcons {
-                        roleIcon(for: folder.role)
+                        roleIcon(for: folder.role, isSelected: selected)
                     }
                     Text(title)
                         .brevFont(.body)
-                        .fontWeight(.regular)
+                        .fontWeight(selected ? .semibold : .regular)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
                     Spacer(minLength: BrevSpacing.sm)
-                    unreadBadge(folder.unreadCount)
+                    unreadBadge(folder.unreadCount, isSelected: selected)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
-            if row.hasChildren {
-                disclosureControl(for: row, sourceID: sourceID)
-            }
         }
         .padding(.leading, folderRowLeadingPadding(depth: row.depth))
         .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
@@ -1939,14 +2215,16 @@ public struct FolderSidebar: View {
             alignment: .leading
         )
         .background {
-            if isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID) {
-                RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius)
+            if selected {
+                RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
                     .fill(folderSelectionColor)
             } else {
                 SidebarRowHoverFill()
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius))
+        .contentShape(
+            RoundedRectangle(cornerRadius: FolderSidebarSelectionPresentation.cornerRadius, style: .continuous)
+        )
         .id(
             sourceID
                 .map {
@@ -1959,7 +2237,7 @@ public struct FolderSidebar: View {
             handleDrop(representations, on: folder, sourceID: sourceID)
         }
         .contextMenu {
-            folderContextMenu(folder: folder, sourceID: sourceID)
+            folderContextMenu(folder: folder, sourceID: sourceID, metrics: contextMetrics)
         }
     }
     #endif
@@ -1967,15 +2245,19 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private func disclosureControl(
         for row: FolderSidebarRow,
-        sourceID: MailSourceID?
+        sourceID: MailSourceID?,
+        isExpanded: Bool
     ) -> some View {
-        let isExpanded = isFolderExpanded(row.folder.id, sourceID: sourceID)
         let title = displayName(for: row.folder, sourceID: sourceID)
         Button {
             toggleFolderDisclosure(row.folder.id, sourceID: sourceID)
         } label: {
             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+            #if os(macOS)
+                .font(.system(size: 9.5, weight: .semibold))
+            #else
                 .font(.system(size: 11, weight: .semibold))
+            #endif
                 .foregroundStyle(theme.textTertiary.color)
                 .frame(
                     width: sidebarMetrics.disclosureHitSize,
@@ -2036,33 +2318,16 @@ public struct FolderSidebar: View {
     }
 
     private func collapsedFolderIDs(for sourceID: MailSourceID?) -> Set<Folder.ID> {
-        guard let sourceID else {
-            return disclosureState.withoutSource
-        }
-        return disclosureState.bySource[sourceID] ?? []
+        disclosureState.collapsedFolderIDs(for: sourceID, folders: contextFolders(sourceID: sourceID))
     }
 
     private func isFolderExpanded(_ folderID: Folder.ID, sourceID: MailSourceID?) -> Bool {
-        !collapsedFolderIDs(for: sourceID).contains(folderID)
+        disclosureState.isExpanded(folderID, sourceID: sourceID, folders: contextFolders(sourceID: sourceID))
     }
 
     private func toggleFolderDisclosure(_ folderID: Folder.ID, sourceID: MailSourceID?) {
         var state = disclosureState
-        if let sourceID {
-            var ids = state.bySource[sourceID] ?? []
-            if ids.remove(folderID) == nil {
-                ids.insert(folderID)
-            }
-            if ids.isEmpty {
-                state.bySource.removeValue(forKey: sourceID)
-            } else {
-                state.bySource[sourceID] = ids
-            }
-        } else {
-            if state.withoutSource.remove(folderID) == nil {
-                state.withoutSource.insert(folderID)
-            }
-        }
+        state.toggle(folderID, sourceID: sourceID)
         // Update the in-memory cache first for an immediate UI response, then
         // persist. Rendering reads `disclosureState`, never the stored JSON.
         disclosureState = state
@@ -2071,26 +2336,56 @@ public struct FolderSidebar: View {
 
     private func setAllFoldersExpanded(_ expanded: Bool, sourceID: MailSourceID?) {
         var state = disclosureState
-        if let sourceID {
-            if expanded {
-                state.bySource.removeValue(forKey: sourceID)
-            } else {
-                state.bySource[sourceID] = collapsibleFolderIDs(sourceID: sourceID)
-            }
-        } else if expanded {
-            state.withoutSource.removeAll()
-        } else {
-            state.withoutSource = collapsibleFolderIDs(sourceID: nil)
-        }
+        state.setAllExpanded(expanded, sourceID: sourceID, folders: contextFolders(sourceID: sourceID))
         disclosureState = state
         saveDisclosureState(state)
     }
 
     private func collapsibleFolderIDs(sourceID: MailSourceID?) -> Set<Folder.ID> {
-        let folders = contextFolders(sourceID: sourceID)
-        let parentIDs = Set(folders.compactMap(\.parentID))
-        return Set(folders.map(\.id).filter { parentIDs.contains($0) })
+        FolderDisclosureState.collapsibleFolderIDs(in: contextFolders(sourceID: sourceID))
     }
+
+    #if os(macOS)
+    private var selectedPhysicalFolderTarget: SelectedPhysicalFolderTarget? {
+        guard navigation.selectedCollectionFolderID == nil else { return nil }
+        if let sourceFolder = navigation.browsingSourceFolderID {
+            return SelectedPhysicalFolderTarget(
+                sourceID: sourceFolder.sourceID,
+                folderID: sourceFolder.folderID
+            )
+        }
+        if let folderID = navigation.selectedFolderID, navigation.selectedSourceID == nil {
+            return SelectedPhysicalFolderTarget(sourceID: nil, folderID: folderID)
+        }
+        return nil
+    }
+
+    /// Expands only the collapsed ancestor chain for an externally navigated
+    /// folder (e.g. opened from All Attachments, search, or Assistant) once
+    /// its folder list is available, without overriding later manual collapses.
+    /// Scoped to macOS because iOS/iPadOS defaults folder branches to expanded
+    /// and preserves manual collapses across external navigation.
+    private func revealSelectedFolderAncestorsIfNeeded() {
+        guard let target = selectedPhysicalFolderTarget else {
+            lastRevealedFolderTarget = nil
+            return
+        }
+        guard target != lastRevealedFolderTarget else { return }
+        let targetFolders = contextFolders(sourceID: target.sourceID)
+        guard targetFolders.contains(where: { $0.id == target.folderID }) else { return }
+        lastRevealedFolderTarget = target
+        var state = disclosureState
+        if state.revealAncestorsForExternalNavigation(
+            of: target.folderID,
+            sourceID: target.sourceID,
+            folders: targetFolders,
+            isMacOS: true
+        ) {
+            disclosureState = state
+            saveDisclosureState(state)
+        }
+    }
+    #endif
 
     private func contextFolders(sourceID: MailSourceID?) -> [Folder] {
         guard let sourceID else { return folders }
@@ -2105,10 +2400,6 @@ public struct FolderSidebar: View {
         sidebarMetrics.folderRowLeadingPadding(depth: depth)
     }
 
-    private var folderRowControlSpacing: CGFloat {
-        BrevSpacing.xs
-    }
-
     private func isSelected(
         _ folder: Folder,
         in sourceID: MailSourceID?,
@@ -2117,23 +2408,39 @@ public struct FolderSidebar: View {
         #if os(macOS)
         if activeFavoriteID != nil { return false }
         #endif
-        return navigation.selectedCollectionFolderID == nil
-            && navigation.selectedFolderID == folder.id
+        guard navigation.selectedCollectionFolderID == nil else { return false }
+        if let browsing = navigation.browsingSourceFolderID {
+            return browsing.folderID == folder.id && browsing.sourceID == sourceID
+        }
+        return navigation.selectedFolderID == folder.id
             && navigation.selectedSourceID == sourceID
     }
 
     @ViewBuilder
-    private func folderContextMenu(folder: Folder, sourceID: MailSourceID?) -> some View {
+    private func folderContextMenu(
+        folder: Folder,
+        sourceID: MailSourceID?,
+        metrics: FolderContextMenuMetrics? = nil
+    ) -> some View {
+        let resolvedMetrics = metrics ?? {
+            let collapsedIDs = collapsedFolderIDs(for: sourceID)
+            return FolderContextMenuMetrics(
+                hasChildren: folderHasChildren(folder, sourceID: sourceID),
+                isExpanded: !collapsedIDs.contains(folder.id),
+                canExpandAll: !collapsedIDs.isEmpty,
+                canCollapseAll: !collapsibleFolderIDs(sourceID: sourceID).isEmpty
+            )
+        }()
         let presentation = FolderSidebarPresentation.desktopContextMenu(
             folder: folder,
             capabilities: capabilitiesForSource(sourceID),
             isActionBlocked: isFolderActionBlocked,
             hasSourceIdentity: sourceID != nil,
             hasLocalAlias: hasLocalAlias(for: folder, sourceID: sourceID),
-            hasChildren: folderHasChildren(folder, sourceID: sourceID),
-            isExpanded: isFolderExpanded(folder.id, sourceID: sourceID),
-            canExpandAll: !collapsedFolderIDs(for: sourceID).isEmpty,
-            canCollapseAll: !collapsibleFolderIDs(sourceID: sourceID).isEmpty,
+            hasChildren: resolvedMetrics.hasChildren,
+            isExpanded: resolvedMetrics.isExpanded,
+            canExpandAll: resolvedMetrics.canExpandAll,
+            canCollapseAll: resolvedMetrics.canCollapseAll,
             canOpenAccountSettings: true
         )
         ForEach(presentation.sections.indices, id: \.self) { sectionIndex in
@@ -2237,12 +2544,17 @@ public struct FolderSidebar: View {
             }
             .disabled(!presentation.isEnabled)
         case .accountSettings:
+            let openAccountSettings = FolderSidebarAccountSettingsAction.resolve(
+                onOpenAccountSettings: onOpenAccountSettings,
+                footerOpenSettings: footer?.onOpenSettings,
+                fallbackOpenSettings: onOpenSettings
+            )
             Button {
-                onOpenSettings?()
+                openAccountSettings?()
             } label: {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
-            .disabled(!presentation.isEnabled || onOpenSettings == nil)
+            .disabled(!presentation.isEnabled || openAccountSettings == nil)
         case .openInNewWindow, .showInProfile, .properties, .downloadOffline:
             EmptyView()
         }
@@ -2278,7 +2590,10 @@ public struct FolderSidebar: View {
 
     private var sidebarMetrics: FolderSidebarLayoutMetrics {
         #if os(iOS)
-        FolderSidebarPresentation.layoutMetrics(for: .iPhone, density: mailboxListDensity)
+        FolderSidebarPresentation.layoutMetrics(
+            for: horizontalSizeClass == .regular ? .iPad : .iPhone,
+            density: mailboxListDensity
+        )
         #else
         FolderSidebarPresentation.layoutMetrics(for: .macOS, density: mailboxListDensity)
         #endif
@@ -2316,9 +2631,9 @@ public struct FolderSidebar: View {
 
     #if os(macOS)
     @ViewBuilder
-    private func roleIcon(for role: FolderRole) -> some View {
+    private func roleIcon(for role: FolderRole, isSelected: Bool) -> some View {
         Image(systemName: systemImage(for: role))
-            .foregroundStyle(FolderSidebarIconTint.tint(for: role).color(in: theme))
+            .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
             .brevFont(.body)
             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
     }
@@ -2326,11 +2641,12 @@ public struct FolderSidebar: View {
 
     #if os(macOS)
     @ViewBuilder
-    private func unreadBadge(_ count: Int) -> some View {
+    private func unreadBadge(_ count: Int, isSelected: Bool = false) -> some View {
         if count > 0 {
             Text(verbatim: "\(count)")
                 .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+                .fontWeight(isSelected ? .medium : .regular)
+                .foregroundStyle(isSelected ? theme.textSecondary.color : theme.textTertiary.color)
                 .monospacedDigit()
                 .frame(
                     minWidth: sidebarMetrics.unreadBadgeMinimumWidth,
@@ -2599,6 +2915,15 @@ public struct FolderSidebar: View {
 
 private extension View {
     @ViewBuilder
+    func folderSidebarScrollEdgeEffect() -> some View {
+        #if os(macOS)
+        modifier(FolderSidebarScrollEdgeEffectModifier())
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
     func folderSidebarTouchTarget(minHeight: CGFloat) -> some View {
         #if os(iOS)
         frame(minHeight: minHeight)
@@ -2618,6 +2943,46 @@ private extension View {
         #endif
     }
 }
+
+#if os(macOS)
+private struct FolderSidebarScrollEdgeEffectModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage(WindowAppearancePreferenceKey.mode) private var savedModeRaw: String?
+    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+    @AppStorage(WindowAppearancePreferenceKey.surfaceOpacity)
+    private var surfaceOpacity = WindowAppearancePreferences.defaultSurfaceOpacity
+    @AppStorage(WindowAppearancePreferenceKey.sidebarOpacity) private var savedSidebarOpacity: Double?
+
+    private var preferences: WindowAppearancePreferences {
+        WindowAppearancePreferences(
+            mode: savedModeRaw.flatMap(WindowTranslucencyMode.init(rawValue:)) ?? .solid,
+            scope: WindowTranslucencyScope(rawValue: scopeRaw) ?? .mainWindow,
+            surfaceOpacity: surfaceOpacity,
+            sidebarOpacity: savedSidebarOpacity
+        )
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *),
+           FolderSidebarSurfacePolicy.usesSoftScrollEdgeEffect(
+               isMacOS26OrLater: true,
+               reduceTransparency: reduceTransparency,
+               hasSavedMode: savedModeRaw != nil,
+               preferences: preferences,
+               hasSavedSidebarOpacity: savedSidebarOpacity != nil
+           ) {
+            content.scrollEdgeEffectStyle(.soft, for: .vertical)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+#endif
 
 #if os(iOS)
 /// One destination row of the iOS Mailboxes list: icon, title, trailing unread
@@ -2833,10 +3198,3 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
     }
 }
 #endif
-
-// MARK: - Disclosure state persistence
-
-private struct FolderDisclosureState: Codable, Equatable {
-    var bySource: [MailSourceID: Set<Folder.ID>] = [:]
-    var withoutSource: Set<Folder.ID> = []
-}
