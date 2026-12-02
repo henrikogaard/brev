@@ -93,6 +93,7 @@ jobs:
           - BrevBackend
           - BrevGmail
           - BrevJMAP
+          - BrevMicrosoftGraph
           - BrevCrypto
           - BrevSettings
           - BrevCalendar

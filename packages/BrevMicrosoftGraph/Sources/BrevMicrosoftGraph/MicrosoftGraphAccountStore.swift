@@ -1,0 +1,236 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevBackend
+import Foundation
+
+/// Errors raised by `SQLiteMicrosoftGraphAccountStore`.
+public enum MicrosoftGraphAccountStoreError: Error, Sendable, Equatable, LocalizedError {
+    /// SQLite could not open or create the cache file.
+    case openFailed
+    /// The database file was written by a newer schema version and is refused without wiping.
+    case unsupportedFutureSchemaVersion(found: Int, supported: Int)
+    /// Schema creation or migration failed.
+    case migrationFailed
+    /// A SQLite statement failed to prepare, bind, step, or commit.
+    case databaseFailure
+    /// A stored JSON blob could not be decoded.
+    case malformedStoredRecord
+    /// An empty or control-character identifier was rejected.
+    case invalidIdentifier
+
+    /// Safe user-facing localized error description.
+    public var errorDescription: String? {
+        switch self {
+        case .openFailed:
+            return String(localized: "Brev could not open the Microsoft 365 local cache.", bundle: .module)
+        case .unsupportedFutureSchemaVersion(let found, let supported):
+            return String(
+                localized: "The Microsoft 365 local cache uses newer schema version \(found) (supported: \(supported)). Update Brev before opening it.",
+                bundle: .module
+            )
+        case .migrationFailed:
+            return String(localized: "Brev could not initialize the Microsoft 365 local cache schema.", bundle: .module)
+        case .databaseFailure:
+            return String(localized: "Brev could not complete a Microsoft 365 local cache operation.", bundle: .module)
+        case .malformedStoredRecord:
+            return String(localized: "A cached Microsoft 365 mail record could not be read.", bundle: .module)
+        case .invalidIdentifier:
+            return String(localized: "A Microsoft 365 cache identifier was invalid.", bundle: .module)
+        }
+    }
+}
+
+/// Persistent local cache contract for Microsoft Graph accounts (primary and shared mailboxes).
+///
+/// Stores mail folders, message headers, parsed bodies, original RFC 822 MIME bytes, downloaded
+/// attachments, delta tokens, Exchange categories, and shared-mailbox metadata. Never stores
+/// OAuth access or refresh tokens.
+public protocol MicrosoftGraphAccountStore: Sendable {
+    // MARK: Folders
+
+    /// Lists all cached folders for one account and mailbox scope.
+    func folders(accountID: String, mailboxKey: String) async throws -> [Folder]
+
+    /// Upserts folders for one account and mailbox scope.
+    func upsertFolders(_ folders: [Folder], accountID: String, mailboxKey: String) async throws
+
+    /// Replaces the entire cached folder list for one account and mailbox scope.
+    func replaceFolders(_ folders: [Folder], accountID: String, mailboxKey: String) async throws
+
+    /// Removes deleted folders (and their cached message delta links) for one account and mailbox scope.
+    func removeFolders(ids: [String], accountID: String, mailboxKey: String) async throws
+
+    // MARK: Messages
+
+    /// Upserts message headers into the local index for one account and mailbox scope.
+    func upsertMessages(_ headers: [MessageHeader], accountID: String, mailboxKey: String) async throws
+
+    /// Removes messages (and associated cached bodies/raw sources) by ID.
+    func removeMessages(ids: [String], accountID: String, mailboxKey: String) async throws
+
+    /// Looks up one cached message header by ID.
+    func message(accountID: String, mailboxKey: String, messageID: String) async throws -> MessageHeader?
+
+    /// Returns at most `limit` newest cached headers in `folderID`, optionally bounded by `since`,
+    /// backed by the composite folder index without scanning unrelated folders.
+    func boundedMessages(
+        accountID: String,
+        mailboxKey: String,
+        folderID: String,
+        since: Date?,
+        limit: Int
+    ) async throws -> [MessageHeader]
+
+    /// Returns one offset-paginated slice of cached headers in `folderID`, newest first.
+    func messagesPage(
+        accountID: String,
+        mailboxKey: String,
+        folderID: String,
+        offset: Int,
+        limit: Int
+    ) async throws -> [MessageHeader]
+
+    /// Returns all cached headers sharing `conversationID`, ordered oldest-first for conversation rendering.
+    func conversationMessages(
+        accountID: String,
+        mailboxKey: String,
+        conversationID: String
+    ) async throws -> [MessageHeader]
+
+    /// Runs an offline `.cacheOnly` search across locally cached headers matching `query`.
+    func searchCachedMessages(
+        accountID: String,
+        mailboxKey: String,
+        query: SearchQuery,
+        limit: Int
+    ) async throws -> [MessageHeader]
+
+    /// Updates read state locally for `messageIDs`.
+    func updateMessageRead(
+        accountID: String,
+        mailboxKey: String,
+        messageIDs: [String],
+        isRead: Bool
+    ) async throws
+
+    /// Updates flag state locally for `messageIDs`.
+    func updateMessageFlagged(
+        accountID: String,
+        mailboxKey: String,
+        messageIDs: [String],
+        isFlagged: Bool
+    ) async throws
+
+    /// Updates Exchange categories (`MessageHeader.labels`) locally for one message.
+    func updateMessageCategories(
+        accountID: String,
+        mailboxKey: String,
+        messageID: String,
+        categories: [String]
+    ) async throws
+
+    /// Replaces a moved message record (Exchange assigns a new message ID on folder move).
+    func moveMessageLocally(
+        accountID: String,
+        mailboxKey: String,
+        oldMessageID: String,
+        newHeader: MessageHeader
+    ) async throws
+
+    // MARK: Bodies, raw MIME & attachments
+
+    /// Returns a cached parsed `MessageBody`, or `nil` on a cache miss.
+    func cachedBody(accountID: String, mailboxKey: String, messageID: String) async throws -> MessageBody?
+
+    /// Persists a parsed `MessageBody`.
+    func storeBody(_ body: MessageBody, accountID: String, mailboxKey: String) async throws
+
+    /// Returns cached original RFC 822 MIME bytes, or `nil` on a cache miss.
+    func cachedRawMessageData(accountID: String, mailboxKey: String, messageID: String) async throws -> Data?
+
+    /// Persists original RFC 822 MIME bytes.
+    func storeRawMessageData(_ data: Data, accountID: String, mailboxKey: String, messageID: String) async throws
+
+    /// Returns cached attachment bytes, or `nil` on a cache miss.
+    func cachedAttachment(accountID: String, mailboxKey: String, attachmentID: String) async throws -> Data?
+
+    /// Persists downloaded attachment bytes.
+    func storeAttachment(_ data: Data, accountID: String, mailboxKey: String, attachmentID: String) async throws
+
+    /// Evicts cached bodies in `folderID` according to retention policy while keeping pinned message IDs.
+    func evictBodies(
+        accountID: String,
+        mailboxKey: String,
+        folderID: String,
+        olderThan cutoff: Date?,
+        keepsBodies: Bool,
+        keepingMessageIDs: Set<String>
+    ) async throws
+
+    /// Enumerates attachment-bearing cached messages in `folderIDs` without any network access.
+    func cachedAttachmentMessages(
+        accountID: String,
+        mailboxKey: String,
+        folderIDs: Set<String>
+    ) async throws -> [CachedAttachmentMessage]
+
+    // MARK: Delta links
+
+    /// Reads the persisted `mailFolders/delta` link for one mailbox scope.
+    func folderDeltaLink(accountID: String, mailboxKey: String) async throws -> String?
+
+    /// Persists or clears (`nil`) the `mailFolders/delta` link for one mailbox scope.
+    func setFolderDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String) async throws
+
+    /// Reads the persisted `messages/delta` link for one folder.
+    func messageDeltaLink(accountID: String, mailboxKey: String, folderID: String) async throws -> String?
+
+    /// Persists or clears (`nil`) the `messages/delta` link for one folder.
+    func setMessageDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String, folderID: String) async throws
+
+    // MARK: Exchange categories
+
+    /// Lists cached Exchange master categories for one mailbox scope.
+    func categories(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphOutlookCategory]
+
+    /// Replaces cached Exchange master categories for one mailbox scope.
+    func replaceCategories(
+        _ categories: [MicrosoftGraphOutlookCategory],
+        accountID: String,
+        mailboxKey: String
+    ) async throws
+
+    /// Upserts one Exchange master category.
+    func upsertCategory(
+        _ category: MicrosoftGraphOutlookCategory,
+        accountID: String,
+        mailboxKey: String
+    ) async throws
+
+    /// Deletes one Exchange master category from local cache.
+    func removeCategory(id: String, accountID: String, mailboxKey: String) async throws
+
+    // MARK: Shared mailboxes & account lifecycle
+
+    /// Lists persisted shared mailboxes attached to `accountID`.
+    func sharedMailboxes(accountID: String) async throws -> [MicrosoftGraphSharedMailboxRecord]
+
+    /// Persists or updates one shared mailbox record for `accountID`.
+    func upsertSharedMailbox(_ record: MicrosoftGraphSharedMailboxRecord, accountID: String) async throws
+
+    /// Removes one shared mailbox record and purges all cached data owned by that shared mailbox.
+    func removeSharedMailbox(email: String, accountID: String) async throws
+
+    /// Atomically purges all cached records (primary and shared mailboxes) owned by `accountID`.
+    func removeAccount(accountID: String) async throws
+}

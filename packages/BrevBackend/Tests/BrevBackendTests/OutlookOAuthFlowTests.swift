@@ -329,4 +329,36 @@ struct OutlookOAuthFlowTests {
         #expect(!description.contains(secret))
         #expect(!value.contains(secret))
     }
+
+    @Test("custom Graph scopes override authorization URL without mutating static IMAP scopes")
+    @MainActor
+    func customScopesOverrideAuthorizationURL() throws {
+        let flow = OutlookOAuthFlow(clientID: "cid", scopes: ["openid", "offline_access", "Mail.ReadWrite", "Mail.Send"])
+        let url = flow.buildAuthorizationURL(state: "state-graph")
+        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let scopeValue = components.queryItems?.first(where: { $0.name == "scope" })?.value ?? ""
+
+        #expect(scopeValue == "openid offline_access Mail.ReadWrite Mail.Send")
+        #expect(OutlookOAuthFlow.scopes.contains("https://outlook.office.com/IMAP.AccessAsUser.All"))
+    }
+
+    @Test("decodes optional oid, tid, and granted scopes from Microsoft token response")
+    func decodesIdentityClaimsAndGrantedScopes() throws {
+        let idToken = makeIDToken(
+            claims: #"{"oid":"oid-abc","tid":"tid-xyz","preferred_username":"user@contoso.com"}"#
+        )
+        let json = """
+        {
+            "access_token": "at",
+            "refresh_token": "rt",
+            "expires_in": 3600,
+            "id_token": "\(idToken)",
+            "scope": "User.Read Mail.ReadWrite Mail.Send"
+        }
+        """
+        let result = try OutlookOAuthFlow.decodeTokenResponse(from: Data(json.utf8))
+        #expect(result.subject == "oid-abc")
+        #expect(result.tenantID == "tid-xyz")
+        #expect(result.grantedScopes == ["User.Read", "Mail.ReadWrite", "Mail.Send"])
+    }
 }

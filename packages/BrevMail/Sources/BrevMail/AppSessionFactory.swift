@@ -33,6 +33,8 @@ import Foundation
 public enum AppSessionFactoryError: Error, Sendable, Equatable, LocalizedError {
     /// Native Gmail cleanup is unavailable, so account state must be retained.
     case missingGoogleOAuthRemovalCoordinator
+    /// Native Microsoft Graph cleanup is unavailable, so account state must be retained.
+    case missingMicrosoftOAuthRemovalCoordinator
 
     /// Safe user-facing error text.
     public var errorDescription: String? {
@@ -40,6 +42,11 @@ public enum AppSessionFactoryError: Error, Sendable, Equatable, LocalizedError {
         case .missingGoogleOAuthRemovalCoordinator:
             return String(
                 localized: "Brev cannot remove this Gmail account yet. Try again after Gmail cleanup is available.",
+                bundle: .module
+            )
+        case .missingMicrosoftOAuthRemovalCoordinator:
+            return String(
+                localized: "Brev cannot remove this Microsoft 365 account yet. Try again after Microsoft 365 cleanup is available.",
                 bundle: .module
             )
         }
@@ -135,6 +142,18 @@ public enum AppSessionFactory {
         /// Optional override for removing stored native JMAP accounts.
         public let jmapRemovalCoordinator:
             (@MainActor (BrevAccount.ID) async throws -> Void)?
+        /// Optional provider connector for native Microsoft 365 (Graph) accounts. When
+        /// absent, Microsoft OAuth continues through the IMAP/SMTP fallback.
+        public let microsoftOAuthAccountProvisioningCoordinator:
+            AppSession.MicrosoftOAuthAccountProvisioningCoordinator?
+        /// Restores a native Microsoft Graph backend for a stored Microsoft 365 account.
+        public let microsoftOAuthRestoreCoordinator:
+            (@MainActor (BrevAccount) async throws -> AppSession.LoginResult?)?
+        /// Clears native Microsoft Graph account state during sign-out/removal.
+        public let microsoftOAuthRemovalCoordinator:
+            (@MainActor (BrevAccount.ID) async throws -> Void)?
+        /// Delegated Microsoft Graph OAuth scopes injected by the app target.
+        public let microsoftOAuthScopes: [String]?
 
         /// Creates the platform dependencies for the shared session factory.
         ///
@@ -186,7 +205,14 @@ public enum AppSessionFactory {
             jmapRestoreCoordinator:
             (@MainActor (BrevAccount) async throws -> AppSession.LoginResult?)? = nil,
             jmapRemovalCoordinator:
-            (@MainActor (BrevAccount.ID) async throws -> Void)? = nil
+            (@MainActor (BrevAccount.ID) async throws -> Void)? = nil,
+            microsoftOAuthAccountProvisioningCoordinator:
+            AppSession.MicrosoftOAuthAccountProvisioningCoordinator? = nil,
+            microsoftOAuthRestoreCoordinator:
+            (@MainActor (BrevAccount) async throws -> AppSession.LoginResult?)? = nil,
+            microsoftOAuthRemovalCoordinator:
+            (@MainActor (BrevAccount.ID) async throws -> Void)? = nil,
+            microsoftOAuthScopes: [String]? = nil
         ) {
             self.applicationSupportURL = applicationSupportURL
             self.oauthPresentationAnchor = oauthPresentationAnchor
@@ -207,6 +233,11 @@ public enum AppSessionFactory {
             self.jmapAccountSetupCoordinator = jmapAccountSetupCoordinator
             self.jmapRestoreCoordinator = jmapRestoreCoordinator
             self.jmapRemovalCoordinator = jmapRemovalCoordinator
+            self.microsoftOAuthAccountProvisioningCoordinator =
+                microsoftOAuthAccountProvisioningCoordinator
+            self.microsoftOAuthRestoreCoordinator = microsoftOAuthRestoreCoordinator
+            self.microsoftOAuthRemovalCoordinator = microsoftOAuthRemovalCoordinator
+            self.microsoftOAuthScopes = microsoftOAuthScopes
         }
     }
 
@@ -505,6 +536,17 @@ public enum AppSessionFactory {
                 }
             }
 
+        let microsoftOAuthLoginCoordinator: AppSession.MicrosoftOAuthLoginCoordinator? =
+            configuration.microsoftOAuthAccountProvisioningCoordinator.map { provisioner in
+                {
+                    try await IMAPOAuthLoginFlow.makeMicrosoftLoginResult(
+                        presentationAnchor: configuration.oauthPresentationAnchor,
+                        scopes: configuration.microsoftOAuthScopes,
+                        accountProvisioner: provisioner
+                    )
+                }
+            }
+
         return AppSession(
             localBackend: localBackend,
             accountStore: accountStore,
@@ -543,6 +585,8 @@ public enum AppSessionFactory {
             },
             googleOAuthLoginCoordinator: googleOAuthLoginCoordinator,
             googleOAuthIsConfigured: OAuthClientConfiguration.shared.canStartGoogleOAuth,
+            microsoftOAuthLoginCoordinator: microsoftOAuthLoginCoordinator,
+            microsoftOAuthIsConfigured: OAuthClientConfiguration.shared.canStartMicrosoftOAuth,
             imapAccountDiscoveryCoordinator: { emailAddress in
                 // Discovery is user-initiated from account setup (ADR-0028).
                 await MailAccountAutodiscovery.discover(forEmailAddress: emailAddress)
@@ -553,6 +597,12 @@ public enum AppSessionFactory {
                         return nil
                     }
                     return try await googleOAuthRestoreCoordinator(account)
+                }
+                if account.backendIdentifier == BrevAccount.microsoftGraphBackendIdentifier {
+                    guard let microsoftOAuthRestoreCoordinator = configuration.microsoftOAuthRestoreCoordinator else {
+                        return nil
+                    }
+                    return try await microsoftOAuthRestoreCoordinator(account)
                 }
                 if account.backendIdentifier == BrevAccount.jmapBackendIdentifier {
                     if let jmapRestoreCoordinator = configuration.jmapRestoreCoordinator {
@@ -575,6 +625,13 @@ public enum AppSessionFactory {
                 if account.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier {
                     guard let coordinator = configuration.googleOAuthRemovalCoordinator else {
                         throw AppSessionFactoryError.missingGoogleOAuthRemovalCoordinator
+                    }
+                    try await coordinator(account.id)
+                    return
+                }
+                if account.backendIdentifier == BrevAccount.microsoftGraphBackendIdentifier {
+                    guard let coordinator = configuration.microsoftOAuthRemovalCoordinator else {
+                        throw AppSessionFactoryError.missingMicrosoftOAuthRemovalCoordinator
                     }
                     try await coordinator(account.id)
                     return

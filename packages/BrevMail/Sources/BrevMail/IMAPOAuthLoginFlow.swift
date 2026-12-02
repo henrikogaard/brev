@@ -45,6 +45,29 @@ public enum IMAPOAuthLoginFlow {
         try await accountProvisioner(result)
     }
 
+    /// Runs the Microsoft browser sign-in flow with the injected Graph scopes,
+    /// then hands the verified result to the native Microsoft Graph connector.
+    /// Keeps `BrevMail` decoupled from `BrevMicrosoftGraph`.
+    @MainActor
+    static func makeMicrosoftLoginResult(
+        presentationAnchor: @MainActor () throws -> ASPresentationAnchor,
+        scopes: [String]?,
+        accountProvisioner: @escaping AppSession.MicrosoftOAuthAccountProvisioningCoordinator
+    ) async throws -> AppSession.LoginResult {
+        let anchor = try presentationAnchor()
+        let flow = OutlookOAuthFlow(scopes: scopes ?? OutlookOAuthFlow.scopes)
+        let result = try await flow.signIn(presentationContext: anchor)
+        return try await provisionMicrosoftOAuthResult(result, accountProvisioner: accountProvisioner)
+    }
+
+    /// Applies the injected Microsoft Graph connector to an already verified OAuth result.
+    static func provisionMicrosoftOAuthResult(
+        _ result: OutlookOAuthResult,
+        accountProvisioner: @escaping AppSession.MicrosoftOAuthAccountProvisioningCoordinator
+    ) async throws -> AppSession.LoginResult {
+        try await accountProvisioner(result)
+    }
+
     @MainActor
     public static func makeLoginResult(
         provider: IMAPOAuthProvider,

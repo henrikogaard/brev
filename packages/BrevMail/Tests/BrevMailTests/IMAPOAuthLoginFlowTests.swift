@@ -92,4 +92,60 @@ struct IMAPOAuthLoginFlowTests {
             Issue.record("Unexpected error: \(error)")
         }
     }
+
+    @Test("Microsoft OAuth provisioning preserves the verified result for a native Graph connector")
+    func microsoftOAuthProvisioningPreservesVerifiedResult() async throws {
+        let expected = OutlookOAuthResult(
+            accessToken: "graph-access",
+            refreshToken: "graph-refresh",
+            email: "person@contoso.com",
+            expiresAt: Date(timeIntervalSince1970: 2345),
+            subject: "oid-123",
+            tenantID: "tid-456",
+            grantedScopes: ["Mail.ReadWrite", "Mail.Send"]
+        )
+        let backend = MockBackend(
+            account: BrevAccount(
+                id: "microsoft-graph:person@contoso.com",
+                displayName: "Microsoft 365",
+                emailAddress: expected.email,
+                backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier,
+                backendDisplayName: BrevAccount.microsoftGraphBackendDisplayName
+            )
+        )
+        var received: OutlookOAuthResult?
+
+        let loginResult = try await IMAPOAuthLoginFlow.provisionMicrosoftOAuthResult(
+            expected,
+            accountProvisioner: { result in
+                received = result
+                return AppSession.LoginResult(backend: backend, account: backend.account)
+            }
+        )
+
+        #expect(received == expected)
+        #expect(loginResult.account.backendIdentifier == BrevAccount.microsoftGraphBackendIdentifier)
+    }
+
+    @Test("Microsoft OAuth provisioning propagates connector cancellation")
+    func microsoftOAuthProvisioningPropagatesCancellation() async {
+        let result = OutlookOAuthResult(
+            accessToken: "graph-access",
+            refreshToken: "graph-refresh",
+            email: "person@contoso.com",
+            expiresAt: Date(timeIntervalSince1970: 2345)
+        )
+
+        do {
+            _ = try await IMAPOAuthLoginFlow.provisionMicrosoftOAuthResult(
+                result,
+                accountProvisioner: { _ in throw CancellationError() }
+            )
+            Issue.record("Expected connector cancellation")
+        } catch is CancellationError {
+            // Expected: AppSession treats OAuth cancellation as a quiet dismissal.
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
 }

@@ -694,4 +694,34 @@ struct IMAPAccountSetupPresentationTests {
         #expect(!action.isEnabled)
         #expect(action.helpText == "OAuth sign-in is not available in this build.")
     }
+
+    @Test("Microsoft profiles advertise native Microsoft 365 (Graph) when connector is available")
+    func microsoftProfilesAdvertiseNativeGraphWhenAvailable() throws {
+        let discovery = try #require(
+            MailAccountAutodiscovery.profile(forEmailAddress: "person@outlook.com")
+        )
+
+        let guidance = try #require(
+            IMAPAccountSetupPresentation.nativeExchangeGuidance(
+                for: discovery,
+                isNativeMicrosoftGraphAvailable: true
+            )
+        )
+        #expect(guidance.title == "Native Microsoft 365 (Graph) available")
+        #expect(guidance.message.localizedCaseInsensitiveContains("Microsoft Graph"))
+        #expect(guidance.message.localizedCaseInsensitiveContains("IMAP/SMTP"))
+
+        let action = try #require(
+            IMAPAccountSetupPresentation.oauthAction(
+                for: discovery,
+                isOAuthSetupAvailable: true,
+                configuration: OAuthClientConfiguration(microsoftClientID: "ms-client"),
+                isNativeMicrosoftGraphAvailable: true
+            )
+        )
+        #expect(action.provider == .microsoft)
+        #expect(action.title == "Sign in with Microsoft 365")
+        #expect(action.isEnabled)
+        #expect(action.helpText.localizedCaseInsensitiveContains("Microsoft Graph"))
+    }
 }

@@ -112,4 +112,26 @@ struct BrevAccountTests {
         #expect(decoded.backendIdentifier == BrevAccount.jmapBackendIdentifier)
         #expect(decoded.backendDisplayName == BrevAccount.jmapBackendDisplayName)
     }
+
+    @Test("Microsoft Graph account identity normalizes email and derives Microsoft 365 display name")
+    func microsoftGraphAccountIdentityAndDisplayName() throws {
+        #expect(
+            BrevAccount.microsoftGraphAccountID(forEmailAddress: "  Henrik@Contoso.COM ")
+                == "microsoft-graph:henrik@contoso.com"
+        )
+
+        let data = Data("""
+        {
+          "id": "microsoft-graph:henrik@contoso.com",
+          "displayName": "Henrik",
+          "emailAddress": "henrik@contoso.com",
+          "backendIdentifier": "microsoft-graph"
+        }
+        """.utf8)
+
+        let decoded = try JSONDecoder().decode(BrevAccount.self, from: data)
+
+        #expect(decoded.backendIdentifier == BrevAccount.microsoftGraphBackendIdentifier)
+        #expect(decoded.backendDisplayName == BrevAccount.microsoftGraphBackendDisplayName)
+    }
 }
