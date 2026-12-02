@@ -213,7 +213,7 @@ public struct GmailAccountConnector: Sendable {
         relatedConversationConsent: (any RelatedConversationConsenting)? = RelatedConversationConsentStore.shared,
         attachmentIndexConsent: AttachmentIndexConsentStore? = AttachmentIndexConsentStore.shared,
         localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil,
-        storeCipher: LocalStoreCipher = .deviceKeychain()
+        storeCipher: LocalStoreCipher = .defaultForDiskStore()
     ) -> GmailAccountConnector {
         let refreshCoordinator = OAuthRefreshCoordinator()
         let refresher = OAuthTokenRefresher(

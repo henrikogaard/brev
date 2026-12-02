@@ -223,10 +223,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     }()
 
     /// Shared default disk-backed store at `Application Support/Brev/jmap-cache.sqlite`
-    /// encrypted with the device-only Keychain key.
+    /// encrypted with the device-only Keychain key outside automated test harnesses.
     public static let sharedDefault: SQLiteJMAPAccountStore? = try? SQLiteJMAPAccountStore(
         databaseURL: defaultDatabaseURL(),
-        cipher: .deviceKeychain()
+        cipher: .defaultForDiskStore()
     )
 
     /// Default per-device SQLite cache location inside `BrevStoreProtection.storeRoot()`.

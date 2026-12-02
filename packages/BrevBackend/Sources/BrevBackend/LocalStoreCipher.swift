@@ -322,16 +322,19 @@ public struct LocalStoreCipher: Sendable {
         arguments: [String]
     ) -> Bool {
         if environment["XCTestConfigurationFilePath"] != nil
-            || environment["XCTestSessionIdentifier"] != nil {
+            || environment["XCTestSessionIdentifier"] != nil
+            || environment["XCTestBundlePath"] != nil {
             return true
         }
-        if processName == "xctest" || processName == "swiftpm-testing-helper" {
+        if processName == "xctest" || processName.hasPrefix("swiftpm-testing") {
             return true
         }
         if let executable = arguments.first,
            executable.hasSuffix("/xctest")
            || executable.hasSuffix("/swiftpm-testing-helper")
-           || executable.contains(".xctest/") {
+           || executable.hasSuffix("/swiftpm-testing")
+           || executable.contains(".xctest/")
+           || executable.hasSuffix("PackageTests") {
             return true
         }
         return false

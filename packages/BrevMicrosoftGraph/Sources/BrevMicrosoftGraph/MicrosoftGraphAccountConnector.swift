@@ -244,7 +244,7 @@ public struct MicrosoftGraphAccountConnector: Sendable {
         configurationStore: any MicrosoftGraphAccountConfigurationStore = UserDefaultsMicrosoftGraphAccountConfigurationStore(),
         tokenStore: any TokenStore = KeychainTokenStore(),
         microsoftClientID: String = OutlookOAuthClientID,
-        storeCipher: LocalStoreCipher = .deviceKeychain()
+        storeCipher: LocalStoreCipher = .defaultForDiskStore()
     ) -> MicrosoftGraphAccountConnector {
         let refreshCoordinator = OAuthRefreshCoordinator()
         let refresher = MicrosoftGraphOAuthScopes.makeTokenRefresher(
