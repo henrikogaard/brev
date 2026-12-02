@@ -1,0 +1,175 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevBackend
+@testable import BrevMail
+import CoreGraphics
+import Foundation
+import Testing
+
+@Suite("IOSAttachmentShare")
+struct IOSAttachmentShareTests {
+    @Test("Sanitized share filenames neutralize traversal and preserve or infer extensions")
+    func sanitizedShareFilenames() {
+        #expect(
+            AttachmentShareStaging.sanitizedShareFilename(
+                suggestedName: "Quarterly Report.pdf",
+                mimeType: "application/pdf"
+            ) == "Quarterly Report.pdf"
+        )
+        let traversal = AttachmentShareStaging.sanitizedShareFilename(
+            suggestedName: "../../etc/passwd",
+            mimeType: "text/plain"
+        )
+        #expect(!traversal.contains("/"))
+        #expect(!traversal.contains("\\"))
+        #expect(!traversal.hasPrefix("."))
+        #expect(traversal.hasSuffix(".txt"))
+
+        #expect(
+            AttachmentShareStaging.sanitizedShareFilename(
+                suggestedName: "invoice",
+                mimeType: "application/pdf"
+            ) == "invoice.pdf"
+        )
+        #expect(
+            AttachmentShareStaging.sanitizedShareFilename(
+                suggestedName: "photo",
+                mimeType: "image/png; charset=binary"
+            ) == "photo.png"
+        )
+        #expect(
+            AttachmentShareStaging.sanitizedShareFilename(
+                suggestedName: "   ",
+                mimeType: "application/octet-stream"
+            ) == "attachment"
+        )
+        #expect(
+            AttachmentShareStaging.sanitizedShareFilename(
+                suggestedName: "..",
+                mimeType: "application/pdf"
+            ) == "attachment.pdf"
+        )
+        #expect(
+            AttachmentShareStaging.sanitizedShareFilename(
+                suggestedName: ".hidden.pdf",
+                mimeType: "application/pdf"
+            ) == "hidden.pdf"
+        )
+    }
+
+    @Test("Staging writes bytes into an isolated temp directory and cleanup removes only staged files")
+    func stageAndCleanupLifecycle() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("IOSAttachmentShareTests-\(UUID().uuidString)", isDirectory: true)
+        let outsideFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("IOSAttachmentShareOutside-\(UUID().uuidString).txt")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outsideFile)
+        }
+
+        let payload = Data("hello attachment".utf8)
+        let stagedURL = try AttachmentShareStaging.stageForShare(
+            data: payload,
+            filename: "notes",
+            mimeType: "text/plain",
+            stagingRoot: root
+        )
+        #expect(stagedURL.lastPathComponent == "notes.txt")
+        #expect(try Data(contentsOf: stagedURL) == payload)
+        let shareDir = stagedURL.deletingLastPathComponent()
+        #expect(FileManager.default.fileExists(atPath: shareDir.path))
+
+        // Cleanup refuses to touch files outside the staging root.
+        try Data("keep".utf8).write(to: outsideFile)
+        AttachmentShareStaging.cleanupStagedFile(at: outsideFile, stagingRoot: root)
+        #expect(FileManager.default.fileExists(atPath: outsideFile.path))
+
+        // Cleanup removes the staged file and its per-share folder.
+        AttachmentShareStaging.cleanupStagedFile(at: stagedURL, stagingRoot: root)
+        #expect(!FileManager.default.fileExists(atPath: stagedURL.path))
+        #expect(!FileManager.default.fileExists(atPath: shareDir.path))
+    }
+
+    @Test("Prune removes stale share staging folders while preserving recent ones")
+    func pruneStaleStaging() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("IOSAttachmentSharePrune-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let oldURL = try AttachmentShareStaging.stageForShare(
+            data: Data("old".utf8),
+            filename: "old.txt",
+            stagingRoot: root
+        )
+        let freshURL = try AttachmentShareStaging.stageForShare(
+            data: Data("fresh".utf8),
+            filename: "fresh.txt",
+            stagingRoot: root
+        )
+        let oldDir = oldURL.deletingLastPathComponent()
+        let freshDir = freshURL.deletingLastPathComponent()
+        let now = Date()
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-7200)],
+            ofItemAtPath: oldDir.path
+        )
+
+        AttachmentShareStaging.pruneStaleStaging(stagingRoot: root, olderThan: 3600, now: now)
+        #expect(!FileManager.default.fileExists(atPath: oldDir.path))
+        #expect(FileManager.default.fileExists(atPath: freshDir.path))
+    }
+
+    @Test("Popover anchor policy returns valid non-degenerate rects for regular and empty bounds")
+    func popoverAnchorPolicy() {
+        let regular = IOSPopoverAnchorPolicy.sourceRect(for: CGRect(x: 0, y: 0, width: 320, height: 48))
+        #expect(regular == CGRect(x: 160, y: 24, width: 1, height: 1))
+
+        #expect(IOSPopoverAnchorPolicy.sourceRect(for: .zero) == CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(IOSPopoverAnchorPolicy.sourceRect(for: .null) == CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(IOSPopoverAnchorPolicy.sourceRect(for: .infinite) == CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    @Test("MessageAttachmentController stages attachment for Share and cleans up on finishShare")
+    @MainActor
+    func controllerShareLifecycle() async throws {
+        let controller = MessageAttachmentController()
+        let attachment = Attachment(
+            id: "att-1",
+            name: "receipt",
+            mimeType: "application/pdf",
+            sizeBytes: 12,
+            resource: "res-1"
+        )
+        let expectedData = Data("%PDF-1.4".utf8)
+        let context = MessageAttachmentController.Context(
+            messageID: "msg-1",
+            sourceID: nil,
+            isWorkBlocked: false,
+            download: { _ in expectedData },
+            currentSelection: { (nil, "msg-1") }
+        )
+
+        await controller.run(.share, attachment: attachment, context: context)
+
+        let pending = try #require(controller.pendingShare)
+        #expect(pending.fileURL.lastPathComponent == "receipt.pdf")
+        #expect(try Data(contentsOf: pending.fileURL) == expectedData)
+        #expect(!controller.isBusy)
+        #expect(controller.error == nil)
+
+        controller.finishShare(pending)
+        #expect(controller.pendingShare == nil)
+        #expect(!FileManager.default.fileExists(atPath: pending.fileURL.path))
+    }
+}
