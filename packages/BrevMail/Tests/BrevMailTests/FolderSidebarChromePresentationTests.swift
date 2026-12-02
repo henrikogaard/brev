@@ -33,6 +33,28 @@ struct FolderSidebarChromePresentationTests {
         }
     }
 
+    @Test("iOS row icons use the active theme accent token across light and dark themes")
+    func iOSRowIconColors() {
+        for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight, .brevPaper, .brevSlate] {
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.accent.color)
+        }
+    }
+
+    @Test("iOS sidebar uses borderless sidebar style, pill selection, and disclosure chevrons only on parents")
+    func iOSSidebarPresentationRules() {
+        #expect(FolderSidebarIOSPresentation.listStyle == .sidebar)
+        #expect(!FolderSidebarIOSPresentation.showsRowSeparators)
+        #expect(!FolderSidebarIOSPresentation.showsRowCardBackground)
+        #expect(!FolderSidebarIOSPresentation.showsSelectionAccentBar)
+        #expect(FolderSidebarIOSPresentation.selectionCornerRadius == FolderSidebarSelectionPresentation.cornerRadius)
+        #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.xs)
+        #expect(FolderSidebarIOSPresentation.selectionVerticalInset == BrevSpacing.xxs)
+        #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: false))
+        #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: true))
+        #expect(!FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: false))
+        #expect(FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: true))
+    }
+
     @Test("macOS section header titles stay calm and muted across light and dark themes")
     func macOSSectionHeaderTitleColors() {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {

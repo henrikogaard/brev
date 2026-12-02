@@ -1865,7 +1865,7 @@ struct UnifiedInboxListView: View {
         .accessibilityHint(item.sourceSubtitle)
         .draggable(item.dragRepresentation)
         .listRowInsets(EdgeInsets())
-        .listRowSeparator(rowSeparatorVisibility)
+        .listRowSeparator(selectedRowID == item.id ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
             .listRowSeparatorTint(theme.separator.color)
         #endif

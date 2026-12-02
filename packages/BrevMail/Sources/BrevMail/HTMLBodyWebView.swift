@@ -138,10 +138,15 @@ final class HTMLBodyWebViewStore: ObservableObject {
 
     private static func prepare(_ webView: WKWebView) {
         #if canImport(AppKit)
-        // `underPageBackgroundColor` is WebKit's supported macOS API. The
-        // former KVC write to the private `drawsBackground` property broke
-        // under hardened runtime and could fail silently across OS releases.
         webView.underPageBackgroundColor = .clear
+        // `underPageBackgroundColor` only affects overscroll regions; macOS
+        // WebKit still paints an opaque page backdrop unless `drawsBackground`
+        // is disabled. Guard the selector check before KVC so future WebKit
+        // releases cannot throw an undefined-key exception.
+        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:"))
+            || webView.responds(to: NSSelectorFromString("setDrawsBackground:")) {
+            webView.setValue(false, forKey: "drawsBackground")
+        }
         #else
         webView.isOpaque = false
         webView.backgroundColor = .clear
@@ -312,7 +317,7 @@ struct HTMLBodyWebView: View {
     }
 
     var body: some View {
-        let style = MessageBodyStyle.resolve(
+        let baseStyle = MessageBodyStyle.resolve(
             theme: theme,
             fontFamily: fontFamily,
             textSize: textSize,
@@ -320,10 +325,24 @@ struct HTMLBodyWebView: View {
             bodyInsetPoints: bodyInsetPoints,
             bodyScale: bodyScale
         )
+        let effectiveInset = MessageBodyStyle.resolvedBodyInsetPoints(
+            requested: bodyInsetPoints,
+            forcesOriginalLightCanvas: baseStyle.forcesOriginalLightCanvas
+        )
+        let style = effectiveInset == bodyInsetPoints
+            ? baseStyle
+            : MessageBodyStyle.resolve(
+                theme: theme,
+                fontFamily: fontFamily,
+                textSize: textSize,
+                renderingMode: renderingMode,
+                bodyInsetPoints: effectiveInset,
+                bodyScale: bodyScale
+            )
         Group {
             switch renderTarget {
             case .webView:
-                WebViewRepresentable(
+                let webView = WebViewRepresentable(
                     store: store,
                     html: html,
                     contentIdentity: contentIdentity,
@@ -335,6 +354,16 @@ struct HTMLBodyWebView: View {
                     onDidFinishRendering: onDidFinishRendering
                 )
                 .frame(height: measuredHeight)
+                if style.forcesOriginalLightCanvas {
+                    webView
+                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                                .stroke(theme.border.color, lineWidth: 0.5)
+                        )
+                } else {
+                    webView
+                }
             case .staticSnapshot:
                 Text(HTMLBodyStaticSnapshot.plainText(from: html))
                     .font(style.swiftUIBodyFont)

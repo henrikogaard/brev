@@ -18,6 +18,22 @@ import Testing
 
 @Suite("MessageListPresentation")
 struct MessageListPresentationTests {
+    @Test("message list selection chrome keeps calm inset pills on iOS without shifting macOS snapshots")
+    func rowSelectionChromeMatchesPlatformGeometry() {
+        let iosPhone = MessageListRowSelectionChrome.resolve(platform: .iPhone)
+        let iosPad = MessageListRowSelectionChrome.resolve(platform: .iPad)
+        let macOS = MessageListRowSelectionChrome.resolve(platform: .macOS)
+
+        #expect(iosPhone == iosPad)
+        #expect(iosPhone.cornerRadius == BrevRadius.md)
+        #expect(iosPhone.horizontalInset == BrevSpacing.xs)
+        #expect(iosPhone.verticalInset == BrevSpacing.xxs)
+
+        #expect(macOS.cornerRadius == BrevRadius.md)
+        #expect(macOS.horizontalInset == BrevSpacing.xxs)
+        #expect(macOS.verticalInset == 0)
+    }
+
     @Test("load errors include a retry action")
     func loadErrorsIncludeRetryAction() {
         #expect(MessageListPresentation.errorStatus(

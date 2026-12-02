@@ -142,6 +142,18 @@ struct MailPaneSurfacePolicyTests {
         #expect(spacious.contentPadding > compact.contentPadding)
     }
 
+    @Test("iPad and unfolded foldable reader uses a unified borderless canvas without outer card box")
+    func iPadReaderUsesUnifiedBorderlessCanvas() {
+        for density in MailboxListDensity.allCases {
+            let layout = MessageReaderLayoutPolicy.layout(
+                platform: .iPad,
+                density: density
+            )
+            #expect(layout.maximumContentWidth == 760)
+            #expect(!layout.usesCardSurface)
+        }
+    }
+
     @Test("phone reader stays edge efficient")
     func phoneReaderStaysEdgeEfficient() {
         let layout = MessageReaderLayoutPolicy.layout(
