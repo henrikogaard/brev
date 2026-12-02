@@ -2371,7 +2371,10 @@ public struct BrevMailRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
             .background {
-                HingeDivisionRegionObserver(syncsSplitViewTiling: true) { observation in
+                HingeDivisionRegionObserver(
+                    syncsSplitViewTiling: true,
+                    splitViewVisibility: splitViewVisibility
+                ) { observation in
                     readerHingeObservation = observation
                 }
                 .ignoresSafeArea()
@@ -4681,7 +4684,8 @@ public struct BrevMailRootView: View {
     private var messageListHingeTrailingClearance: CGFloat {
         MailPaneHingeLayoutPolicy.messageListTrailingClearance(
             containerSize: rootHingeObservation.containerSize,
-            divisionRect: rootHingeObservation.divisionRect
+            divisionRect: rootHingeObservation.divisionRect,
+            splitViewVisibility: splitViewVisibility
         )
     }
 

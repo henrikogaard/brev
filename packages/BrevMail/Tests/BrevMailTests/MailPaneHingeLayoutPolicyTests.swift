@@ -65,6 +65,36 @@ struct MailPaneHingeLayoutPolicyTests {
         #expect(abs(fraction - 0.5) < 0.01)
     }
 
+    @Test("three-column .all split visibility keeps base list bounds and disables hinge snapping")
+    func threeColumnAllVisibilitySkipsMessageListHingeSnap() throws {
+        let containerSize = CGSize(width: 951, height: 669)
+        let duoBand = CGRect(x: 455.5, y: 0, width: 40, height: 669)
+
+        let width = try #require(
+            MailPaneHingeLayoutPolicy.messageListColumnWidth(
+                platform: .iPad,
+                containerSize: containerSize,
+                divisionRect: duoBand,
+                splitViewVisibility: .all
+            )
+        )
+        #expect(width == MailPaneColumnWidthPolicy.messageList(platform: .iPad))
+        #expect(
+            MailPaneHingeLayoutPolicy.messageListTrailingClearance(
+                containerSize: containerSize,
+                divisionRect: duoBand,
+                splitViewVisibility: .all
+            ) == 0
+        )
+        #expect(
+            MailPaneHingeLayoutPolicy.splitViewSupplementaryFraction(
+                containerSize: containerSize,
+                divisionRect: duoBand,
+                splitViewVisibility: .all
+            ) == nil
+        )
+    }
+
     @Test("reader leading inset clears a centered vertical hinge even when reader spans full width")
     func readerLeadingInsetClearsCenteredVerticalHinge() {
         let fullWidthReader = CGSize(width: 951, height: 669)

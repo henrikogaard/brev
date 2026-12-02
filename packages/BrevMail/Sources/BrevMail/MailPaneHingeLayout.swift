@@ -143,19 +143,33 @@ enum MailPaneHingeLayoutPolicy {
         return MailPaneDivisionGeometry(frame: clamped, orientation: .horizontal)
     }
 
+    /// Only snap the message-list column to the vertical hinge centerline when
+    /// the folder sidebar is not shown alongside it (`.doubleColumn` /
+    /// `.automatic`). In `.all` three-column mode, the sidebar (~250 pt) already
+    /// occupies the leading side of the container, so sizing the message list to
+    /// root `midX` (~475 pt) would push the reader split past X=725 instead of
+    /// aligning with the hinge.
+    static func snapsMessageListToVerticalHinge(
+        splitViewVisibility: NavigationSplitViewVisibility
+    ) -> Bool {
+        splitViewVisibility != .all
+    }
+
     /// Resolves the message-list split-view column width, snapping to an active
-    /// vertical hinge on unfolded regular-width foldables while keeping iPad,
-    /// compact iPhone, and macOS bounds unchanged when no vertical hinge exists.
+    /// vertical hinge on unfolded regular-width foldables in two-column layouts
+    /// while keeping three-column (`.all`), iPad, compact iPhone, and macOS
+    /// bounds unchanged.
     static func messageListColumnWidth(
         platform: MailPanePlatform,
         containerSize: CGSize,
         divisionRect: CGRect?,
-        splitViewVisibility _: NavigationSplitViewVisibility = .doubleColumn
+        splitViewVisibility: NavigationSplitViewVisibility = .doubleColumn
     ) -> MailPaneColumnWidth? {
         guard let base = MailPaneColumnWidthPolicy.messageList(platform: platform) else {
             return nil
         }
         guard platform == .iPad,
+              snapsMessageListToVerticalHinge(splitViewVisibility: splitViewVisibility),
               let division = normalizedContainerDivision(in: containerSize, divisionRect: divisionRect),
               division.orientation == .vertical
         else {
@@ -177,9 +191,11 @@ enum MailPaneHingeLayoutPolicy {
     /// left of `divisionRect.minX`.
     static func messageListTrailingClearance(
         containerSize: CGSize,
-        divisionRect: CGRect?
+        divisionRect: CGRect?,
+        splitViewVisibility: NavigationSplitViewVisibility = .doubleColumn
     ) -> CGFloat {
-        guard let division = normalizedContainerDivision(in: containerSize, divisionRect: divisionRect),
+        guard snapsMessageListToVerticalHinge(splitViewVisibility: splitViewVisibility),
+              let division = normalizedContainerDivision(in: containerSize, divisionRect: divisionRect),
               division.orientation == .vertical
         else {
             return 0
@@ -192,9 +208,11 @@ enum MailPaneHingeLayoutPolicy {
     /// `UISplitViewController` when tiling list + reader across a vertical hinge.
     static func splitViewSupplementaryFraction(
         containerSize: CGSize,
-        divisionRect: CGRect?
+        divisionRect: CGRect?,
+        splitViewVisibility: NavigationSplitViewVisibility = .doubleColumn
     ) -> CGFloat? {
-        guard let division = normalizedContainerDivision(in: containerSize, divisionRect: divisionRect),
+        guard snapsMessageListToVerticalHinge(splitViewVisibility: splitViewVisibility),
+              let division = normalizedContainerDivision(in: containerSize, divisionRect: divisionRect),
               division.orientation == .vertical,
               containerSize.width > 0
         else {
@@ -353,23 +371,27 @@ extension EnvironmentValues {
 /// sits side-by-side beside the reader instead of collapsing into `.overlay`.
 struct HingeDivisionRegionObserver: UIViewRepresentable {
     var syncsSplitViewTiling = false
+    var splitViewVisibility: NavigationSplitViewVisibility = .doubleColumn
     let onChange: (HingeDivisionObservation) -> Void
 
     func makeUIView(context _: Context) -> HingeDivisionObserverView {
         let view = HingeDivisionObserverView()
         view.syncsSplitViewTiling = syncsSplitViewTiling
+        view.splitViewVisibility = splitViewVisibility
         view.onChange = onChange
         return view
     }
 
     func updateUIView(_ uiView: HingeDivisionObserverView, context _: Context) {
         uiView.syncsSplitViewTiling = syncsSplitViewTiling
+        uiView.splitViewVisibility = splitViewVisibility
         uiView.onChange = onChange
         uiView.publishIfChanged()
     }
 
     final class HingeDivisionObserverView: UIView {
         var syncsSplitViewTiling = false
+        var splitViewVisibility: NavigationSplitViewVisibility = .doubleColumn
         var onChange: ((HingeDivisionObservation) -> Void)?
         private var lastPublished: HingeDivisionObservation?
         private var didOverrideSplitBehavior = false
@@ -437,10 +459,12 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
             }
             let windowSize = window.bounds.size
             let windowDivision = activeWindowDivisionRect(in: window)
-            if let fraction = MailPaneHingeLayoutPolicy.splitViewSupplementaryFraction(
-                containerSize: windowSize,
-                divisionRect: windowDivision
-            ) {
+            if splitVC.displayMode != .twoBesideSecondary,
+               let fraction = MailPaneHingeLayoutPolicy.splitViewSupplementaryFraction(
+                   containerSize: windowSize,
+                   divisionRect: windowDivision,
+                   splitViewVisibility: splitViewVisibility
+               ) {
                 didOverrideSplitBehavior = true
                 if splitVC.preferredSplitBehavior != .tile {
                     splitVC.preferredSplitBehavior = .tile
