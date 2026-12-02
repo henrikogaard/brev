@@ -23,7 +23,7 @@ import UIKit
 @Suite("Phone mailbox snapshots", .serialized)
 @MainActor
 struct PhoneMailboxSnapshotTests {
-    @Test("Mailboxes separates the leading Settings menu from trailing Edit")
+    @Test("Mailboxes pairs leading Settings with inline Favorites Edit")
     func mailboxesToolbar() {
         let account = BrevAccount(id: "account", displayName: "Henrik", emailAddress: "me@example.org")
         let source = MailSourceID(accountID: account.id, mailboxID: "private")

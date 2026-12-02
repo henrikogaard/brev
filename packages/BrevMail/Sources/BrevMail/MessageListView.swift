@@ -1646,7 +1646,7 @@ public struct MessageListView: View {
         .listRowInsets(EdgeInsets())
         .listRowSeparator(selectedRowID == header.id ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
-            .listRowSeparatorTint(theme.separator.color)
+            .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
         #endif
             .messageListThemedRowBackground()
             // Double-click opens non-drafts in their own window; drafts already
@@ -5250,7 +5250,7 @@ struct MessageListRow: View {
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var phoneTextScale: CGFloat = 1
     @ScaledMetric(relativeTo: .caption) private var phoneMetadataScale: CGFloat = 1
-    @ScaledMetric(relativeTo: .body) private var unreadDotSize: CGFloat = 10
+    @ScaledMetric(relativeTo: .body) private var unreadDotSize: CGFloat = 8
     @ScaledMetric(relativeTo: .body) private var scaledSelectionCircleSize: CGFloat = 22
     @ScaledMetric(relativeTo: .body) private var scaledSelectionTargetSize: CGFloat = 44
     #else
@@ -5286,9 +5286,17 @@ struct MessageListRow: View {
 
     private var selectionCheckColor: Color {
         #if os(iOS)
-        theme.accent.color
+        MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color
         #else
         selectionPalette.text.color
+        #endif
+    }
+
+    private var rowAvatarSize: CGFloat {
+        #if os(iOS)
+        MessageListRowPresentationPolicy.avatarSize(density: density, platform: .iPhone)
+        #else
+        density.avatarSize
         #endif
     }
 
@@ -5431,7 +5439,7 @@ struct MessageListRow: View {
                 BrevAvatarView(
                     email: header.from.email,
                     displayName: header.from.name,
-                    size: density.avatarSize
+                    size: rowAvatarSize
                 )
                 .overlay(alignment: .bottomTrailing) { accountDot }
                 // The initials would be read before the sender's name (audit L10).
@@ -5451,7 +5459,9 @@ struct MessageListRow: View {
                         .font(fontFamily.font(size: detailPointSize, weight: .regular))
                         .foregroundStyle(isSelected ? selectionPalette.text
                             .color : (header.isRead ? theme.textSecondary.color : theme.textPrimary.color))
-                        .lineLimit(usesAccessibilityLayout ? nil : (isCompactWidth ? 2 : 1))
+                        .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
+                            usesAccessibilityLayout: usesAccessibilityLayout
+                        ))
 
                     if contentPresentation.showsStatusIcons {
                         rowStatusIcons
@@ -5502,8 +5512,14 @@ struct MessageListRow: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding)
-        .background(rowBackground)
+        #if os(iOS)
+            .padding(.vertical, isCompactWidth
+                ? MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
+                : density.verticalPadding)
+        #else
+            .padding(.vertical, isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding)
+        #endif
+            .background(rowBackground)
         // Rows hid the list separator, so length alone separated them and long
         // snippets merged into one block. A hairline keeps the continuous
         // surface while giving the eye a stopping point.
@@ -5612,7 +5628,7 @@ struct MessageListRow: View {
     @ViewBuilder
     private var accountDot: some View {
         if let accountDotColor {
-            let size = max(7, density.avatarSize * 0.3)
+            let size = max(7, rowAvatarSize * 0.3)
             Circle()
                 .fill(accountDotColor)
                 .frame(width: size, height: size)
@@ -5660,7 +5676,16 @@ struct MessageListRow: View {
         #endif
     }
 
-    private var selectionFill: Color { selectionPalette.background.color }
+    private var selectionFill: Color {
+        #if os(iOS)
+        MailAccentHierarchyPolicy.iOSMessageListSelectionFill(
+            in: theme,
+            fallback: selectionPalette.background.color
+        )
+        #else
+        selectionPalette.background.color
+        #endif
+    }
 
     /// The leading accent dot marks unread state without competing with sender
     /// weight or the subject line.
@@ -5672,7 +5697,11 @@ struct MessageListRow: View {
     /// A filled accent dot in the leading gutter.
     private var unreadDot: some View {
         Circle()
+        #if os(iOS)
+            .fill(header.isRead ? Color.clear : MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
+        #else
             .fill(header.isRead ? Color.clear : theme.accent.color)
+        #endif
             .frame(width: unreadDotSize, height: unreadDotSize)
         #if os(iOS)
             .padding(.top, max(0, (senderPointSize * 1.2 - unreadDotSize) / 2))

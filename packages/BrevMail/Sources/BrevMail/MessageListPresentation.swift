@@ -82,12 +82,43 @@ struct MessageListFolderStatsFooterPresentation: Equatable, Sendable {
     let accessibilityLabel: String
 }
 
+/// Platform-aware row density and typography rules for `MessageListRow` (#398).
+enum MessageListRowPresentationPolicy {
+    /// Keeps every row at a uniform 1-line subject rhythm (Sender · Subject ·
+    /// Snippet) across iPhone, iPad, and macOS while letting accessibility
+    /// Dynamic Type sizes expand freely.
+    static func subjectLineLimit(usesAccessibilityLayout: Bool) -> Int? {
+        usesAccessibilityLayout ? nil : 1
+    }
+
+    /// Caps iOS/iPadOS row avatars at 30 pt so sender names and subjects lead
+    /// the visual scan; macOS keeps `density.avatarSize` unchanged.
+    static func avatarSize(density: MailboxListDensity, platform: MailPanePlatform) -> CGFloat {
+        switch platform {
+        case .macOS:
+            density.avatarSize
+        case .iPhone, .iPad:
+            min(density.avatarSize, 30)
+        }
+    }
+
+    /// Compact-width vertical padding on iOS/iPadOS: breathable yet crisp so
+    /// 1-line rows scan at a calm rhythm.
+    static func compactVerticalPadding(density: MailboxListDensity) -> CGFloat {
+        max(10, density.verticalPadding)
+    }
+}
+
 enum MessageListPresentation {
     private static let maximumPreviewLength = 240
 
     /// Bottom scroll-margin the iOS list reserves for the floating bottom
     /// bar so the last row clears the pill when scrolled to the end.
     static let bottomBarScrollInset: CGFloat = 76
+
+    /// Subtle row divider opacity on iOS/iPadOS so rows separate cleanly
+    /// without visual grid noise (#398).
+    static let iOSRowSeparatorOpacity = 0.45
 
     static let listChrome = MessageListChromePresentation(
         clearsSystemRowBackgrounds: true,

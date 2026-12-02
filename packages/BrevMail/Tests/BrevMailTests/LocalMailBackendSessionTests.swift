@@ -65,6 +65,9 @@ struct LocalMailBackendSessionTests {
         #expect(session.visibleBackends.contains {
             $0.account.id == LocalMailBackend.accountID
         })
+        // Local folders ("On My Mac" / "On My iPhone") always sort after real
+        // mail accounts so they never displace primary-account sidebar chrome.
+        #expect(session.visibleBackends.last?.account.id == LocalMailBackend.accountID)
     }
 }
 

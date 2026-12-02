@@ -24,7 +24,7 @@ struct FolderSidebarChromePresentationTests {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(
                 FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme)
-                    == theme.textTertiary.color.opacity(0.82)
+                    == theme.textTertiary.color.opacity(0.68)
             )
             #expect(
                 FolderSidebarIconTint.macOSRowColor(isSelected: true, in: theme)
@@ -33,36 +33,115 @@ struct FolderSidebarChromePresentationTests {
         }
     }
 
-    @Test("iOS row icons use the active theme accent token across light and dark themes")
+    @Test("iOS sidebar recedes headers, icons, and counts behind folder names while keeping list accents crisp")
     func iOSRowIconColors() {
-        for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight, .brevPaper, .brevSlate] {
-            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.accent.color)
+        for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
+            #expect(MailAccentHierarchyPolicy.isAchromatic(theme.accent))
+            #expect(MailAccentHierarchyPolicy.semanticAccentToken(in: theme) == theme.info)
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.textTertiary.color.opacity(0.68))
+            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.textSecondary.color)
+            #expect(
+                MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme)
+                    == theme.textTertiary.color.opacity(0.62)
+            )
+            #expect(
+                MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: false, in: theme)
+                    == theme.textTertiary.color.opacity(0.68)
+            )
+            #expect(
+                MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: true, in: theme)
+                    == theme.textSecondary.color
+            )
+            #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.selection.color)
+            #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.info.color)
+            #expect(
+                MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
+                    == theme.info.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
+            )
+        }
+        for theme in [BrevTheme.brevPaper, .brevForest, .brevSlate] {
+            #expect(!MailAccentHierarchyPolicy.isAchromatic(theme.accent))
+            #expect(MailAccentHierarchyPolicy.semanticAccentToken(in: theme) == theme.accent)
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.accent.color.opacity(0.70))
+            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.accent.color)
+            #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.accent.color)
+            #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.selection.color)
+            #expect(
+                MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
+                    == theme.selection.color
+            )
         }
     }
 
-    @Test("iOS sidebar uses borderless sidebar style, pill selection, and disclosure chevrons only on parents")
+    @Test("iOS sidebar uses borderless sidebar style, compact dock, two-rail Apple Mail indent, and inline Favorites edit")
     func iOSSidebarPresentationRules() {
         #expect(FolderSidebarIOSPresentation.listStyle == .sidebar)
         #expect(!FolderSidebarIOSPresentation.showsRowSeparators)
         #expect(!FolderSidebarIOSPresentation.showsRowCardBackground)
         #expect(!FolderSidebarIOSPresentation.showsSelectionAccentBar)
+        #expect(FolderSidebarIOSPresentation.usesCompactUtilityDock)
+        #expect(FolderSidebarIOSPresentation.startsPrimaryAccountExpanded)
+        #expect(FolderSidebarIOSPresentation.startsSubfoldersCollapsed)
+        #expect(!FolderSidebarIOSPresentation.showsTopBarEditButton)
+        #expect(FolderSidebarIOSPresentation.showsInlineFavoritesEditButton)
         #expect(FolderSidebarIOSPresentation.selectionCornerRadius == FolderSidebarSelectionPresentation.cornerRadius)
-        #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.xs)
-        #expect(FolderSidebarIOSPresentation.selectionVerticalInset == BrevSpacing.xxs)
+        #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.sm)
+        #expect(FolderSidebarIOSPresentation.selectionVerticalInset == 0)
+        #expect(FolderSidebarIOSPresentation.sectionHeaderLeadingInset == BrevSpacing.md)
+        #expect(
+            FolderSidebarIOSPresentation.folderRowLeadingInset
+                > FolderSidebarIOSPresentation.sectionHeaderLeadingInset
+        )
+        #expect(FolderSidebarIOSPresentation.rowMinimumHeight == 26)
+        #expect(FolderSidebarIOSPresentation.sectionHeaderMinimumHeight == 20)
+        #expect(FolderSidebarIOSPresentation.sectionSpacing == 16)
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: false))
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: true))
         #expect(!FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: false))
         #expect(FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: true))
     }
 
-    @Test("macOS section header titles stay calm and muted across light and dark themes")
+    @Test("macOS sidebar headers, counts, selection pills, and spacing harmonize with iOS/iPadOS")
     func macOSSectionHeaderTitleColors() {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(
                 FolderSidebarSectionHeaderStyle.titleColor(in: theme)
-                    == theme.textTertiary.color.opacity(0.76)
+                    == theme.textTertiary.color.opacity(0.62)
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: false, in: theme)
+                    == theme.textTertiary.color.opacity(0.68)
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: true, in: theme)
+                    == theme.textSecondary.color
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.macOSSelectionFill(isFocused: true, in: theme)
+                    == theme.selection.color
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.macOSSelectionFill(isFocused: false, in: theme)
+                    == theme.selection.color.opacity(0.68)
             )
         }
+        let macMetrics = FolderSidebarPresentation.layoutMetrics(for: .macOS)
+        #expect(macMetrics.folderRowMinimumHeight == FolderSidebarIOSPresentation.rowMinimumHeight)
+        #expect(macMetrics.sourceHeaderMinimumHeight == FolderSidebarIOSPresentation.sectionHeaderMinimumHeight)
+        #expect(macMetrics.sectionSpacing == FolderSidebarIOSPresentation.sectionSpacing)
+
+        let account = BrevAccount.preview
+        let mailbox = Mailbox(id: "primary", email: account.emailAddress, displayName: account.displayName)
+        let sourceID = MailSourceID(accountID: account.id, mailboxID: mailbox.id)
+        let candidates = MailboxFavorite.candidates(sections: [
+            MailSourceSection(id: sourceID, account: account, mailbox: mailbox, folders: [
+                Folder(id: "inbox", name: "Inbox", role: .inbox),
+                Folder(id: "drafts", name: "Drafts", role: .drafts),
+                Folder(id: "sent", name: "Sent", role: .sent),
+            ]),
+        ])
+        let draftsFavorite = candidates.first { $0.id == .folder(SourceFolderID(sourceID: sourceID, folderID: "drafts")) }
+        #expect(draftsFavorite?.symbol == "doc.text")
     }
 
     @Test("macOS 26 sidebar honors default glass, explicit Off, sidebar opacity endpoints, and Reduce Transparency")

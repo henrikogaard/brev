@@ -363,6 +363,7 @@ public struct ThreadConversationView: View {
                                 backend: backend,
                                 sourceID: sourceID,
                                 showsAvatar: showsAvatars,
+                                showsPerCardDisplayMenu: showsPerCardDisplayMenu,
                                 isWorkBlocked: isWorkBlocked,
                                 dateTextOverride: dateTextProvider?(header),
                                 initialRenderedBody: preloadedBodies[header.id],
@@ -605,7 +606,10 @@ public struct ThreadConversationView: View {
     /// (`MessageCommandPresentation.readerMenu`), so right-click/long-press on
     /// a thread card exposes identical actions — hidden when unsupported,
     /// disabled only when temporarily unavailable.
-    func cardMenuPresentation(for header: MessageHeader) -> MessageContextMenuPresentation {
+    func cardMenuPresentation(
+        for header: MessageHeader,
+        includePrintExportAndWindow: Bool = true
+    ) -> MessageContextMenuPresentation {
         let workflowSourceID = sourceID ?? MailSourceID(
             accountID: backend.account.id,
             mailboxID: backend.account.id
@@ -631,7 +635,7 @@ public struct ThreadConversationView: View {
             isDone: lookup.isDone(workflowID),
             isKeptOffline: memoizedIsKeptOffline(workflowID),
             hasNote: lookup.note(for: workflowID) != nil,
-            canOpenInNewWindow: canOpenCardInNewWindow,
+            canOpenInNewWindow: includePrintExportAndWindow && canOpenCardInNewWindow,
             canArchive: allFolders.contains { $0.role == .archive && $0.id != header.folderID },
             canMove: !moveCandidates.isEmpty,
             canFileLocally: canFileLocally
@@ -652,8 +656,8 @@ public struct ThreadConversationView: View {
                 .reminder(for: header.id, sourceID: sourceID) != nil,
             // A docked reply holds the one composer (#302).
             canReply: canPresentSheets && !isWorkBlocked && navigation.inlineReply == nil,
-            canPrint: true,
-            canExportPDF: true,
+            canPrint: includePrintExportAndWindow,
+            canExportPDF: includePrintExportAndWindow,
             canShowProperties: true,
             extendedCapabilities: backend.extendedCapabilities,
             canExportEML: true
@@ -706,8 +710,14 @@ public struct ThreadConversationView: View {
     }
 
     @ViewBuilder
-    private func cardMenuButtons(for header: MessageHeader) -> some View {
-        let menu = cardMenuPresentation(for: header)
+    private func cardMenuButtons(
+        for header: MessageHeader,
+        includePrintExportAndWindow: Bool = true
+    ) -> some View {
+        let menu = cardMenuPresentation(
+            for: header,
+            includePrintExportAndWindow: includePrintExportAndWindow
+        )
         ForEach(menu.sections.indices, id: \.self) { sectionIndex in
             if sectionIndex > 0 {
                 Divider()
@@ -1076,11 +1086,12 @@ public struct ThreadConversationView: View {
             if let relatedConversation {
                 RelatedConversationReaderMenuSection(controller: relatedConversation)
             }
-            // iPhone has no per-card overflow button, so Reply/Snooze/etc.
-            // were only reachable by long-press. Surface the same inventory
-            // here, acting on the thread's latest message.
-            if let latest = visibleHeaders.last {
-                cardMenuButtons(for: latest)
+            // iPhone/iPad thread overflow: surface the same capability-gated
+            // inventory acting on the thread's latest (or active) message,
+            // omitting Print/PDF/Open-in-New-Window because
+            // `threadPrintExportMenuItems` renders those once below.
+            if let target = activeHandoffHeader ?? threadHeaders.last {
+                cardMenuButtons(for: target, includePrintExportAndWindow: false)
                 Divider()
             }
             #endif
@@ -1202,6 +1213,14 @@ public struct ThreadConversationView: View {
 
     private var aiSummaryMenuDisabled: Bool {
         aiSummarySession.state?.isLoading == true
+    }
+
+    private var showsPerCardDisplayMenu: Bool {
+        #if os(iOS)
+        visibleHeaders.count > 1
+        #else
+        true
+        #endif
     }
 
     private var shouldShowAISummaryMenu: Bool {

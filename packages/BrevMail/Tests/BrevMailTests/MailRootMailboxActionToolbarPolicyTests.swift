@@ -40,4 +40,10 @@ struct MailRootMailboxActionToolbarPolicyTests {
             }
         }
     }
+
+    @Test("iOS and iPadOS rely on pull-to-refresh instead of a list toolbar Refresh button")
+    func listRefreshButtonOnlyShowsOnMacOS() {
+        #expect(MailRootMailboxActionToolbarPolicy.showsListRefreshButton(platform: .macOS))
+        #expect(!MailRootMailboxActionToolbarPolicy.showsListRefreshButton(platform: .iOS))
+    }
 }

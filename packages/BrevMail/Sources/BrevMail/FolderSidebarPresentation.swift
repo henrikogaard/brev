@@ -444,13 +444,13 @@ enum FolderSidebarPresentation {
         case .macOS:
             folderRowMinimumHeight = switch density {
             case .compact: 24
-            case .comfortable: 28
-            case .spacious: 34
-            }
-            sourceHeaderMinimumHeight = switch density {
-            case .compact: 22
             case .comfortable: 26
             case .spacious: 32
+            }
+            sourceHeaderMinimumHeight = switch density {
+            case .compact: 20
+            case .comfortable: 20
+            case .spacious: 24
             }
             profilePickerMinimumHeight = switch density {
             case .compact: 28
@@ -504,10 +504,10 @@ enum FolderSidebarPresentation {
 
     private static let macOSLayoutMetrics = FolderSidebarLayoutMetrics(
         sidebarPadding: BrevSpacing.sm,
-        sectionSpacing: BrevSpacing.xxs,
+        sectionSpacing: BrevSpacing.lg,
         dividerVerticalPadding: BrevSpacing.xxs,
         profilePickerMinimumHeight: 28,
-        sourceHeaderMinimumHeight: 22,
+        sourceHeaderMinimumHeight: 20,
         folderRowMinimumHeight: 24,
         // Leading disclosure gutter keeps every folder icon aligned on one
         // vertical column while retaining a reliable macOS hit target.

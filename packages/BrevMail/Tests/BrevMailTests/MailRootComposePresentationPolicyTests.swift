@@ -466,6 +466,16 @@ struct MailRootSettingsToolbarPolicyTests {
         ))
 
         #expect(MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: true))
+        #expect(MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
+            platform: .iOS,
+            hasContent: true,
+            isCompactWidth: true
+        ))
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
+            platform: .iOS,
+            hasContent: true,
+            isCompactWidth: false
+        ))
         #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: false))
         #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .macOS, hasContent: true))
     }

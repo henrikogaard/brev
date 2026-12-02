@@ -461,9 +461,16 @@ public final class AppSession {
                 // once it has at least one folder.
                 $0.account.id != LocalMailBackend.accountID || hasLocalFolders
             }
-            .sorted {
-                $0.account.emailAddress.localizedCaseInsensitiveCompare(
-                    $1.account.emailAddress
+            .sorted { lhs, rhs in
+                let lhsIsLocal = lhs.account.id == LocalMailBackend.accountID
+                let rhsIsLocal = rhs.account.id == LocalMailBackend.accountID
+                if lhsIsLocal != rhsIsLocal {
+                    // Place "On My Mac" / "On My iPhone" after real mail accounts
+                    // (matching Apple Mail) so it never steals first-account chrome.
+                    return !lhsIsLocal
+                }
+                return lhs.account.emailAddress.localizedCaseInsensitiveCompare(
+                    rhs.account.emailAddress
                 ) == .orderedAscending
             }
     }

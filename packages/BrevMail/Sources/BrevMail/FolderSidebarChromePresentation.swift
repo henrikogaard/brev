@@ -16,6 +16,108 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// Resolves calm semantic accent, selection, unread, and account-dot tokens
+/// for iOS/iPadOS without literal colors (#398).
+///
+/// Monochrome built-in themes (`brevMonoLight`, `brevMonoGrey`, `brevMonoDark`)
+/// use an achromatic `accent` token (`#1F1F1F` / `#E6E6E6`) while carrying a
+/// dedicated Nordic slate/frost blue `info` token (`#4E667D` / `#ADC2D4` /
+/// `#9BB2C7`). Promoting `info` on iOS/iPadOS keeps active selections, unread
+/// markers, and folder glyphs immediately scannable while preserving every
+/// chromatic theme's own `accent` and `selection` palette verbatim.
+enum MailAccentHierarchyPolicy {
+    /// Maximum sRGB channel spread (0–255) still treated as achromatic/monochrome.
+    private static let achromaticChannelSpreadThreshold = 12
+
+    /// Returns `true` when `color` is neutral grey/black/white (channel spread <= 12).
+    static func isAchromatic(_ color: BrevColor) -> Bool {
+        guard let channels = sRGBByteChannels(from: color.hex) else {
+            return false
+        }
+        let maxChannel = max(channels.red, channels.green, channels.blue)
+        let minChannel = min(channels.red, channels.green, channels.blue)
+        return (maxChannel - minChannel) <= achromaticChannelSpreadThreshold
+    }
+
+    /// Semantic accent token: lifts monochrome themes to their `info` token
+    /// (Nordic slate/frost blue) and keeps chromatic themes on `accent`.
+    static func semanticAccentToken(in theme: BrevTheme) -> BrevColor {
+        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
+            return theme.info
+        }
+        return theme.accent
+    }
+
+    /// iOS/iPadOS sidebar folder icon color: softly muted neutral grey on
+    /// monochrome themes (matching Apple Mail's contrast ladder so folder names
+    /// lead the visual hierarchy), and subtly softened theme accent on
+    /// chromatic themes (#398).
+    static func iOSSidebarFolderIconColor(isSelected: Bool = false, in theme: BrevTheme) -> Color {
+        if isAchromatic(theme.accent) {
+            return isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
+        }
+        return isSelected ? theme.accent.color : theme.accent.color.opacity(0.70)
+    }
+
+    /// Soft muted foreground colour for iOS/iPadOS sidebar section headers
+    /// (`Favorites`, `Smart Views`, and per-account headings) so headings sit
+    /// calmly behind primary folder names (#398).
+    static func iOSSidebarSectionHeaderColor(in theme: BrevTheme) -> Color {
+        theme.textTertiary.color.opacity(0.62)
+    }
+
+    /// Soft muted foreground colour for iOS/iPadOS sidebar unread counts so
+    /// numbers stay subordinate to folder labels and lift gently when selected.
+    static func iOSSidebarUnreadCountColor(isSelected: Bool, in theme: BrevTheme) -> Color {
+        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
+    }
+
+    /// Calm selection pill fill for iOS/iPadOS sidebar destinations: uses the
+    /// theme's native neutral/tinted `selection` token so active rows lift
+    /// cleanly without overpowering folder typography.
+    static func iOSSidebarSelectionFill(in theme: BrevTheme) -> Color {
+        theme.selection.color
+    }
+
+    /// Soft tinted selection fill for iOS/iPadOS message list rows, keeping
+    /// `BrevSelectionPalette`'s primary text contrast AAA-safe.
+    static func iOSMessageListSelectionFill(in theme: BrevTheme, fallback: Color) -> Color {
+        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
+            return theme.info.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
+        }
+        return fallback
+    }
+
+    /// Unread indicator dot color on iOS/iPadOS message list rows.
+    static func iOSUnreadIndicatorColor(in theme: BrevTheme) -> Color {
+        semanticAccentToken(in: theme).color
+    }
+
+    private static func sRGBByteChannels(from hex: String) -> (red: Int, green: Int, blue: Int)? {
+        var stripped = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if stripped.hasPrefix("#") {
+            stripped.removeFirst()
+        }
+        guard let raw = UInt64(stripped, radix: 16) else { return nil }
+        switch stripped.count {
+        case 6:
+            return (
+                Int((raw & 0xFF0000) >> 16),
+                Int((raw & 0x00FF00) >> 8),
+                Int(raw & 0x0000FF)
+            )
+        case 8:
+            return (
+                Int((raw & 0xFF00_0000) >> 24),
+                Int((raw & 0x00FF_0000) >> 16),
+                Int((raw & 0x0000_FF00) >> 8)
+            )
+        default:
+            return nil
+        }
+    }
+}
+
 /// Which theme token tints a sidebar status symbol or row icon (#306).
 /// Status symbols retain semantic tints; macOS sidebar row icons stay
 /// monochrome via `macOSRowColor(isSelected:in:)`.
@@ -29,15 +131,16 @@ enum FolderSidebarIconTint: Equatable, Sendable {
 
     /// Monochrome SF Symbol colour for macOS sidebar rows: soft muted tertiary
     /// at rest and lifted to secondary when selected so primary mailbox labels
-    /// lead the visual hierarchy (Apple Mail style).
+    /// lead the visual hierarchy, harmonized with iOS/iPadOS and Apple Mail (#398).
     static func macOSRowColor(isSelected: Bool, in theme: BrevTheme) -> Color {
-        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.82)
+        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
     }
 
-    /// Accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows (Apple Mail
-    /// style), respecting the active theme and accent color token.
-    static func iOSRowColor(in theme: BrevTheme) -> Color {
-        theme.accent.color
+    /// Semantic accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows,
+    /// lifting monochrome themes to their Nordic `info` accent while keeping
+    /// chromatic themes on `theme.accent` (#398).
+    static func iOSRowColor(isSelected: Bool = false, in theme: BrevTheme) -> Color {
+        MailAccentHierarchyPolicy.iOSSidebarFolderIconColor(isSelected: isSelected, in: theme)
     }
 
     /// The resolved theme colour.
@@ -53,9 +156,10 @@ enum FolderSidebarIconTint: Equatable, Sendable {
     }
 }
 
-/// Presentation rules for the simplified borderless iOS/iPadOS folder sidebar
-/// (#394): native `.sidebar` list without inset-grouped cards, row dividers,
-/// or trailing leaf chevrons, using a soft inset rounded selection pill.
+/// Presentation rules for the calm, borderless iOS/iPadOS folder sidebar
+/// (#394, #398): native `.sidebar` list with visible primary-account folders,
+/// compact bottom PIM utility dock, inline Favorites edit, and soft rounded
+/// selection pills.
 enum FolderSidebarIOSPresentation {
     enum ListStyle: Equatable, Sendable {
         case sidebar
@@ -66,9 +170,30 @@ enum FolderSidebarIOSPresentation {
     static let showsRowSeparators = false
     static let showsRowCardBackground = false
     static let showsSelectionAccentBar = false
+    static let usesCompactUtilityDock = true
+    static let startsPrimaryAccountExpanded = true
+    static let startsSubfoldersCollapsed = true
+    static let showsTopBarEditButton = false
+    static let showsInlineFavoritesEditButton = true
     static let selectionCornerRadius: CGFloat = FolderSidebarSelectionPresentation.cornerRadius
-    static let selectionHorizontalInset: CGFloat = BrevSpacing.xs
-    static let selectionVerticalInset: CGFloat = BrevSpacing.xxs
+    static let selectionHorizontalInset: CGFloat = BrevSpacing.sm
+    static let selectionVerticalInset: CGFloat = 0
+    /// Outer leading rail shared by Favorites, Smart Views, and per-account
+    /// section headers on iOS/iPadOS (Apple Mail two-rail hierarchy, #398).
+    static let sectionHeaderLeadingInset: CGFloat = BrevSpacing.md
+    /// Inner leading rail for folder/favorite rows indented cleanly beneath
+    /// their section header (#398).
+    static let folderRowLeadingInset: CGFloat = BrevSpacing.md + BrevSpacing.sm
+    /// Crisp compact vertical height for iOS/iPadOS folder rows matching Apple
+    /// Mail's dense, scannable sidebar rhythm (~26 pt pitch, #398).
+    static let rowMinimumHeight: CGFloat = 26
+    /// Compact vertical height for flush-left section header rows (`Favorites`,
+    /// `Smart Views`, and per-account headers) so headers hug their folders.
+    static let sectionHeaderMinimumHeight: CGFloat = 20
+    /// Generous inter-section vertical gap between sidebar groups (Favorites,
+    /// Smart Views, and accounts) so groupings separate cleanly while rows
+    /// inside each group stay compact (#398).
+    static let sectionSpacing: CGFloat = BrevSpacing.lg
 
     /// Leaf destinations never show a trailing navigation chevron; disclosure
     /// chevrons appear only on expandable parent folders and collapsible
@@ -172,14 +297,27 @@ enum FolderSidebarProfileSwitcherPolicy {
     }
 }
 
-/// Visual styling for macOS sidebar section headers (`Favorites`, `Smart Views`,
-/// and account headings) so section titles stay calm and understated beneath
-/// the primary mailbox hierarchy.
+/// Visual styling for macOS sidebar section headers, unread counts, and
+/// selection pills harmonized with the iOS/iPadOS sidebar contrast ladder (#398).
 enum FolderSidebarSectionHeaderStyle {
     /// Soft muted foreground colour for macOS sidebar section headers across
-    /// both Light and Dark themes.
+    /// both Light and Dark themes (harmonized with iOS `0.62` tertiary).
     static func titleColor(in theme: BrevTheme) -> Color {
-        theme.textTertiary.color.opacity(0.76)
+        theme.textTertiary.color.opacity(0.62)
+    }
+
+    /// Soft muted foreground colour for macOS sidebar unread counts so numbers
+    /// stay subordinate to folder labels and lift gently when selected.
+    static func unreadCountColor(isSelected: Bool, in theme: BrevTheme) -> Color {
+        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
+    }
+
+    /// Calm neutral selection pill fill for macOS sidebar rows: full theme
+    /// selection tint when the sidebar holds keyboard focus, stepping down to a
+    /// softly visible neutral pill when focus moves to the list or reader
+    /// (Apple Mail & iPadOS behavior).
+    static func macOSSelectionFill(isFocused: Bool, in theme: BrevTheme) -> Color {
+        isFocused ? theme.selection.color : theme.selection.color.opacity(0.68)
     }
 }
 

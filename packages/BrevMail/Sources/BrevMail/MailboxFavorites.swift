@@ -50,7 +50,7 @@ struct MailboxFavorite: Identifiable, Equatable, Sendable {
                     : String(localized: "\(count) unread", bundle: .module)
                 result.append(Self(id: .folder(SourceFolderID(sourceID: section.id, folderID: folder.id)),
                                    title: title, subtitle: role == .inbox ? nil : section.title,
-                                   symbol: role == .drafts ? "doc" : role == .sent ? "paperplane" : "tray",
+                                   symbol: role == .drafts ? "doc.text" : role == .sent ? "paperplane" : "tray",
                                    count: count, countDescription: countDescription,
                                    isDefault: role == .inbox))
             }

@@ -45,15 +45,6 @@ public struct FolderSidebar: View {
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
-    private var selectionPalette: MailSelectionPalette {
-        #if os(macOS)
-        // Focused-pane selection tint (Apple Mail): the selected row keeps
-        // the full selection fill only while this pane holds keyboard focus.
-        MailSelectionPalette(theme: theme, isActive: controlActiveState != .inactive && sidebarKeyboardFocus)
-        #else
-        MailSelectionPalette(theme: theme)
-        #endif
-    }
 
     @Environment(\.brevTheme) private var theme
     @Environment(\.networkMonitor) private var monitor
@@ -62,6 +53,7 @@ public struct FolderSidebar: View {
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
     @AppStorage(MailboxFavorites.storageKey) private var favoritesData = Data()
     @State private var showsFavoritesEditor = false
+    @State private var selectedFavoriteID: MailboxFavoriteID?
     #if os(macOS)
     private enum SidebarFocusedHeaderControl: Hashable {
         case favoritesActions
@@ -71,7 +63,6 @@ public struct FolderSidebar: View {
         case addAccount
     }
 
-    @State private var selectedFavoriteID: MailboxFavoriteID?
     @FocusState private var focusedHeaderControl: SidebarFocusedHeaderControl?
 
     private struct SelectedPhysicalFolderTarget: Equatable {
@@ -86,7 +77,7 @@ public struct FolderSidebar: View {
         #if os(macOS)
         true
         #else
-        false
+        FolderSidebarIOSPresentation.startsSubfoldersCollapsed
         #endif
     }
 
@@ -315,7 +306,7 @@ public struct FolderSidebar: View {
                         profileSwitcher
                     }
                 }
-                if !sourceSections.isEmpty {
+                if FolderSidebarIOSPresentation.showsTopBarEditButton, !sourceSections.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(String(localized: "Edit", bundle: .module)) {
                             showsFavoritesEditor = true
@@ -352,80 +343,102 @@ public struct FolderSidebar: View {
                 revealSelectedFolderAncestorsIfNeeded()
             }
         #endif
+        #if os(iOS)
+            .onChange(of: sourceSections.map(\.id)) { _, _ in
+                if mailboxDisclosureData.isEmpty {
+                    restoreSourceExpansion()
+                }
+        }
+        #endif
+        #if os(macOS)
             .onChange(of: expandedSourceIDs) {
                 let encoded = FolderSidebarSourceExpansionPolicy.encodeExpandedSourceIDs(expandedSourceIDs)
                 if mailboxDisclosureData != encoded {
                     mailboxDisclosureData = encoded
                 }
+        }
+        #endif
+        .onChange(of: mailboxDisclosureData) {
+            if let saved = FolderSidebarSourceExpansionPolicy.decodeExpandedSourceIDs(from: mailboxDisclosureData),
+               saved != expandedSourceIDs {
+                expandedSourceIDs = saved
             }
-            .onChange(of: mailboxDisclosureData) {
-                if let saved = FolderSidebarSourceExpansionPolicy.decodeExpandedSourceIDs(from: mailboxDisclosureData),
-                   saved != expandedSourceIDs {
-                    expandedSourceIDs = saved
-                }
+        }
+        .onChange(of: navigation.selectedSourceID) { _, selectedSourceID in
+            #if os(macOS)
+            guard navigation.searchOriginSourceFolderID == nil,
+                  let selectedSourceID, navigation.browsingFolderID == nil,
+                  activeSelectedFavoriteID == nil else { return }
+            expandedSourceIDs = FolderSidebarSourceExpansionPolicy.expandingSelection(
+                selectedSourceID,
+                in: expandedSourceIDs
+            )
+            #else
+            if mailboxDisclosureData.isEmpty {
+                restoreSourceExpansion()
+                return
             }
-            .onChange(of: navigation.selectedSourceID) { _, selectedSourceID in
-                #if os(macOS)
-                guard navigation.searchOriginSourceFolderID == nil,
-                      let selectedSourceID, navigation.browsingFolderID == nil,
-                      activeDesktopFavoriteID == nil else { return }
-                expandedSourceIDs = FolderSidebarSourceExpansionPolicy.expandingSelection(
-                    selectedSourceID,
-                    in: expandedSourceIDs
+            guard navigation.searchOriginSourceFolderID == nil,
+                  let selectedSourceID, navigation.browsingFolderID == nil,
+                  !navigation.isUnifiedInboxSelected,
+                  !visibleFavorites.contains(where: { isFavoriteSelected($0.id) }) else { return }
+            expandedSourceIDs = FolderSidebarSourceExpansionPolicy.expandingSelection(
+                selectedSourceID,
+                in: expandedSourceIDs
+            )
+            #endif
+        }
+        .onChange(of: smartMailboxData) {
+            let settings = smartViewSettings
+            let selectedHidden = !settings.showInSidebar && hasSelectedSmartView
+                || MailboxSmartView.builtIns.contains { $0.isSelected(in: navigation) && !settings.isBuiltInEnabled($0.id) }
+                || navigation.isSubscriptionsSelected && !settings.isBuiltInEnabled(Self.subscriptionsSmartViewVisibilityID)
+                || navigation.isAllAttachmentsSelected && !settings.isBuiltInEnabled(Self.allAttachmentsSmartViewVisibilityID)
+                || SavedSearchSidebarPresentation.shouldLeaveSelection(
+                    selectedID: navigation.selectedSavedSearchID, mailboxes: settings.mailboxes
                 )
-                #endif
-            }
-            .onChange(of: smartMailboxData) {
-                let settings = smartViewSettings
-                let selectedHidden = !settings.showInSidebar && hasSelectedSmartView
-                    || MailboxSmartView.builtIns.contains { $0.isSelected(in: navigation) && !settings.isBuiltInEnabled($0.id) }
-                    || navigation.isSubscriptionsSelected && !settings.isBuiltInEnabled(Self.subscriptionsSmartViewVisibilityID)
-                    || navigation.isAllAttachmentsSelected && !settings.isBuiltInEnabled(Self.allAttachmentsSmartViewVisibilityID)
-                    || SavedSearchSidebarPresentation.shouldLeaveSelection(
-                        selectedID: navigation.selectedSavedSearchID, mailboxes: settings.mailboxes
-                    )
-                leaveHiddenSmartViewIfNeeded(isSelected: selectedHidden)
-            }
-            .sheet(isPresented: $showsFavoritesEditor) {
-                MailboxFavoritesEditor(data: $favoritesData, candidates: favoriteCandidates)
-            }
-            .sheet(isPresented: $showsSmartViewSettings) {
-                #if os(iOS)
-                // A navigation-bar sheet with Done in the bar, like the
-                // favorites editor, instead of an in-content button row.
-                NavigationStack {
-                    SmartViewsSection(mailboxes: smartViewMailboxes)
-                        .navigationTitle(String(localized: "Smart Views", bundle: .module))
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button(String(localized: "Done", bundle: .module)) { showsSmartViewSettings = false }
-                            }
+            leaveHiddenSmartViewIfNeeded(isSelected: selectedHidden)
+        }
+        .sheet(isPresented: $showsFavoritesEditor) {
+            MailboxFavoritesEditor(data: $favoritesData, candidates: favoriteCandidates)
+        }
+        .sheet(isPresented: $showsSmartViewSettings) {
+            #if os(iOS)
+            // A navigation-bar sheet with Done in the bar, like the
+            // favorites editor, instead of an in-content button row.
+            NavigationStack {
+                SmartViewsSection(mailboxes: smartViewMailboxes)
+                    .navigationTitle(String(localized: "Smart Views", bundle: .module))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(String(localized: "Done", bundle: .module)) { showsSmartViewSettings = false }
                         }
-                }
-                .tint(theme.accent.color)
-                #else
-                VStack(spacing: 0) {
-                    SmartViewsSection(mailboxes: smartViewMailboxes)
-                    HStack {
-                        Spacer()
-                        Button(String(localized: "Done", bundle: .module)) { showsSmartViewSettings = false }
-                            .keyboardShortcut(.defaultAction)
                     }
-                    .padding(BrevSpacing.lg)
-                }
-                .background(theme.bgPrimary.color)
-                .frame(width: 680, height: 570)
-                #endif
             }
-            .sheet(item: $savedSearchEditorTarget) { target in
-                switch target {
-                case .create:
-                    SavedSearchEditorView(mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
-                case .edit(let mailbox):
-                    SavedSearchEditorView(editing: mailbox, mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+            .tint(theme.accent.color)
+            #else
+            VStack(spacing: 0) {
+                SmartViewsSection(mailboxes: smartViewMailboxes)
+                HStack {
+                    Spacer()
+                    Button(String(localized: "Done", bundle: .module)) { showsSmartViewSettings = false }
+                        .keyboardShortcut(.defaultAction)
                 }
+                .padding(BrevSpacing.lg)
             }
+            .background(theme.bgPrimary.color)
+            .frame(width: 680, height: 570)
+            #endif
+        }
+        .sheet(item: $savedSearchEditorTarget) { target in
+            switch target {
+            case .create:
+                SavedSearchEditorView(mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+            case .edit(let mailbox):
+                SavedSearchEditorView(editing: mailbox, mailboxes: smartViewMailboxes, onFinished: finishSavedSearchEditor)
+            }
+        }
     }
 
     @ViewBuilder
@@ -459,13 +472,17 @@ public struct FolderSidebar: View {
                         if !sourceSections.isEmpty || !profiles.isEmpty {
                             sourceTree
                         } else if mailboxes.count > 1 {
-                            mailboxHeader
-                                .padding(.bottom, BrevSpacing.xs)
-                            outboxButton
-                            folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                mailboxHeader
+                                    .padding(.bottom, BrevSpacing.xs)
+                                outboxButton
+                                folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            }
                         } else {
-                            outboxButton
-                            folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                outboxButton
+                                folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            }
                         }
                     }
                     .padding(sidebarMetrics.sidebarPadding)
@@ -550,6 +567,7 @@ public struct FolderSidebar: View {
         }
         .buttonStyle(.plain)
         .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
+        .accessibilityAddTraits(navigation.isAssistantSelected ? .isSelected : [])
         .help(String(localized: "Ask about your mail", bundle: .module))
     }
 
@@ -617,23 +635,39 @@ public struct FolderSidebar: View {
 
     // MARK: - iOS Mailboxes list
 
-    /// The Mailboxes screen as a borderless native sidebar: Favorites and Smart
-    /// Views, apps, then collapsible Accounts directly on the sidebar surface.
+    /// The Mailboxes screen as a borderless native sidebar: Favorites, Smart
+    /// Views, and per-account collapsible sections using an Apple Mail two-rail
+    /// indent hierarchy, with Calendar/Contacts/Tasks anchored in a compact
+    /// bottom utility dock (#398).
     private var mailboxesList: some View {
         List {
             if !sourceSections.isEmpty {
                 favoritesListSection
+                if showsSmartViews, smartViewSettings.showInSidebar {
+                    smartViewsListSection
+                }
             }
             outboxListSection
-            appsListSection
+            if !FolderSidebarIOSPresentation.usesCompactUtilityDock {
+                appsListSection
+            }
             accountListSections
             pluginListSection
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .listSectionSpacing(.compact)
+        .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
         .brevIOSSoftScrollEdge()
-        .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
+        .environment(\.defaultMinListRowHeight, 1)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
+                FolderSidebarUtilityDock(
+                    onOpenCalendar: onOpenCalendar,
+                    onOpenContacts: onOpenContacts,
+                    onOpenTasks: onOpenTasks
+                )
+            }
+        }
         .sheet(item: $selectedPluginContribution) { definition in
             if let view = BrevPluginRegistry.shared.view(for: definition) {
                 view
@@ -641,12 +675,61 @@ public struct FolderSidebar: View {
         }
     }
 
+    private var hasUtilityDockActions: Bool {
+        onOpenCalendar != nil || onOpenContacts != nil || onOpenTasks != nil
+    }
+
     private func listSectionHeader(_ title: String) -> some View {
         Text(verbatim: title)
             .brevFont(.footnote).fontWeight(.semibold)
-            .foregroundStyle(theme.textSecondary.color)
+            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var favoritesSectionHeaderRow: some View {
+        let headerTitle = listSectionHeader(String(localized: "Favorites", bundle: .module))
+        Group {
+            if FolderSidebarIOSPresentation.showsInlineFavoritesEditButton, !sourceSections.isEmpty {
+                let editButton = Button(String(localized: "Edit", bundle: .module)) {
+                    showsFavoritesEditor = true
+                }
+                .brevFont(.footnote)
+                .fontWeight(.medium)
+                .foregroundStyle(theme.textTertiary.color.opacity(0.75))
+                .buttonStyle(.plain)
+                .textCase(nil)
+                .padding(.vertical, BrevSpacing.xxs)
+                .contentShape(Rectangle())
+                .accessibilityLabel(String(localized: "Edit Favorites", bundle: .module))
+                .accessibilityHint(String(localized: "Reorder or hide your favorites.", bundle: .module))
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                        headerTitle
+                        editButton
+                    }
+                } else {
+                    HStack(spacing: BrevSpacing.xs) {
+                        headerTitle
+                        Spacer(minLength: BrevSpacing.xs)
+                        editButton
+                    }
+                }
+            } else {
+                headerTitle
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight, alignment: .leading)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(
+            top: 0,
+            leading: FolderSidebarIOSPresentation.sectionHeaderLeadingInset,
+            bottom: 0,
+            trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
+        ))
     }
 
     /// Borderless row surface: transparent at rest, soft floating pill when selected.
@@ -684,21 +767,27 @@ public struct FolderSidebar: View {
             subtitle: subtitle,
             systemImage: showSidebarIcons ? systemImage : nil,
             fillsSymbol: fillsSymbol,
-            iconTint: iconTint ?? FolderSidebarIconTint.iOSRowColor(in: theme),
+            iconTint: iconTint ?? FolderSidebarIconTint.iOSRowColor(isSelected: isSelected, in: theme),
             unreadCount: unreadCount,
             spokenValue: spokenValue,
             isSelected: isSelected,
             depth: depth,
             showsChevron: showsChevron,
             iconWidth: sidebarMetrics.iconWidth,
-            minHeight: sidebarMetrics.folderRowMinimumHeight,
+            minHeight: FolderSidebarIOSPresentation.rowMinimumHeight,
             action: action,
             accessory: accessory()
         )
         .listRowBackground(listRowSurface(isSelected: isSelected))
         .listRowSeparator(.hidden)
-        // The row owns its 44 pt height; the default insets would add to it.
-        .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
+        // The row owns its 44 pt height; indent folders inward from section
+        // headers so the parent/child hierarchy reads cleanly (Apple Mail style).
+        .listRowInsets(EdgeInsets(
+            top: 0,
+            leading: FolderSidebarIOSPresentation.folderRowLeadingInset,
+            bottom: 0,
+            trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
+        ))
     }
 
     private func destinationRow(
@@ -733,8 +822,13 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private var favoritesListSection: some View {
         let favorites = visibleFavorites
-        if !favorites.isEmpty || (showsSmartViews && smartViewSettings.showInSidebar) {
+        let activeFavoriteID = activeSelectedFavoriteID
+        // Keep the Favorites header and inline Edit control reachable whenever
+        // candidates exist so hiding every favorite never locks users out of
+        // MailboxFavoritesEditor (#398, matches macOS).
+        if !favoriteCandidates.isEmpty {
             Section {
+                favoritesSectionHeaderRow
                 ForEach(favorites) { favorite in
                     destinationRow(
                         title: favorite.title,
@@ -743,8 +837,9 @@ public struct FolderSidebar: View {
                         fillsSymbol: false,
                         unreadCount: favorite.count,
                         spokenValue: favorite.count > 0 ? favorite.countDescription : nil,
-                        isSelected: isFavoriteSelected(favorite.id)
+                        isSelected: activeFavoriteID == favorite.id
                     ) {
+                        selectedFavoriteID = favorite.id
                         activateDestination {
                             switch favorite.id {
                             case .allInboxes: navigation.selectUnifiedInbox()
@@ -754,11 +849,6 @@ public struct FolderSidebar: View {
                         }
                     }
                 }
-                if showsSmartViews, smartViewSettings.showInSidebar {
-                    smartViewsListRows
-                }
-            } header: {
-                listSectionHeader(String(localized: "Favorites", bundle: .module))
             }
         }
     }
@@ -766,16 +856,15 @@ public struct FolderSidebar: View {
     // MARK: Smart Views
 
     @ViewBuilder
-    private var smartViewsListRows: some View {
+    private var smartViewsListSection: some View {
         let settings = smartViewSettings
         let isExpanded = FolderSidebarSmartViewPresentation.isExpanded(
             userExpanded: smartViewsUserExpanded,
             hasSelectedSmartView: hasSelectedSmartView
         )
-        Group {
+        Section {
             MailboxDisclosureRow(
                 title: String(localized: "Smart Views", bundle: .module),
-                systemImage: showSidebarIcons ? "rectangle.stack" : nil,
                 isExpanded: isExpanded,
                 collapsedCount: 0,
                 spokenValue: isExpanded
@@ -784,8 +873,7 @@ public struct FolderSidebar: View {
                 spokenHint: isExpanded
                     ? String(localized: "Collapse Smart Views", bundle: .module)
                     : String(localized: "Expand Smart Views", bundle: .module),
-                iconWidth: sidebarMetrics.iconWidth,
-                minHeight: sidebarMetrics.folderRowMinimumHeight,
+                minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight,
                 action: {
                     smartViewsUserExpanded = FolderSidebarSmartViewPresentation.toggled(
                         userExpanded: smartViewsUserExpanded,
@@ -796,7 +884,12 @@ public struct FolderSidebar: View {
             )
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
+            .listRowInsets(EdgeInsets(
+                top: 0,
+                leading: FolderSidebarIOSPresentation.sectionHeaderLeadingInset,
+                bottom: 0,
+                trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
+            ))
             .contextMenu {
                 Button(String(localized: "New Smart View", bundle: .module)) {
                     savedSearchEditorTarget = .create
@@ -933,12 +1026,10 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private var accountListSections: some View {
         if !sourceSections.isEmpty {
-            Section {
-                ForEach(sourceSections) { section in
+            ForEach(sourceSections) { section in
+                Section {
                     accountListRows(section)
                 }
-            } header: {
-                listSectionHeader(String(localized: "Accounts", bundle: .module))
             }
         } else if !profiles.isEmpty, normalizedActiveProfileID != MailProfile.allMailboxesID {
             Section {
@@ -973,9 +1064,6 @@ public struct FolderSidebar: View {
         let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
         MailboxDisclosureRow(
             title: section.title,
-            systemImage: showSidebarIcons
-                ? (section.account.id == LocalMailBackend.accountID ? "internaldrive" : "envelope")
-                : nil,
             isExpanded: isExpanded,
             collapsedCount: section.loadError == nil ? inboxUnread : 0,
             showsWarning: section.loadError != nil,
@@ -984,16 +1072,25 @@ public struct FolderSidebar: View {
                 isExpanded: isExpanded,
                 unreadCount: inboxUnread
             ),
-            iconWidth: sidebarMetrics.iconWidth,
-            minHeight: sidebarMetrics.sourceHeaderMinimumHeight,
+            minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight,
             action: {
-                expandedSourceIDs = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
+                let toggled = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
+                expandedSourceIDs = toggled
+                let encoded = FolderSidebarSourceExpansionPolicy.encodeExpandedSourceIDs(toggled)
+                if mailboxDisclosureData != encoded {
+                    mailboxDisclosureData = encoded
+                }
             },
             accessory: { EmptyView() }
         )
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
+        .listRowInsets(EdgeInsets(
+            top: 0,
+            leading: FolderSidebarIOSPresentation.sectionHeaderLeadingInset,
+            bottom: 0,
+            trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
+        ))
         .contextMenu {
             // The local account's account-level menu (ADR-0077).
             if section.account.id == LocalMailBackend.accountID,
@@ -1075,7 +1172,7 @@ public struct FolderSidebar: View {
             title: displayName(for: folder, sourceID: sourceID),
             systemImage: systemImage(for: folder.role),
             unreadCount: folder.unreadCount,
-            isSelected: isSelected(folder, in: sourceID, activeFavoriteID: nil),
+            isSelected: isSelected(folder, in: sourceID, activeFavoriteID: activeSelectedFavoriteID),
             depth: row.depth,
             // Leaf rows stay clean without navigation chevrons; only expandable
             // parent folders render a disclosure control.
@@ -1099,30 +1196,29 @@ public struct FolderSidebar: View {
     #if os(macOS)
     @ViewBuilder
     private var sourceTree: some View {
-        let activeFavoriteID = activeDesktopFavoriteID
-        VStack(alignment: .leading, spacing: 0) {
-            if !sourceSections.isEmpty {
-                desktopFavoritesSection(activeFavoriteID: activeFavoriteID)
-            }
-            if showsSmartViews, smartViewSettings.showInSidebar {
-                VStack(alignment: .leading, spacing: 0) {
-                    smartViewsSection
-                }
-                .padding(.top, BrevSpacing.md)
-            }
-            outboxButton
+        let activeFavoriteID = activeSelectedFavoriteID
+        if !sourceSections.isEmpty {
+            desktopFavoritesSection(activeFavoriteID: activeFavoriteID)
         }
+        if showsSmartViews, smartViewSettings.showInSidebar {
+            VStack(alignment: .leading, spacing: 0) {
+                smartViewsSection
+            }
+        }
+        outboxButton
 
         if sourceSections.isEmpty {
             if normalizedActiveProfileID == MailProfile.allMailboxesID {
                 // Preserve the existing startup/cache/error presentation while
                 // the all-mailbox workspace is still discovering its sources.
-                folderList(
-                    folders: folders,
-                    sourceID: nil,
-                    loadError: loadError,
-                    activeFavoriteID: activeFavoriteID
-                )
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    folderList(
+                        folders: folders,
+                        sourceID: nil,
+                        loadError: loadError,
+                        activeFavoriteID: activeFavoriteID
+                    )
+                }
             } else {
                 Text(
                     "No available mailboxes in this profile. Check Accounts in Settings or choose another profile.",
@@ -1146,7 +1242,6 @@ public struct FolderSidebar: View {
                     )
                 }
             }
-            .padding(.top, BrevSpacing.md)
         }
         // Plugin-contributed sidebar panels live at the bottom, after the user's
         // own mailboxes and folders, so third-party extensions never sit above
@@ -1245,9 +1340,9 @@ public struct FolderSidebar: View {
         }
     }
 
-    #if os(macOS)
-    /// Keep selection attached to the row used, even when the account repeats an inbox.
-    private var activeDesktopFavoriteID: MailboxFavoriteID? {
+    /// Keep selection attached to the row used (Favorite vs account folder),
+    /// even when the account repeats an inbox on macOS or iPadOS.
+    private var activeSelectedFavoriteID: MailboxFavoriteID? {
         visibleFavorites.first { favorite in
             guard isFavoriteSelected(favorite.id) else { return false }
             switch favorite.id {
@@ -1258,6 +1353,7 @@ public struct FolderSidebar: View {
         }?.id
     }
 
+    #if os(macOS)
     private func selectFavorite(_ id: MailboxFavoriteID, opensMessages: Bool = true) {
         selectedFavoriteID = id
         activateDestination(opensMessages: opensMessages) {
@@ -1283,7 +1379,7 @@ public struct FolderSidebar: View {
                 HStack(spacing: BrevSpacing.xs) {
                     Text("Favorites", bundle: .module)
                         .brevFont(.footnote)
-                        .fontWeight(.medium)
+                        .fontWeight(.semibold)
                         .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: BrevSpacing.xs)
@@ -1299,7 +1395,6 @@ public struct FolderSidebar: View {
                 }
                 .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
                 .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-                .padding(.bottom, BrevSpacing.xxs)
                 .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -1394,7 +1489,7 @@ public struct FolderSidebar: View {
                     HStack(spacing: BrevSpacing.xs) {
                         Text(verbatim: section.title)
                             .brevFont(.footnote)
-                            .fontWeight(.medium)
+                            .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -1456,7 +1551,6 @@ public struct FolderSidebar: View {
             }
             .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
             .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-            .padding(.bottom, BrevSpacing.xxs)
             .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -1528,7 +1622,7 @@ public struct FolderSidebar: View {
                     leading: {
                         Image(systemName: "arrow.up.circle")
                             .foregroundStyle(theme.warning.color)
-                            .imageScale(.small)
+                            .brevFont(.body)
                             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     },
                     trailing: {
@@ -1538,6 +1632,7 @@ public struct FolderSidebar: View {
             }
             .buttonStyle(.plain)
             .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
+            .accessibilityValue(String(localized: "\(outboxPendingCount) waiting to send", bundle: .module))
             .id(SidebarKeyboardItem.outbox)
         }
     }
@@ -1564,7 +1659,7 @@ public struct FolderSidebar: View {
                     HStack(spacing: BrevSpacing.xs) {
                         Text("Smart Views", bundle: .module)
                             .brevFont(.footnote)
-                            .fontWeight(.medium)
+                            .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                             .lineLimit(1)
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -1624,7 +1719,6 @@ public struct FolderSidebar: View {
             }
             .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
             .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-            .padding(.bottom, BrevSpacing.xxs)
             .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -1687,7 +1781,7 @@ public struct FolderSidebar: View {
                 leading: {
                     Image(systemName: smartView.symbolName)
                         .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
-                        .imageScale(.small)
+                        .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -1697,6 +1791,7 @@ public struct FolderSidebar: View {
         }
         .buttonStyle(.plain)
         .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .id(SidebarKeyboardItem.smartView(smartView.id))
     }
     #endif
@@ -1716,7 +1811,7 @@ public struct FolderSidebar: View {
                     leading: {
                         Image(systemName: row.symbolName)
                             .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
-                            .imageScale(.small)
+                            .brevFont(.body)
                             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     },
                     trailing: { EmptyView() }
@@ -1724,6 +1819,7 @@ public struct FolderSidebar: View {
             }
             .buttonStyle(.plain)
             .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             .id(SidebarKeyboardItem.savedSearch(row.id))
             .contextMenu { savedSearchContextMenu(row: row, settings: settings) }
         }
@@ -1742,7 +1838,7 @@ public struct FolderSidebar: View {
                 leading: {
                     Image(systemName: "newspaper")
                         .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
-                        .imageScale(.small)
+                        .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -1752,6 +1848,7 @@ public struct FolderSidebar: View {
         }
         .buttonStyle(.plain)
         .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .id(SidebarKeyboardItem.subscriptions)
     }
 
@@ -1766,7 +1863,7 @@ public struct FolderSidebar: View {
                 leading: {
                     Image(systemName: "paperclip")
                         .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
-                        .imageScale(.small)
+                        .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -1776,6 +1873,7 @@ public struct FolderSidebar: View {
         }
         .buttonStyle(.plain)
         .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .id(SidebarKeyboardItem.allAttachments)
     }
     #endif
@@ -1846,30 +1944,31 @@ public struct FolderSidebar: View {
     private var pluginSidebarItems: some View {
         let contributions = BrevPluginRegistry.shared.registeredContributions(for: .sidebarPanel)
         if !contributions.isEmpty {
-            ForEach(contributions) { contribution in
-                Button {
-                    selectedPluginContribution = contribution
-                } label: {
-                    sidebarActionRow(
-                        title: contribution.displayName,
-                        isSelected: false,
-                        leading: {
-                            Image(systemName: contribution.sfSymbolName)
-                                .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme))
-                                .imageScale(.small)
-                                .frame(width: sidebarMetrics.iconWidth, alignment: .center)
-                        },
-                        trailing: { EmptyView() }
-                    )
-                }
-                .buttonStyle(.plain)
-                .sheet(item: $selectedPluginContribution) { definition in
-                    if let view = BrevPluginRegistry.shared.view(for: definition) {
-                        view
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(contributions) { contribution in
+                    Button {
+                        selectedPluginContribution = contribution
+                    } label: {
+                        sidebarActionRow(
+                            title: contribution.displayName,
+                            isSelected: false,
+                            leading: {
+                                Image(systemName: contribution.sfSymbolName)
+                                    .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme))
+                                    .brevFont(.body)
+                                    .frame(width: sidebarMetrics.iconWidth, alignment: .center)
+                            },
+                            trailing: { EmptyView() }
+                        )
                     }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.top, BrevSpacing.xs)
+            .sheet(item: $selectedPluginContribution) { definition in
+                if let view = BrevPluginRegistry.shared.view(for: definition) {
+                    view
+                }
+            }
         }
     }
     #endif
@@ -1919,15 +2018,30 @@ public struct FolderSidebar: View {
         folderVisibility.showIcons
     }
 
+    #if os(macOS)
     private var globalActionSelectionColor: Color {
-        selectionPalette.background.color
+        FolderSidebarSectionHeaderStyle.macOSSelectionFill(
+            isFocused: controlActiveState != .inactive && sidebarKeyboardFocus,
+            in: theme
+        )
     }
+    #endif
 
     private var folderSelectionColor: Color {
-        selectionPalette.background.color
+        #if os(iOS)
+        MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme)
+        #else
+        FolderSidebarSectionHeaderStyle.macOSSelectionFill(
+            isFocused: controlActiveState != .inactive && sidebarKeyboardFocus,
+            in: theme
+        )
+        #endif
     }
 
     private func restoreSourceExpansion() {
+        #if os(iOS)
+        guard !sourceSections.isEmpty || !mailboxDisclosureData.isEmpty else { return }
+        #endif
         expandedSourceIDs = FolderSidebarSourceExpansionPolicy.restoredExpandedSourceIDs(
             from: mailboxDisclosureData,
             sourceIDs: sourceSections.map(\.id),
@@ -1936,7 +2050,13 @@ public struct FolderSidebar: View {
         )
     }
 
-    private var sidebarStartsCollapsed: Bool { true }
+    private var sidebarStartsCollapsed: Bool {
+        #if os(iOS)
+        !FolderSidebarIOSPresentation.startsPrimaryAccountExpanded
+        #else
+        true
+        #endif
+    }
 
     #if os(macOS)
     private var favoritesActions: some View {
@@ -1991,7 +2111,7 @@ public struct FolderSidebar: View {
                     } label: {
                         Label(
                             String(localized: "New Local Folder…", bundle: .module),
-                            systemImage: "externaldrive"
+                            systemImage: "folder.badge.plus"
                         )
                     }
                 }
@@ -2023,7 +2143,7 @@ public struct FolderSidebar: View {
                 HStack(spacing: BrevSpacing.sm) {
                     Image(systemName: "tray.2")
                         .foregroundStyle(theme.textSecondary.color)
-                        .imageScale(.small)
+                        .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     Text(verbatim: activeMailbox?.email ?? String(localized: "Mailbox", bundle: .module))
                         .brevFont(.footnote)
@@ -2227,6 +2347,9 @@ public struct FolderSidebar: View {
             }
             .buttonStyle(.plain)
             .folderSidebarTouchTarget(minHeight: sidebarMetrics.folderRowMinimumHeight)
+            .accessibilityLabel(title)
+            .accessibilityValue(FolderSidebarAccessibility.unreadValue(count: folder.unreadCount) ?? "")
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
         .padding(.leading, folderRowLeadingPadding(depth: row.depth))
         .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
@@ -2277,15 +2400,21 @@ public struct FolderSidebar: View {
             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
             #if os(macOS)
                 .font(.system(size: 9.5, weight: .semibold))
-            #else
-                .font(.system(size: 11, weight: .semibold))
-            #endif
                 .foregroundStyle(theme.textTertiary.color)
                 .frame(
                     width: sidebarMetrics.disclosureHitSize,
                     height: sidebarMetrics.disclosureHitSize,
                     alignment: .center
                 )
+            #else
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
+                .frame(
+                    width: FolderSidebarIOSPresentation.rowMinimumHeight,
+                    height: FolderSidebarIOSPresentation.rowMinimumHeight,
+                    alignment: .trailing
+                )
+            #endif
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
@@ -2297,9 +2426,7 @@ public struct FolderSidebar: View {
     }
 
     private func select(_ folder: Folder, in sourceID: MailSourceID?, opensMessages: Bool = true) {
-        #if os(macOS)
         selectedFavoriteID = nil
-        #endif
         activateDestination(opensMessages: opensMessages) {
             if let sourceID {
                 navigation.selectFolder(folder.id, in: sourceID)
@@ -2427,9 +2554,7 @@ public struct FolderSidebar: View {
         in sourceID: MailSourceID?,
         activeFavoriteID: MailboxFavoriteID?
     ) -> Bool {
-        #if os(macOS)
         if activeFavoriteID != nil { return false }
-        #endif
         guard navigation.selectedCollectionFolderID == nil else { return false }
         if let browsing = navigation.browsingSourceFolderID {
             return browsing.folderID == folder.id && browsing.sourceID == sourceID
@@ -2668,7 +2793,7 @@ public struct FolderSidebar: View {
             Text(verbatim: "\(count)")
                 .brevFont(.caption)
                 .fontWeight(isSelected ? .medium : .regular)
-                .foregroundStyle(isSelected ? theme.textSecondary.color : theme.textTertiary.color)
+                .foregroundStyle(FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: isSelected, in: theme))
                 .monospacedDigit()
                 .frame(
                     minWidth: sidebarMetrics.unreadBadgeMinimumWidth,
@@ -2812,7 +2937,7 @@ public struct FolderSidebar: View {
     /// The keyboard item matching the current navigation selection, when
     /// the selection is one of the reachable destinations.
     private var sidebarKeyboardSelectionItem: SidebarKeyboardItem? {
-        if let id = activeDesktopFavoriteID { return .favorite(id) }
+        if let id = activeSelectedFavoriteID { return .favorite(id) }
         if navigation.isSubscriptionsSelected { return .subscriptions }
         if navigation.isAllAttachmentsSelected { return .allAttachments }
         if let searchID = navigation.selectedSavedSearchID {
@@ -3072,15 +3197,16 @@ private struct MailboxListRow<Accessory: View>: View {
             if let systemImage {
                 Image(systemName: systemImage)
                     .symbolVariant(fillsSymbol ? .fill : .none)
+                    .brevFont(.subheadline)
                     .foregroundStyle(iconTint)
                     .frame(width: iconWidth)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)
-                    .brevFont(.body)
+                    .brevFont(.subheadline)
                     .fontWeight(isSelected ? .semibold : .regular)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 if let subtitle {
                     Text(verbatim: subtitle)
                         .brevFont(.caption)
@@ -3098,8 +3224,12 @@ private struct MailboxListRow<Accessory: View>: View {
             Spacer(minLength: BrevSpacing.xs)
             if !dynamicTypeSize.isAccessibilitySize, unreadCount > 0 {
                 Text(verbatim: "\(unreadCount)")
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevFont(.footnote)
+                    .fontWeight(isSelected ? .medium : .regular)
+                    .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
+                        isSelected: isSelected,
+                        in: theme
+                    ))
                     .monospacedDigit()
             }
             if showsChevron, horizontalSizeClass == .compact {
@@ -3119,49 +3249,132 @@ private struct MailboxListRow<Accessory: View>: View {
 #endif
 
 #if os(iOS)
-/// A collapsible group's first row: icon, title, the inbox unread count while
-/// collapsed, and a chevron. VoiceOver reads it as a header button whose value
-/// is the expanded state, so a collapsed account keeps its unread count.
+/// Compact bottom utility dock hosting Calendar, Contacts, and Tasks inside
+/// the iOS/iPadOS folder sidebar so the sidebar list stays 100% Mail (#398).
+private struct FolderSidebarUtilityDock: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let onOpenCalendar: (() -> Void)?
+    let onOpenContacts: (() -> Void)?
+    let onOpenTasks: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.xxs) {
+            if let onOpenCalendar {
+                dockButton(
+                    title: String(localized: "Calendar", bundle: .module),
+                    systemImage: "calendar",
+                    action: onOpenCalendar
+                )
+            }
+            if let onOpenContacts {
+                dockButton(
+                    title: String(localized: "Contacts", bundle: .module),
+                    systemImage: "person.crop.circle",
+                    action: onOpenContacts
+                )
+            }
+            if let onOpenTasks {
+                dockButton(
+                    title: String(localized: "Tasks", bundle: .module),
+                    systemImage: "checklist",
+                    action: onOpenTasks
+                )
+            }
+        }
+        .padding(BrevSpacing.xxs)
+        .background {
+            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                .fill(theme.bgTertiary.color)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                .stroke(theme.border.color.opacity(0.45), lineWidth: 0.5)
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.top, BrevSpacing.sm)
+        .padding(.bottom, BrevSpacing.sm)
+        .background {
+            theme.bgSecondary.color
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(theme.separator.color.opacity(0.6))
+                .frame(height: 0.5)
+        }
+    }
+
+    private func dockButton(
+        title: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName: systemImage)
+                        .brevFont(.headline)
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: systemImage)
+                            .brevFont(.subheadline)
+                        Text(verbatim: title)
+                            .brevFont(.caption)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                }
+            }
+            .foregroundStyle(theme.textSecondary.color)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
+    }
+}
+
+/// A collapsible section header row (Smart Views or an Account) aligned flush
+/// on the outer sidebar rail, with collapsed inbox unread count and disclosure
+/// chevron on the trailing edge (#398).
 private struct MailboxDisclosureRow<Accessory: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let title: String
-    let systemImage: String?
     let isExpanded: Bool
     let collapsedCount: Int
     var showsWarning = false
     var spokenLabel: String?
     let spokenValue: String
     var spokenHint: String?
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 20
     let minHeight: CGFloat
     let action: () -> Void
     let accessory: Accessory
 
     init(
         title: String,
-        systemImage: String?,
         isExpanded: Bool,
         collapsedCount: Int,
         showsWarning: Bool = false,
         spokenLabel: String? = nil,
         spokenValue: String,
         spokenHint: String? = nil,
-        iconWidth: CGFloat,
         minHeight: CGFloat,
         action: @escaping () -> Void,
         @ViewBuilder accessory: () -> Accessory
     ) {
         self.title = title
-        self.systemImage = systemImage
         self.isExpanded = isExpanded
         self.collapsedCount = collapsedCount
         self.showsWarning = showsWarning
         self.spokenLabel = spokenLabel
         self.spokenValue = spokenValue
         self.spokenHint = spokenHint
-        _iconWidth = ScaledMetric(wrappedValue: iconWidth, relativeTo: .body)
         self.minHeight = minHeight
         self.action = action
         self.accessory = accessory()
@@ -3171,15 +3384,10 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
         HStack(spacing: BrevSpacing.xs) {
             Button(action: action) {
                 HStack(spacing: BrevSpacing.sm) {
-                    if let systemImage {
-                        Image(systemName: systemImage)
-                            .foregroundStyle(FolderSidebarIconTint.iOSRowColor(in: theme))
-                            .frame(width: iconWidth)
-                    }
                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                         Text(verbatim: title)
-                            .brevFont(.body).fontWeight(.regular)
-                            .foregroundStyle(theme.textPrimary.color)
+                            .brevFont(.footnote).fontWeight(.semibold)
+                            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
                             // Two lines so a long account name wraps instead of truncating.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                             .multilineTextAlignment(.leading)
@@ -3198,14 +3406,17 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                             .foregroundStyle(theme.warning.color)
                     } else if !isExpanded, collapsedCount > 0, !dynamicTypeSize.isAccessibilitySize {
                         Text(verbatim: "\(collapsedCount)")
-                            .brevFont(.body)
-                            .foregroundStyle(theme.textSecondary.color)
+                            .brevFont(.footnote).fontWeight(.regular)
+                            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
+                                isSelected: false,
+                                in: theme
+                            ))
                             .monospacedDigit()
                     }
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .brevFont(.caption).fontWeight(.semibold)
                         .dynamicTypeSize(...DynamicTypeSize.large)
-                        .foregroundStyle(theme.textTertiary.color)
+                        .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
                 }
                 .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.xs : 0)
                 .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)

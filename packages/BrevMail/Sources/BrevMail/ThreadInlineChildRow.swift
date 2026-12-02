@@ -110,8 +110,13 @@ struct ThreadInlineChildRow: View {
             // Diameter matches the parent row's dot so children align to
             // the same dot column; the child indent lives on the avatar.
             Circle()
+            #if os(iOS)
+                .fill(header.isRead ? Color.clear : MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
+                .frame(width: max(8, 8 * textScale), height: max(8, 8 * textScale))
+            #else
                 .fill(header.isRead ? Color.clear : theme.textPrimary.color)
                 .frame(width: 8, height: 8)
+            #endif
                 .accessibilityLabel(String(localized: "Unread", bundle: .module))
                 .accessibilityHidden(header.isRead)
 
@@ -134,10 +139,20 @@ struct ThreadInlineChildRow: View {
                     : AnyLayout(HStackLayout())
                 identityLayout {
                     Text(header.from.name ?? header.from.email)
+                    #if os(iOS)
+                        .font(fontFamily.font(
+                            size: senderPointSize,
+                            weight: MessageListSenderPresentation.fontWeight(
+                                isRead: header.isRead,
+                                usesUnreadDot: true
+                            )
+                        ))
+                    #else
                         .font(fontFamily.font(
                             size: senderPointSize,
                             weight: MessageListSenderPresentation.fontWeight
                         ))
+                    #endif
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(usesAccessibilityLayout ? nil : 1)
 
@@ -157,17 +172,19 @@ struct ThreadInlineChildRow: View {
         .padding(.vertical, usesAccessibilityLayout ? BrevSpacing.md : density.verticalPadding * 0.75)
         .padding(.horizontal, BrevSpacing.md)
         .background(rowBackground)
-        .overlay(alignment: .leading) {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 1).fill(selectionPalette.indicator.color)
-                    .frame(width: 2).padding(.vertical, BrevSpacing.xs)
-                    .padding(.leading, ThreadInlineChildRowPresentation.selectionHorizontalInset)
+        #if os(macOS)
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 1).fill(selectionPalette.indicator.color)
+                        .frame(width: 2).padding(.vertical, BrevSpacing.xs)
+                        .padding(.leading, ThreadInlineChildRowPresentation.selectionHorizontalInset)
+                }
             }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { onSelect() }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        #endif
+            .contentShape(Rectangle())
+            .onTapGesture { onSelect() }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// Relative label via the shared list formatter instead of SwiftUI's
@@ -205,12 +222,26 @@ struct ThreadInlineChildRow: View {
     @ViewBuilder
     private var rowBackground: some View {
         if isSelected {
+            #if os(iOS)
+            let chrome = MessageListRowSelectionChrome.resolve(platform: .iPhone)
+            RoundedRectangle(
+                cornerRadius: chrome.cornerRadius,
+                style: .continuous
+            )
+            .fill(MailAccentHierarchyPolicy.iOSMessageListSelectionFill(
+                in: theme,
+                fallback: selectionPalette.background.color
+            ))
+            .padding(.horizontal, chrome.horizontalInset)
+            .padding(.vertical, chrome.verticalInset)
+            #else
             RoundedRectangle(
                 cornerRadius: ThreadInlineChildRowPresentation.selectionCornerRadius,
                 style: .continuous
             )
             .fill(selectionPalette.background.color)
             .padding(.horizontal, ThreadInlineChildRowPresentation.selectionHorizontalInset)
+            #endif
         } else {
             Color.clear
         }
