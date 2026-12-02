@@ -4,6 +4,29 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed broken inline `cid:` images (`[?]`) and duplicate inline attachment cards
+  in the message reader (#396):
+  - Aligned IMAP `BODYSTRUCTURE` inline `Content-ID` parsing
+    (`IMAPBodyStructurePlan`) with `IMAPMessageBodyParser` by trimming
+    whitespace/angle brackets, treating empty/`NIL` IDs as `nil`, and marking
+    parts with a non-empty `Content-ID` inline even when `Content-Disposition`
+    is omitted or `attachment`.
+  - Updated `GmailAPIBackend` (`GmailModels` / `collectParts`) to capture
+    unnamed inline `Content-ID` `image/*` parts with a synthesized fallback
+    filename so inline `body.data` and provider `attachmentId` parts resolve
+    cleanly without losing cache cleanup IDs.
+  - Hardened `MessageInlineCIDRenderPolicy` with precompiled static regexes,
+    support for quoted (with whitespace) and unquoted `src=cid:...` attributes,
+    resolution of HTML-referenced `Content-ID` image parts even when marked
+    non-inline, safe raster MIME inference from `application/octet-stream` or
+    empty MIME types (never inferring SVG), and skipping downloads for
+    unreferenced inline parts.
+  - Added `MessageAttachmentListPolicy` and wired it into `MessageDetailView`
+    and `ThreadMessageCard` (preserving pre-rewrite `cid:` references on
+    `RenderedBody`) so inline `cid:` images no longer duplicate in the
+    attachment footer while genuine non-inline and unreferenced attachments
+    remain visible.
+
 - On-device CoreSpotlight indexing (opt-in), Apple Handoff (`NSUserActivity`)
   across macOS and iOS, and native iOS attachment Share Sheet:
   - Added device-local opt-in toggle in Settings → Privacy & Security → Privacy

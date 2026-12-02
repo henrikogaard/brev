@@ -20,23 +20,84 @@ import UniformTypeIdentifiers
 import AppKit
 #endif
 
+/// Which of a message's attachments belong in the reader's attachment footer.
+/// Inline `cid:` images (and any image attachment whose `Content-ID` is
+/// referenced as `cid:` in the message HTML) render in the body instead of
+/// duplicating as downloadable cards.
+enum MessageAttachmentListPolicy {
+    /// Returns the attachments to list in the single-message reader footer,
+    /// preserving message order while excluding inline CID images and image
+    /// attachments referenced by `cid:` in `referencedContentIDs`.
+    static func listed(
+        _ attachments: [Attachment],
+        referencedContentIDs: Set<String> = []
+    ) -> [Attachment] {
+        attachments.filter { attachment in
+            !isInlineCIDImage(attachment, referencedContentIDs: referencedContentIDs)
+        }
+    }
+
+    /// Convenience overload that extracts referenced `cid:` identifiers from raw HTML.
+    static func listed(
+        _ attachments: [Attachment],
+        inHTML html: String?
+    ) -> [Attachment] {
+        listed(
+            attachments,
+            referencedContentIDs: MessageInlineCIDRenderPolicy.referencedContentIDs(in: html)
+        )
+    }
+
+    /// Whether `attachment` renders inline in the HTML body via a `cid:` image
+    /// source (either declared inline with a `Content-ID`, or explicitly
+    /// referenced as `cid:` in the message HTML).
+    static func isInlineCIDImage(
+        _ attachment: Attachment,
+        referencedContentIDs: Set<String> = []
+    ) -> Bool {
+        guard let rawContentID = attachment.contentID else { return false }
+        let normalizedID = MessageInlineCIDRenderPolicy.normalizedContentID(rawContentID)
+        // Only images are drawn in the body from a CID; any other inline
+        // part would otherwise show nowhere.
+        guard !normalizedID.isEmpty,
+              MessageInlineCIDRenderPolicy.resolvedImageMIMEType(for: attachment) != nil
+        else {
+            return false
+        }
+        if attachment.isInline {
+            return true
+        }
+        return referencedContentIDs.contains(normalizedID)
+    }
+}
+
 /// Which of a thread message's attachments get their own card. Inline CID
 /// images already render in the body and the calendar invite has its own
 /// card, so listing them again would double them up.
 enum ThreadMessageAttachmentListPolicy {
     /// The attachments to list under an expanded thread message, in order.
-    static func listed(_ attachments: [Attachment]) -> [Attachment] {
+    static func listed(
+        _ attachments: [Attachment],
+        referencedContentIDs: Set<String> = []
+    ) -> [Attachment] {
         let invite = attachments.first(where: ThreadCalendarInvitePresentation.isCalendarInviteAttachment)
-        return attachments.filter { attachment in
-            if attachment.id == invite?.id { return false }
-            // Only images are drawn in the body from a CID; any other inline
-            // part would otherwise show nowhere.
-            if attachment.isInline, attachment.contentID?.isEmpty == false,
-               attachment.mimeType.lowercased().hasPrefix("image/") {
-                return false
-            }
-            return true
+        return MessageAttachmentListPolicy.listed(
+            attachments,
+            referencedContentIDs: referencedContentIDs
+        ).filter { attachment in
+            attachment.id != invite?.id
         }
+    }
+
+    /// Convenience overload that extracts referenced `cid:` identifiers from raw HTML.
+    static func listed(
+        _ attachments: [Attachment],
+        inHTML html: String?
+    ) -> [Attachment] {
+        listed(
+            attachments,
+            referencedContentIDs: MessageInlineCIDRenderPolicy.referencedContentIDs(in: html)
+        )
     }
 }
 
