@@ -30,6 +30,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     private let lock = NSLock()
     private let database: OpaquePointer?
     private let isInMemory: Bool
+    private let cipher: LocalStoreCipher
 
     /// Default per-device SQLite location (`Application Support/Brev/microsoft-graph-cache.sqlite`).
     public static func defaultDatabaseURL(applicationSupportURL: URL) -> URL {
@@ -39,23 +40,33 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     }
 
     /// Opens or creates a file-backed Microsoft Graph SQLite cache database.
-    public convenience init(databaseURL: URL) throws {
+    ///
+    /// Defaults to `.defaultForDiskStore()` (persistent device-only Keychain key outside
+    /// automated test harnesses) for Layer B AES-256-GCM payload encryption at rest.
+    public convenience init(
+        databaseURL: URL,
+        cipher: LocalStoreCipher = .defaultForDiskStore()
+    ) throws {
         let directory = databaseURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         BrevStoreProtection.applyProtection()
-        try self.init(databasePath: databaseURL.path, isInMemory: false)
+        try self.init(databasePath: databaseURL.path, isInMemory: false, cipher: cipher)
     }
 
     /// Opens an in-memory SQLite database (`:memory:`) for isolated unit tests.
-    public convenience init(inMemory: Bool = true) throws {
+    public convenience init(
+        inMemory: Bool = true,
+        cipher: LocalStoreCipher = .ephemeral()
+    ) throws {
         guard inMemory else {
             throw MicrosoftGraphAccountStoreError.openFailed
         }
-        try self.init(databasePath: ":memory:", isInMemory: true)
+        try self.init(databasePath: ":memory:", isInMemory: true, cipher: cipher)
     }
 
-    private init(databasePath: String, isInMemory: Bool) throws {
+    private init(databasePath: String, isInMemory: Bool, cipher: LocalStoreCipher) throws {
         self.isInMemory = isInMemory
+        self.cipher = cipher
         var pointer: OpaquePointer?
         let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(databasePath, &pointer, flags, nil) == SQLITE_OK else {
@@ -422,9 +433,11 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             var matches: [MessageHeader] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let header = try? decoder.decode(MessageHeader.self, from: data)
-                else {
+                guard let rawData = blob(statement, column: 0) else {
+                    throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+                }
+                let data = try cipher.open(rawData)
+                guard let header = try? decoder.decode(MessageHeader.self, from: data) else {
                     throw MicrosoftGraphAccountStoreError.malformedStoredRecord
                 }
                 if query.matches(header) {
@@ -593,10 +606,11 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             bind(messageID, to: statement, at: 3)
             let step = sqlite3_step(statement)
             if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW,
-                  let data = blob(statement, column: 0),
-                  let body = try? JSONDecoder().decode(MessageBody.self, from: data)
-            else {
+            guard step == SQLITE_ROW, let rawData = blob(statement, column: 0) else {
+                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+            }
+            let data = try cipher.open(rawData)
+            guard let body = try? JSONDecoder().decode(MessageBody.self, from: data) else {
                 throw MicrosoftGraphAccountStoreError.malformedStoredRecord
             }
             return body
@@ -607,7 +621,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(accountID)
         try validate(mailboxKey)
         try validate(body.messageID)
-        let data = try JSONEncoder().encode(body)
+        let data = try cipher.seal(JSONEncoder().encode(body))
         try lock.withLock {
             try ensureAccountRow(accountID: accountID)
             try execute("""
@@ -639,7 +653,8 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             let step = sqlite3_step(statement)
             if step == SQLITE_DONE { return nil }
             guard step == SQLITE_ROW else { throw MicrosoftGraphAccountStoreError.databaseFailure }
-            return blob(statement, column: 0)
+            guard let stored = blob(statement, column: 0) else { return nil }
+            return try cipher.open(stored)
         }
     }
 
@@ -652,6 +667,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(accountID)
         try validate(mailboxKey)
         try validate(messageID)
+        let sealedData = try cipher.seal(data)
         try lock.withLock {
             try ensureAccountRow(accountID: accountID)
             try execute("""
@@ -659,7 +675,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             VALUES (?, ?, ?, ?)
             ON CONFLICT(account_id, mailbox_key, message_id)
             DO UPDATE SET raw_data = excluded.raw_data;
-            """, bindings: [.text(accountID), .text(mailboxKey), .text(messageID), .blob(data)])
+            """, bindings: [.text(accountID), .text(mailboxKey), .text(messageID), .blob(sealedData)])
         }
     }
 
@@ -683,7 +699,8 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             let step = sqlite3_step(statement)
             if step == SQLITE_DONE { return nil }
             guard step == SQLITE_ROW else { throw MicrosoftGraphAccountStoreError.databaseFailure }
-            return blob(statement, column: 0)
+            guard let stored = blob(statement, column: 0) else { return nil }
+            return try cipher.open(stored)
         }
     }
 
@@ -696,6 +713,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(accountID)
         try validate(mailboxKey)
         try validate(attachmentID)
+        let sealedData = try cipher.seal(data)
         try lock.withLock {
             try ensureAccountRow(accountID: accountID)
             try execute("""
@@ -703,7 +721,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             VALUES (?, ?, ?, ?)
             ON CONFLICT(account_id, mailbox_key, attachment_id)
             DO UPDATE SET data = excluded.data;
-            """, bindings: [.text(accountID), .text(mailboxKey), .text(attachmentID), .blob(data)])
+            """, bindings: [.text(accountID), .text(mailboxKey), .text(attachmentID), .blob(sealedData)])
         }
     }
 
@@ -794,9 +812,14 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             var results: [CachedAttachmentMessage] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
-                guard let headerBlob = blob(statement, column: 0),
-                      let bodyBlob = blob(statement, column: 1),
-                      let header = try? decoder.decode(MessageHeader.self, from: headerBlob),
+                guard let rawHeaderBlob = blob(statement, column: 0),
+                      let rawBodyBlob = blob(statement, column: 1)
+                else {
+                    throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+                }
+                let headerBlob = try cipher.open(rawHeaderBlob)
+                let bodyBlob = try cipher.open(rawBodyBlob)
+                guard let header = try? decoder.decode(MessageHeader.self, from: headerBlob),
                       let body = try? decoder.decode(MessageBody.self, from: bodyBlob)
                 else {
                     throw MicrosoftGraphAccountStoreError.malformedStoredRecord
@@ -1011,7 +1034,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(mailboxKey)
         try validate(remoteID)
         try validate(draft.id)
-        let data = try JSONEncoder().encode(draft)
+        let data = try cipher.seal(JSONEncoder().encode(draft))
         try lock.withLock {
             try begin()
             do {
@@ -1062,10 +1085,11 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             bind(idOrRemoteID, to: statement, at: 4)
             let step = sqlite3_step(statement)
             if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW,
-                  let data = blob(statement, column: 0),
-                  let draft = try? JSONDecoder().decode(Draft.self, from: data)
-            else {
+            guard step == SQLITE_ROW, let rawData = blob(statement, column: 0) else {
+                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+            }
+            let data = try cipher.open(rawData)
+            guard let draft = try? JSONDecoder().decode(Draft.self, from: data) else {
                 throw MicrosoftGraphAccountStoreError.malformedStoredRecord
             }
             return draft
@@ -1121,9 +1145,9 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                     .text(attachment.id),
                     .text(attachment.draftID),
                     .optionalText(attachment.remoteAttachmentID),
-                    .text(attachment.filename),
+                    .text(cipher.sealString(attachment.filename)),
                     .text(attachment.mimeType),
-                    .blob(attachment.data),
+                    .blob(cipher.seal(attachment.data)),
                     .int(attachment.isInline ? 1 : 0),
                     .optionalText(attachment.contentID)
                 ])
@@ -1254,12 +1278,14 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     ) throws -> MicrosoftGraphStagedAttachment {
         guard let id = string(statement, column: 0),
               let draftID = string(statement, column: 1),
-              let filename = string(statement, column: 3),
+              let rawFilename = string(statement, column: 3),
               let mimeType = string(statement, column: 4),
-              let data = blob(statement, column: 5)
+              let rawData = blob(statement, column: 5)
         else {
             throw MicrosoftGraphAccountStoreError.malformedStoredRecord
         }
+        let filename = try cipher.openString(rawFilename)
+        let data = try cipher.open(rawData)
         return MicrosoftGraphStagedAttachment(
             id: id,
             draftID: draftID,
@@ -1602,7 +1628,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     ) throws {
         try validate(header.id)
         try validate(header.folderID)
-        let data = try encoder.encode(header)
+        let data = try cipher.seal(encoder.encode(header))
         let conversationID = header.threadID.isEmpty ? header.id : header.threadID
         try execute("""
         INSERT INTO graph_messages (
@@ -1647,10 +1673,11 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         bind(messageID, to: statement, at: 3)
         let step = sqlite3_step(statement)
         if step == SQLITE_DONE { return nil }
-        guard step == SQLITE_ROW,
-              let data = blob(statement, column: 0),
-              let header = try? JSONDecoder().decode(MessageHeader.self, from: data)
-        else {
+        guard step == SQLITE_ROW, let rawData = blob(statement, column: 0) else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+        }
+        let data = try cipher.open(rawData)
+        guard let header = try? JSONDecoder().decode(MessageHeader.self, from: data) else {
             throw MicrosoftGraphAccountStoreError.malformedStoredRecord
         }
         return header
@@ -1757,9 +1784,11 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         var headers: [MessageHeader] = []
         var step = sqlite3_step(statement)
         while step == SQLITE_ROW {
-            guard let data = blob(statement, column: 0),
-                  let header = try? decoder.decode(MessageHeader.self, from: data)
-            else {
+            guard let rawData = blob(statement, column: 0) else {
+                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+            }
+            let data = try cipher.open(rawData)
+            guard let header = try? decoder.decode(MessageHeader.self, from: data) else {
                 throw MicrosoftGraphAccountStoreError.malformedStoredRecord
             }
             headers.append(header)
@@ -1872,10 +1901,13 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    private func normalized(_ error: any Error) -> MicrosoftGraphAccountStoreError {
+    private func normalized(_ error: any Error) -> any Error {
+        if error is LocalStoreCipherError {
+            return error
+        }
         if let storeError = error as? MicrosoftGraphAccountStoreError {
             return storeError
         }
-        return .databaseFailure
+        return MicrosoftGraphAccountStoreError.databaseFailure
     }
 }

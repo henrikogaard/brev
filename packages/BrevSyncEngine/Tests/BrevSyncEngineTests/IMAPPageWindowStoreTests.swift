@@ -32,13 +32,13 @@ struct IMAPPageWindowStoreTests {
             if version == 7 { try sql(url, "DROP TABLE imap_legacy_imports;") }
             for _ in 0 ..< 2 {
                 let store = try SQLiteSyncStore(databaseURL: url)
-                #expect(store.currentSchemaVersion == 11)
-                #expect(try count(url, "PRAGMA user_version;") == 11)
+                #expect(store.currentSchemaVersion == 12)
+                #expect(try count(url, "PRAGMA user_version;") == 12)
                 #expect(try store.selectIMAPHeaders(.attachmentsOrCachedBodies, accountID: "a", folderID: "INBOX")
                     .map(\.id) == ["INBOX:2", "INBOX:1"])
                 #expect(store.headers(accountID: "a", folderID: "INBOX", limit: 2000, offset: 0).count == 1000)
                 let plan = try queryPlan(url, SQLiteSyncStore.attachmentOrCachedBodyHeadersSQL)
-                #expect(plan.contains { $0.contains("idx_imap_attachment_headers") && $0.contains("<expr>=?") })
+                #expect(plan.contains { $0.contains("idx_imap_attachment_headers") && $0.contains("has_attachments=?") })
                 #expect(!plan.contains { $0.hasPrefix("SCAN h") || $0.hasPrefix("SCAN message_headers") })
                 print("v\(version) upgraded attachment plan: \(plan.joined(separator: "; "))")
             }
@@ -71,8 +71,8 @@ struct IMAPPageWindowStoreTests {
             ) == 0)
             try sql(url, "DROP TABLE idx_imap_attachment_headers;")
             let reopened = try SQLiteSyncStore(databaseURL: url)
-            #expect(reopened.currentSchemaVersion == 11)
-            #expect(try count(url, "PRAGMA user_version;") == 11)
+            #expect(reopened.currentSchemaVersion == 12)
+            #expect(try count(url, "PRAGMA user_version;") == 12)
             #expect(try reopened.imapPageUIDs(accountID: "a", folderID: "INBOX", pageKey: "first") == [1])
             #expect(try count(url, "SELECT COUNT(*) FROM imap_legacy_imports;") == 1)
         }
@@ -95,7 +95,7 @@ struct IMAPPageWindowStoreTests {
             let selected = try store.selectIMAPHeaders(.attachmentsOrCachedBodies, accountID: "a", folderID: "INBOX")
             #expect(selected.map(\.id) == ["INBOX:3", "INBOX:2", "INBOX:1"])
             let plan = try queryPlan(url, SQLiteSyncStore.attachmentOrCachedBodyHeadersSQL)
-            #expect(plan.contains { $0.contains("idx_imap_attachment_headers") && $0.contains("<expr>=?") })
+            #expect(plan.contains { $0.contains("idx_imap_attachment_headers") && $0.contains("has_attachments=?") })
             #expect(plan.contains { $0.contains("sqlite_autoindex_message_bodies_1") && $0.contains("account_id=?") })
             #expect(plan.contains { $0.contains("idx_msg_message_id") && $0.contains("message_id=?") })
             #expect(plan.contains { $0.contains("sqlite_autoindex_message_headers_1") && $0.contains("uid=?") })
@@ -177,7 +177,7 @@ struct IMAPPageWindowStoreTests {
             }
             try sql(url, "DROP TABLE imap_legacy_imports; PRAGMA user_version = 7;")
             let store = try SQLiteSyncStore(databaseURL: url)
-            #expect(try count(url, "PRAGMA user_version;") == 11)
+            #expect(try count(url, "PRAGMA user_version;") == 12)
             let snapshot = IMAPMailboxHeaderCacheSnapshot(headers: [header(1, folder: "INBOX")],
                                                           uidValidity: 777, firstPageHeaderIDs: ["INBOX:1"])
             try sql(url, """
@@ -214,7 +214,7 @@ struct IMAPPageWindowStoreTests {
             """)
             do {
                 let store = try SQLiteSyncStore(databaseURL: url)
-                #expect(store.currentSchemaVersion == 11)
+                #expect(store.currentSchemaVersion == 12)
                 #expect(store.headers(accountID: "a", folderID: "INBOX", limit: 20, offset: 0).map(\.id) == ["INBOX:1"])
                 #expect(try store.imapPageState(accountID: "a", folderID: "INBOX") == nil)
                 try write([2], to: store)

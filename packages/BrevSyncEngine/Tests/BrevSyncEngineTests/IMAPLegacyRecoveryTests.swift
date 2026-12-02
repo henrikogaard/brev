@@ -202,8 +202,9 @@ struct IMAPLegacyRecoveryTests {
         #expect(try reopened.hasPendingIMAPRecovery(accountID: Self.account.id, folderID: "INBOX"))
         #expect(try scalar(
             fixture.databaseURL,
-            "SELECT COUNT(*) FROM imap_legacy_recovery WHERE header_json LIKE '%Legacy private%';"
+            "SELECT COUNT(*) FROM imap_legacy_recovery WHERE header_json LIKE 'BRV1:%' AND header_json NOT LIKE '%Legacy private%';"
         ) == 1)
+        #expect(try reopened.legacyRecoveryHeader(accountID: Self.account.id, messageID: id)?.subject == "Legacy private")
         try sql(
             fixture.databaseURL,
             "CREATE TRIGGER fail_confirmation BEFORE UPDATE OF source_confirmed ON imap_legacy_recovery BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;"
@@ -398,8 +399,8 @@ struct IMAPLegacyRecoveryTests {
             1)
         try sql(fixture.databaseURL, "DROP VIEW imap_legacy_recovery;")
         let upgraded = try SQLiteSyncStore(databaseURL: fixture.databaseURL)
-        #expect(upgraded.currentSchemaVersion == 11)
-        #expect(try scalar(fixture.databaseURL, "PRAGMA user_version;") == 11)
+        #expect(upgraded.currentSchemaVersion == 12)
+        #expect(try scalar(fixture.databaseURL, "PRAGMA user_version;") == 12)
         #expect(try scalar(fixture.databaseURL, "SELECT COUNT(*) FROM imap_legacy_recovery;") == 0)
     }
 

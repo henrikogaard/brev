@@ -33,11 +33,67 @@ enum FolderSidebarPlatform: Equatable, Sendable {
 }
 
 enum FolderSidebarSourceExpansionPolicy {
+    private enum CachedExpandedSourceIDs {
+        case decoded(Set<MailSourceID>)
+        case invalid
+    }
+
+    private static let decodeCacheLock = NSLock()
+    private nonisolated(unsafe) static var decodeCache: [Data: CachedExpandedSourceIDs] = [:]
+    private static let maxDecodeCacheEntries = 16
+
+    /// Decodes persisted expanded source IDs with a bounded raw-`Data` in-memory
+    /// cache so repeated sidebar renders never re-run `JSONDecoder` for unchanged bytes.
+    static func decodeExpandedSourceIDs(
+        from data: Data,
+        decode: (Data) -> Set<MailSourceID>? = {
+            try? JSONDecoder().decode(Set<MailSourceID>.self, from: $0)
+        }
+    ) -> Set<MailSourceID>? {
+        guard !data.isEmpty else { return nil }
+        if let cached = decodeCacheLock.withLock({ decodeCache[data] }) {
+            switch cached {
+            case .decoded(let ids):
+                return ids
+            case .invalid:
+                return nil
+            }
+        }
+        let decoded = decode(data)
+        let entry: CachedExpandedSourceIDs = decoded.map { .decoded($0) } ?? .invalid
+        decodeCacheLock.withLock {
+            if decodeCache.count >= maxDecodeCacheEntries {
+                decodeCache.removeAll(keepingCapacity: true)
+            }
+            decodeCache[data] = entry
+        }
+        return decoded
+    }
+
+    /// Encodes expanded source IDs and seeds the raw-`Data` decode cache so the
+    /// matching `@AppStorage` loopback hits memory without re-decoding JSON.
+    static func encodeExpandedSourceIDs(_ ids: Set<MailSourceID>) -> Data {
+        guard let encoded = try? JSONEncoder().encode(ids) else { return Data() }
+        decodeCacheLock.withLock {
+            if decodeCache.count >= maxDecodeCacheEntries {
+                decodeCache.removeAll(keepingCapacity: true)
+            }
+            decodeCache[encoded] = .decoded(ids)
+        }
+        return encoded
+    }
+
+    static func resetDecodeCacheForTesting() {
+        decodeCacheLock.withLock {
+            decodeCache.removeAll()
+        }
+    }
+
     /// Restores local disclosure choices, including hidden profile members and an empty selection.
     static func restoredExpandedSourceIDs(
         from data: Data, sourceIDs: [MailSourceID], selectedSourceID: MailSourceID?, initiallyCollapsed: Bool = false
     ) -> Set<MailSourceID> {
-        if let saved = try? JSONDecoder().decode(Set<MailSourceID>.self, from: data) { return saved }
+        if let saved = decodeExpandedSourceIDs(from: data) { return saved }
         if initiallyCollapsed { return [] }
         return initialExpandedSourceIDs(sourceIDs: sourceIDs, selectedSourceID: selectedSourceID)
     }
@@ -960,15 +1016,64 @@ struct FolderDisclosureState: Codable, Equatable, Sendable {
         usesDefaultCollapsed = try container.decodeIfPresent(Bool.self, forKey: .usesDefaultCollapsed) ?? false
     }
 
+    private enum CachedDisclosureState {
+        case decoded(FolderDisclosureState)
+        case invalid
+    }
+
+    private static let decodeCacheLock = NSLock()
+    private nonisolated(unsafe) static var decodeCache: [Data: CachedDisclosureState] = [:]
+    private static let maxDecodeCacheEntries = 16
+
     /// Loads persisted disclosure state, falling back to `defaultCollapsed`
-    /// when no user preference has been saved yet.
-    static func load(from data: Data, defaultCollapsed: Bool) -> FolderDisclosureState {
-        guard !data.isEmpty,
-              let decoded = try? JSONDecoder().decode(FolderDisclosureState.self, from: data)
-        else {
+    /// when no user preference has been saved yet. Uses a bounded raw-`Data`
+    /// decode cache so unchanged persisted bytes never re-run `JSONDecoder`.
+    static func load(
+        from data: Data,
+        defaultCollapsed: Bool,
+        decode: (Data) -> FolderDisclosureState? = {
+            try? JSONDecoder().decode(FolderDisclosureState.self, from: $0)
+        }
+    ) -> FolderDisclosureState {
+        guard !data.isEmpty else {
             return FolderDisclosureState(usesDefaultCollapsed: defaultCollapsed)
         }
-        return decoded
+        if let cached = decodeCacheLock.withLock({ decodeCache[data] }) {
+            switch cached {
+            case .decoded(let state):
+                return state
+            case .invalid:
+                return FolderDisclosureState(usesDefaultCollapsed: defaultCollapsed)
+            }
+        }
+        let decoded = decode(data)
+        let entry: CachedDisclosureState = decoded.map { .decoded($0) } ?? .invalid
+        decodeCacheLock.withLock {
+            if decodeCache.count >= maxDecodeCacheEntries {
+                decodeCache.removeAll(keepingCapacity: true)
+            }
+            decodeCache[data] = entry
+        }
+        return decoded ?? FolderDisclosureState(usesDefaultCollapsed: defaultCollapsed)
+    }
+
+    /// Encodes disclosure state and seeds the raw-`Data` decode cache so the
+    /// matching `@AppStorage` loopback avoids redundant JSON decoding.
+    static func encode(_ state: FolderDisclosureState) -> Data {
+        guard let encoded = try? JSONEncoder().encode(state) else { return Data() }
+        decodeCacheLock.withLock {
+            if decodeCache.count >= maxDecodeCacheEntries {
+                decodeCache.removeAll(keepingCapacity: true)
+            }
+            decodeCache[encoded] = .decoded(state)
+        }
+        return encoded
+    }
+
+    static func resetDecodeCacheForTesting() {
+        decodeCacheLock.withLock {
+            decodeCache.removeAll()
+        }
     }
 
     /// Returns every folder ID in `folders` that owns at least one child folder.

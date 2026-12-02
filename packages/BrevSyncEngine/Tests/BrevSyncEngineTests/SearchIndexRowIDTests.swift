@@ -168,8 +168,8 @@ struct SearchIndexRowIDTests {
 
             try sql(url, "DROP VIEW message_search_index;")
             let upgraded = try SQLiteSyncStore(databaseURL: url)
-            #expect(upgraded.currentSchemaVersion == 11)
-            #expect(try scalar(url, "PRAGMA user_version;") == 11)
+            #expect(upgraded.currentSchemaVersion == 12)
+            #expect(try scalar(url, "PRAGMA user_version;") == 12)
             #expect(try scalar(url, "SELECT COUNT(*) FROM message_search;") == 2)
             #expect(try scalar(url, "SELECT COUNT(*) FROM message_search_index;") == 2)
             #expect(upgraded.searchHeaders(SearchQuery(text: "saffron"), accountID: "a", limit: 10).map(\.id) == ["INBOX:1"])
