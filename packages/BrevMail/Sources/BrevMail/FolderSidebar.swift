@@ -660,9 +660,9 @@ public struct FolderSidebar: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .listSectionSpacing(.compact)
+        .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
         .brevIOSSoftScrollEdge()
-        .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
+        .environment(\.defaultMinListRowHeight, 1)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
                 FolderSidebarUtilityDock(
@@ -725,11 +725,11 @@ public struct FolderSidebar: View {
                 headerTitle
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight, alignment: .leading)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(
-            top: BrevSpacing.xs,
+            top: BrevSpacing.xxs,
             leading: FolderSidebarIOSPresentation.sectionHeaderLeadingInset,
             bottom: 0,
             trailing: FolderSidebarIOSPresentation.sectionHeaderLeadingInset
@@ -778,7 +778,7 @@ public struct FolderSidebar: View {
             depth: depth,
             showsChevron: showsChevron,
             iconWidth: sidebarMetrics.iconWidth,
-            minHeight: sidebarMetrics.folderRowMinimumHeight,
+            minHeight: FolderSidebarIOSPresentation.rowMinimumHeight,
             action: action,
             accessory: accessory()
         )
@@ -872,7 +872,7 @@ public struct FolderSidebar: View {
                 spokenHint: isExpanded
                     ? String(localized: "Collapse Smart Views", bundle: .module)
                     : String(localized: "Expand Smart Views", bundle: .module),
-                minHeight: 36,
+                minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight,
                 action: {
                     smartViewsUserExpanded = FolderSidebarSmartViewPresentation.toggled(
                         userExpanded: smartViewsUserExpanded,
@@ -1071,7 +1071,7 @@ public struct FolderSidebar: View {
                 isExpanded: isExpanded,
                 unreadCount: inboxUnread
             ),
-            minHeight: 36,
+            minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight,
             action: {
                 let toggled = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
                 expandedSourceIDs = toggled
@@ -2386,15 +2386,21 @@ public struct FolderSidebar: View {
             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
             #if os(macOS)
                 .font(.system(size: 9.5, weight: .semibold))
-            #else
-                .font(.system(size: 11, weight: .semibold))
-            #endif
                 .foregroundStyle(theme.textTertiary.color)
                 .frame(
                     width: sidebarMetrics.disclosureHitSize,
                     height: sidebarMetrics.disclosureHitSize,
                     alignment: .center
                 )
+            #else
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
+                .frame(
+                    width: FolderSidebarIOSPresentation.rowMinimumHeight,
+                    height: FolderSidebarIOSPresentation.rowMinimumHeight,
+                    alignment: .trailing
+                )
+            #endif
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
@@ -3181,12 +3187,13 @@ private struct MailboxListRow<Accessory: View>: View {
             if let systemImage {
                 Image(systemName: systemImage)
                     .symbolVariant(fillsSymbol ? .fill : .none)
+                    .brevFont(.subheadline)
                     .foregroundStyle(iconTint)
                     .frame(width: iconWidth)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)
-                    .brevFont(.body)
+                    .brevFont(.subheadline)
                     .fontWeight(isSelected ? .semibold : .regular)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -3207,7 +3214,7 @@ private struct MailboxListRow<Accessory: View>: View {
             Spacer(minLength: BrevSpacing.xs)
             if !dynamicTypeSize.isAccessibilitySize, unreadCount > 0 {
                 Text(verbatim: "\(unreadCount)")
-                    .brevFont(.body)
+                    .brevFont(.subheadline)
                     .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
                         isSelected: isSelected,
                         in: theme
