@@ -49,10 +49,6 @@ struct FolderSidebarChromePresentationTests {
                 MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
                     == theme.info.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
             )
-            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 0, in: theme) == theme.info.color)
-            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 1, in: theme) == theme.success.color)
-            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 2, in: theme) == theme.warning.color)
-            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 3, in: theme) == theme.danger.color)
         }
         for theme in [BrevTheme.brevPaper, .brevForest, .brevSlate] {
             #expect(!MailAccentHierarchyPolicy.isAchromatic(theme.accent))
@@ -65,11 +61,10 @@ struct FolderSidebarChromePresentationTests {
                 MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
                     == theme.selection.color
             )
-            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 0, in: theme) == theme.avatarPalette[0].color)
         }
     }
 
-    @Test("iOS sidebar uses borderless sidebar style, compact dock, expanded primary account, and inline Favorites edit")
+    @Test("iOS sidebar uses borderless sidebar style, compact dock, two-rail Apple Mail indent, and inline Favorites edit")
     func iOSSidebarPresentationRules() {
         #expect(FolderSidebarIOSPresentation.listStyle == .sidebar)
         #expect(!FolderSidebarIOSPresentation.showsRowSeparators)
@@ -81,8 +76,13 @@ struct FolderSidebarChromePresentationTests {
         #expect(!FolderSidebarIOSPresentation.showsTopBarEditButton)
         #expect(FolderSidebarIOSPresentation.showsInlineFavoritesEditButton)
         #expect(FolderSidebarIOSPresentation.selectionCornerRadius == FolderSidebarSelectionPresentation.cornerRadius)
-        #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.xs)
+        #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.sm)
         #expect(FolderSidebarIOSPresentation.selectionVerticalInset == BrevSpacing.xxs)
+        #expect(FolderSidebarIOSPresentation.sectionHeaderLeadingInset == BrevSpacing.md)
+        #expect(
+            FolderSidebarIOSPresentation.folderRowLeadingInset
+                > FolderSidebarIOSPresentation.sectionHeaderLeadingInset
+        )
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: false))
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: true))
         #expect(!FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: false))

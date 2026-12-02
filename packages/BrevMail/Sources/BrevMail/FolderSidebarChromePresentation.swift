@@ -77,20 +77,6 @@ enum MailAccentHierarchyPolicy {
         semanticAccentToken(in: theme).color
     }
 
-    /// Calm account marker dot color for iOS/iPadOS sidebar account headers.
-    static func iOSAccountDotColor(index: Int, in theme: BrevTheme) -> Color {
-        let safeIndex = max(0, index)
-        if isAchromatic(theme.accent) {
-            let semanticCycle = [theme.info, theme.success, theme.warning, theme.danger]
-            return semanticCycle[safeIndex % semanticCycle.count].color
-        }
-        if !theme.avatarPalette.isEmpty {
-            return theme.avatarPalette[safeIndex % theme.avatarPalette.count].color
-        }
-        let fallbackCycle = [theme.accent, theme.info, theme.success, theme.warning]
-        return fallbackCycle[safeIndex % fallbackCycle.count].color
-    }
-
     private static func sRGBByteChannels(from hex: String) -> (red: Int, green: Int, blue: Int)? {
         var stripped = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if stripped.hasPrefix("#") {
@@ -174,8 +160,14 @@ enum FolderSidebarIOSPresentation {
     static let showsTopBarEditButton = false
     static let showsInlineFavoritesEditButton = true
     static let selectionCornerRadius: CGFloat = FolderSidebarSelectionPresentation.cornerRadius
-    static let selectionHorizontalInset: CGFloat = BrevSpacing.xs
+    static let selectionHorizontalInset: CGFloat = BrevSpacing.sm
     static let selectionVerticalInset: CGFloat = BrevSpacing.xxs
+    /// Outer leading rail shared by Favorites, Smart Views, and per-account
+    /// section headers on iOS/iPadOS (Apple Mail two-rail hierarchy, #398).
+    static let sectionHeaderLeadingInset: CGFloat = BrevSpacing.md
+    /// Inner leading rail for folder/favorite rows indented cleanly beneath
+    /// their section header (#398).
+    static let folderRowLeadingInset: CGFloat = BrevSpacing.md + BrevSpacing.sm
 
     /// Leaf destinations never show a trailing navigation chevron; disclosure
     /// chevrons appear only on expandable parent folders and collapsible
