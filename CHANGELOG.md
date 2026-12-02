@@ -4,6 +4,23 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On-device CoreSpotlight indexing (opt-in), Apple Handoff (`NSUserActivity`)
+  across macOS and iOS, and native iOS attachment Share Sheet:
+  - Added device-local opt-in toggle in Settings → Privacy & Security → Privacy
+    (**Index cached mail in Spotlight**, off by default and excluded from iCloud
+    preference sync and `.brevbackup`). Indexes only already-cached headers
+    locally with zero network calls, excludes Trash and Spam, redacts detected
+    sign-in codes/links, stays disabled in mock/demo mode, and purges
+    immediately on opt-out, account removal, or deletion.
+  - Added Apple Handoff support (`eu.brevmail.brev.view-message` and
+    `eu.brevmail.brev.compose`) across macOS and iOS with bounded,
+    credential-free payloads, local account validation on continuation, and
+    disabled advertising in mock/demo mode.
+  - Added a native iOS **Share** action (`UIActivityViewController`) on message
+    and thread attachments with sanitized temporary file staging, automatic
+    cleanup on dismissal, and iPad/foldable-safe `popoverPresentationController`
+    anchoring.
+
 - Native Microsoft 365 / Exchange Graph mail backend (`packages/BrevMicrosoftGraph/`):
   - Added the MIT-licensed `BrevMicrosoftGraph` SPM package implementing `MailBackend`, `BoundedCachedHeaderProviding`, `CachedConversationProviding`, `CachedMessageHeaderProviding`, `CachedMessageBodyProviding`, `CachedListUnsubscribeProviding`, `MailboxBackgroundRefreshing`, `ProviderLabelCatalogManaging`, `MessageLabelManaging`, `ServerSearchSyntaxProviding`, and `SyncHealthReporting` over Microsoft Graph v1.0 (`https://graph.microsoft.com/v1.0`), strictly opt-in upon adding a Microsoft 365 (Graph) account.
   - Added incremental Microsoft Graph OAuth scopes (`MicrosoftGraphOAuthScopes`: `openid`, `profile`, `email`, `offline_access`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`, plus opt-in `Mail.ReadWrite.Shared` / `Mail.Send.Shared`) cleanly decoupled from existing `OutlookOAuthFlow.scopes` so Outlook OAuth-over-IMAP accounts continue working unchanged.

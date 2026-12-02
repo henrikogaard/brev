@@ -71,6 +71,7 @@ final class MessageAttachmentController: ObservableObject {
     @Published var saveToast: String?
     @Published var quickLookURL: URL?
     @Published var pendingDriveSave: PendingDriveSave?
+    @Published var pendingShare: PendingAttachmentShare?
 
     private var activeRequest: MessageAttachmentDownloadRequest?
     private var downloadedURLs: [String: URL] = [:]
@@ -88,6 +89,8 @@ final class MessageAttachmentController: ObservableObject {
         switch action {
         case .preview:
             await preview(attachment, context: context)
+        case .share:
+            await share(attachment, context: context)
         case .save:
             await save(attachment, context: context)
         case .open:
@@ -139,6 +142,71 @@ final class MessageAttachmentController: ObservableObject {
             quickLookURL = try await downloadedURL(for: attachment, context: context)
         } catch {
             // Error is already surfaced by the helper.
+        }
+    }
+
+    /// Downloads the attachment bytes, stages them to a sanitized temporary file, and triggers the Share Sheet.
+    private func share(_ attachment: Attachment, context: Context) async {
+        guard MessageAttachmentDownloadStartPolicy.canStartDownload(
+            activeRequest: activeRequest,
+            isBlocked: context.isWorkBlocked
+        ),
+            attachment.resource != nil
+        else {
+            return
+        }
+        let request = MessageAttachmentDownloadRequest(
+            messageID: context.messageID,
+            sourceID: context.sourceID,
+            attachmentID: attachment.id
+        )
+        activeRequest = request
+        downloadingAttachmentID = attachment.id
+        error = nil
+        do {
+            let data = try await context.download(attachment)
+            guard canApply(request, context: context) else {
+                throw CancellationError()
+            }
+            let filename = attachment.name
+            let mimeType = attachment.mimeType
+            let stagedURL = try await Task.detached(priority: .userInitiated) {
+                AttachmentShareStaging.pruneStaleStaging()
+                return try AttachmentShareStaging.stageForShare(
+                    data: data,
+                    filename: filename,
+                    mimeType: mimeType
+                )
+            }.value
+            guard canApply(request, context: context) else {
+                AttachmentShareStaging.cleanupStagedFile(at: stagedURL)
+                throw CancellationError()
+            }
+            if let previous = pendingShare {
+                AttachmentShareStaging.cleanupStagedFile(at: previous.fileURL)
+            }
+            pendingShare = PendingAttachmentShare(fileURL: stagedURL)
+            finish(request)
+        } catch is CancellationError {
+            if canApply(request, context: context) {
+                finish(request)
+            }
+        } catch {
+            if canApply(request, context: context) {
+                self.error = MessageDetailPresentation.attachmentDownloadErrorStatus(
+                    filename: attachment.name,
+                    error: error
+                )
+                finish(request)
+            }
+        }
+    }
+
+    /// Cleans up the staged temporary file after the Share Sheet finishes or dismisses.
+    func finishShare(_ item: PendingAttachmentShare) {
+        AttachmentShareStaging.cleanupStagedFile(at: item.fileURL)
+        if pendingShare?.id == item.id {
+            pendingShare = nil
         }
     }
 
@@ -480,15 +548,27 @@ struct MessageAttachmentsSection: View {
                     if controller.downloadingAttachmentID == attachment.id {
                         ProgressView()
                             .controlSize(.small)
-                    } else if let primaryAction = MessageAttachmentActionPresentation.primaryAction(in: actions) {
-                        Button {
-                            run(primaryAction.kind, attachment)
-                        } label: {
-                            Image(systemName: primaryAction.systemImage)
+                    } else {
+                        if let primaryAction = MessageAttachmentActionPresentation.primaryAction(in: actions) {
+                            Button {
+                                run(primaryAction.kind, attachment)
+                            } label: {
+                                Image(systemName: primaryAction.systemImage)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(primaryAction.isDisabled)
+                            .accessibilityLabel(primaryAction.title)
                         }
-                        .buttonStyle(.borderless)
-                        .disabled(primaryAction.isDisabled)
-                        .accessibilityLabel(primaryAction.title)
+                        if let shareAction = MessageAttachmentActionPresentation.shareAction(in: actions) {
+                            Button {
+                                run(shareAction.kind, attachment)
+                            } label: {
+                                Image(systemName: shareAction.systemImage)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(shareAction.isDisabled)
+                            .accessibilityLabel(shareAction.title)
+                        }
                     }
                     Menu {
                         ForEach(MessageAttachmentActionPresentation.overflowActions(in: actions)) { action in
@@ -531,6 +611,14 @@ struct MessageAttachmentsSection: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        #if os(iOS)
+        .background(
+            IOSAttachmentSharePresenter(item: $controller.pendingShare) { item in
+                controller.finishShare(item)
+            }
+            .frame(width: 0, height: 0)
+        )
+        #endif
     }
 
     private func run(_ kind: MessageAttachmentActionKind, _ attachment: Attachment) {

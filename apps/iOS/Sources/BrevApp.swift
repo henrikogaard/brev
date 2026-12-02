@@ -266,7 +266,8 @@ struct BrevApp: App {
                             collectionService: session.pimCollectionService,
                             writeService: session.pimEventWriteService
                         ),
-                        driveFeature: session.googleDriveFeature
+                        driveFeature: session.googleDriveFeature,
+                        spotlightIndexer: session.spotlightIndexer
                     )
                     .environment(\.openURL, browserOpenURLAction)
                     .networkMonitor(networkMonitor)

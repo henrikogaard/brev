@@ -66,6 +66,11 @@
 	<integer>86400</integer>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>eu.brevmail.brev.view-message</string>
+		<string>eu.brevmail.brev.compose</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

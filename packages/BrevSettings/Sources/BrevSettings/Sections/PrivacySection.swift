@@ -25,6 +25,7 @@ struct PrivacySection: View {
     @State private var avatarSettings: AvatarPrivacySettings
     @State private var mailboxSettings: MailboxViewSettings
     @State private var remoteContentPolicy: RemoteContentPolicy
+    @State private var spotlightSettings: SpotlightIndexingSettings
     @State private var isShowingPrivacyOnboarding = false
     #if os(iOS)
     /// The allowlist entry the user asked to remove, awaiting confirmation.
@@ -43,6 +44,7 @@ struct PrivacySection: View {
         _avatarSettings = State(initialValue: settingsStore.avatarPrivacySettings())
         _mailboxSettings = State(initialValue: settingsStore.mailboxViewSettings())
         _remoteContentPolicy = State(initialValue: settingsStore.remoteContentPolicy())
+        _spotlightSettings = State(initialValue: settingsStore.spotlightIndexingSettings())
     }
 
     var body: some View {
@@ -55,6 +57,7 @@ struct PrivacySection: View {
                 remoteImagesGroup
                 senderIconGroup
                 remoteContentAllowlist
+                spotlightIndexingGroup
                 privacyDefaults
             }
             .onAppear {
@@ -95,6 +98,33 @@ struct PrivacySection: View {
             Text("Remote content from this sender is blocked again.", bundle: .module)
         }
         #endif
+    }
+
+    private var spotlightIndexingGroup: some View {
+        SettingsGroup(
+            title: String(localized: "Spotlight search", bundle: .module),
+            subtitle: String(
+                localized: "Choose whether macOS and iOS Spotlight can search your cached mail on this device.",
+                bundle: .module
+            ),
+            symbolName: "magnifyingglass"
+        ) {
+            SettingsToggleRow(
+                symbolName: "magnifyingglass",
+                title: String(localized: "Index cached mail in Spotlight", bundle: .module),
+                subtitle: String(
+                    localized: "Runs strictly on-device over cached mail, excludes Trash and Spam, and clears the Spotlight index immediately when turned off.",
+                    bundle: .module
+                ),
+                isOn: Binding(
+                    get: { spotlightSettings.isEnabled },
+                    set: { newValue in
+                        spotlightSettings.isEnabled = newValue
+                        settingsStore.save(spotlightSettings)
+                    }
+                )
+            )
+        }
     }
 
     private var privacyDefaults: some View {
@@ -146,6 +176,7 @@ struct PrivacySection: View {
         avatarSettings = settingsStore.avatarPrivacySettings()
         mailboxSettings = settingsStore.mailboxViewSettings()
         remoteContentPolicy = settingsStore.remoteContentPolicy()
+        spotlightSettings = settingsStore.spotlightIndexingSettings()
     }
 
     private var remoteContentAllowlist: some View {

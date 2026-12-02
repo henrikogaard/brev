@@ -730,6 +730,48 @@ public final class MailNavigationState {
         restoredSelectionHeader = header
     }
 
+    /// Navigates to a Spotlight or Apple Handoff message target while preserving or
+    /// reloading the target header so the reading pane never lands empty.
+    func openActivityMessage(
+        folderID: Folder.ID,
+        in sourceID: MailSourceID,
+        messageID: MessageHeader.ID,
+        resolvedHeader: MessageHeader?
+    ) {
+        let wasSameVisibleFolder = selectedSourceID == sourceID
+            && selectedFolderID == folderID
+            && selectedCollectionFolderID == nil
+            && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && mailboxFilter == .none
+
+        endSelection()
+        searchText = ""
+        presentedSheet = nil
+        mailboxFilter = .none
+        selectedCollectionFolderID = nil
+        searchOriginSourceFolderID = nil
+
+        if let resolvedHeader {
+            if wasSameVisibleFolder, !currentFolderHeaders.isEmpty {
+                var headers = currentFolderHeaders
+                if !headers.contains(where: { $0.id == resolvedHeader.id }) {
+                    headers.append(resolvedHeader)
+                }
+                restoreMovedSelection(resolvedHeader, in: sourceID, headers: headers)
+            } else {
+                restoreMovedSelection(resolvedHeader, in: sourceID, headers: [resolvedHeader])
+                requestReload()
+            }
+            return
+        }
+
+        selectFolder(folderID, in: sourceID)
+        selectedMessageID = messageID
+        if wasSameVisibleFolder {
+            requestReload()
+        }
+    }
+
     /// Mutate a header in `currentFolderHeaders` in place. Used by
     /// optimistic updates (mark read, toggle flag) so the list
     /// reflects the change without re-fetching.
@@ -1002,12 +1044,12 @@ public final class MailNavigationState {
     }
 
     /// Open compose with prefilled content from an external source.
-    public func presentNewMessage(prefill: ComposePrefill) {
+    public func presentNewMessage(prefill: ComposePrefill, sourceID: MailSourceID? = nil) {
         guard canPresentCompose else { return }
         composeReplyTo = nil
         composeReplyMode = .sender
         composeForwardOf = nil
-        composeSourceID = nil
+        composeSourceID = sourceID
         composePrefill = prefill
         composeDraft = nil
         presentCompose()

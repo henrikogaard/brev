@@ -154,6 +154,9 @@ public final class AppSession {
     public let signInCodeNotificationPresenter: SignInCodeNotificationPresenter
     /// Session-owned arrival controller for opted-in, trust-assessed accounts (#239, ADR-0088).
     public let signInCodeArrivalController: SignInCodeArrivalController
+    /// Session-owned opt-in CoreSpotlight indexer for cached mail headers.
+    public let spotlightIndexer: CoreSpotlightIndexer
+    private var spotlightSettingsObserver: NSObjectProtocol?
     private let notificationCenter: NotificationCenter
     /// Session-owned approval coordinator for local MCP change tools (#305, ADR-0095).
     /// Starts with `canDisplayUI = false` until a mailbox window attaches a sheet host.
@@ -501,7 +504,8 @@ public final class AppSession {
             try? AIProviderAccountAssignmentStore().removeAccount(accountID)
         },
         aiProviderBackendResolver: AIProviderBackendResolver = AIProviderBackendResolver(),
-        pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in }
+        pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in },
+        spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer()
     ) {
         self.pimSourceCoordinator = pimSourceCoordinator
         self.pimCollectionService = pimCollectionService
@@ -560,7 +564,18 @@ public final class AppSession {
             settings: { SignInCodeSettings.load(from: .standard) },
             presenter: arrivalPresenter
         )
+        self.spotlightIndexer = spotlightIndexer
         pimSyncScheduler = PIMSyncScheduler()
+        spotlightSettingsObserver = NotificationCenter.default.addObserver(
+            forName: .brevSpotlightIndexingSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let indexer = self?.spotlightIndexer else { return }
+                await indexer.handleSettingsChanged()
+            }
+        }
         panelController.themeProvider = { [weak self] in self?.theme ?? .brevMonoLight }
         notificationPresenter.backgroundReextractor = { [weak self] route in
             await self?.reextractSignInCodeForNotificationAction(route: route)
@@ -1713,6 +1728,7 @@ public final class AppSession {
         FolderAliasPreferencesStorage.removeAccount(account.id)
         LocalMessageWorkflowStateStorage.removeAccount(account.id)
         SettingsPersistenceStore.standard.removeAccountScopedState(accountID: account.id)
+        await spotlightIndexer.purgeAccount(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
     }
@@ -2100,6 +2116,7 @@ public final class AppSession {
         FolderAliasPreferencesStorage.removeAccount(account.id)
         LocalMessageWorkflowStateStorage.removeAccount(account.id)
         SettingsPersistenceStore.standard.removeAccountScopedState(accountID: account.id)
+        await spotlightIndexer.purgeAccount(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
         await removeLinkedPIMSources(
