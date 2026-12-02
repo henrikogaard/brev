@@ -83,18 +83,27 @@ mkdir -p "$WORK/bad/Brev.app/Contents"
 printf '<plist version="1.0"><dict><key>DTSDKName</key><string>macosx26.6</string></dict></plist>\n' \
   > "$WORK/bad/Brev.app/Contents/Info.plist"
 for defect in missing-shortcut wrong-shortcut export-log old-sdk; do
+  expected_error=""
   case "$defect" in
-    wrong-shortcut) ln -s /tmp "$WORK/bad/Applications" ;;
+    missing-shortcut)
+      expected_error="Unexpected DMG contents"
+      ;;
+    wrong-shortcut)
+      ln -s /tmp "$WORK/bad/Applications"
+      expected_error="DMG must contain an Applications symlink"
+      ;;
     export-log)
       rm "$WORK/bad/Applications"
       ln -s /Applications "$WORK/bad/Applications"
       touch "$WORK/bad/Packaging.log"
+      expected_error="Unexpected DMG contents"
       ;;
     old-sdk)
       # A macOS 15 SDK build ships without the macOS 26 design (ADR-0080).
       rm "$WORK/bad/Packaging.log"
       printf '<plist version="1.0"><dict><key>DTSDKName</key><string>macosx15.5</string></dict></plist>\n' \
         > "$WORK/bad/Brev.app/Contents/Info.plist"
+      expected_error="built with the macosx15.5 SDK"
       ;;
   esac
   hdiutil_create_with_retry "$WORK/$defect.dmg" \
@@ -105,7 +114,10 @@ for defect in missing-shortcut wrong-shortcut export-log old-sdk; do
     echo "ERROR: accepted $defect DMG" >&2
     exit 1
   fi
-  grep -Eq 'Unexpected DMG contents|DMG must contain an Applications symlink|built with the macosx15.5 SDK' \
-    "$WORK/$defect.log"
+  if ! grep -Fq "$expected_error" "$WORK/$defect.log"; then
+    echo "ERROR: $defect did not fail with expected message ($expected_error); verifier log:" >&2
+    cat "$WORK/$defect.log" >&2
+    exit 1
+  fi
 done
 echo "test-release-dmg.sh: OK"

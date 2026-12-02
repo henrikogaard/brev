@@ -181,6 +181,14 @@ final class ComposeInlineImageRegistry {
         staged.removeAll { !normalizedKeeping.contains(ComposeInlineImageData.normalizedContentID($0.contentID)) }
     }
 
+    private static let imgTagRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)<\s*img\b[^>]*>"#
+    )
+
+    private static let cidSrcRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)\bsrc\s*=\s*(?:"\s*cid:([^"]+)"|'\s*cid:([^']+)'|cid:([^\s/>]+))"#
+    )
+
     /// Extracts all Content-IDs referenced via `<img src="cid:…">` in an
     /// HTML body string (handles double-quoted, single-quoted, and unquoted `src`).
     ///
@@ -188,10 +196,7 @@ final class ComposeInlineImageRegistry {
     /// Used to reconcile the registry before send so images deleted from the
     /// body are not attached to the outgoing message.
     static func contentIDs(inHTML html: String) -> Set<String> {
-        let imgTagPattern = #"(?i)<\s*img\b[^>]*>"#
-        guard let imgRegex = try? NSRegularExpression(pattern: imgTagPattern) else { return [] }
-        let srcPattern = #"(?i)\bsrc\s*=\s*(?:"\s*cid:([^"]+)"|'\s*cid:([^']+)'|cid:([^\s/>]+))"#
-        guard let srcRegex = try? NSRegularExpression(pattern: srcPattern) else { return [] }
+        guard let imgRegex = imgTagRegex, let srcRegex = cidSrcRegex else { return [] }
 
         let nsString = html as NSString
         let fullRange = NSRange(location: 0, length: nsString.length)

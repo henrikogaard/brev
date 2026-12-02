@@ -555,7 +555,10 @@ struct ThreadMessageCard: View {
 
     @ViewBuilder
     private var attachmentsContent: some View {
-        let attachments = ThreadMessageAttachmentListPolicy.listed(renderedBody?.attachments ?? [])
+        let attachments = ThreadMessageAttachmentListPolicy.listed(
+            renderedBody?.attachments ?? [],
+            referencedContentIDs: renderedBody?.referencedInlineContentIDs ?? []
+        )
         if !attachments.isEmpty {
             MessageAttachmentsSection(
                 attachments: attachments,

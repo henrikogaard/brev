@@ -9185,6 +9185,100 @@ buttons, and package-aware localization.
 - **Skipped:** Local `xcodebuild`/`swift test` on Mac Studio (per isolation rules; executed on `macmini-devbox`). No new external network calls were added beyond existing user-configured JMAP endpoints, so `PRIVACY.md` required no update.
 - **Next:** Commit staged files on `feat/jmap-sqlite-cache-and-send-at`, push, and open PR targeting `main`.
 
+## 2026-12-02 — Agent — feat/sqlite-layer-b-encryption
+
+- **Goal:** Implement Wave 2 PR-F: Layer B application-level AES-256-GCM SQLite payload encryption at rest across `BrevBackend`, `BrevSyncEngine`, `BrevGmail`, and `BrevJMAP` on `feat/sqlite-layer-b-encryption` targeting `main` (`18f2446e`).
+- **Changes:**
+  - **Shared cipher & Keychain key management (`packages/BrevBackend/Sources/BrevBackend/LocalStoreCipher.swift`, `Localizable.xcstrings`):** Added `LocalStoreCipherError` (localized `en` + `nb`), `LocalStoreKeyProviding`, `StaticLocalStoreKeyProvider`, `KeychainLocalStoreKeyProvider` (`kSecClassGenericPassword`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, service `eu.brevmail.brev` on macOS / `eu.brevmail.brev.ios` on iOS, account `local-store-encryption-key-v1`, lock-cached in memory after first read, concurrent `errSecDuplicateItem` race handling, never synced to iCloud Keychain), and `LocalStoreCipher` (pure Apple `CryptoKit` AES-256-GCM `BRV1` binary envelope + `BRV1:` base64 string envelope for `TEXT` columns, transparent legacy plaintext reads, fail-closed on tampering/wrong key/truncation).
+  - **`SQLiteSyncStore` (`packages/BrevSyncEngine/Sources/BrevSyncEngine/SQLiteSyncStore.swift`, `BrevSyncEngine.swift`, `SyncStoreProtocol.swift`):** Encrypted `message_headers.header_json`, `message_bodies.raw_source`, and `imap_legacy_recovery.header_json`; bumped schema v11 -> v12 adding materialized `has_attachments INTEGER NOT NULL DEFAULT 0` with transactional backfill and composite index `idx_imap_attachment_headers(account_id, folder_id, has_attachments)` replacing the legacy `json_extract` expression index; preserved FTS5 (`message_search`, `attachment_search`) and forward-version refusal.
+  - **`SQLiteGmailAccountStore` (`packages/BrevGmail/Sources/BrevGmail/SQLiteGmailAccountStore.swift`, `GmailAccountConnector.swift`):** Encrypted `gmail_messages.message_json`, `gmail_labels.name`, `gmail_bodies.body_json`, `gmail_raw_sources.raw_source` (preserving BLOB vs TEXT provenance), `gmail_attachments.data`, `gmail_staged_drafts.draft_json`, `gmail_staged_attachments.attachment_json`, and `gmail_scheduled_sends.draft_json` + `mime`; replaced SQL `json_extract` calls in `migrateMaterializedColumns` and `scheduledSends` with decrypted Swift projections; wired `.deviceKeychain()` in `GmailAccountConnector.standard(...)`.
+  - **`SQLiteJMAPAccountStore` (`packages/BrevJMAP/Sources/BrevJMAP/SQLiteJMAPAccountStore.swift`, `JMAPAccountConnector.swift`):** Encrypted `jmap_accounts.identities_json` + `capabilities_json`, `jmap_mailboxes.folder_json`, `jmap_headers.header_json`, `jmap_bodies.body_json`, and `jmap_raw_sources.raw_data` while keeping composite folder/thread indexes intact; wired `.deviceKeychain()` in `SQLiteJMAPAccountStore.sharedDefault`.
+  - **Production app wiring (`apps/macOS/Sources/BrevApp.swift`, `apps/iOS/Sources/BrevApp.swift`):** Passed `cipher: .deviceKeychain()` explicitly to all production `BrevSyncEngine` entry points while keeping direct low-level store test initializers on `.processEphemeral` so headless CI tests exercise real AES-GCM without touching the host login Keychain.
+  - **Tests & Docs:** Added `LocalStoreCipherTests.swift`, `SQLiteSyncStoreEncryptionTests.swift`, `SQLiteGmailAccountStoreEncryptionTests.swift`, and `SQLiteJMAPAccountStoreEncryptionTests.swift`; updated `BrevSyncEngineTests` schema v12 / `has_attachments` index assertions; updated `docs/design/privacy-and-security.md`, `PRIVACY.md`, `CHANGELOG.md`, and `WORKLOG.md`.
+- **Verification:**
+  - Local Mac Studio (headless only): `scripts/format.sh` (`format.sh: OK`), `scripts/lint.sh` (`swiftformat --lint`, `swiftlint --strict`, `test-swiftlint-coverage`: `lint.sh: OK`), `git diff --check origin/main` (clean), and a Python audit matching all rules in `scripts/privacy-audit.sh` (all passed; `scripts/privacy-audit.sh` requires `rg`, not installed on Mac Studio, and runs in CI).
+  - Remote `macmini-devbox` (isolated `/tmp/brev-wave2-prf` and `/tmp/brev-wave2-prf-dd`, deleted and verified absent afterwards):
+    - `swift test --package-path packages/BrevBackend`: 1,287 tests in 124 suites passed.
+    - `swift test --package-path packages/BrevSyncEngine`: 78 XCTest tests + 69 Swift Testing tests in 13 suites passed.
+    - `swift test --package-path packages/BrevGmail`: 220 tests in 20 suites passed.
+    - `swift test --package-path packages/BrevJMAP`: 49 tests in 5 suites passed.
+    - `swift build --package-path packages/BrevMail`: succeeded (34.24 s).
+    - `tuist install && tuist generate --no-open`: succeeded (23.0 s).
+    - `xcodebuild ... -scheme BrevMacOS -configuration Debug -destination "platform=macOS" ... build`: `** BUILD SUCCEEDED **`.
+    - `xcodebuild ... -scheme BrevIOS -configuration Debug -destination "generic/platform=iOS Simulator" ... build`: `** BUILD SUCCEEDED **`.
+- **Skipped:** Local `xcodebuild`/`swift test` on Mac Studio (desktop isolation rule; executed on `macmini-devbox`); direct `scripts/privacy-audit.sh` shell invocation (`rg` unavailable locally; covered by Python audit + GitHub Actions Privacy Audit); `BrevMicrosoftGraph` wiring (pending PR #390 merge).
+- **Next:** Commit staged paths on `feat/sqlite-layer-b-encryption`, push to `origin`, and open PR targeting `main` via `pull_request_create`.
+
+## 2026-12-02 — Agent — perf/sleep-wake-regex-and-root-isolation
+
+- **Goal:** Implement Wave 2 PR-D: macOS sleep/wake reconnect & offline mail/PIM mutation replay, remaining hot-path regex precompilation + `FolderSidebar` disclosure decode caching, volatile chrome/dialog state isolation out of `BrevMailRootView` & `MessageListView`, permanent `hdiutil` CI flake hardening, and fresh `#269` Release selection-profile and SQLite benchmark metrics on `macmini-devbox`.
+- **Changes:**
+  - **macOS Sleep / Wake lifecycle (`MacSleepWakeCoordinator.swift`, `AppSession.swift`, `BackgroundMailCoordinator.swift`, `PIMSyncScheduler.swift`, `BrevMailRootView.swift`, `apps/macOS/Sources/BrevApp.swift`):**
+    - Added `@MainActor MacSleepWakeCoordinator` with injectable `NotificationCenter` and `wakeDebounceDuration` (default `1500 ms`), idempotent `willSleepNotification` handling, coalesced `didWakeNotification` debounce (suppressing dark-wake / power-nap storms and overlapping active wake passes), and automatic observer/task teardown on `stop()` and `deinit`.
+    - Added `suspendForSleep()` / `resumeAfterWake()` on `BackgroundMailCoordinator` and `PIMSyncScheduler` preserving `isActive` across sleep.
+    - Wired `AppSession.startSleepWakeLifecycle()` into `apps/macOS/Sources/BrevApp.swift` (skipped when `IsolatedMockConfiguration.isRequested()` and in demo-only sessions), pausing live `subscribeToChanges()` streams, periodic timers, and background indexing on sleep without discarding queued offline mutations or showing transient errors, and re-subscribing fresh streams, replaying mail + PIM offline queues, and delta-refreshing active accounts on wake.
+    - Added `MacSleepWakeCoordinatorTests.swift` covering idempotent sleep, debounced wake, rapid duplicate wake coalescing, dark-wake cancellation, active-pass coalescing, `stop()` and `deinit` cleanup, `AppSession` live vs demo wake replay/refresh, and scheduler suspend/resume.
+  - **Hot-path regex precompilation & `FolderSidebar` disclosure decode cache (`MessageSecurityWarningPolicy.swift`, `ComposeInlineImageRegistry.swift`, `ComposeHTMLPasteSanitizer.swift`, `FolderSidebarPresentation.swift`, `FolderSidebar.swift`):**
+    - Hoisted runtime `NSRegularExpression` compilations into `private static let` constants in `MessageSecurityWarningPolicy` (`urlInLabelRegex`, `htmlTagStripRegex`, `urlAuthorityRegex`, `bareDomainRegex`), `ComposeInlineImageRegistry` (`imgTagRegex`, `cidSrcRegex`), and `ComposeHTMLPasteSanitizer` (`tabsAndNewlinesRegex`, `topLevelBlockRegex`, `interBlockWhitespaceRegex`), plus a bounded 32-entry thread-safe static cache for `attributeRegex(for:)`.
+    - Added bounded 16-entry raw-`Data` in-memory decode caches (seeded on encode, guarding unchanged `@AppStorage` writes) in `FolderSidebarSourceExpansionPolicy` (`mailboxDisclosureData`) and `FolderDisclosureState` (`disclosureStateData`).
+    - Added `FolderSidebarDisclosureAndRegexCacheTests.swift`.
+  - **Volatile chrome & dialog state isolation (`MailRootChromePresentationState.swift`, `MessageListTransientState.swift`, `BrevMailRootView.swift`, `MessageListView.swift`):**
+    - Extracted `MailRootStatusBannerState` + `MailRootTopChromeStatusRail`, `MailRootToastState` + `MailRootToastOverlay`, `MailRootFolderExportInset`, and unobserved `MailRootWatchdogStateBox` out of `BrevMailRootView` (without touching `toolbarDetail`, `compactReadingPaneDetailPane`, or `ReaderQuickReplyBar`).
+    - Extracted `MessageListStatusBannerState` + `MessageListMutationErrorBanner`, `MessageListDialogState` + `MessageListDialogsHost`, and unobserved `MessageListWorkStateBox` out of `MessageListView`.
+    - Added `MailRootAndMessageListChromeStateTests.swift` verifying state transitions, auto-dismiss replacement/cancellation, equality deduplication, and `withObservationTracking` field isolation.
+  - **DMG CI flake hardening (`scripts/release-artifact-verify.sh`, `scripts/test-release-dmg.sh`):**
+    - Passed `-noverify -noautoopen` to `hdiutil attach` (after SHA-256 verification), widened retry budget to 6 attempts with progressive `1..5 s` backoff and captured stderr reporting on exhaustion, and updated `test-release-dmg.sh` to assert per-defect expected messages with `grep -Fq` and dump `$WORK/$defect.log` to stderr on failure.
+  - **Documentation sweep:** Updated `CHANGELOG.md` under `## [Unreleased]`; no `PRIVACY.md`, `README.md`, or `docs/design/` updates were required because zero new network endpoints, privacy changes, or subsystem architecture changes were introduced.
+- **Fresh `#269` Release Metrics (`macmini-devbox`, Apple M6, macOS 27.0 / 26A425, Xcode 27.2, isolated `/tmp/brev-wave2-prd`, cleaned up afterwards):**
+  - **SQLite vs Legacy JSON IMAP Header Read (`IMAPHeaderReadBaselineTests`, `-c release`, 4 samples, page size 50):**
+    - 10k rows (`fixture_json_bytes=4,243,361`): JSON median `35.951 ms` vs SQLite total median `0.535 ms` (`open=0.274 ms`, `query=0.259 ms`; ~67× faster); threading median JSON `6.642 ms` vs SQLite `1.944 ms`; backend total median `2.663 ms`; `flag-persist` median `0.080 ms` / max `1.096 ms` (`legacy_decodes=0`, `legacy_writes=0`).
+    - 50k rows (`fixture_json_bytes=21,377,697`): JSON median `173.832 ms` vs SQLite total median `0.733 ms` (`open=0.468 ms`, `query=0.264 ms`; ~237× faster); threading median JSON `43.497 ms` vs SQLite `5.396 ms`; backend total median `6.257 ms`; `flag-persist` median `0.073 ms` / max `0.502 ms` (`legacy_decodes=0`, `legacy_writes=0`).
+  - **All-Folders Scoped Search (`SearchPerformanceBaselineTests`, `-c release`, 20 folders × 500 rows = 10,000 rows, 1,000 matches):**
+    - `scoped_ms=12.45 ms` vs `per_folder_ms=25.72 ms` (~2.07× faster).
+  - **Synthetic Navigation Selection Profile (`scripts/profile-navigation-selection.sh`, `-c release` with `xctrace` Time Profiler attached, 2 s window per scenario):**
+    - 500 rows `warm`: `1,093,823` iters, `projection_total=766.38 ms` (`0.70 µs/iter`), `selection_total=320.11 ms` (`0.29 µs/iter`), `builds=1`, `setup=10.54 ms`, heap `2.02 MB -> 2.06 MB`.
+    - 500 rows `workflow`: `1,080,316` iters, `projection_total=794.34 ms` (`0.74 µs/iter`), `selection_total=315.65 ms` (`0.29 µs/iter`), `builds=1`, `setup=3.72 ms`, heap `2.01 MB -> 1.98 MB`.
+    - 500 rows `refresh`: `1,747` iters, `projection_total=1,882.74 ms` (`1.078 ms/iter`), `selection_total=94.64 ms` (`0.054 ms/iter`), `builds=1,748`, `setup=5.25 ms`, heap `1.99 MB -> 2.08 MB`.
+    - 10k rows `warm`: `1,105,047` iters, `projection_total=789.61 ms` (`0.71 µs/iter`), `selection_total=340.36 ms` (`0.31 µs/iter`), `builds=1`, `setup=24.31 ms`, heap `13.68 MB -> 13.68 MB`.
+    - 10k rows `workflow`: `1,003,279` iters, `projection_total=897.30 ms` (`0.89 µs/iter`), `selection_total=304.03 ms` (`0.30 µs/iter`), `builds=1`, `setup=29.35 ms`, heap `13.70 MB -> 13.70 MB`.
+    - 10k rows `refresh`: `78` iters, `projection_total=1,922.28 ms` (`24.64 ms/iter`), `selection_total=84.08 ms` (`1.078 ms/iter`), `builds=79`, `setup=28.79 ms`, heap `13.71 MB -> 13.73 MB`.
+- **Verification:**
+  - Local Mac Studio (CLI/lint only; no local `xcodebuild`/`tuist build`/`simctl`/`swift test`):
+    - `bash -n scripts/release-artifact-verify.sh scripts/test-release-dmg.sh` (OK).
+    - `scripts/format.sh`, `scripts/lint.sh` (`swiftformat --lint`, `swiftlint --strict`, `test-swiftlint-coverage` — all OK).
+    - `git diff --check origin/main` (clean).
+  - Remote `macmini-devbox` (isolated `/tmp/brev-wave2-prd` and `/tmp/brev-wave2-prd-dd`, both removed and verified absent afterwards):
+    - `swift test --package-path packages/BrevMail --filter 'SleepWake|MessageSecurityWarning|ComposeInlineImage|ComposeHTMLPaste|FolderSidebar|MailRoot|MessageList|NavigationSelectionProfile|BackgroundMail|PIMSyncScheduler' --skip 'Snapshot'`: 533/533 tests in 70 suites passed (3.636 s).
+    - `swift test --skip-build --package-path packages/BrevMail --filter 'AppSessionTests|BrevMailRootLaunchTests|WorkflowNavigationReconciliationTests'`: 70/70 tests in 2 suites passed (0.428 s).
+    - `swift test -c release --package-path packages/BrevSyncEngine --filter 'IMAPHeaderReadBaselineTests|SearchPerformanceBaselineTests'`: 2/2 tests in 2 suites passed (3.701 s).
+    - `bash scripts/profile-navigation-selection.sh /tmp/brev-wave2-prd-profile`: passed with `xctrace` attached and all 6 `PERF navigation.selection` rows emitted.
+    - `bash scripts/test-release-dmg.sh`: passed (`test-release-dmg.sh: OK`).
+    - `tuist install && tuist generate --no-open`: succeeded (27.240 s).
+    - `xcodebuild -workspace Brev.xcworkspace -scheme BrevMacOS -configuration Debug -destination "platform=macOS" -derivedDataPath /tmp/brev-wave2-prd-dd CODE_SIGNING_ALLOWED=NO -skipMacroValidation build`: `** BUILD SUCCEEDED **`.
+    - `xcodebuild -workspace Brev.xcworkspace -scheme BrevIOS -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath /tmp/brev-wave2-prd-dd CODE_SIGNING_ALLOWED=NO -skipMacroValidation build`: `** BUILD SUCCEEDED **`.
+- **Skipped:** `BrevMail` pixel-snapshot suites on `macmini-devbox` (`--skip 'Snapshot'` because `macmini-devbox` runs macOS 27 vs macOS 26 baselines; visual layout was unchanged and CI `snapshot-macos` verifies pixel baselines). Local `xcodebuild`/`swift test` skipped on Mac Studio per desktop-isolation rules (run remotely on `macmini-devbox`).
+- **Next:** Commit explicitly staged files on `perf/sleep-wake-regex-and-root-isolation`, push to `origin`, and open PR targeting `main`.
+
+## 2026-12-02 — Agent — #396 (`feat/fix-inline-cid-images`)
+
+- **Goal:** Fix broken inline `cid:` images (`[?]`) and duplicate inline attachment cards in the single-message and thread message readers on a clean branch off `origin/main` (`240e3f38`).
+- **Changes:**
+  - `packages/BrevBackend/Sources/BrevBackend/IMAPBodyStructurePlan.swift`: normalized `Content-ID` by trimming whitespace and angle brackets, treating empty/blank/`NIL` strings as `nil`, and aligning `isInline` with `IMAPMessageBodyParser` (`disposition.map { $0.kind == "inline" } ?? (contentID != nil)`). Verified `IMAPSessionClient` forwards `isInline` and `contentID` onto `Attachment`. Added unit tests in `IMAPBodyStructurePlanTests.swift` and `IMAPSessionClientTests.swift`.
+  - `packages/BrevGmail/Sources/BrevGmail/GmailModels.swift` & `GmailAPIBackend.swift`: added `normalizedContentID`, `inlineCIDImageFilename`, and `resolvedAttachmentFilename` on `GmailMessagePart` so unnamed inline `Content-ID` `image/*` parts with `body.attachmentID` or inline `body.data` are captured with a synthesized `inline-image.<ext>` fallback, remain addressable in `part(in:id:path:)` (serving inline `body.data` directly with zero extra network calls) and `cachedAttachmentIDs(messageID:)`, and ignore empty `partID`s. Added unit tests in `GmailAPIBackendTests.swift`.
+  - `packages/BrevMail/Sources/BrevMail/MessageInlineCIDRenderPolicy.swift`: precompiled static `cid:` regex matching double-quoted (with inner whitespace), single-quoted (with inner whitespace), and unquoted `src=cid:...` (including self-closing `/>`) without matching `data-src`; extracted `referencedContentIDs(in:)`; resolved any `resource != nil` attachment matching a referenced CID even when `isInline == false`; inferred safe raster image MIME types (`.png`, `.jpg`/`.jpeg`, `.gif`, `.webp`; never SVG) from `application/octet-stream` or empty MIME types; skipped downloading unreferenced inline parts; preserved backwards-compatible `payloads(from:download:)` and `rewriteCIDImageSources(in:payloads:)`.
+  - `packages/BrevMail/Sources/BrevMail/BodyRenderer.swift`, `MessageAttachmentsSection.swift`, `MessageDetailView.swift`, & `ThreadMessageCard.swift`: captured pre-rewrite `referencedInlineContentIDs` on `RenderedBody` (retained across `replacingHTML(_:)`), added `MessageAttachmentListPolicy` (shared with `ThreadMessageAttachmentListPolicy`), and filtered inline/HTML-referenced CID images out of `MessageDetailView`'s bottom `MessageAttachmentsSection` (preserving calendar `.ics` and all genuine/unreferenced attachments) and `ThreadMessageCard`. Expanded unit tests in `MessageInlineCIDRenderPolicyTests.swift` and `ThreadMessageAttachmentListPolicyTests.swift`.
+  - Updated `CHANGELOG.md` under `## [Unreleased]`. No `README.md`, `PRIVACY.md`, or `docs/design/` updates needed (bug fix with no new external network calls or architectural boundary changes).
+- **Verification:**
+  - Local Mac Studio: `scripts/format.sh` (`format.sh: OK`), `scripts/lint.sh` (`0/1568 files require formatting`, `swiftlint --strict`, `test-swiftlint-coverage: OK`, `lint.sh: OK`), `git diff --check origin/main` (clean).
+  - Remote `macmini-devbox` (`/tmp/brev-issue396` + `/tmp/brev-issue396-dd`, deleted and verified absent afterwards):
+    - `swift test --package-path packages/BrevBackend --filter "IMAPBodyStructure|IMAPMessageBodyParser|clientForwardsBodyStructureInlineCIDMetadata"`: 45/45 tests in 3 suites passed.
+    - `swift test --package-path packages/BrevGmail --filter "GmailAPIBackend|Attachment|Inline"`: 44/44 tests in 4 suites passed.
+    - `swift test --package-path packages/BrevMail --filter "MessageInlineCID|ThreadMessageAttachment|MessageAttachment|MessageDetail|ComposeHTMLPreview|ThreadMessageCard" --skip "Snapshot"`: 106/106 tests in 13 suites passed.
+    - `tuist install && tuist generate --no-open`: succeeded.
+    - `xcodebuild` `BrevMacOS` Debug (`platform=macOS,arch=arm64`) and `BrevIOS` Simulator Debug (`generic/platform=iOS Simulator`): both succeeded with zero warnings in touched files.
+- **Skipped:** Pixel-snapshot suites (`--skip "Snapshot"` on `macmini-devbox` per macOS 27 vs macOS 26 baseline rule; CI covers snapshots); live real-device IMAP/Gmail visual QA remains for Henrik.
+- **Next:** Commit on `feat/fix-inline-cid-images`, push, open PR targeting `main` (`Closes #396`), and move `#396` to `In review`.
+
 ## 2026-12-02 — Agent — #394 (`feat/simplify-ios-sidebar-and-reader`)
 
 - **Goal:** Implement GitHub issue #394 — simplify the iOS/iPadOS folder sidebar (remove inset-grouped cards, borders, row dividers, and leaf chevrons), stop forcing cell borders/padding onto HTML layout tables, and unify the message reader canvas without double-nested mismatched dark boxes.

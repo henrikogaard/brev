@@ -124,9 +124,8 @@ struct IMAPBodyStructurePlan: Sendable, Equatable {
             let disposition = Self.disposition(in: values.dropFirst(7))
             let dispositionParameters = disposition.map { Self.parameters($0.parameters) } ?? [:]
             let name = dispositionParameters["filename"] ?? contentParameters["name"]
-            let contentID = values[3].stringValue?
-                .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-            let isInline = disposition?.kind == "inline"
+            let contentID = Self.normalizedContentID(values[3].stringValue)
+            let isInline = disposition.map { $0.kind == "inline" } ?? (contentID != nil)
             let part = IMAPBodyStructurePart(
                 section: resolvedSection,
                 mimeType: mimeType,
@@ -165,6 +164,17 @@ struct IMAPBodyStructurePlan: Sendable, Equatable {
                 index += 2
             }
             return result
+        }
+
+        private static func normalizedContentID(_ rawValue: String?) -> String? {
+            guard let rawValue else { return nil }
+            let normalized = rawValue.trimmingCharacters(
+                in: CharacterSet(charactersIn: "<>").union(.whitespacesAndNewlines)
+            )
+            guard !normalized.isEmpty,
+                  normalized.caseInsensitiveCompare("nil") != .orderedSame
+            else { return nil }
+            return normalized
         }
 
         private static func disposition(

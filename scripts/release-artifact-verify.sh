@@ -94,6 +94,7 @@ echo "    OK"
 
 echo "==> mounted installer contents"
 MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/brev-dmg-verify.XXXXXX")"
+ATTACH_ERR_LOG="$(mktemp "${TMPDIR:-/tmp}/brev-dmg-attach.XXXXXX")"
 MOUNTED=0
 detach_mount() {
   local attempt
@@ -125,22 +126,33 @@ cleanup() {
     detach_mount || true
   fi
   remove_mount_dir
+  rm -f "$ATTACH_ERR_LOG"
 }
 trap cleanup EXIT
 attach_status=0
-for attempt in 1 2 3 4 5; do
-  if hdiutil attach "$DMG_PATH" -readonly -nobrowse -mountpoint "$MOUNT_DIR" >/dev/null; then
+# SHA-256 was already verified above; -noverify -noautoopen avoids extra
+# diskimages-helper I/O and Finder auto-open contention on CI VMs.
+for attempt in 1 2 3 4 5 6; do
+  if hdiutil attach "$DMG_PATH" -readonly -nobrowse -noverify -noautoopen \
+      -mountpoint "$MOUNT_DIR" >/dev/null 2>"$ATTACH_ERR_LOG"; then
     MOUNTED=1
     attach_status=0
     break
   else
     attach_status=$?
   fi
-  sleep "$attempt"
+  if [[ "$attempt" -lt 6 ]]; then
+    sleep "$attempt"
+  fi
 done
 if [[ "$MOUNTED" -ne 1 ]]; then
+  echo "release-artifact-verify.sh: hdiutil attach failed after 6 attempts (exit $attach_status)" >&2
+  if [[ -s "$ATTACH_ERR_LOG" ]]; then
+    cat "$ATTACH_ERR_LOG" >&2
+  fi
   exit "$attach_status"
 fi
+rm -f "$ATTACH_ERR_LOG"
 python3 - "$MOUNT_DIR" <<'PY'
 import os
 import pathlib

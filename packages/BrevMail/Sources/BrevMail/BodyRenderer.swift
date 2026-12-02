@@ -30,6 +30,9 @@ public struct RenderedBody: Sendable {
     public let securityState: MessageSecurityState
     /// Original transport authentication header for the reader's local sender checks.
     public let authenticationResults: String?
+    /// Normalized `cid:` identifiers referenced by the pre-rewrite HTML so
+    /// attachment filtering stays consistent after `cid:` sources become `data:` URLs.
+    let referencedInlineContentIDs: Set<String>
 
     public init(
         html: String?,
@@ -43,6 +46,23 @@ public struct RenderedBody: Sendable {
         self.attachments = attachments
         self.securityState = securityState
         self.authenticationResults = authenticationResults
+        referencedInlineContentIDs = MessageInlineCIDRenderPolicy.referencedContentIDs(in: html)
+    }
+
+    init(
+        html: String?,
+        plainText: String?,
+        attachments: [Attachment],
+        securityState: MessageSecurityState = .none,
+        authenticationResults: String? = nil,
+        referencedInlineContentIDs: Set<String>
+    ) {
+        self.html = html
+        self.plainText = plainText
+        self.attachments = attachments
+        self.securityState = securityState
+        self.authenticationResults = authenticationResults
+        self.referencedInlineContentIDs = referencedInlineContentIDs
     }
 
     /// Inline attachment enrichment changes only the HTML, retaining all security metadata.

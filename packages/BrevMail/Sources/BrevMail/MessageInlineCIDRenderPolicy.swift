@@ -20,47 +20,164 @@ struct MessageInlineCIDImagePayload: Equatable, Sendable {
 }
 
 enum MessageInlineCIDRenderPolicy {
+    private struct ParsedCIDMatch {
+        let fullRange: Range<String.Index>
+        let prefixRange: Range<String.Index>
+        let cidRange: Range<String.Index>
+        let suffixRange: Range<String.Index>?
+    }
+
+    private static let contentIDTrimCharacters = CharacterSet(charactersIn: "<>")
+        .union(.whitespacesAndNewlines)
+
+    private static let allowedMIMETypeCharacters = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-+./"
+    )
+
+    /// Precompiled regex matching HTML `src` attributes referencing `cid:` URIs:
+    /// double-quoted (with optional whitespace inside quotes), single-quoted
+    /// (with optional whitespace inside quotes), or unquoted (`src=cid:...`).
+    private static let cidSourceRegex: NSRegularExpression = {
+        let pattern = #"(?:((?<![A-Za-z0-9_-])src\s*=\s*")\s*cid:([^"]+?)(")|((?<![A-Za-z0-9_-])src\s*=\s*')\s*cid:([^']+?)(')|((?<![A-Za-z0-9_-])src\s*=\s*)cid:([^\s"'=<>`]+))"#
+        do {
+            return try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        } catch {
+            preconditionFailure("Invalid CID source regular expression: \(error)")
+        }
+    }()
+
+    /// Extracts the normalized `cid:` identifiers referenced by HTML `src` attributes.
+    static func referencedContentIDs(in html: String?) -> Set<String> {
+        guard let html,
+              html.range(of: "cid:", options: [.caseInsensitive]) != nil
+        else {
+            return []
+        }
+        var ids: Set<String> = []
+        let matches = cidSourceRegex.matches(
+            in: html,
+            range: NSRange(html.startIndex..., in: html)
+        )
+        for match in matches {
+            guard let parsed = parseCIDMatch(match, in: html) else {
+                continue
+            }
+            let normalized = normalizedContentID(String(html[parsed.cidRange]))
+            if !normalized.isEmpty {
+                ids.insert(normalized)
+            }
+        }
+        return ids
+    }
+
+    /// Resolves a safe image MIME type for inline `cid:` rendering, falling back
+    /// to safe raster extensions when the MIME type is empty or `application/octet-stream`.
+    /// Never infers `image/svg+xml` from generic octet-stream payloads.
+    static func resolvedImageMIMEType(for attachment: Attachment) -> String? {
+        let baseMIMEType = baseMIMEType(from: attachment.mimeType)
+        if baseMIMEType.hasPrefix("image/") {
+            return sanitizedImageMIMEType(baseMIMEType)
+        }
+        guard baseMIMEType.isEmpty || baseMIMEType == "application/octet-stream" else {
+            return nil
+        }
+        switch URL(fileURLWithPath: attachment.name).pathExtension.lowercased() {
+        case "png":
+            return "image/png"
+        case "jpg", "jpeg":
+            return "image/jpeg"
+        case "gif":
+            return "image/gif"
+        case "webp":
+            return "image/webp"
+        default:
+            return nil
+        }
+    }
+
     static func rewriteCIDImageSources(
         in html: String,
         payloads: [MessageInlineCIDImagePayload]
     ) -> String {
-        var payloadsByContentID: [String: MessageInlineCIDImagePayload] = [:]
-        for payload in payloads where payload.mimeType.lowercased().hasPrefix("image/") {
-            let contentID = normalizedContentID(payload.contentID)
-            if payloadsByContentID[contentID] == nil {
-                payloadsByContentID[contentID] = payload
-            }
-        }
-        guard !payloadsByContentID.isEmpty else { return html }
-        let pattern = #"(\bsrc\s*=\s*["'])cid:([^"']+)(["'])"#
-        guard let expression = try? NSRegularExpression(
-            pattern: pattern,
-            options: [.caseInsensitive]
-        ) else {
+        guard html.range(of: "cid:", options: [.caseInsensitive]) != nil else {
             return html
         }
+        var payloadsByContentID: [String: MessageInlineCIDImagePayload] = [:]
+        for payload in payloads {
+            guard baseMIMEType(from: payload.mimeType).hasPrefix("image/") else {
+                continue
+            }
+            let contentID = normalizedContentID(payload.contentID)
+            guard !contentID.isEmpty, payloadsByContentID[contentID] == nil else {
+                continue
+            }
+            payloadsByContentID[contentID] = payload
+        }
+        guard !payloadsByContentID.isEmpty else { return html }
 
-        var rewritten = html
-        let matches = expression.matches(
+        let matches = cidSourceRegex.matches(
             in: html,
             range: NSRange(html.startIndex..., in: html)
         )
-        for match in matches.reversed() {
-            guard let fullRange = Range(match.range(at: 0), in: rewritten),
-                  let prefixRange = Range(match.range(at: 1), in: html),
-                  let cidRange = Range(match.range(at: 2), in: html),
-                  let suffixRange = Range(match.range(at: 3), in: html)
+        var cursor = html.startIndex
+        var rewritten = ""
+        rewritten.reserveCapacity(html.count)
+        for match in matches {
+            guard let parsed = parseCIDMatch(match, in: html) else {
+                continue
+            }
+            let cid = normalizedContentID(String(html[parsed.cidRange]))
+            guard let payload = payloadsByContentID[cid] else { continue }
+            rewritten.append(contentsOf: html[cursor ..< parsed.fullRange.lowerBound])
+            rewritten.append(contentsOf: html[parsed.prefixRange])
+            if let suffixRange = parsed.suffixRange {
+                rewritten.append(dataURL(for: payload))
+                rewritten.append(contentsOf: html[suffixRange])
+            } else {
+                rewritten.append("\"")
+                rewritten.append(dataURL(for: payload))
+                rewritten.append("\"")
+            }
+            cursor = parsed.fullRange.upperBound
+        }
+        guard cursor > html.startIndex else { return html }
+        rewritten.append(contentsOf: html[cursor...])
+        return rewritten
+    }
+
+    static func payloads(
+        from attachments: [Attachment],
+        referencedContentIDs: Set<String>,
+        download: (Attachment) async throws -> Data
+    ) async -> [MessageInlineCIDImagePayload] {
+        guard !referencedContentIDs.isEmpty else { return [] }
+        var payloads: [MessageInlineCIDImagePayload] = []
+        var downloadedContentIDs: Set<String> = []
+        for attachment in attachments {
+            guard let rawContentID = attachment.contentID,
+                  attachment.resource != nil,
+                  let resolvedMIMEType = resolvedImageMIMEType(for: attachment)
             else {
                 continue
             }
-            let cid = normalizedContentID(String(html[cidRange]))
-            guard let payload = payloadsByContentID[cid] else { continue }
-            let replacement = String(html[prefixRange])
-                + dataURL(for: payload)
-                + String(html[suffixRange])
-            rewritten.replaceSubrange(fullRange, with: replacement)
+            let normalizedID = normalizedContentID(rawContentID)
+            guard !normalizedID.isEmpty,
+                  referencedContentIDs.contains(normalizedID),
+                  !downloadedContentIDs.contains(normalizedID)
+            else {
+                continue
+            }
+            guard let data = try? await download(attachment) else {
+                continue
+            }
+            downloadedContentIDs.insert(normalizedID)
+            payloads.append(MessageInlineCIDImagePayload(
+                contentID: rawContentID,
+                mimeType: resolvedMIMEType,
+                data: data
+            ))
         }
-        return rewritten
+        return payloads
     }
 
     static func payloads(
@@ -70,7 +187,8 @@ enum MessageInlineCIDRenderPolicy {
         var payloads: [MessageInlineCIDImagePayload] = []
         for attachment in attachments where attachment.isInline {
             guard let contentID = attachment.contentID,
-                  attachment.mimeType.lowercased().hasPrefix("image/"),
+                  !normalizedContentID(contentID).isEmpty,
+                  let resolvedMIMEType = resolvedImageMIMEType(for: attachment),
                   attachment.resource != nil
             else {
                 continue
@@ -80,7 +198,7 @@ enum MessageInlineCIDRenderPolicy {
             }
             payloads.append(MessageInlineCIDImagePayload(
                 contentID: contentID,
-                mimeType: attachment.mimeType,
+                mimeType: resolvedMIMEType,
                 data: data
             ))
         }
@@ -93,9 +211,67 @@ enum MessageInlineCIDRenderPolicy {
         download: (Attachment) async throws -> Data
     ) async -> String? {
         guard let html else { return nil }
-        guard html.range(of: "cid:", options: [.caseInsensitive]) != nil else { return html }
-        let payloads = await payloads(from: attachments, download: download)
+        let referenced = referencedContentIDs(in: html)
+        guard !referenced.isEmpty else { return html }
+        let payloads = await payloads(
+            from: attachments,
+            referencedContentIDs: referenced,
+            download: download
+        )
         return rewriteCIDImageSources(in: html, payloads: payloads)
+    }
+
+    static func normalizedContentID(_ contentID: String) -> String {
+        (contentID.removingPercentEncoding ?? contentID)
+            .trimmingCharacters(in: contentIDTrimCharacters)
+            .lowercased()
+    }
+
+    private static func parseCIDMatch(
+        _ match: NSTextCheckingResult,
+        in html: String
+    ) -> ParsedCIDMatch? {
+        if let fullRange = Range(match.range(at: 0), in: html),
+           let prefixRange = Range(match.range(at: 1), in: html),
+           let cidRange = Range(match.range(at: 2), in: html),
+           let suffixRange = Range(match.range(at: 3), in: html) {
+            return ParsedCIDMatch(
+                fullRange: fullRange,
+                prefixRange: prefixRange,
+                cidRange: cidRange,
+                suffixRange: suffixRange
+            )
+        }
+        if let fullRange = Range(match.range(at: 0), in: html),
+           let prefixRange = Range(match.range(at: 4), in: html),
+           let cidRange = Range(match.range(at: 5), in: html),
+           let suffixRange = Range(match.range(at: 6), in: html) {
+            return ParsedCIDMatch(
+                fullRange: fullRange,
+                prefixRange: prefixRange,
+                cidRange: cidRange,
+                suffixRange: suffixRange
+            )
+        }
+        if var fullRange = Range(match.range(at: 0), in: html),
+           let prefixRange = Range(match.range(at: 7), in: html),
+           var cidRange = Range(match.range(at: 8), in: html) {
+            if html[cidRange].hasSuffix("/"),
+               fullRange.upperBound < html.endIndex,
+               html[fullRange.upperBound] == ">" {
+                let trimmedEnd = html.index(before: cidRange.upperBound)
+                guard trimmedEnd > cidRange.lowerBound else { return nil }
+                cidRange = cidRange.lowerBound ..< trimmedEnd
+                fullRange = fullRange.lowerBound ..< trimmedEnd
+            }
+            return ParsedCIDMatch(
+                fullRange: fullRange,
+                prefixRange: prefixRange,
+                cidRange: cidRange,
+                suffixRange: nil
+            )
+        }
+        return nil
     }
 
     private static func dataURL(for payload: MessageInlineCIDImagePayload) -> String {
@@ -103,26 +279,18 @@ enum MessageInlineCIDRenderPolicy {
         return "data:\(mimeType);base64,\(payload.data.base64EncodedString())"
     }
 
-    private static func normalizedContentID(_ contentID: String) -> String {
-        var normalized = (contentID.removingPercentEncoding ?? contentID)
+    private static func baseMIMEType(from mimeType: String) -> String {
+        mimeType
+            .split(separator: ";", maxSplits: 1).first?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if normalized.hasPrefix("<") {
-            normalized.removeFirst()
-        }
-        if normalized.hasSuffix(">") {
-            normalized.removeLast()
-        }
-        return normalized.lowercased()
+            .lowercased() ?? ""
     }
 
     private static func sanitizedImageMIMEType(_ mimeType: String) -> String {
-        let trimmed = mimeType
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        let allowedCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-+./")
+        let trimmed = baseMIMEType(from: mimeType)
         guard trimmed.hasPrefix("image/"),
               !trimmed.isEmpty,
-              trimmed.unicodeScalars.allSatisfy({ allowedCharacters.contains($0) }) else {
+              trimmed.unicodeScalars.allSatisfy({ allowedMIMETypeCharacters.contains($0) }) else {
             return "image/png"
         }
         return trimmed

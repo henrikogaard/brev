@@ -1848,6 +1848,91 @@
           }
         }
       }
+    },
+    "The local encryption key is invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local encryption key is invalid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den lokale krypteringsnøkkelen er ugyldig."
+          }
+        }
+      }
+    },
+    "Couldn't access the local encryption key in Keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't access the local encryption key in Keychain."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke få tilgang til den lokale krypteringsnøkkelen i Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Couldn't generate a local encryption key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't generate a local encryption key."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke opprette en lokal krypteringsnøkkel."
+          }
+        }
+      }
+    },
+    "Couldn't encrypt local mailbox data.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't encrypt local mailbox data."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke kryptere lokale postkassedata."
+          }
+        }
+      }
+    },
+    "Couldn't decrypt local mailbox data.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't decrypt local mailbox data."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke dekryptere lokale postkassedata."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

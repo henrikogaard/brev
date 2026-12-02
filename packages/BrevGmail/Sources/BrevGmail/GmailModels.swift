@@ -323,9 +323,47 @@ extension GmailMessagePart {
         return mimeType?.caseInsensitiveCompare("application/pdf") == .orderedSame ? "attachment.pdf" : nil
     }
 
+    /// Normalized RFC 2392 `Content-ID` without surrounding whitespace or angle brackets.
+    var normalizedContentID: String? {
+        guard let rawValue = headers.first(where: {
+            $0.name.caseInsensitiveCompare("Content-ID") == .orderedSame
+        })?.value else {
+            return nil
+        }
+        let normalized = rawValue.trimmingCharacters(
+            in: CharacterSet(charactersIn: "<>").union(.whitespacesAndNewlines)
+        )
+        return normalized.isEmpty ? nil : normalized
+    }
+
+    /// Fallback filename for inline `Content-ID` `image/*` parts that omit a `filename`.
+    var inlineCIDImageFilename: String? {
+        guard attachmentFilename == nil,
+              let mimeType,
+              mimeType.lowercased().hasPrefix("image/"),
+              normalizedContentID != nil
+        else {
+            return nil
+        }
+        let hasAttachmentID = body?.attachmentID.map { !$0.isEmpty } ?? false
+        let hasInlineData = body?.data.map { !$0.isEmpty } ?? false
+        guard hasAttachmentID || hasInlineData else {
+            return nil
+        }
+        return "inline-image.\(Self.inlineImageExtension(for: mimeType))"
+    }
+
+    /// Filename used when materializing an attachment or unnamed inline CID image part.
+    var resolvedAttachmentFilename: String? {
+        attachmentFilename ?? inlineCIDImageFilename
+    }
+
     func attachmentKey(at path: String) -> String? {
-        guard attachmentFilename != nil else { return nil }
-        return partID ?? filename.flatMap { $0.isEmpty ? nil : $0 } ?? body?.attachmentID ?? path
+        guard resolvedAttachmentFilename != nil else { return nil }
+        return partID.flatMap { $0.isEmpty ? nil : $0 }
+            ?? filename.flatMap { $0.isEmpty ? nil : $0 }
+            ?? body?.attachmentID.flatMap { $0.isEmpty ? nil : $0 }
+            ?? path
     }
 
     func cachedAttachmentIDs(messageID: String, path: String = "mime:0") -> [String] {
@@ -334,6 +372,26 @@ extension GmailMessagePart {
             ids += child.cachedAttachmentIDs(messageID: messageID, path: "\(path).\(index)")
         }
         return ids
+    }
+
+    private static func inlineImageExtension(for mimeType: String) -> String {
+        let baseType = mimeType.split(separator: ";", maxSplits: 1).first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() ?? ""
+        switch baseType {
+        case "image/png": return "png"
+        case "image/jpeg", "image/jpg": return "jpg"
+        case "image/gif": return "gif"
+        case "image/webp": return "webp"
+        case "image/svg+xml": return "svg"
+        case "image/bmp": return "bmp"
+        case "image/tiff": return "tiff"
+        case "image/heic": return "heic"
+        case "image/heif": return "heif"
+        case "image/avif": return "avif"
+        case "image/x-icon", "image/vnd.microsoft.icon": return "ico"
+        default: return "img"
+        }
     }
 }
 

@@ -49,7 +49,8 @@ public struct JMAPAccountConnector: Sendable {
 
     /// Creates the production connector backed by `UserDefaultsJMAPAccountConfigurationStore`,
     /// `KeychainTokenStore`, `URLSessionJMAPHTTPTransport.shared`, and a persistent
-    /// `SQLiteJMAPAccountStore` under `Application Support/Brev/jmap-cache.sqlite`.
+    /// `SQLiteJMAPAccountStore` under `Application Support/Brev/jmap-cache.sqlite`
+    /// encrypted at rest with `LocalStoreCipher.deviceKeychain()`.
     public static func standard(
         configurationStore: any JMAPAccountConfigurationStore = UserDefaultsJMAPAccountConfigurationStore(),
         tokenStore: any TokenStore = KeychainTokenStore(),

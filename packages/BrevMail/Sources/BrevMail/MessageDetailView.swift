@@ -158,6 +158,9 @@ public struct MessageDetailView: View {
     @State private var messageBodyRevision = 0
     @State private var renderMemo = MessageDetailRenderMemo()
     @State private var messageBody: MessageBody?
+    /// Normalized `cid:` identifiers referenced by the pre-rewrite HTML so
+    /// inline CID attachments remain filtered out after `cid:` rewrites to `data:`.
+    @State private var inlineCIDReferencedContentIDs: Set<String> = []
     @State private var messageSecurityState: MessageSecurityState = .none
     @State private var renderedHTML: AttributedString?
     @State private var nativeHTMLImportGeneration = 0
@@ -282,6 +285,9 @@ public struct MessageDetailView: View {
         self.preloadedBody = preloadedBody
         if let preloadedBody, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
+            _inlineCIDReferencedContentIDs = State(
+                initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
+            )
         }
     }
 
@@ -318,6 +324,9 @@ public struct MessageDetailView: View {
         self.preloadedBody = preloadedBody
         if let preloadedBody, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
+            _inlineCIDReferencedContentIDs = State(
+                initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
+            )
         }
     }
 
@@ -868,10 +877,14 @@ public struct MessageDetailView: View {
 
                     bodyContent(for: header)
 
-                    if let attachments = messageBody?.attachments, !attachments.isEmpty {
+                    let listedAttachments = MessageAttachmentListPolicy.listed(
+                        messageBody?.attachments ?? [],
+                        referencedContentIDs: inlineCIDReferencedContentIDs
+                    )
+                    if !listedAttachments.isEmpty {
                         BrevDivider()
                         MessageAttachmentsSection(
-                            attachments: attachments,
+                            attachments: listedAttachments,
                             controller: attachmentController,
                             context: attachmentContext(messageID: header.id),
                             driveAvailable: driveFeature?.isEligible(account: backend.account) == true
@@ -2718,6 +2731,7 @@ public struct MessageDetailView: View {
             recordReadReceiptNotificationIfNeeded(loaded, header: header)
             let rendered = await bodyRenderer.render(loaded)
             guard canApplyOrFinishLoad(request) else { return }
+            inlineCIDReferencedContentIDs = rendered.referencedInlineContentIDs
             setMessageBody(MessageDetailPresentation.displayBody(
                 loaded: loaded,
                 rendered: rendered,
@@ -2907,6 +2921,7 @@ public struct MessageDetailView: View {
             switch field {
             case .messageBody:
                 setMessageBody(nil)
+                inlineCIDReferencedContentIDs = []
                 messageSecurityState = .none
             case .renderedHTML:
                 renderedHTML = nil

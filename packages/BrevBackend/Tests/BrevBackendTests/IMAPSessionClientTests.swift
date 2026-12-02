@@ -1265,6 +1265,43 @@ struct IMAPSessionClientTests {
         ])
     }
 
+    @Test("client forwards inline CID metadata from BODYSTRUCTURE parts to Attachments")
+    func clientForwardsBodyStructureInlineCIDMetadata() async throws {
+        let headers = "Subject: Reset password\r\n"
+        let html = "PGltZyBzcmM9ImNpZDphdXJvcmEtbG9nb0BleGFtcGxlLmNvbSI+"
+        let bodyStructure = #"* 9 FETCH (UID 44 BODYSTRUCTURE (("TEXT" "HTML" ("CHARSET" "UTF-8") NIL NIL "BASE64" 52 1)("IMAGE" "PNG" ("NAME" "aurora-logo.png") "<aurora-logo@example.com>" NIL "BASE64" 7168 NIL NIL) "RELATED"))"#
+        let transport = ScriptedIMAPTransport(
+            lines: [
+                "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
+                "A0001 OK LOGIN completed",
+                "A0002 OK [READ-WRITE] SELECT completed",
+                bodyStructure,
+                "A0003 OK FETCH completed",
+                "* 9 FETCH (UID 44 BODY[HEADER] {\(headers.utf8.count)}",
+                ")",
+                "A0004 OK FETCH completed",
+                "* 9 FETCH (UID 44 BODY[1] {\(html.utf8.count)}",
+                ")",
+                "A0005 OK FETCH completed",
+            ],
+            dataReads: [Data(headers.utf8), Data(html.utf8)]
+        )
+        let client = IMAPSessionClient(transport: transport)
+
+        let body = try await client.loginAndFetchMessageBody(
+            configuration: Self.configuration(),
+            credential: Self.credential(),
+            messageID: "INBOX:44",
+            folderPath: "INBOX",
+            uid: 44
+        )
+
+        #expect(body.attachments.count == 1)
+        #expect(body.attachments.first?.name == "aurora-logo.png")
+        #expect(body.attachments.first?.isInline == true)
+        #expect(body.attachments.first?.contentID == "aurora-logo@example.com")
+    }
+
     @Test("client downloads and decodes one deferred MIME part")
     func clientDownloadsDeferredMIMEPart() async throws {
         let encoded = "SGVsbG8="

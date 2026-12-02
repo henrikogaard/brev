@@ -172,7 +172,20 @@ public final class AppSession {
     /// backend change streams so the session never opens a second competing
     /// IMAP IDLE connection while a window is open (#239, ADR-0088).
     private var openMailboxWindowCount = 0
+    /// Whether macOS is currently asleep according to `sleepWakeCoordinator`.
+    public private(set) var isSystemAsleep = false
+    private var sleepWakeCoordinator: MacSleepWakeCoordinator?
+    private var sleepWakeGeneration = 0
     #endif
+
+    private var isSleepSuspended: Bool {
+        #if os(macOS)
+        isSystemAsleep
+        #else
+        false
+        #endif
+    }
+
     /// Session-owned periodic sync loop for PIM sources the user opted into
     /// sync (`PIMSource.syncEnabled`). Inert until a view or the app target
     /// calls `start(interval:)` with the configured fetch interval.
@@ -505,6 +518,7 @@ public final class AppSession {
         },
         aiProviderBackendResolver: AIProviderBackendResolver = AIProviderBackendResolver(),
         pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in },
+        backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
         spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer()
     ) {
         self.pimSourceCoordinator = pimSourceCoordinator
@@ -548,7 +562,7 @@ public final class AppSession {
         self.pendingMutationCleanup = pendingMutationCleanup
         self.localBackend = localBackend
         backgroundMail = BackgroundMailCoordinator()
-        backgroundIndexing = BackgroundRecentIndexingCoordinator()
+        backgroundIndexing = backgroundIndexingCoordinator ?? BackgroundRecentIndexingCoordinator()
         pushWakeCoordinator = PushWakeCoordinator()
         notificationActionExecutor = NotificationActionExecutor()
         let panelController = SignInCodePanelController()
@@ -582,7 +596,8 @@ public final class AppSession {
         }
         backgroundMail.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
         backgroundMail.onRefreshCompleted = { [weak self] in
-            self?.backgroundIndexing.reconcile()
+            guard let self, !isSleepSuspended else { return }
+            backgroundIndexing.reconcile()
         }
         backgroundIndexing.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
         backgroundIndexingSettingsObserver = notificationCenter.addObserver(
@@ -591,7 +606,8 @@ public final class AppSession {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.backgroundIndexing.reconcile()
+                guard let self, !isSleepSuspended else { return }
+                backgroundIndexing.reconcile()
             }
         }
         backgroundIndexingPowerObserver = notificationCenter.addObserver(
@@ -600,7 +616,8 @@ public final class AppSession {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.backgroundIndexing.handleEnvironmentChanged()
+                guard let self, !isSleepSuspended else { return }
+                backgroundIndexing.handleEnvironmentChanged()
             }
         }
         backgroundIndexingSyncObserver = notificationCenter.addObserver(
@@ -609,7 +626,8 @@ public final class AppSession {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.backgroundIndexing.notifyNewHeadersAvailable()
+                guard let self, !isSleepSuspended else { return }
+                backgroundIndexing.notifyNewHeadersAvailable()
             }
         }
         backgroundIndexingInvalidationObserver = notificationCenter.addObserver(
@@ -993,12 +1011,116 @@ public final class AppSession {
             )
         }
         monitor.onPathChange = { [weak self] in
-            self?.backgroundIndexing.handleEnvironmentChanged()
+            guard let self, !isSleepSuspended else { return }
+            backgroundIndexing.handleEnvironmentChanged()
         }
-        backgroundIndexing.reconcile()
+        if !isSleepSuspended {
+            backgroundIndexing.reconcile()
+        }
     }
 
     #if os(macOS)
+    /// Starts observing macOS sleep and wake notifications so live change
+    /// streams and periodic sync timers pause cleanly before sleep and
+    /// reconnect, refresh deltas, and replay queued mail/PIM mutations after wake.
+    public func startSleepWakeLifecycle(
+        notificationCenter workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        wakeDebounceDuration: Duration = MacSleepWakeCoordinator.defaultWakeDebounce
+    ) {
+        guard sleepWakeCoordinator == nil else { return }
+        let coordinator = MacSleepWakeCoordinator(
+            notificationCenter: workspaceCenter,
+            wakeDebounceDuration: wakeDebounceDuration,
+            onWillSleep: { [weak self] in
+                self?.handleSystemWillSleep()
+            },
+            onDidWake: { [weak self] in
+                await self?.handleSystemDidWake()
+            }
+        )
+        sleepWakeCoordinator = coordinator
+        coordinator.start()
+    }
+
+    /// Stops observing macOS sleep and wake notifications and cancels pending wake work.
+    public func stopSleepWakeLifecycle() {
+        sleepWakeGeneration &+= 1
+        sleepWakeCoordinator?.stop()
+        sleepWakeCoordinator = nil
+        isSystemAsleep = false
+    }
+
+    /// Pauses sleep-sensitive live streams and periodic sync timers without
+    /// discarding queued offline mutations or presenting transient errors.
+    func handleSystemWillSleep() {
+        guard !isDemoOnlySession else { return }
+        sleepWakeGeneration &+= 1
+        isSystemAsleep = true
+        for (_, entry) in backgroundPanelSubscriptionTasks {
+            entry.task.cancel()
+        }
+        backgroundPanelSubscriptionTasks.removeAll()
+        for (_, entry) in signInCodeSubscriptionTasks {
+            entry.task.cancel()
+        }
+        signInCodeSubscriptionTasks.removeAll()
+        backgroundMail.suspendForSleep()
+        pimSyncScheduler.suspendForSleep()
+        backgroundIndexing.stop()
+        notificationCenter.post(name: .brevSystemWillSleep, object: nil)
+    }
+
+    /// Re-establishes live streams, forces delta refresh on live accounts,
+    /// replays queued offline mail and PIM writes, and resumes periodic sync.
+    func handleSystemDidWake() async {
+        guard !Task.isCancelled else { return }
+        sleepWakeGeneration &+= 1
+        let generation = sleepWakeGeneration
+        isSystemAsleep = false
+        guard !isDemoOnlySession else { return }
+        backgroundMail.resumeAfterWake()
+        pimSyncScheduler.resumeAfterWake()
+        syncBackgroundPanelSubscriptions()
+        syncSignInCodeArrivalSubscriptions()
+        notificationCenter.post(name: .brevSystemDidWake, object: nil)
+
+        let isStillCurrentWake: @MainActor () -> Bool = {
+            !Task.isCancelled && !self.isSystemAsleep && self.sleepWakeGeneration == generation
+        }
+
+        let liveBackends = visibleBackends.filter {
+            $0.account.backendIdentifier != BrevAccount.demoBackendIdentifier
+        }
+        for backend in liveBackends {
+            guard isStillCurrentWake() else { return }
+            await backend.replayOfflineMutations()
+        }
+        guard isStillCurrentWake() else { return }
+        await pimOfflineWriteReplayer?.replayAllPendingWrites()
+
+        guard isStillCurrentWake() else { return }
+        if !liveBackends.isEmpty {
+            if backgroundMail.isActive {
+                await backgroundMail.refreshNow()
+            } else {
+                _ = await MailFetchScheduler.performBackgroundRefresh(backends: liveBackends)
+            }
+        }
+        guard isStillCurrentWake() else { return }
+        if pimSyncScheduler.isActive {
+            await pimSyncScheduler.syncNowAll()
+        }
+        guard isStillCurrentWake() else { return }
+        backgroundIndexing.reconcile()
+    }
+
+    private var isDemoOnlySession: Bool {
+        !visibleBackends.isEmpty
+            && visibleBackends.allSatisfy {
+                $0.account.backendIdentifier == BrevAccount.demoBackendIdentifier
+            }
+    }
+
     /// Keeps session-scoped event subscriptions aligned with connected backends
     /// strictly while BOTH background mail checking and the opt-in drop-down
     /// panel are enabled (#307, ADR-0075). Tracks backend object identity so
@@ -1017,7 +1139,7 @@ public final class AppSession {
             }
         }
         let settings = NotificationSettings.load()
-        guard settings.backgroundMailEnabled, settings.newMailPanelEnabled else {
+        guard !isSystemAsleep, settings.backgroundMailEnabled, settings.newMailPanelEnabled else {
             for (_, entry) in backgroundPanelSubscriptionTasks {
                 entry.task.cancel()
             }
@@ -1830,7 +1952,8 @@ public final class AppSession {
                 }
             }
         }
-        guard openMailboxWindowCount == 0,
+        guard !isSystemAsleep,
+              openMailboxWindowCount == 0,
               notificationSettings.backgroundMailEnabled else {
             for (_, entry) in signInCodeSubscriptionTasks {
                 entry.task.cancel()

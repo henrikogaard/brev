@@ -9,6 +9,40 @@ All notable changes to Brev are documented here.
   - Scoped `MessageBodyStyle.documentCSS` table borders, cell padding, and margins strictly to semantic data tables (`th`, direct-child `table:has(>thead)`, `table:has(>tbody>tr>th)`, `table:has(>tr>th)`, and `table[border]:not([border="0"])`, preserving compose-inserted tables) and removed blanket `border-color` overrides from `body *` in dark mode so HTML layout `<table>`/`<td>` wrappers in transactional emails and newsletters render with zero unintended borders.
   - Unified the regular-width iPad/unfolded foldable reader canvas (`MailPanePlatform.iPad` now uses `usesCardSurface: false`, matching macOS and iPhone), made dark-mode `MessageBodyStyle` use a transparent `WKWebView` canvas (`backgroundColorHex: nil` with transparent iOS and macOS `WKWebView` backing) while preserving a crisp rounded light paper card with comfortable padding only when explicitly toggled to **Original** (`forcesOriginalLightCanvas == true`), and refined iOS selected message-list rows (`MessageListView`, `UnifiedInboxListView`) into inset rounded pills without overlapping separators.
 
+- Fixed broken inline `cid:` images (`[?]`) and duplicate inline attachment cards
+  in the message reader (#396):
+  - Aligned IMAP `BODYSTRUCTURE` inline `Content-ID` parsing
+    (`IMAPBodyStructurePlan`) with `IMAPMessageBodyParser` by trimming
+    whitespace/angle brackets, treating empty/`NIL` IDs as `nil`, and marking
+    parts with a non-empty `Content-ID` inline even when `Content-Disposition`
+    is omitted (while preserving explicit `Content-Disposition: attachment`).
+  - Updated `GmailAPIBackend` (`GmailModels` / `collectParts`) to capture
+    unnamed inline `Content-ID` `image/*` parts with a synthesized fallback
+    filename so inline `body.data` and provider `attachmentId` parts resolve
+    cleanly without losing cache cleanup IDs.
+  - Hardened `MessageInlineCIDRenderPolicy` with precompiled static regexes,
+    support for quoted (with whitespace) and unquoted `src=cid:...` attributes,
+    resolution of HTML-referenced `Content-ID` image parts even when marked
+    non-inline, safe raster MIME inference from `application/octet-stream` or
+    empty MIME types (never inferring SVG), and skipping downloads for
+    unreferenced inline parts.
+  - Added `MessageAttachmentListPolicy` and wired it into `MessageDetailView`
+    and `ThreadMessageCard` (preserving pre-rewrite `cid:` references on
+    `RenderedBody`) so inline `cid:` images no longer duplicate in the
+    attachment footer while genuine non-inline and unreferenced attachments
+    remain visible.
+
+- macOS sleep/wake reconnect & mutation replay, hot-path regex/disclosure caches, volatile view-state isolation, and DMG CI hardening:
+  - Added `MacSleepWakeCoordinator` observing `NSWorkspace.willSleepNotification` and `NSWorkspace.didWakeNotification` for live macOS sessions (skipped in mock and demo sessions), cleanly pausing live change streams, `BackgroundMailCoordinator`, `PIMSyncScheduler`, and background indexing on sleep without discarding queued offline writes or flashing false errors, coalescing dark-wake/power-nap bursts on wake, and reconnecting live IMAP IDLE / JMAP SSE streams, delta-refreshing active accounts, and replaying queued mail and PIM offline writes once awake (`AppSession`, `BrevMailRootView`, `apps/macOS/Sources/BrevApp.swift`).
+  - Precompiled remaining hot-path `NSRegularExpression` patterns in `MessageSecurityWarningPolicy`, `ComposeInlineImageRegistry`, and `ComposeHTMLPasteSanitizer` (with a bounded thread-safe static cache for HTML attribute extraction), and added bounded raw-`Data` in-memory decode caches (seeded on encode) for `FolderSidebarSourceExpansionPolicy` (`mailboxDisclosureData`) and `FolderDisclosureState` (`disclosureStateData`) so repeated sidebar renders avoid redundant `JSONDecoder` passes.
+  - Isolated high-churn volatile chrome state out of `BrevMailRootView` (`MailRootStatusBannerState` / `MailRootTopChromeStatusRail`, `MailRootToastState` / `MailRootToastOverlay`, `MailRootFolderExportInset`, `MailRootWatchdogStateBox`) and `MessageListView` (`MessageListStatusBannerState` / `MessageListMutationErrorBanner`, `MessageListDialogState` / `MessageListDialogsHost`, `MessageListWorkStateBox`) so sync progress ticks, toast transitions, mutation errors, and transient confirmation dialogs no longer re-evaluate the 3-pane split view or message list.
+  - Hardened `scripts/release-artifact-verify.sh` (`hdiutil attach ... -noverify -noautoopen`, 6 retry attempts with progressive backoff and captured stderr on failure) and `scripts/test-release-dmg.sh` (per-defect `grep -Fq` assertions dumping verifier logs on mismatch) against transient macOS CI `diskimages-helper` `EAGAIN` flakes.
+
+- Layer B application-level SQLite payload encryption at rest (`BrevBackend`, `BrevSyncEngine`, `BrevGmail`, `BrevJMAP`, `BrevMicrosoftGraph`):
+  - Added `LocalStoreCipher`, `LocalStoreKeyProviding`, `StaticLocalStoreKeyProvider`, and `KeychainLocalStoreKeyProvider` in `BrevBackend` using Apple `CryptoKit` (`AES.GCM`, 256-bit symmetric key) and `Security` (device-only `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` Keychain item under `eu.brevmail.brev` / `eu.brevmail.brev.ios`, never synced to iCloud Keychain or exported in backups, cached in memory after first read) with a versioned `BRV1` binary envelope (`BRV1:` base64 for SQLite `TEXT` columns), transparent legacy plaintext reads, and fail-closed authentication checks.
+  - Encrypted persisted payload columns across all four SQLite mail stores: `SQLiteSyncStore` (bumping schema to v12 with a materialized `has_attachments` column and composite index replacing the legacy `json_extract` expression index so encrypted headers stay selectively queryable), `SQLiteGmailAccountStore` (including messages, bodies, BLOB/TEXT raw sources, attachments, staged drafts/attachments, scheduled-send drafts/MIME, and label names, replacing SQL `json_extract` subject/date extraction with decrypted Swift projections), `SQLiteJMAPAccountStore` (identities, capabilities, mailboxes, headers, bodies, and raw sources), and `SQLiteMicrosoftGraphAccountStore` (headers, bodies, raw sources, cached attachments, staged drafts, and staged attachment filenames/bytes).
+  - Wired `LocalStoreCipher.deviceKeychain()` across all production store and connector entry points (`apps/macOS/Sources/BrevApp.swift`, `apps/iOS/Sources/BrevApp.swift`, `GmailAccountConnector.standard(...)`, `SQLiteJMAPAccountStore.sharedDefault` / `JMAPAccountConnector.standard(...)`, `MicrosoftGraphAccountConnector.standard(...)`) and defaulted direct disk-backed initializers via `LocalStoreCipher.defaultForDiskStore()` (persistent device Keychain outside test harnesses, isolated process-ephemeral key under XCTest/Swift Testing).
+
 - On-device CoreSpotlight indexing (opt-in), Apple Handoff (`NSUserActivity`)
   across macOS and iOS, and native iOS attachment Share Sheet:
   - Added device-local opt-in toggle in Settings → Privacy & Security → Privacy

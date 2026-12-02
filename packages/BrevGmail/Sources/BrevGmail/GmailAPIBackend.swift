@@ -2886,13 +2886,12 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         } else if mimeType == "text/html", let data = part.body?.data.flatMap(decodeBase64URL) {
             html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         }
-        if let filename = part.attachmentFilename, let key = part.attachmentKey(at: path) {
+        if let filename = part.resolvedAttachmentFilename, let key = part.attachmentKey(at: path) {
             let headers = headerMap(part.headers)
-            let contentID = headers["content-id"]
-            let normalizedContentID = contentID?.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+            let normalizedContentID = part.normalizedContentID
             let disposition = headers["content-disposition"]?.components(separatedBy: ";").first?
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let providerAttachmentID = part.body?.attachmentID ?? key
+            let providerAttachmentID = part.body?.attachmentID.flatMap { $0.isEmpty ? nil : $0 } ?? key
             let isRelatedImage = inRelatedContainer && mimeType.hasPrefix("image/") && normalizedContentID != nil
             attachments.append(Attachment(
                 id: "gmail-attachment:\(messageID):\(key)",
@@ -2912,7 +2911,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     private static func part(in root: GmailMessagePart?, id: String, path: String = "mime:0") -> GmailMessagePart? {
-        guard let root else { return nil }
+        guard let root, !id.isEmpty else { return nil }
         if root.partID == id || root.body?.attachmentID == id || root.attachmentKey(at: path) == id { return root }
         for (index, child) in root.parts.enumerated() {
             if let match = Self.part(in: child, id: id, path: "\(path).\(index)") { return match }

@@ -102,7 +102,10 @@ public struct FolderSidebar: View {
     }
 
     private func saveDisclosureState(_ state: FolderDisclosureState) {
-        disclosureStateData = (try? JSONEncoder().encode(state)) ?? Data()
+        let encoded = FolderDisclosureState.encode(state)
+        if disclosureStateData != encoded {
+            disclosureStateData = encoded
+        }
     }
 
     @State private var selectedPluginContribution: RegisteredContribution?
@@ -332,7 +335,12 @@ public struct FolderSidebar: View {
                 sidebarKeyboardFocus = true
                 #endif
             }
-            .onChange(of: disclosureStateData) { disclosureState = loadDisclosureState() }
+            .onChange(of: disclosureStateData) {
+                let loaded = loadDisclosureState()
+                if disclosureState != loaded {
+                    disclosureState = loaded
+                }
+            }
         #if os(macOS)
             .onChange(of: selectedPhysicalFolderTarget) { _, _ in
                 revealSelectedFolderAncestorsIfNeeded()
@@ -345,10 +353,14 @@ public struct FolderSidebar: View {
             }
         #endif
             .onChange(of: expandedSourceIDs) {
-                mailboxDisclosureData = (try? JSONEncoder().encode(expandedSourceIDs)) ?? Data()
+                let encoded = FolderSidebarSourceExpansionPolicy.encodeExpandedSourceIDs(expandedSourceIDs)
+                if mailboxDisclosureData != encoded {
+                    mailboxDisclosureData = encoded
+                }
             }
             .onChange(of: mailboxDisclosureData) {
-                if let saved = try? JSONDecoder().decode(Set<MailSourceID>.self, from: mailboxDisclosureData) {
+                if let saved = FolderSidebarSourceExpansionPolicy.decodeExpandedSourceIDs(from: mailboxDisclosureData),
+                   saved != expandedSourceIDs {
                     expandedSourceIDs = saved
                 }
             }
