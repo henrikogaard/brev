@@ -22,7 +22,8 @@ let package = Package(
             name: "BrevJMAP",
             dependencies: ["BrevBackend"],
             path: "Sources/BrevJMAP",
-            resources: [.process("Resources")]
+            resources: [.process("Resources")],
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .testTarget(
             name: "BrevJMAPTests",

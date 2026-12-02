@@ -54,9 +54,42 @@ public protocol TaskWriting: Sendable {
         in collection: PIMCollection,
         source: PIMSource
     ) async throws -> PIMTask
+
+    /// Optional persistent offline write queue backing this writer.
+    var offlineWriteQueue: PIMOfflineWriteQueue? { get }
+
+    /// Replays queued offline task writes for `sourceID` in FIFO order.
+    @discardableResult
+    func replayPendingWrites(
+        for sourceID: PIMSource.ID
+    ) async -> PIMOfflineWriteReplaySummary
+
+    /// Replays queued offline task writes across all task sources.
+    @discardableResult
+    func replayAllPendingWrites() async -> PIMOfflineWriteReplaySummary
 }
 
-extension PIMTaskWriteService: TaskWriting {}
+public extension TaskWriting {
+    var offlineWriteQueue: PIMOfflineWriteQueue? { nil }
+
+    @discardableResult
+    func replayPendingWrites(
+        for _: PIMSource.ID
+    ) async -> PIMOfflineWriteReplaySummary {
+        PIMOfflineWriteReplaySummary()
+    }
+
+    @discardableResult
+    func replayAllPendingWrites() async -> PIMOfflineWriteReplaySummary {
+        PIMOfflineWriteReplaySummary()
+    }
+}
+
+extension PIMTaskWriteService: TaskWriting {
+    public nonisolated var offlineWriteQueue: PIMOfflineWriteQueue? {
+        offlineQueue
+    }
+}
 
 /// One writable target the task editor offers — a task list on a
 /// writable source.
@@ -94,10 +127,17 @@ public final class TasksEditingModel {
     public private(set) var isSaving = false
     /// Last actionable failure, surfaced inline by the editor sheet.
     public private(set) var lastError: String?
+    /// Number of queued offline task writes waiting for reconnect replay.
+    public private(set) var pendingWriteCount = 0
+    /// Local task IDs with pending offline writes waiting to sync.
+    public private(set) var pendingItemIDs: Set<String> = []
+    /// Unresolved offline replay conflicts surfaced for user retry or discard.
+    public private(set) var conflicts: [PIMOfflineWriteConflict] = []
 
     private let writeService: (any TaskWriting)?
     private let coordinator: PIMSourceCoordinator?
     private let collectionService: PIMCollectionService?
+    private let offlineQueue: PIMOfflineWriteQueue?
     private let now: () -> Date
     private var sourcesByID: [PIMSource.ID: PIMSource] = [:]
 
@@ -105,12 +145,84 @@ public final class TasksEditingModel {
         writeService: (any TaskWriting)? = nil,
         coordinator: PIMSourceCoordinator? = nil,
         collectionService: PIMCollectionService? = nil,
+        offlineQueue: PIMOfflineWriteQueue? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.writeService = writeService
         self.coordinator = coordinator
         self.collectionService = collectionService
+        self.offlineQueue = offlineQueue ?? writeService?.offlineWriteQueue
         self.now = now
+    }
+
+    /// Whether any offline task writes are queued for replay.
+    public var hasPendingWrites: Bool { pendingWriteCount > 0 }
+
+    /// Whether any offline task replay conflicts need user resolution.
+    public var hasConflicts: Bool { !conflicts.isEmpty }
+
+    /// Whether a cached task record has a pending offline write queued.
+    public func isPendingSync(_ itemID: PIMTask.ID) -> Bool {
+        pendingItemIDs.contains(itemID)
+    }
+
+    /// Observes changes on the offline write queue so background reconnect
+    /// replay refreshes pending badges, conflicts, and browsing state live.
+    public func observeOfflineQueueChanges(
+        onChange: (@MainActor () async -> Void)? = nil
+    ) async {
+        guard let offlineQueue else { return }
+        await refreshOfflineQueueState()
+        for await _ in offlineQueue.changes() {
+            await refreshOfflineQueueState()
+            if let onChange {
+                await onChange()
+            }
+        }
+    }
+
+    /// Refreshes observable pending write counts and conflicts from the queue.
+    public func refreshOfflineQueueState() async {
+        guard let offlineQueue else {
+            pendingWriteCount = 0
+            pendingItemIDs = []
+            conflicts = []
+            return
+        }
+        let pending = await (try? offlineQueue.allPendingWrites(kind: .tasks)) ?? []
+        let activeConflicts = await (try? offlineQueue.allConflicts(kind: .tasks)) ?? []
+        pendingWriteCount = pending.count
+        pendingItemIDs = Set(pending.map(\.localItemID))
+        conflicts = activeConflicts
+    }
+
+    /// Replays all queued offline task writes in FIFO order.
+    public func replayPendingWrites() async {
+        guard let writeService else { return }
+        _ = await writeService.replayAllPendingWrites()
+        await refreshOfflineQueueState()
+    }
+
+    /// Re-enqueues a conflicted offline edit with fresh ETag resolution and
+    /// replays its source's queue.
+    public func retryConflict(_ conflict: PIMOfflineWriteConflict) async {
+        guard let offlineQueue, let writeService else { return }
+        _ = try? await offlineQueue.requeueConflict(
+            id: conflict.id,
+            for: conflict.operation.sourceID
+        )
+        _ = await writeService.replayPendingWrites(for: conflict.operation.sourceID)
+        await refreshOfflineQueueState()
+    }
+
+    /// Permanently discards a surfaced offline conflict.
+    public func discardConflict(_ conflict: PIMOfflineWriteConflict) async {
+        guard let offlineQueue else { return }
+        try? await offlineQueue.discardConflict(
+            id: conflict.id,
+            for: conflict.operation.sourceID
+        )
+        await refreshOfflineQueueState()
     }
 
     /// Whether task authoring is wired in this session.
@@ -164,6 +276,7 @@ public final class TasksEditingModel {
         } catch {
             lastError = error.localizedDescription
         }
+        await refreshOfflineQueueState()
     }
 
     /// The target for a target ID, if it is writable.
@@ -217,10 +330,12 @@ public final class TasksEditingModel {
                 source: target.source
             )
             lastError = nil
+            await refreshOfflineQueueState()
             return stored
         } catch {
             lastError = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
+            await refreshOfflineQueueState()
             throw error
         }
     }
@@ -269,10 +384,12 @@ public final class TasksEditingModel {
                 )
             }
             lastError = nil
+            await refreshOfflineQueueState()
             return result
         } catch {
             lastError = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
+            await refreshOfflineQueueState()
             throw error
         }
     }
@@ -296,9 +413,11 @@ public final class TasksEditingModel {
                 source: source
             )
             lastError = nil
+            await refreshOfflineQueueState()
         } catch {
             lastError = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
+            await refreshOfflineQueueState()
             throw error
         }
     }

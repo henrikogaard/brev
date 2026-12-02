@@ -476,6 +476,57 @@
           }
         }
       }
+    },
+    "This JMAP server does not support server-side scheduled sending.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This JMAP server does not support server-side scheduled sending."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne JMAP-tjeneren støtter ikke planlagt sending på tjenersiden."
+          }
+        }
+      }
+    },
+    "The scheduled send time exceeds this JMAP server's maximum delay (%lld seconds).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The scheduled send time exceeds this JMAP server's maximum delay (%lld seconds)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det planlagte sendetidspunktet overskrider JMAP-tjenerens maksimale forsinkelse (%lld sekunder)."
+          }
+        }
+      }
+    },
+    "The scheduled send time is not valid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The scheduled send time is not valid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det planlagte sendetidspunktet er ikke gyldig."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

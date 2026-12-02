@@ -89,9 +89,16 @@ public struct FilePIMSourceLocalDataStore: PIMSourceLocalDataStore {
         directory(for: sourceID).appendingPathComponent("drafts", isDirectory: true)
     }
 
+    /// Pending offline PIM writes and unresolved replay conflicts; always wiped
+    /// on removal so a removed source can never replay queued writes.
+    public func writeQueueDirectory(for sourceID: PIMSource.ID) -> URL {
+        directory(for: sourceID).appendingPathComponent("write-queue", isDirectory: true)
+    }
+
     public func deleteSyncAndDraftData(for sourceID: PIMSource.ID) async throws {
         try removeIfPresent(cursorDirectory(for: sourceID))
         try removeIfPresent(draftDirectory(for: sourceID))
+        try removeIfPresent(writeQueueDirectory(for: sourceID))
         // A retained cache must not be able to submit writes: drop the
         // writable marker even when the content stays.
         try removeIfPresent(

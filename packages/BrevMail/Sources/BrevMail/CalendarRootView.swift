@@ -62,14 +62,14 @@ public struct CalendarRootView: View {
     /// Identifiable sheet payload for the event editor.
     private enum EditorRequest: Identifiable {
         case create(start: Date)
-        case edit(PIMEvent)
+        case edit(PIMEventOccurrence)
 
         var id: String {
             switch self {
             case .create(let start):
                 "create-\(start.timeIntervalSince1970)"
-            case .edit(let event):
-                "edit-\(event.id)"
+            case .edit(let occurrence):
+                "edit-\(occurrence.id)"
             }
         }
     }
@@ -144,6 +144,11 @@ public struct CalendarRootView: View {
             .task { await editing?.load() }
             .task { await model.observeSourceChanges() }
             .task { await editing?.observeSourceChanges() }
+            .task {
+                await editing?.observeOfflineQueueChanges {
+                    await model.load()
+                }
+            }
             .task(id: driveSaveEligibilityInput) {
                 await resolveDriveSaveTargets()
             }
@@ -227,6 +232,30 @@ public struct CalendarRootView: View {
         VStack(spacing: 0) {
             if !model.staleSources.isEmpty || model.hasRetainedCache {
                 staleBanner
+            }
+            if let editing {
+                PIMOfflineQueueBanner(
+                    pendingCount: editing.pendingWriteCount,
+                    conflicts: editing.conflicts,
+                    onRetryPending: {
+                        Task {
+                            await editing.replayPendingWrites()
+                            await model.load()
+                        }
+                    },
+                    onRetryConflict: { conflict in
+                        Task {
+                            await editing.retryConflict(conflict)
+                            await model.load()
+                        }
+                    },
+                    onDiscardConflict: { conflict in
+                        Task {
+                            await editing.discardConflict(conflict)
+                            await model.load()
+                        }
+                    }
+                )
             }
             if let lastError = model.lastError {
                 errorBanner(lastError)
@@ -352,20 +381,13 @@ public struct CalendarRootView: View {
             )
         } else if let occurrence = model.selectedOccurrence {
             let event = occurrence.event
-            // A projected row past the first keeps selection but loses
-            // mutation: future-scope writes need the original-occurrence
-            // boundary contract that is still pending (ADR-0089 §4).
-            let laterOccurrence = CalendarEventPresentation
-                .isLaterOccurrence(occurrence)
             CalendarEventDetailView(
                 event: event,
                 occurrence: occurrence,
                 collection: model.collection(for: event),
                 source: model.source(for: event),
-                onEdit: laterOccurrence ? nil : editAction(for: event),
-                onDelete: laterOccurrence
-                    ? nil
-                    : deleteAction(for: event),
+                onEdit: editAction(for: occurrence),
+                onDelete: deleteAction(for: occurrence),
                 onSaveAttachment: saveAction(for: event),
                 eligibleSaveAttachments: Set(
                     resolvedDriveSaveTargets
@@ -374,10 +396,13 @@ public struct CalendarRootView: View {
                 ),
                 isRecurring: editing?.needsScopeChoice(for: event)
                     ?? false,
-                laterOccurrenceReadOnly: laterOccurrence,
+                laterOccurrenceReadOnly: false,
                 seriesCoverageLimited: model.incompleteSeriesReason(
                     for: event
-                ) != nil
+                ) != nil,
+                isPendingSync: editing?.isPendingSync(event.id) ?? false,
+                recurringDeleteScopes: editing?.availableScopes(for: event)
+                    ?? CalendarRecurringEditScope.allCases
             )
         } else if hasSelectableEvents {
             ContentUnavailableView(
@@ -594,28 +619,30 @@ public struct CalendarRootView: View {
 
     /// The Edit action for the detail pane — present only while the
     /// event's collection is writable.
-    private func editAction(for event: PIMEvent) -> (() -> Void)? {
-        guard let editing, editing.canEdit(event) else { return nil }
+    private func editAction(
+        for occurrence: PIMEventOccurrence
+    ) -> (() -> Void)? {
+        guard let editing, editing.canEdit(occurrence.event) else { return nil }
         return {
-            Task { await presentEditor(for: event) }
+            Task { await presentEditor(for: occurrence) }
         }
     }
 
     /// The Delete action for the detail pane — same writability gate.
     private func deleteAction(
-        for event: PIMEvent
+        for occurrence: PIMEventOccurrence
     ) -> ((CalendarRecurringEditScope?) -> Void)? {
-        guard let editing, editing.canEdit(event) else { return nil }
+        guard let editing, editing.canEdit(occurrence.event) else { return nil }
         return { scope in
-            Task { await delete(event, scope: scope) }
+            Task { await delete(occurrence, scope: scope) }
         }
     }
 
     /// Refreshes writable targets before presenting so the picker never
     /// offers a stale (or misses a newly enabled) calendar.
-    private func presentEditor(for event: PIMEvent) async {
+    private func presentEditor(for occurrence: PIMEventOccurrence) async {
         await editing?.load()
-        editorRequest = .edit(event)
+        editorRequest = .edit(occurrence)
     }
 
     private func presentNewEvent() async {
@@ -632,11 +659,15 @@ public struct CalendarRootView: View {
     }
 
     private func delete(
-        _ event: PIMEvent,
+        _ occurrence: PIMEventOccurrence,
         scope: CalendarRecurringEditScope?
     ) async {
         do {
-            try await editing?.delete(event, scope: scope)
+            try await editing?.delete(
+                occurrence.event,
+                occurrence: occurrence,
+                scope: scope
+            )
             model.selectedOccurrenceID = nil
             await model.load()
         } catch {
@@ -660,13 +691,18 @@ public struct CalendarRootView: View {
                 start: start,
                 onSaved: onSaved
             )
-        case .edit(let event):
+        case .edit(let occurrence):
             CalendarEventEditorView(
                 editing: editing,
-                event: event,
+                occurrence: occurrence,
                 onSaved: onSaved
             )
         }
+    }
+
+    private func syncNowWithReplay() async {
+        await editing?.replayPendingWrites()
+        await model.syncAll()
     }
 
     @ToolbarContentBuilder
@@ -809,7 +845,7 @@ public struct CalendarRootView: View {
 
     private var syncButton: some View {
         Button {
-            Task { await model.syncAll() }
+            Task { await syncNowWithReplay() }
         } label: {
             Group {
                 if model.syncingSourceIDs.isEmpty {
@@ -910,7 +946,7 @@ public struct CalendarRootView: View {
                 )
             }
             Button {
-                Task { await model.syncAll() }
+                Task { await syncNowWithReplay() }
             } label: {
                 if model.syncingSourceIDs.isEmpty {
                     Image(systemName: "arrow.triangle.2.circlepath")

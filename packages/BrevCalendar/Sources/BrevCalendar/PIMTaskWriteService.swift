@@ -105,6 +105,9 @@ public actor PIMTaskWriteService {
     private let credentials: any CalDAVCredentialStore
     private let googleWriter: GoogleTaskWriter
     private let davWriter: PIMDAVTaskWriter
+    /// Optional offline write queue; when provided, transport-unreachable writes
+    /// apply optimistically to the local cache and enqueue for FIFO replay.
+    public nonisolated let offlineQueue: PIMOfflineWriteQueue?
     /// Resolves a Google access token for a linked mail account ID —
     /// injected by the session so this package stays provider-agnostic.
     private let googleAccessToken: (@Sendable (String) async throws -> String)?
@@ -117,6 +120,7 @@ public actor PIMTaskWriteService {
         credentials: any CalDAVCredentialStore,
         googleWriter: GoogleTaskWriter = GoogleTaskWriter(),
         davWriter: PIMDAVTaskWriter = PIMDAVTaskWriter(),
+        offlineQueue: PIMOfflineWriteQueue? = nil,
         googleAccessToken: (@Sendable (String) async throws -> String)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
@@ -126,6 +130,7 @@ public actor PIMTaskWriteService {
         self.credentials = credentials
         self.googleWriter = googleWriter
         self.davWriter = davWriter
+        self.offlineQueue = offlineQueue
         self.googleAccessToken = googleAccessToken
         self.now = now
     }
@@ -174,6 +179,65 @@ public actor PIMTaskWriteService {
         guard canWrite(source: source, collection: collection) else {
             throw WriteError.notWritable
         }
+        do {
+            return try await performCreate(
+                task,
+                in: collection,
+                source: source,
+                supersedingLocalID: nil
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            let operationID = UUID()
+            let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
+                operationID: operationID
+            )
+            let uid = task.uid ?? "\(UUID().uuidString)@brev"
+            let optimistic = PIMTask(
+                id: PIMTask.makeID(
+                    collectionID: collection.id,
+                    providerItemKey: pendingKey
+                ),
+                sourceID: source.id,
+                collectionID: collection.id,
+                providerItemKey: pendingKey,
+                providerVersion: nil,
+                uid: uid,
+                title: task.title,
+                notes: task.notes,
+                due: task.due,
+                completedAt: task.completedAt,
+                status: task.status,
+                position: task.position,
+                parentKey: task.parentKey,
+                links: task.links,
+                rawPayload: task.rawPayload,
+                providerUpdatedAt: task.providerUpdatedAt,
+                syncedAt: now()
+            )
+            try await store(optimistic, in: collection)
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    id: operationID,
+                    sourceID: source.id,
+                    payload: .createTask(task: optimistic, collection: collection),
+                    localItemID: optimistic.id,
+                    itemTitle: optimistic.title ?? "",
+                    createdAt: now()
+                )
+            )
+            return optimistic
+        }
+    }
+
+    private func performCreate(
+        _ task: PIMTask,
+        in collection: PIMCollection,
+        source: PIMSource,
+        supersedingLocalID: PIMTask.ID?
+    ) async throws -> PIMTask {
         var draft = task
         switch source.provider {
         case .google:
@@ -213,6 +277,7 @@ public actor PIMTaskWriteService {
             }
             draft.providerItemKey = result.resourceURL.absoluteString
             draft.providerVersion = result.etag
+            draft.rawPayload = ics
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
@@ -241,7 +306,7 @@ public actor PIMTaskWriteService {
             providerUpdatedAt: draft.providerUpdatedAt,
             syncedAt: now()
         )
-        try await store(stored, in: collection)
+        try await store(stored, in: collection, superseding: supersedingLocalID)
         return stored
     }
 
@@ -264,14 +329,75 @@ public actor PIMTaskWriteService {
         guard canWrite(source: source, collection: collection) else {
             throw WriteError.notWritable
         }
-        var updated = task
+        var target = task
         if let stored = try await storedRecord(
             matching: task,
             in: collection
         ) {
-            updated.providerItemKey = stored.providerItemKey
-            updated.providerVersion = stored.providerVersion
+            target.providerItemKey = stored.providerItemKey
+            target.providerVersion = stored.providerVersion
         }
+        if let offlineQueue,
+           PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
+            return try await enqueueOptimisticUpdate(
+                target,
+                supersedingID: task.id,
+                in: collection,
+                source: source,
+                queue: offlineQueue
+            )
+        }
+        do {
+            return try await performUpdate(
+                target,
+                in: collection,
+                source: source,
+                supersedingID: task.id
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            return try await enqueueOptimisticUpdate(
+                target,
+                supersedingID: task.id,
+                in: collection,
+                source: source,
+                queue: offlineQueue
+            )
+        }
+    }
+
+    private func enqueueOptimisticUpdate(
+        _ target: PIMTask,
+        supersedingID: PIMTask.ID,
+        in collection: PIMCollection,
+        source: PIMSource,
+        queue: PIMOfflineWriteQueue
+    ) async throws -> PIMTask {
+        var optimistic = target
+        optimistic.syncedAt = now()
+        let record = reanchored(optimistic, in: collection)
+        try await store(record, in: collection, superseding: supersedingID)
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                sourceID: source.id,
+                payload: .updateTask(task: record, collection: collection),
+                localItemID: record.id,
+                itemTitle: record.title ?? "",
+                createdAt: now()
+            )
+        )
+        return record
+    }
+
+    private func performUpdate(
+        _ task: PIMTask,
+        in collection: PIMCollection,
+        source: PIMSource,
+        supersedingID: PIMTask.ID?
+    ) async throws -> PIMTask {
+        var updated = task
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
@@ -308,6 +434,7 @@ public actor PIMTaskWriteService {
                 )
             }
             updated.providerVersion = result.etag
+            updated.rawPayload = ics
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
@@ -316,7 +443,7 @@ public actor PIMTaskWriteService {
         try await store(
             record,
             in: collection,
-            superseding: task.id
+            superseding: supersedingID
         )
         return record
     }
@@ -341,14 +468,82 @@ public actor PIMTaskWriteService {
         guard canWrite(source: source, collection: collection) else {
             throw WriteError.notWritable
         }
-        var updated = task
+        var target = task
         if let stored = try await storedRecord(
             matching: task,
             in: collection
         ) {
-            updated.providerItemKey = stored.providerItemKey
-            updated.providerVersion = stored.providerVersion
+            target.providerItemKey = stored.providerItemKey
+            target.providerVersion = stored.providerVersion
         }
+        if let offlineQueue,
+           PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
+            var optimistic = target
+            optimistic.parentKey = parent ?? optimistic.parentKey
+            optimistic.syncedAt = now()
+            let record = reanchored(optimistic, in: collection)
+            try await store(record, in: collection, superseding: task.id)
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    sourceID: source.id,
+                    payload: .moveTask(
+                        task: record,
+                        parent: parent,
+                        previous: previous,
+                        collection: collection
+                    ),
+                    localItemID: record.id,
+                    itemTitle: record.title ?? "",
+                    createdAt: now()
+                )
+            )
+            return record
+        }
+        do {
+            return try await performMove(
+                target,
+                in: collection,
+                source: source,
+                parent: parent,
+                previous: previous,
+                supersedingID: task.id
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            var optimistic = target
+            optimistic.parentKey = parent ?? optimistic.parentKey
+            optimistic.syncedAt = now()
+            let record = reanchored(optimistic, in: collection)
+            try await store(record, in: collection, superseding: task.id)
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    sourceID: source.id,
+                    payload: .moveTask(
+                        task: record,
+                        parent: parent,
+                        previous: previous,
+                        collection: collection
+                    ),
+                    localItemID: record.id,
+                    itemTitle: record.title ?? "",
+                    createdAt: now()
+                )
+            )
+            return record
+        }
+    }
+
+    private func performMove(
+        _ task: PIMTask,
+        in collection: PIMCollection,
+        source: PIMSource,
+        parent: String?,
+        previous: String?,
+        supersedingID: PIMTask.ID?
+    ) async throws -> PIMTask {
+        var updated = task
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
@@ -390,7 +585,7 @@ public actor PIMTaskWriteService {
         try await store(
             record,
             in: collection,
-            superseding: task.id
+            superseding: supersedingID
         )
         return record
     }
@@ -415,6 +610,118 @@ public actor PIMTaskWriteService {
         else {
             throw WriteError.notWritable
         }
+        let stored = try await storedRecord(matching: task, in: collection)
+        var resolvedTask = task
+        if let stored {
+            resolvedTask.providerItemKey = stored.providerItemKey
+            resolvedTask.providerVersion = stored.providerVersion
+        }
+        let originIDs = [task.id, stored?.id, resolvedTask.id].compactMap { $0 }
+        let originLocalItemID = stored?.id ?? resolvedTask.id
+        if let offlineQueue,
+           PIMOfflineWriteOperation.isOfflinePendingKey(resolvedTask.providerItemKey) {
+            return try await enqueueOptimisticCrossCollectionMove(
+                resolvedTask,
+                originIDs: originIDs,
+                originLocalItemID: originLocalItemID,
+                to: target,
+                from: collection,
+                source: source,
+                queue: offlineQueue
+            )
+        }
+        do {
+            return try await performCrossCollectionMove(
+                resolvedTask,
+                to: target,
+                in: collection,
+                source: source,
+                supersedingTargetID: nil,
+                extraOriginIDs: [task.id, stored?.id].compactMap { $0 }
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            return try await enqueueOptimisticCrossCollectionMove(
+                resolvedTask,
+                originIDs: originIDs,
+                originLocalItemID: originLocalItemID,
+                to: target,
+                from: collection,
+                source: source,
+                queue: offlineQueue
+            )
+        }
+    }
+
+    private func enqueueOptimisticCrossCollectionMove(
+        _ resolvedTask: PIMTask,
+        originIDs: [PIMTask.ID],
+        originLocalItemID: String,
+        to target: PIMCollection,
+        from collection: PIMCollection,
+        source: PIMSource,
+        queue: PIMOfflineWriteQueue
+    ) async throws -> PIMTask {
+        let operationID = UUID()
+        let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
+            operationID: operationID
+        )
+        let optimistic = PIMTask(
+            id: PIMTask.makeID(
+                collectionID: target.id,
+                providerItemKey: pendingKey
+            ),
+            sourceID: source.id,
+            collectionID: target.id,
+            providerItemKey: pendingKey,
+            providerVersion: nil,
+            uid: "\(UUID().uuidString)@brev",
+            title: resolvedTask.title,
+            notes: resolvedTask.notes,
+            due: resolvedTask.due,
+            completedAt: resolvedTask.completedAt,
+            status: resolvedTask.status,
+            position: nil,
+            parentKey: nil,
+            links: resolvedTask.links,
+            rawPayload: nil,
+            providerUpdatedAt: resolvedTask.providerUpdatedAt,
+            syncedAt: now()
+        )
+        try await store(optimistic, in: target)
+        try await removeFromCache(
+            ids: originIDs,
+            sourceID: source.id,
+            collectionID: collection.id
+        )
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                id: operationID,
+                sourceID: source.id,
+                payload: .moveTaskCollection(
+                    task: resolvedTask,
+                    to: target,
+                    from: collection
+                ),
+                localItemID: optimistic.id,
+                originLocalItemID: originLocalItemID,
+                itemTitle: resolvedTask.title ?? "",
+                createdAt: now()
+            )
+        )
+        return optimistic
+    }
+
+    private func performCrossCollectionMove(
+        _ task: PIMTask,
+        to target: PIMCollection,
+        in collection: PIMCollection,
+        source: PIMSource,
+        supersedingTargetID: PIMTask.ID?,
+        extraOriginIDs: [PIMTask.ID]
+    ) async throws -> PIMTask {
         // A fresh record in the target: provider identity fields reset,
         // user-facing fields carry over. Parent links are list-scoped
         // on Google and UID-scoped on DAV — a moved task re-roots.
@@ -424,13 +731,19 @@ public actor PIMTaskWriteService {
         draft.providerVersion = nil
         draft.parentKey = nil
         draft.position = nil
-        let created = try await create(
+        let created = try await performCreate(
             draft,
             in: target,
-            source: source
+            source: source,
+            supersedingLocalID: supersedingTargetID
         )
         do {
-            try await delete(task, in: collection, source: source)
+            try await performDelete(
+                task,
+                extraRemovedIDs: extraOriginIDs,
+                in: collection,
+                source: source
+            )
         } catch {
             throw WriteError.conflict
         }
@@ -462,6 +775,58 @@ public actor PIMTaskWriteService {
             target.providerItemKey = stored.providerItemKey
             target.providerVersion = stored.providerVersion
         }
+        if let offlineQueue,
+           PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
+            try await removeFromCache(
+                ids: [task.id, stored?.id, target.id].compactMap { $0 },
+                sourceID: source.id,
+                collectionID: collection.id
+            )
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    sourceID: source.id,
+                    payload: .deleteTask(task: target, collection: collection),
+                    localItemID: target.id,
+                    itemTitle: target.title ?? "",
+                    createdAt: now()
+                )
+            )
+            return
+        }
+        do {
+            try await performDelete(
+                target,
+                extraRemovedIDs: [task.id, stored?.id].compactMap { $0 },
+                in: collection,
+                source: source
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            try await removeFromCache(
+                ids: [task.id, stored?.id, target.id].compactMap { $0 },
+                sourceID: source.id,
+                collectionID: collection.id
+            )
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    sourceID: source.id,
+                    payload: .deleteTask(task: target, collection: collection),
+                    localItemID: target.id,
+                    itemTitle: target.title ?? "",
+                    createdAt: now()
+                )
+            )
+        }
+    }
+
+    private func performDelete(
+        _ target: PIMTask,
+        extraRemovedIDs: [PIMTask.ID],
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws {
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
@@ -484,16 +849,246 @@ public actor PIMTaskWriteService {
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
-        var remaining = try await taskStore.tasks(
-            for: source.id,
+        var removedIDs = extraRemovedIDs
+        removedIDs.append(target.id)
+        removedIDs.append(
+            PIMTask.makeID(
+                collectionID: collection.id,
+                providerItemKey: target.providerItemKey
+            )
+        )
+        try await removeFromCache(
+            ids: removedIDs,
+            sourceID: source.id,
             collectionID: collection.id
         )
-        let removedIDs = [task.id, stored?.id].compactMap { $0 }
-        remaining.removeAll { removedIDs.contains($0.id) }
+    }
+
+    private func removeFromCache(
+        ids: [PIMTask.ID],
+        sourceID: PIMSource.ID,
+        collectionID: PIMCollection.ID
+    ) async throws {
+        var remaining = try await taskStore.tasks(
+            for: sourceID,
+            collectionID: collectionID
+        )
+        remaining.removeAll { ids.contains($0.id) }
         try await taskStore.saveTasks(
             remaining,
-            for: source.id,
-            collectionID: collection.id
+            for: sourceID,
+            collectionID: collectionID
+        )
+    }
+
+    // MARK: - Offline replay
+
+    /// Replays queued task writes for `sourceID` in strict FIFO order.
+    @discardableResult
+    public func replayPendingWrites(
+        for sourceID: PIMSource.ID
+    ) async -> PIMOfflineWriteReplaySummary {
+        guard let offlineQueue else { return PIMOfflineWriteReplaySummary() }
+        return await offlineQueue.replayPendingWrites(for: sourceID) { op, context in
+            await self.replayOperation(op, context: context)
+        }
+    }
+
+    /// Replays queued task writes across all tasks sources.
+    @discardableResult
+    public func replayAllPendingWrites() async -> PIMOfflineWriteReplaySummary {
+        guard offlineQueue != nil else { return PIMOfflineWriteReplaySummary() }
+        let sources = await (try? coordinator.allSources()) ?? []
+        var total = PIMOfflineWriteReplaySummary()
+        for source in sources where source.kind == .tasks {
+            let sub = await replayPendingWrites(for: source.id)
+            total.merge(sub)
+        }
+        return total
+    }
+
+    /// Executes one queued task operation during FIFO replay.
+    func replayOperation(
+        _ operation: PIMOfflineWriteOperation,
+        context: PIMOfflineWriteReplayContext
+    ) async -> PIMOfflineWriteReplayOutcome {
+        do {
+            guard let source = try await coordinator.source(id: operation.sourceID) else {
+                return .conflicted(
+                    reason: .rejectedByServer,
+                    message: WriteError.notWritable.errorDescription ?? ""
+                )
+            }
+            switch operation.payload {
+            case .createTask(let task, let collection):
+                guard canWrite(source: source, collection: collection) else {
+                    throw WriteError.notWritable
+                }
+                let created = try await performCreate(
+                    task,
+                    in: collection,
+                    source: source,
+                    supersedingLocalID: operation.localItemID
+                )
+                return .succeeded(
+                    rekeyedItemKey: created.providerItemKey,
+                    updatedVersion: created.providerVersion
+                )
+
+            case .updateTask(var task, let collection):
+                guard canWrite(source: source, collection: collection) else {
+                    throw WriteError.notWritable
+                }
+                var staleID: PIMTask.ID? = task.id
+                if let rekeyed = context.rekeyedItemKey {
+                    task.providerItemKey = rekeyed
+                    task.providerVersion = context.updatedVersion
+                } else if let updatedVersion = context.updatedVersion {
+                    task.providerVersion = updatedVersion
+                } else if context.resolveLatestPrecondition,
+                          let stored = try await storedRecord(matching: task, in: collection) {
+                    task.providerItemKey = stored.providerItemKey
+                    task.providerVersion = stored.providerVersion
+                    staleID = stored.id
+                }
+                let saved = try await performUpdate(
+                    task,
+                    in: collection,
+                    source: source,
+                    supersedingID: staleID
+                )
+                return .succeeded(
+                    rekeyedItemKey: saved.providerItemKey,
+                    updatedVersion: saved.providerVersion
+                )
+
+            case .moveTask(var task, let parent, let previous, let collection):
+                guard canWrite(source: source, collection: collection) else {
+                    throw WriteError.notWritable
+                }
+                var staleID: PIMTask.ID? = task.id
+                if let rekeyed = context.rekeyedItemKey {
+                    task.providerItemKey = rekeyed
+                    task.providerVersion = context.updatedVersion
+                } else if let updatedVersion = context.updatedVersion {
+                    task.providerVersion = updatedVersion
+                } else if context.resolveLatestPrecondition,
+                          let stored = try await storedRecord(matching: task, in: collection) {
+                    task.providerItemKey = stored.providerItemKey
+                    task.providerVersion = stored.providerVersion
+                    staleID = stored.id
+                }
+                let saved = try await performMove(
+                    task,
+                    in: collection,
+                    source: source,
+                    parent: parent,
+                    previous: previous,
+                    supersedingID: staleID
+                )
+                return .succeeded(
+                    rekeyedItemKey: saved.providerItemKey,
+                    updatedVersion: saved.providerVersion
+                )
+
+            case .moveTaskCollection(var task, let target, let origin):
+                guard canWrite(source: source, collection: origin),
+                      canWrite(source: source, collection: target)
+                else {
+                    throw WriteError.notWritable
+                }
+                var extraOriginIDs = [task.id]
+                if let rekeyed = context.rekeyedItemKey {
+                    task.providerItemKey = rekeyed
+                    task.providerVersion = context.updatedVersion
+                } else if let updatedVersion = context.updatedVersion {
+                    task.providerVersion = updatedVersion
+                } else if context.resolveLatestPrecondition,
+                          let stored = try await storedRecord(matching: task, in: origin) {
+                    task.providerItemKey = stored.providerItemKey
+                    task.providerVersion = stored.providerVersion
+                    extraOriginIDs.append(stored.id)
+                }
+                let created = try await performCrossCollectionMove(
+                    task,
+                    to: target,
+                    in: origin,
+                    source: source,
+                    supersedingTargetID: operation.localItemID,
+                    extraOriginIDs: extraOriginIDs
+                )
+                return .succeeded(
+                    rekeyedItemKey: created.providerItemKey,
+                    updatedVersion: created.providerVersion
+                )
+
+            case .deleteTask(var task, let collection):
+                guard canWrite(source: source, collection: collection) else {
+                    throw WriteError.notWritable
+                }
+                var extraIDs = [operation.localItemID, task.id]
+                if let rekeyed = context.rekeyedItemKey {
+                    task.providerItemKey = rekeyed
+                    task.providerVersion = context.updatedVersion
+                } else if let updatedVersion = context.updatedVersion {
+                    task.providerVersion = updatedVersion
+                } else if context.resolveLatestPrecondition,
+                          let stored = try await storedRecord(matching: task, in: collection) {
+                    task.providerItemKey = stored.providerItemKey
+                    task.providerVersion = stored.providerVersion
+                    extraIDs.append(stored.id)
+                }
+                try await performDelete(
+                    task,
+                    extraRemovedIDs: extraIDs,
+                    in: collection,
+                    source: source
+                )
+                return .succeeded()
+
+            default:
+                return .conflicted(
+                    reason: .rejectedByServer,
+                    message: WriteError.unsupportedProvider.errorDescription ?? ""
+                )
+            }
+        } catch {
+            return Self.mapReplayError(error)
+        }
+    }
+
+    private static func mapReplayError(_ error: any Error) -> PIMOfflineWriteReplayOutcome {
+        if PIMOfflineWriteErrorClassifier.shouldQueueOffline(error) {
+            return .deferred(
+                errorMessage: (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            )
+        }
+        if let writeError = error as? WriteError {
+            switch writeError {
+            case .conflict:
+                return .conflicted(
+                    reason: .preconditionFailed,
+                    message: writeError.errorDescription ?? error.localizedDescription
+                )
+            case .authenticationRequired, .missingCredential:
+                return .pausedForAuthentication(
+                    errorMessage: writeError.errorDescription ?? error.localizedDescription
+                )
+            case .notWritable, .invalidResponse, .unsupportedProvider:
+                return .conflicted(
+                    reason: .rejectedByServer,
+                    message: writeError.errorDescription ?? error.localizedDescription
+                )
+            case .transportFailed:
+                return .deferred(
+                    errorMessage: writeError.errorDescription ?? error.localizedDescription
+                )
+            }
+        }
+        return .conflicted(
+            reason: .rejectedByServer,
+            message: error.localizedDescription
         )
     }
 

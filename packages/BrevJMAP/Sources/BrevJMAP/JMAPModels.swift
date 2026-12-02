@@ -151,6 +151,12 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case invalidConfiguration
     /// No bearer token is stored in Keychain for this account.
     case missingToken
+    /// Server does not support RFC 8621 delayed sending (`maxDelayedSend == 0`).
+    case delayedSendUnsupported
+    /// Requested `sendAt` delay exceeds the server's advertised `maxDelayedSend` limit in seconds.
+    case delayedSendExceedsLimit(maxSeconds: Int)
+    /// Requested scheduled send date is not a valid finite timestamp.
+    case invalidScheduledSendDate
 
     /// Localized user-facing error message with zero secret material.
     public var errorDescription: String? {
@@ -219,6 +225,15 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "Saved JMAP account settings are incomplete or invalid.", bundle: .module)
         case .missingToken:
             String(localized: "JMAP API token is unavailable in Keychain.", bundle: .module)
+        case .delayedSendUnsupported:
+            String(localized: "This JMAP server does not support server-side scheduled sending.", bundle: .module)
+        case .delayedSendExceedsLimit(let maxSeconds):
+            String(
+                localized: "The scheduled send time exceeds this JMAP server's maximum delay (\(maxSeconds) seconds).",
+                bundle: .module
+            )
+        case .invalidScheduledSendDate:
+            String(localized: "The scheduled send time is not valid.", bundle: .module)
         }
     }
 
@@ -481,6 +496,75 @@ public struct JMAPSession: Codable, Equatable, Sendable {
             return accountInfo.accountCapabilities[JMAPCapability.submission] != nil
         }
         return primaryAccounts[JMAPCapability.submission] == accountID
+    }
+
+    /// Maximum server-side delayed-send window in seconds advertised under
+    /// `urn:ietf:params:jmap:submission` (`maxDelayedSend`, RFC 8621 §1.3.2).
+    ///
+    /// Checks the account-scoped capability object first (canonical RFC 8621 §1.3.2),
+    /// then falls back to the server-level capability object. Returns `0` when
+    /// delayed sending is absent, non-positive, or unsupported.
+    public func maxDelayedSend(forAccountID accountID: String) -> Int {
+        guard supportsSubmission(forAccountID: accountID) else { return 0 }
+        if let accountMax = accounts[accountID]?
+            .accountCapabilities[JMAPCapability.submission]?
+            .objectValue?["maxDelayedSend"]?.intValue {
+            return max(0, accountMax)
+        }
+        if let serverMax = capabilities[JMAPCapability.submission]?
+            .objectValue?["maxDelayedSend"]?.intValue {
+            return max(0, serverMax)
+        }
+        return 0
+    }
+
+    /// Maximum server-side delayed-send window in seconds for the primary mail account (`0` when unsupported).
+    public var maxDelayedSend: Int {
+        guard let primary = primaryMailAccountID else { return 0 }
+        return maxDelayedSend(forAccountID: primary)
+    }
+
+    /// SMTP submission extensions advertised under `urn:ietf:params:jmap:submission` (`submissionExtensions`, RFC 8621 §1.3.2).
+    public func submissionExtensions(forAccountID accountID: String) -> [String: [String]] {
+        let rawObject = accounts[accountID]?
+            .accountCapabilities[JMAPCapability.submission]?
+            .objectValue?["submissionExtensions"]?.objectValue
+            ?? capabilities[JMAPCapability.submission]?
+            .objectValue?["submissionExtensions"]?.objectValue
+        guard let rawObject else { return [:] }
+        var extensions: [String: [String]] = [:]
+        for (name, value) in rawObject {
+            if case .array(let items) = value {
+                extensions[name] = items.compactMap(\.stringValue)
+            }
+        }
+        return extensions
+    }
+
+    /// Whether `accountID` advertises SMTP `FUTURERELEASE` (RFC 4865) in `submissionExtensions`.
+    public func supportsFutureRelease(forAccountID accountID: String) -> Bool {
+        submissionExtensions(forAccountID: accountID).keys.contains {
+            $0.caseInsensitiveCompare("FUTURERELEASE") == .orderedSame
+        }
+    }
+
+    /// Effective capability map combining server-level capabilities with account-scoped capabilities for `accountID`.
+    public func mergedCapabilities(forAccountID accountID: String) -> [String: JMAPJSONValue] {
+        var merged = capabilities
+        guard let accountCaps = accounts[accountID]?.accountCapabilities else {
+            return merged
+        }
+        for (key, value) in accountCaps {
+            if case .object(var baseObj) = merged[key], case .object(let accountObj) = value {
+                for (subKey, subValue) in accountObj {
+                    baseObj[subKey] = subValue
+                }
+                merged[key] = .object(baseObj)
+            } else {
+                merged[key] = value
+            }
+        }
+        return merged
     }
 
     /// Maximum single-blob upload size in bytes advertised in core capabilities, if present.
