@@ -268,6 +268,8 @@ extension SettingsSection {
                 String(localized: "Sender icons are explicit", bundle: .module),
                 String(localized: "AI Writer requires consent", bundle: .module),
                 String(localized: "Remote content allowlist", bundle: .module),
+                String(localized: "Spotlight search", bundle: .module),
+                String(localized: "Index cached mail in Spotlight", bundle: .module),
                 String(localized: "Review Privacy & Convenience Choices…", bundle: .module),
             ]
         case .agentAccess: return [

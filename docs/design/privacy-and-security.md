@@ -84,6 +84,11 @@ Every external network call Brev makes is either core to an account the user add
 - Read tools are cache-only, exclude Trash/Spam, and redact sign-in codes/links; write tools require per-call in-app approval with a 60-second fail-closed timeout; `send_message`, `delete_message`, and settings/credential mutations are permanently excluded.
 - Bounded 1,000-entry backup-excluded local audit log (`agent-access-audit.json`) never records bodies, snippets, credentials, or unresolved caller-supplied IDs.
 
+## On-Device Spotlight Search & Apple Handoff
+
+- **CoreSpotlight indexing (`CoreSpotlightIndexer`, `SpotlightIndexingSettings`):** Opt-in, device-local, **off by default**, and excluded from iCloud preference sync (`PreferenceSyncAllowlist`) and `.brevbackup`. Indexes only already-cached headers locally with zero network calls, stays disabled in mock/demo mode, excludes Trash and Spam, redacts detected sign-in codes/links via `SignInCodeDetector`, and purges immediately on opt-out, account removal, or deletion/Trash/Spam moves.
+- **Apple Handoff (`BrevHandoffActivity`):** Advertises `eu.brevmail.brev.view-message` and `eu.brevmail.brev.compose` via Apple's system `NSUserActivity` Continuity transport outside mock/demo mode (`isEligibleForSearch = false`, `isEligibleForPublicIndexing = false`) with bounded, credential-free payloads and local account validation on continuation; adds zero Brev-operated network endpoints.
+
 ## GDPR & Crash Reporting
 
 - **Controller:** Ogard Labs (`privacy@brevmail.eu`). Right to erasure is uninstalling the app; mail stays on the user's provider.

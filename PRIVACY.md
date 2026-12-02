@@ -1194,6 +1194,34 @@ TCP or UDP ports and makes no network requests of its own.
 **Allow local agents to access Brev** (or turn off individual accounts).
 Defaults to off.
 
+## On-device Spotlight search (opt-in, local-only)
+
+Brev's optional Spotlight search indexing (`Settings → Privacy & Security →
+Privacy → Index cached mail in Spotlight`) is **off by default**, device-local,
+and excluded from iCloud preference sync and `.brevbackup` exports/restores.
+When enabled outside mock/demo mode, Brev indexes only already-cached mail
+headers (subject, sender, recipients, date, and preview snippet) in the local
+CoreSpotlight store with zero network calls. Trash and Spam folders are
+excluded, detected sign-in codes and sign-in links are redacted before indexing,
+and credentials or tokens are never indexed. Turning the toggle off purges
+Brev's Spotlight index immediately; removing an account purges that account's
+Spotlight domain; deleting messages or moving them to Trash or Spam removes
+those items immediately.
+
+## Apple Handoff (Apple Continuity)
+
+When viewing a message or composing a draft on macOS or iOS outside mock/demo
+mode, Brev advertises an `NSUserActivity` (`eu.brevmail.brev.view-message` or
+`eu.brevmail.brev.compose`) eligible for Apple Handoff so you can continue the
+same message or draft on another signed-in Apple device through Apple
+Continuity. Handoff payloads contain only bounded, non-secret fields (local
+account/folder/message identifiers, recipients, subject, and a bounded plain-text
+draft body) and never include passwords, OAuth tokens, or API keys. Continuing a
+handed-off activity requires that the referenced account already exists locally
+on the receiving device. Handoff uses Apple's system Continuity transport and
+adds no Brev-operated network endpoints; it can be disabled globally in macOS or
+iOS System Settings → General → AirDrop & Handoff.
+
 ## Children
 
 Brev does not target users under 16. Brev has no sign-up of its own;
