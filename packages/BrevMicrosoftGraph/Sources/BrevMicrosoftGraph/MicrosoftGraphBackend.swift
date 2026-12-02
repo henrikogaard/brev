@@ -22,8 +22,9 @@ import Foundation
 /// explicitly added shared/delegated mailboxes routed via `/users/{mailbox}/...`.
 public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProviding,
     CachedConversationProviding, CachedMessageHeaderProviding, CachedMessageBodyProviding,
-    CachedListUnsubscribeProviding, MailboxBackgroundRefreshing, ProviderLabelCatalogManaging,
-    MessageLabelManaging, ServerSearchSyntaxProviding, SyncHealthReporting, @unchecked Sendable {
+    CachedListUnsubscribeProviding, LocalDraftAttachmentProviding, MailboxBackgroundRefreshing,
+    ProviderLabelCatalogManaging, MessageLabelManaging, ServerSearchSyntaxProviding,
+    SyncHealthReporting, @unchecked Sendable {
     private static let defaultPageSize = 50
     private static let maxFreshDeliveryWindow: TimeInterval = 15 * 60
 
@@ -35,21 +36,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     private let grantedScopes: Set<String>
     private let now: @Sendable () -> Date
 
-    private struct StagedAttachment: Sendable {
-        let id: String
-        let filename: String
-        let mimeType: String
-        let data: Data
-        let isInline: Bool
-        let contentID: String?
-    }
-
     private let lock = NSLock()
     private var isConnected = false
     private var activeMailboxID: String
     private var profile: MicrosoftGraphUserProfile?
     private var cachedSharedMailboxes: [MicrosoftGraphSharedMailboxRecord] = []
-    private var stagedAttachmentsByDraftID: [String: [StagedAttachment]] = [:]
+    private var stagedAttachmentsByID: [String: MicrosoftGraphStagedAttachment] = [:]
     private var draftRemoteIDByLocalID: [String: String] = [:]
     private var stagedDraftsByRemoteID: [String: Draft] = [:]
     private var freshDeliveries: [String: Date] = [:]
@@ -932,50 +924,150 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     public func save(draft: Draft, sourceID: MailSourceID) async throws -> Draft {
         try requireConnected()
         let scope = try await resolveScope(for: sourceID)
-        let payload = buildDraftPayload(from: draft, includeAttachments: false)
-        let staged = stagedAttachments(for: draft)
+        let payload = buildDraftPayload(from: draft, stagedUploads: [])
 
         do {
+            let existingRemoteID: String? = if let explicit = draft.remoteID {
+                explicit
+            } else if let inMemory = lock.withLock({ draftRemoteIDByLocalID[draft.id] }) {
+                inMemory
+            } else {
+                try await store.stagedDraft(
+                    idOrRemoteID: draft.id,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
+                )?.remoteID
+            }
+
             let savedMessage: MicrosoftGraphMessage
-            if let existingRemoteID = draft.remoteID ?? lock.withLock({ draftRemoteIDByLocalID[draft.id] }) {
+            if let existingRemoteID {
                 savedMessage = try await client.updateDraft(id: existingRemoteID, payload: payload, scope: scope)
             } else {
                 savedMessage = try await client.createDraft(payload, scope: scope)
             }
 
-            var uploadedAttachmentIDs: [String] = []
-            for item in staged {
-                let upload = MicrosoftGraphFileAttachmentUpload(
-                    name: item.filename,
-                    contentType: item.mimeType,
-                    data: item.data,
-                    isInline: item.isInline,
-                    contentId: item.contentID
+            let candidateDraftIDs = Set([draft.id, existingRemoteID, savedMessage.id].compactMap { $0 })
+            let allStagedForDraft = try await loadStagedAttachments(forDraftIDs: candidateDraftIDs, scope: scope)
+            var stagedByID = Dictionary(uniqueKeysWithValues: allStagedForDraft.map { ($0.id, $0) })
+            let wantedIDs = draft.attachmentIDs
+            let wantedIDSet = Set(wantedIDs)
+
+            // Reconcile remote attachments when updating an existing remote draft so
+            // attachments/inline images removed by the user are deleted server-side.
+            if existingRemoteID != nil {
+                var keptRemoteAttachmentIDs = Set<String>()
+                for id in wantedIDs {
+                    if let staged = stagedByID[id] {
+                        if let remoteAttID = staged.remoteAttachmentID {
+                            keptRemoteAttachmentIDs.insert(remoteAttID)
+                        }
+                    } else {
+                        keptRemoteAttachmentIDs.insert(id)
+                    }
+                }
+                let remoteAttachments = try await client.listAttachments(messageID: savedMessage.id, scope: scope)
+                for remoteAttachment in remoteAttachments where !keptRemoteAttachmentIDs.contains(remoteAttachment.id) {
+                    try await client.deleteAttachment(
+                        messageID: savedMessage.id,
+                        attachmentID: remoteAttachment.id,
+                        scope: scope
+                    )
+                }
+            }
+
+            let removedLocalIDs = allStagedForDraft.map(\.id).filter { !wantedIDSet.contains($0) }
+            if !removedLocalIDs.isEmpty {
+                try await store.removeStagedAttachments(
+                    ids: removedLocalIDs,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
                 )
-                let uploaded = try await client.addAttachment(
-                    messageID: savedMessage.id,
-                    attachment: upload,
-                    scope: scope
-                )
-                uploadedAttachmentIDs.append(uploaded.id)
+                lock.withLock {
+                    for id in removedLocalIDs {
+                        stagedAttachmentsByID.removeValue(forKey: id)
+                    }
+                }
+            }
+
+            // Upload newly staged attachments (matching both local and remote draft IDs)
+            // while keeping local staged payloads intact for LocalDraftAttachmentProviding.
+            for id in wantedIDs {
+                guard var item = stagedByID[id] else { continue }
+                if item.remoteAttachmentID == nil {
+                    let upload = MicrosoftGraphFileAttachmentUpload(
+                        name: item.filename,
+                        contentType: item.mimeType,
+                        data: item.data,
+                        isInline: item.isInline,
+                        contentId: item.contentID
+                    )
+                    let uploaded = try await client.addAttachment(
+                        messageID: savedMessage.id,
+                        attachment: upload,
+                        scope: scope
+                    )
+                    item.remoteAttachmentID = uploaded.id
+                }
+                if item.draftID != draft.id || stagedByID[id]?.remoteAttachmentID != item.remoteAttachmentID {
+                    item.draftID = draft.id
+                    try await store.upsertStagedAttachment(
+                        item,
+                        accountID: account.id,
+                        mailboxKey: scope.mailboxKey
+                    )
+                    stagedByID[id] = item
+                    lock.withLock {
+                        stagedAttachmentsByID[id] = item
+                    }
+                }
             }
 
             var updatedDraft = draft
             updatedDraft.remoteID = savedMessage.id
-            if !uploadedAttachmentIDs.isEmpty {
-                updatedDraft.attachmentIDs = uploadedAttachmentIDs
-            }
+            try await store.upsertStagedDraft(
+                updatedDraft,
+                remoteID: savedMessage.id,
+                accountID: account.id,
+                mailboxKey: scope.mailboxKey
+            )
             lock.withLock {
                 draftRemoteIDByLocalID[draft.id] = savedMessage.id
                 stagedDraftsByRemoteID[savedMessage.id] = updatedDraft
-                stagedAttachmentsByDraftID.removeValue(forKey: draft.id)
             }
+
             let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
             let draftsFolderID = savedMessage.parentFolderId
                 ?? folders.first(where: { $0.role == .drafts })?.id
                 ?? "drafts"
+            var header = savedMessage.toMessageHeader(fallbackFolderID: draftsFolderID)
+            if !updatedDraft.attachmentIDs.isEmpty, !header.hasAttachments {
+                header = MessageHeader(
+                    id: header.id,
+                    threadID: header.threadID,
+                    folderID: header.folderID,
+                    from: header.from,
+                    replyTo: header.replyTo,
+                    to: header.to,
+                    cc: header.cc,
+                    bcc: header.bcc,
+                    subject: header.subject,
+                    snippet: header.snippet,
+                    date: header.date,
+                    internalDate: header.internalDate,
+                    isRead: header.isRead,
+                    isFlagged: header.isFlagged,
+                    isAnswered: header.isAnswered,
+                    isForwarded: header.isForwarded,
+                    hasAttachments: true,
+                    flagColor: header.flagColor,
+                    messageID: header.messageID,
+                    inReplyTo: header.inReplyTo,
+                    references: header.references,
+                    labels: header.labels
+                )
+            }
             try await store.upsertMessages(
-                [savedMessage.toMessageHeader(fallbackFolderID: draftsFolderID)],
+                [header],
                 accountID: account.id,
                 mailboxKey: scope.mailboxKey
             )
@@ -991,8 +1083,68 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     }
 
     public func draft(for messageID: String, sourceID: MailSourceID) async throws -> Draft? {
-        _ = try await resolveScope(for: sourceID)
-        return lock.withLock { stagedDraftsByRemoteID[messageID] }
+        let scope = try await resolveScope(for: sourceID)
+        if let cached = lock.withLock({ () -> Draft? in
+            if let byRemote = stagedDraftsByRemoteID[messageID] {
+                return byRemote
+            }
+            if let mappedRemote = draftRemoteIDByLocalID[messageID],
+               let byMapped = stagedDraftsByRemoteID[mappedRemote] {
+                return byMapped
+            }
+            return stagedDraftsByRemoteID.values.first(where: { $0.id == messageID })
+        }) {
+            return cached
+        }
+        return try await store.stagedDraft(
+            idOrRemoteID: messageID,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+    }
+
+    /// Read-only access to a saved draft's complete locally staged payloads (zero network calls).
+    public func localDraftAttachments(for draft: Draft) async throws -> [MIMEMessageAttachment] {
+        try await localDraftAttachments(for: draft, sourceID: activeSourceID())
+    }
+
+    /// Source-scoped read-only access to a saved draft's locally staged payloads (zero network calls).
+    public func localDraftAttachments(
+        for draft: Draft,
+        sourceID: MailSourceID
+    ) async throws -> [MIMEMessageAttachment] {
+        let scope = try await resolveScope(for: sourceID)
+        let canonical = try await canonicalStagedDraft(for: draft, scope: scope)
+        guard canonical == draft else {
+            throw MailBackendError.notFound(id: draft.id)
+        }
+        let candidateDraftIDs = Set([draft.id, draft.remoteID, canonical?.remoteID].compactMap { $0 })
+        var result: [MIMEMessageAttachment] = []
+        for id in draft.attachmentIDs {
+            let staged: MicrosoftGraphStagedAttachment? = if let cached = lock.withLock({ stagedAttachmentsByID[id] }) {
+                cached
+            } else {
+                try await store.stagedAttachment(
+                    id: id,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
+                )
+            }
+            guard let staged, candidateDraftIDs.contains(staged.draftID) else {
+                throw MailBackendError.notFound(id: id)
+            }
+            result.append(
+                MIMEMessageAttachment(
+                    id: staged.id,
+                    filename: staged.filename,
+                    mimeType: staged.mimeType,
+                    data: staged.data,
+                    isInline: staged.isInline,
+                    contentID: staged.contentID
+                )
+            )
+        }
+        return result
     }
 
     public func uploadAttachment(
@@ -1017,18 +1169,22 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         mimeType: String,
         sourceID: MailSourceID
     ) async throws -> String {
-        _ = try await resolveScope(for: sourceID)
+        let scope = try await resolveScope(for: sourceID)
+        let canonicalDraftID = await resolveCanonicalLocalDraftID(for: draftID, scope: scope)
         let attachmentID = "staged-\(UUID().uuidString)"
-        let item = StagedAttachment(
+        let item = MicrosoftGraphStagedAttachment(
             id: attachmentID,
+            draftID: canonicalDraftID,
+            remoteAttachmentID: nil,
             filename: filename,
             mimeType: mimeType,
             data: data,
             isInline: false,
             contentID: nil
         )
+        try await store.upsertStagedAttachment(item, accountID: account.id, mailboxKey: scope.mailboxKey)
         lock.withLock {
-            stagedAttachmentsByDraftID[draftID, default: []].append(item)
+            stagedAttachmentsByID[attachmentID] = item
         }
         return attachmentID
     }
@@ -1058,18 +1214,22 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         data: Data,
         sourceID: MailSourceID
     ) async throws -> String {
-        _ = try await resolveScope(for: sourceID)
+        let scope = try await resolveScope(for: sourceID)
+        let canonicalDraftID = await resolveCanonicalLocalDraftID(for: draftID, scope: scope)
         let attachmentID = "inline-\(UUID().uuidString)"
-        let item = StagedAttachment(
+        let item = MicrosoftGraphStagedAttachment(
             id: attachmentID,
+            draftID: canonicalDraftID,
+            remoteAttachmentID: nil,
             filename: filename,
             mimeType: mimeType,
             data: data,
             isInline: true,
             contentID: contentID
         )
+        try await store.upsertStagedAttachment(item, accountID: account.id, mailboxKey: scope.mailboxKey)
         lock.withLock {
-            stagedAttachmentsByDraftID[draftID, default: []].append(item)
+            stagedAttachmentsByID[attachmentID] = item
         }
         return attachmentID
     }
@@ -1080,17 +1240,47 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     public func discard(draftID: String, sourceID: MailSourceID) async throws {
         let scope = try await resolveScope(for: sourceID)
-        let remoteID = lock.withLock { () -> String? in
-            stagedAttachmentsByDraftID.removeValue(forKey: draftID)
+        let persistedDraft = try? await store.stagedDraft(
+            idOrRemoteID: draftID,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+        let (remoteID, draftKeys): (String?, Set<String>) = lock.withLock {
+            var keys: Set<String> = [draftID]
+            if let persistedDraft {
+                keys.insert(persistedDraft.id)
+                if let remote = persistedDraft.remoteID { keys.insert(remote) }
+            }
+            var resolvedRemote = persistedDraft?.remoteID
             if let mapped = draftRemoteIDByLocalID.removeValue(forKey: draftID) {
                 stagedDraftsByRemoteID.removeValue(forKey: mapped)
-                return mapped
+                keys.insert(mapped)
+                resolvedRemote = mapped
             }
-            if stagedDraftsByRemoteID.removeValue(forKey: draftID) != nil {
-                return draftID
+            if let byRemote = stagedDraftsByRemoteID.removeValue(forKey: draftID) {
+                draftRemoteIDByLocalID.removeValue(forKey: byRemote.id)
+                keys.insert(byRemote.id)
+                resolvedRemote = draftID
             }
-            return nil
+            if let persistedLocal = persistedDraft?.id {
+                draftRemoteIDByLocalID.removeValue(forKey: persistedLocal)
+            }
+            if let resolvedRemote {
+                stagedDraftsByRemoteID.removeValue(forKey: resolvedRemote)
+            }
+            stagedAttachmentsByID = stagedAttachmentsByID.filter { !keys.contains($0.value.draftID) }
+            return (resolvedRemote, keys)
         }
+        try? await store.removeStagedDraft(
+            idOrRemoteID: draftID,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+        try? await store.removeStagedAttachments(
+            forDraftIDs: draftKeys,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
         if let remoteID {
             try requireConnected()
             do {
@@ -1118,15 +1308,38 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         let scope = try await resolveScope(for: sourceID)
 
         do {
-            if let existingRemoteID = draft.remoteID ?? lock.withLock({ draftRemoteIDByLocalID[draft.id] }) {
+            let existingRemoteID: String? = if let explicit = draft.remoteID {
+                explicit
+            } else if let inMemory = lock.withLock({ draftRemoteIDByLocalID[draft.id] }) {
+                inMemory
+            } else {
+                try await store.stagedDraft(
+                    idOrRemoteID: draft.id,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
+                )?.remoteID
+            }
+
+            if let existingRemoteID {
                 let updated = try await save(draft: draft, sourceID: sourceID)
                 let sendID = updated.remoteID ?? existingRemoteID
                 try await client.sendDraft(id: sendID, scope: scope)
+                let draftKeys: Set<String> = [draft.id, existingRemoteID, sendID]
                 lock.withLock {
                     draftRemoteIDByLocalID.removeValue(forKey: draft.id)
                     stagedDraftsByRemoteID.removeValue(forKey: sendID)
-                    stagedAttachmentsByDraftID.removeValue(forKey: draft.id)
+                    stagedAttachmentsByID = stagedAttachmentsByID.filter { !draftKeys.contains($0.value.draftID) }
                 }
+                try? await store.removeStagedDraft(
+                    idOrRemoteID: sendID,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
+                )
+                try? await store.removeStagedAttachments(
+                    forDraftIDs: draftKeys,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
+                )
                 try? await store.removeMessages(
                     ids: [sendID],
                     accountID: account.id,
@@ -1134,14 +1347,21 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 )
                 return SendResult(sentMessageID: sendID)
             } else {
-                let payload = buildDraftPayload(from: draft, includeAttachments: true)
+                let draftKeys = Set([draft.id, draft.remoteID].compactMap { $0 })
+                let staged = try await wantedStagedAttachments(for: draft, candidateDraftIDs: draftKeys, scope: scope)
+                let payload = buildDraftPayload(from: draft, stagedUploads: staged)
                 try await client.sendMail(
                     MicrosoftGraphSendMailRequest(message: payload, saveToSentItems: true),
                     scope: scope
                 )
-                _ = lock.withLock {
-                    stagedAttachmentsByDraftID.removeValue(forKey: draft.id)
+                lock.withLock {
+                    stagedAttachmentsByID = stagedAttachmentsByID.filter { !draftKeys.contains($0.value.draftID) }
                 }
+                try? await store.removeStagedAttachments(
+                    forDraftIDs: draftKeys,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
+                )
                 return SendResult(sentMessageID: draft.id)
             }
         } catch let error as DraftValidationError {
@@ -1618,6 +1838,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
              ObjectIdentifier(CachedMessageHeaderProviding.self),
              ObjectIdentifier(CachedMessageBodyProviding.self),
              ObjectIdentifier(CachedListUnsubscribeProviding.self),
+             ObjectIdentifier(LocalDraftAttachmentProviding.self),
              ObjectIdentifier(MailboxBackgroundRefreshing.self),
              ObjectIdentifier(ProviderLabelCatalogManaging.self),
              ObjectIdentifier(MessageLabelManaging.self),
@@ -1636,11 +1857,13 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             accountID: account.id,
             mailboxKey: scope.mailboxKey
         )
+        var isFullSnapshotReset = (existingDeltaLink == nil)
         let delta: MicrosoftGraphFolderDeltaResult
         do {
             delta = try await client.deltaFolders(scope: scope, deltaLink: existingDeltaLink)
         } catch MicrosoftGraphError.syncTokenExpired {
             try await store.setFolderDeltaLink(nil, accountID: account.id, mailboxKey: scope.mailboxKey)
+            isFullSnapshotReset = true
             delta = try await client.deltaFolders(scope: scope, deltaLink: nil)
         }
 
@@ -1650,7 +1873,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             .filter { $0.isHidden != true }
             .map { $0.toDomainFolder(knownFolderIDs: knownIDs) }
 
-        if existingDeltaLink == nil {
+        if isFullSnapshotReset {
             try await store.replaceFolders(visibleUpserts, accountID: account.id, mailboxKey: scope.mailboxKey)
         } else {
             if !delta.removedIDs.isEmpty {
@@ -1676,7 +1899,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             mailboxKey: scope.mailboxKey,
             folderID: folder.id
         )
-        let isIncremental = existingDeltaLink != nil
+        var isFullSnapshotReset = (existingDeltaLink == nil)
         let delta: MicrosoftGraphMessageDeltaResult
         do {
             delta = try await client.deltaMessages(
@@ -1692,6 +1915,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 mailboxKey: scope.mailboxKey,
                 folderID: folder.id
             )
+            isFullSnapshotReset = true
             delta = try await client.deltaMessages(
                 folderID: folder.id,
                 scope: scope,
@@ -1700,19 +1924,34 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             )
         }
 
-        if !delta.removedIDs.isEmpty {
+        let liveIDs = Set(delta.upserted.map(\.id))
+        var removedIDs = Set(delta.removedIDs)
+        if isFullSnapshotReset {
+            let cachedInFolder = try await store.boundedMessages(
+                accountID: account.id,
+                mailboxKey: scope.mailboxKey,
+                folderID: folder.id,
+                since: nil,
+                limit: Int.max
+            )
+            for cached in cachedInFolder where !liveIDs.contains(cached.id) {
+                removedIDs.insert(cached.id)
+            }
+        }
+        if !removedIDs.isEmpty {
+            let sortedRemovedIDs = removedIDs.sorted()
             try await store.removeMessages(
-                ids: delta.removedIDs,
+                ids: sortedRemovedIDs,
                 accountID: account.id,
                 mailboxKey: scope.mailboxKey
             )
-            emit(.messagesRemoved(folderID: folder.id, messageIDs: delta.removedIDs))
+            emit(.messagesRemoved(folderID: folder.id, messageIDs: sortedRemovedIDs))
         }
         if !delta.upserted.isEmpty {
             let headers = delta.upserted.map { $0.toMessageHeader(fallbackFolderID: folder.id) }
             try await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
             let ids = headers.map(\.id)
-            if isIncremental {
+            if !isFullSnapshotReset {
                 let timestamp = now()
                 lock.withLock {
                     for id in ids {
@@ -1786,7 +2025,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     private func buildDraftPayload(
         from draft: Draft,
-        includeAttachments: Bool
+        stagedUploads: [MicrosoftGraphStagedAttachment]
     ) -> MicrosoftGraphDraftPayload {
         var headers: [MicrosoftGraphInternetMessageHeader] = []
         if let inReplyTo = draft.inReplyToMessageID?.trimmingCharacters(in: .whitespacesAndNewlines), !inReplyTo.isEmpty {
@@ -1794,23 +2033,17 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             headers.append(MicrosoftGraphInternetMessageHeader(name: "In-Reply-To", value: formatted))
             headers.append(MicrosoftGraphInternetMessageHeader(name: "References", value: formatted))
         }
-        let uploads: [MicrosoftGraphFileAttachmentUpload]? = if includeAttachments {
-            {
-                let staged = stagedAttachments(for: draft)
-                guard !staged.isEmpty else { return nil }
-                return staged.map {
-                    MicrosoftGraphFileAttachmentUpload(
-                        name: $0.filename,
-                        contentType: $0.mimeType,
-                        data: $0.data,
-                        isInline: $0.isInline,
-                        contentId: $0.contentID
-                    )
-                }
-            }()
-        } else {
-            nil
-        }
+        let uploads: [MicrosoftGraphFileAttachmentUpload]? = stagedUploads.isEmpty
+            ? nil
+            : stagedUploads.map {
+                MicrosoftGraphFileAttachmentUpload(
+                    name: $0.filename,
+                    contentType: $0.mimeType,
+                    data: $0.data,
+                    isInline: $0.isInline,
+                    contentId: $0.contentID
+                )
+            }
         return MicrosoftGraphDraftPayload(
             subject: draft.subject,
             body: MicrosoftGraphItemBody(contentType: "html", content: draft.htmlBody),
@@ -1822,13 +2055,82 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         )
     }
 
-    private func stagedAttachments(for draft: Draft) -> [StagedAttachment] {
-        lock.withLock {
-            let staged = stagedAttachmentsByDraftID[draft.id] ?? []
-            guard !draft.attachmentIDs.isEmpty else { return staged }
-            let allowed = Set(draft.attachmentIDs)
-            return staged.filter { allowed.contains($0.id) }
+    private func resolveCanonicalLocalDraftID(
+        for draftID: String,
+        scope: MicrosoftGraphMailboxScope
+    ) async -> String {
+        if let inMemory = lock.withLock({ stagedDraftsByRemoteID[draftID]?.id }) {
+            return inMemory
         }
+        if let persisted = try? await store.stagedDraft(
+            idOrRemoteID: draftID,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        ) {
+            return persisted.id
+        }
+        return draftID
+    }
+
+    private func canonicalStagedDraft(
+        for draft: Draft,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> Draft? {
+        if let inMemory = lock.withLock({ () -> Draft? in
+            if let remoteID = draft.remoteID, let byRemote = stagedDraftsByRemoteID[remoteID] {
+                return byRemote
+            }
+            if let mappedRemote = draftRemoteIDByLocalID[draft.id],
+               let byMapped = stagedDraftsByRemoteID[mappedRemote] {
+                return byMapped
+            }
+            return stagedDraftsByRemoteID.values.first(where: { $0.id == draft.id })
+        }) {
+            return inMemory
+        }
+        if let remoteID = draft.remoteID,
+           let byRemote = try await store.stagedDraft(
+               idOrRemoteID: remoteID,
+               accountID: account.id,
+               mailboxKey: scope.mailboxKey
+           ) {
+            return byRemote
+        }
+        return try await store.stagedDraft(
+            idOrRemoteID: draft.id,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+    }
+
+    private func loadStagedAttachments(
+        forDraftIDs draftIDs: Set<String>,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> [MicrosoftGraphStagedAttachment] {
+        let persisted = try await store.stagedAttachments(
+            forDraftIDs: draftIDs,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+        var merged = Dictionary(uniqueKeysWithValues: persisted.map { ($0.id, $0) })
+        let inMemory = lock.withLock {
+            stagedAttachmentsByID.values.filter { draftIDs.contains($0.draftID) }
+        }
+        for item in inMemory {
+            merged[item.id] = item
+        }
+        return Array(merged.values)
+    }
+
+    private func wantedStagedAttachments(
+        for draft: Draft,
+        candidateDraftIDs: Set<String>,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> [MicrosoftGraphStagedAttachment] {
+        guard !draft.attachmentIDs.isEmpty else { return [] }
+        let all = try await loadStagedAttachments(forDraftIDs: candidateDraftIDs, scope: scope)
+        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        return draft.attachmentIDs.compactMap { byID[$0] }
     }
 
     private func activeSourceID() -> MailSourceID {

@@ -87,10 +87,21 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
     var categoriesByScope: [String: [MicrosoftGraphOutlookCategory]] = [
         "me": [MicrosoftGraphOutlookCategory(id: "cat-1", displayName: "Projects", color: "preset7")]
     ]
+    var expireNextMessageDeltaForFolders: Set<String> = []
     private(set) var recordedCalls: [String] = []
     private(set) var sentDraftScopes: [(id: String, scope: MicrosoftGraphMailboxScope)] = []
     private(set) var sentMailScopes: [MicrosoftGraphMailboxScope] = []
+    private(set) var deletedAttachments: [(messageID: String, attachmentID: String)] = []
     private var nextIDCounter = 1
+    private var deltaCounter = 0
+
+    func setExpireNextMessageDelta(for folderID: String) {
+        expireNextMessageDeltaForFolders.insert(folderID)
+    }
+
+    func attachments(for messageID: String) -> [MicrosoftGraphAttachment] {
+        attachmentsByMessageID[messageID] ?? []
+    }
 
     func setNetworkOffline(_ offline: Bool) {
         shouldFailNetwork = offline
@@ -183,11 +194,15 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
         pageSize: Int
     ) async throws -> MicrosoftGraphMessageDeltaResult {
         try guardOnline("deltaMessages:\(scope.mailboxKey):\(folderID)")
+        if deltaLink != nil, expireNextMessageDeltaForFolders.remove(folderID) != nil {
+            throw MicrosoftGraphError.syncTokenExpired
+        }
+        deltaCounter += 1
         let items = (messagesByScope[scope.mailboxKey] ?? []).filter { $0.parentFolderId == folderID }
         return MicrosoftGraphMessageDeltaResult(
             upserted: items,
             removedIDs: [],
-            deltaLink: "https://graph.microsoft.com/v1.0/me/mailFolders/\(folderID)/messages/delta?$deltatoken=d1"
+            deltaLink: "https://graph.microsoft.com/v1.0/me/mailFolders/\(folderID)/messages/delta?$deltatoken=d\(deltaCounter)"
         )
     }
 
@@ -324,7 +339,7 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
     ) async throws -> MicrosoftGraphAttachment {
         try guardOnline("addAttachment:\(scope.mailboxKey):\(messageID)")
         nextIDCounter += 1
-        return MicrosoftGraphAttachment(
+        let uploaded = MicrosoftGraphAttachment(
             id: "att-\(nextIDCounter)",
             name: attachment.name,
             contentType: attachment.contentType,
@@ -332,10 +347,14 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
             contentId: attachment.contentId,
             contentBytes: attachment.contentBytes
         )
+        attachmentsByMessageID[messageID, default: []].append(uploaded)
+        return uploaded
     }
 
     func deleteAttachment(messageID: String, attachmentID: String, scope: MicrosoftGraphMailboxScope) async throws {
         try guardOnline("deleteAttachment:\(scope.mailboxKey):\(attachmentID)")
+        deletedAttachments.append((messageID, attachmentID))
+        attachmentsByMessageID[messageID]?.removeAll { $0.id == attachmentID }
     }
 
     func sendDraft(id: String, scope: MicrosoftGraphMailboxScope) async throws {
@@ -750,6 +769,215 @@ struct MicrosoftGraphBackendTests {
         #expect(await tokenStore.token(for: connected.account.id) == nil)
         #expect(await configStore.configuration(for: connected.account.id) == nil)
         #expect(try await sqliteStore.folders(accountID: connected.account.id, mailboxKey: "me").isEmpty)
+    }
+
+    @Test("staged attachment uploaded under remote draft ID uploads on save and send")
+    func stagedAttachmentUnderRemoteDraftIDUploadsOnSaveAndSend() async throws {
+        let account = Self.makeAccount()
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let client = MockGraphClient()
+        let backend = MicrosoftGraphBackend(account: account, client: client, store: store)
+        try await backend.connect()
+        let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
+
+        // Mirrors ComposeView.persistDraft: save draft first, then uploadAttachment(draftID: saved.remoteID!).
+        let initial = Draft(
+            id: "local-draft-att",
+            to: [Correspondent(email: "alex@contoso.com")],
+            subject: "Quarterly report",
+            htmlBody: "<p>Attached</p>"
+        )
+        let saved = try await backend.save(draft: initial, sourceID: sourceID)
+        let remoteID = try #require(saved.remoteID)
+
+        let pdfBytes = Data("%PDF-1.7 report".utf8)
+        let attachmentID = try await backend.uploadAttachment(
+            draftID: remoteID,
+            data: pdfBytes,
+            filename: "report.pdf",
+            mimeType: "application/pdf",
+            sourceID: sourceID
+        )
+
+        var withAttachment = saved
+        withAttachment.attachmentIDs = [attachmentID]
+        let savedWithAttachment = try await backend.save(draft: withAttachment, sourceID: sourceID)
+        #expect(savedWithAttachment.attachmentIDs == [attachmentID])
+
+        let remoteBeforeSend = await client.attachments(for: remoteID)
+        #expect(remoteBeforeSend.count == 1)
+        #expect(remoteBeforeSend.first?.name == "report.pdf")
+        #expect(remoteBeforeSend.first?.decodedBytes == pdfBytes)
+
+        // Sending does not duplicate the already-uploaded attachment and clears local staging.
+        _ = try await backend.send(draft: savedWithAttachment, sourceID: sourceID)
+        #expect(await client.attachments(for: remoteID).count == 1)
+        #expect(await client.sentDraftScopes.map(\.id) == [remoteID])
+        #expect(try await backend.draft(for: remoteID, sourceID: sourceID) == nil)
+    }
+
+    @Test("removing a previously uploaded inline image deletes its remote attachment before save and send")
+    func removingPreviouslyUploadedInlineImageDeletesRemoteAttachment() async throws {
+        let account = Self.makeAccount()
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let client = MockGraphClient()
+        let backend = MicrosoftGraphBackend(account: account, client: client, store: store)
+        try await backend.connect()
+        let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
+
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+        let inlineID = try await backend.stageInlineAttachment(
+            draftID: "local-inline-draft",
+            contentID: "cid-hero",
+            filename: "hero.png",
+            mimeType: "image/png",
+            data: pngBytes,
+            sourceID: sourceID
+        )
+        let initial = Draft(
+            id: "local-inline-draft",
+            to: [Correspondent(email: "alex@contoso.com")],
+            subject: "Inline test",
+            htmlBody: #"<p><img src="cid:cid-hero"></p>"#,
+            attachmentIDs: [inlineID]
+        )
+        let saved1 = try await backend.save(draft: initial, sourceID: sourceID)
+        let remoteID = try #require(saved1.remoteID)
+        let uploadedRemoteAtt = try #require(await client.attachments(for: remoteID).first)
+
+        // User removes the inline image from the composer and saves/sends.
+        var withoutImage = saved1
+        withoutImage.htmlBody = "<p>Plain text only</p>"
+        withoutImage.attachmentIDs = []
+        _ = try await backend.send(draft: withoutImage, sourceID: sourceID)
+
+        let deleted = await client.deletedAttachments
+        #expect(deleted.count == 1)
+        #expect(deleted.first?.messageID == remoteID)
+        #expect(deleted.first?.attachmentID == uploadedRemoteAtt.id)
+        #expect(await client.attachments(for: remoteID).isEmpty)
+    }
+
+    @Test("exposes LocalDraftAttachmentProviding and restores saved draft attachments in-session and after restart")
+    func localDraftAttachmentsRestoreInSessionAndAcrossRestart() async throws {
+        let account = Self.makeAccount()
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let client = MockGraphClient()
+        let backend1 = MicrosoftGraphBackend(account: account, client: client, store: store)
+        try await backend1.connect()
+        let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
+
+        let inlineData = Data([0x89, 0x50, 0x4E, 0x47])
+        let fileData = Data("contract bytes".utf8)
+        let inlineID = try await backend1.stageInlineAttachment(
+            draftID: "restore-draft-1",
+            contentID: "sig-logo",
+            filename: "logo.png",
+            mimeType: "image/png",
+            data: inlineData,
+            sourceID: sourceID
+        )
+        let draft1 = Draft(
+            id: "restore-draft-1",
+            to: [Correspondent(email: "partner@contoso.com")],
+            subject: "Contract",
+            htmlBody: #"<p><img src="cid:sig-logo"></p>"#,
+            attachmentIDs: [inlineID]
+        )
+        let saved1 = try await backend1.save(draft: draft1, sourceID: sourceID)
+        let remoteID = try #require(saved1.remoteID)
+        let fileID = try await backend1.uploadAttachment(
+            draftID: remoteID,
+            data: fileData,
+            filename: "contract.txt",
+            mimeType: "text/plain",
+            sourceID: sourceID
+        )
+        var draft2 = saved1
+        draft2.attachmentIDs = [inlineID, fileID]
+        let saved2 = try await backend1.save(draft: draft2, sourceID: sourceID)
+
+        // 1. In-session restoration makes zero network calls.
+        await client.resetRecordedCalls()
+        let service1 = try #require(backend1.extensionService(LocalDraftAttachmentProviding.self))
+        let reopened1 = try #require(try await backend1.draft(for: remoteID, sourceID: sourceID))
+        #expect(reopened1 == saved2)
+        let restored1 = try await service1.localDraftAttachments(for: reopened1, sourceID: sourceID)
+        #expect(restored1.map(\.id) == [inlineID, fileID])
+        #expect(restored1[0].isInline)
+        #expect(restored1[0].contentID == "sig-logo")
+        #expect(restored1[0].data == inlineData)
+        #expect(!restored1[1].isInline)
+        #expect(restored1[1].data == fileData)
+        #expect(await client.recordedCalls.isEmpty)
+
+        // 2. Cold restart with a brand-new backend backed by the same SQLite store also restores with zero network calls.
+        let backend2 = MicrosoftGraphBackend(account: account, client: client, store: store)
+        let service2 = try #require(backend2.extensionService(LocalDraftAttachmentProviding.self))
+        let reopened2 = try #require(try await backend2.draft(for: remoteID, sourceID: sourceID))
+        #expect(reopened2 == saved2)
+        let restored2 = try await service2.localDraftAttachments(for: reopened2, sourceID: sourceID)
+        #expect(restored2.map(\.id) == [inlineID, fileID])
+        #expect(restored2[0].data == inlineData)
+        #expect(restored2[1].data == fileData)
+        #expect(await client.recordedCalls.isEmpty)
+    }
+
+    @Test("expired message delta token reconciles cached headers and bodies against the full reset snapshot")
+    func expiredDeltaTokenReconcilesDeletedAndMovedMessages() async throws {
+        let account = Self.makeAccount()
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let client = MockGraphClient()
+        let keptMessage = MicrosoftGraphMessage(
+            id: "m-keep",
+            conversationId: "conv-1",
+            parentFolderId: "inbox",
+            subject: "Still here",
+            receivedDateTime: "2026-12-01T08:00:00Z",
+            isRead: false,
+            body: MicrosoftGraphItemBody(contentType: "html", content: "<p>Keep</p>")
+        )
+        let deletedRemotely = MicrosoftGraphMessage(
+            id: "m-gone",
+            conversationId: "conv-2",
+            parentFolderId: "inbox",
+            subject: "Deleted elsewhere",
+            receivedDateTime: "2026-12-01T09:00:00Z",
+            isRead: false,
+            body: MicrosoftGraphItemBody(contentType: "html", content: "<p>Gone</p>")
+        )
+        await client.seedMessages([keptMessage, deletedRemotely], scopeKey: "me")
+
+        let backend = MicrosoftGraphBackend(account: account, client: client, store: store)
+        try await backend.connect()
+        let inbox = try #require(try await backend.folders().first(where: { $0.role == .inbox }))
+        let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
+
+        // Initial delta sync populates both messages + delta link; cache body for m-gone too.
+        try await backend.refresh(folder: inbox, in: sourceID)
+        _ = try await backend.body(for: "m-gone", sourceID: sourceID)
+        #expect(await backend.cachedBody(for: "m-gone", sourceID: sourceID) != nil)
+
+        // Remote deletes m-gone and expires the delta token -> reset snapshot contains only m-keep.
+        await client.seedMessages([keptMessage], scopeKey: "me")
+        await client.setExpireNextMessageDelta(for: inbox.id)
+
+        try await backend.refresh(folder: inbox, in: sourceID)
+
+        let cachedAfterReset = try await backend.cachedMessageHeaders(
+            in: inbox,
+            sourceID: sourceID,
+            limit: 50,
+            since: nil
+        )
+        #expect(cachedAfterReset.map(\.id) == ["m-keep"])
+        #expect(await backend.cachedBody(for: "m-gone", sourceID: sourceID) == nil)
+        let persistedLink = try await store.messageDeltaLink(
+            accountID: account.id,
+            mailboxKey: "me",
+            folderID: inbox.id
+        )
+        #expect(persistedLink?.contains("d2") == true)
     }
 }
 

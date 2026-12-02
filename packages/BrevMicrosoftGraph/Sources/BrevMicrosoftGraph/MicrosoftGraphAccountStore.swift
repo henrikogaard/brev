@@ -50,6 +50,48 @@ public enum MicrosoftGraphAccountStoreError: Error, Sendable, Equatable, Localiz
     }
 }
 
+/// Locally staged draft attachment persisted across saves and app restarts so
+/// `LocalDraftAttachmentProviding` can restore drafts without network access.
+public struct MicrosoftGraphStagedAttachment: Codable, Sendable, Equatable {
+    /// Stable local attachment identifier returned to the composer.
+    public let id: String
+    /// Canonical local draft identifier (or initial upload draft ID).
+    public var draftID: String
+    /// Graph server attachment identifier once uploaded to a remote draft.
+    public var remoteAttachmentID: String?
+    /// Attachment filename.
+    public let filename: String
+    /// Attachment MIME type.
+    public let mimeType: String
+    /// Raw attachment payload bytes.
+    public let data: Data
+    /// Whether this attachment is an inline `cid:` image.
+    public let isInline: Bool
+    /// Content-ID for inline attachments, if present.
+    public let contentID: String?
+
+    /// Creates a staged draft attachment record.
+    public init(
+        id: String,
+        draftID: String,
+        remoteAttachmentID: String? = nil,
+        filename: String,
+        mimeType: String,
+        data: Data,
+        isInline: Bool,
+        contentID: String?
+    ) {
+        self.id = id
+        self.draftID = draftID
+        self.remoteAttachmentID = remoteAttachmentID
+        self.filename = filename
+        self.mimeType = mimeType
+        self.data = data
+        self.isInline = isInline
+        self.contentID = contentID
+    }
+}
+
 /// Persistent local cache contract for Microsoft Graph accounts (primary and shared mailboxes).
 ///
 /// Stores mail folders, message headers, parsed bodies, original RFC 822 MIME bytes, downloaded
@@ -219,6 +261,48 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 
     /// Deletes one Exchange master category from local cache.
     func removeCategory(id: String, accountID: String, mailboxKey: String) async throws
+
+    // MARK: Staged drafts & attachments (for local restoration across restarts)
+
+    /// Persists a canonical staged draft keyed by its remote draft ID and local ID.
+    func upsertStagedDraft(_ draft: Draft, remoteID: String, accountID: String, mailboxKey: String) async throws
+
+    /// Looks up a persisted staged draft by either its remote draft ID or local draft ID.
+    func stagedDraft(idOrRemoteID: String, accountID: String, mailboxKey: String) async throws -> Draft?
+
+    /// Removes a persisted staged draft matching either its remote draft ID or local draft ID.
+    func removeStagedDraft(idOrRemoteID: String, accountID: String, mailboxKey: String) async throws
+
+    /// Persists or updates one locally staged draft attachment payload.
+    func upsertStagedAttachment(
+        _ attachment: MicrosoftGraphStagedAttachment,
+        accountID: String,
+        mailboxKey: String
+    ) async throws
+
+    /// Reads one locally staged draft attachment by its stable local attachment ID.
+    func stagedAttachment(
+        id: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws -> MicrosoftGraphStagedAttachment?
+
+    /// Lists all locally staged attachments belonging to any draft ID in `draftIDs`.
+    func stagedAttachments(
+        forDraftIDs draftIDs: Set<String>,
+        accountID: String,
+        mailboxKey: String
+    ) async throws -> [MicrosoftGraphStagedAttachment]
+
+    /// Removes locally staged attachments by their local attachment IDs.
+    func removeStagedAttachments(ids: [String], accountID: String, mailboxKey: String) async throws
+
+    /// Removes all locally staged attachments belonging to any draft ID in `draftIDs`.
+    func removeStagedAttachments(
+        forDraftIDs draftIDs: Set<String>,
+        accountID: String,
+        mailboxKey: String
+    ) async throws
 
     // MARK: Shared mailboxes & account lifecycle
 

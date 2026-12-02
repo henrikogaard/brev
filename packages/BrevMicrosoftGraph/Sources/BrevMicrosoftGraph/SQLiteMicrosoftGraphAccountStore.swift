@@ -999,6 +999,279 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
+    // MARK: Staged drafts & attachments
+
+    public func upsertStagedDraft(
+        _ draft: Draft,
+        remoteID: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(remoteID)
+        try validate(draft.id)
+        let data = try JSONEncoder().encode(draft)
+        try lock.withLock {
+            try begin()
+            do {
+                try ensureAccountRow(accountID: accountID)
+                try execute(
+                    "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND local_id = ? AND remote_id != ?;",
+                    bindings: [.text(accountID), .text(mailboxKey), .text(draft.id), .text(remoteID)]
+                )
+                try execute("""
+                INSERT INTO graph_staged_drafts (account_id, mailbox_key, remote_id, local_id, draft_json)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(account_id, mailbox_key, remote_id) DO UPDATE SET
+                    local_id = excluded.local_id,
+                    draft_json = excluded.draft_json;
+                """, bindings: [
+                    .text(accountID),
+                    .text(mailboxKey),
+                    .text(remoteID),
+                    .text(draft.id),
+                    .blob(data)
+                ])
+                try commit()
+            } catch {
+                try? rollback()
+                throw normalized(error)
+            }
+        }
+    }
+
+    public func stagedDraft(
+        idOrRemoteID: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws -> Draft? {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(idOrRemoteID)
+        return try lock.withLock {
+            let statement = try prepare("""
+            SELECT draft_json FROM graph_staged_drafts
+            WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?)
+            LIMIT 1;
+            """)
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            bind(mailboxKey, to: statement, at: 2)
+            bind(idOrRemoteID, to: statement, at: 3)
+            bind(idOrRemoteID, to: statement, at: 4)
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return nil }
+            guard step == SQLITE_ROW,
+                  let data = blob(statement, column: 0),
+                  let draft = try? JSONDecoder().decode(Draft.self, from: data)
+            else {
+                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+            }
+            return draft
+        }
+    }
+
+    public func removeStagedDraft(
+        idOrRemoteID: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(idOrRemoteID)
+        try lock.withLock {
+            try execute(
+                "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?);",
+                bindings: [.text(accountID), .text(mailboxKey), .text(idOrRemoteID), .text(idOrRemoteID)]
+            )
+        }
+    }
+
+    public func upsertStagedAttachment(
+        _ attachment: MicrosoftGraphStagedAttachment,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(attachment.id)
+        try validate(attachment.draftID)
+        try lock.withLock {
+            try begin()
+            do {
+                try ensureAccountRow(accountID: accountID)
+                try execute("""
+                INSERT INTO graph_staged_attachments (
+                    account_id, mailbox_key, attachment_id, draft_id, remote_attachment_id,
+                    filename, mime_type, data, is_inline, content_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(account_id, mailbox_key, attachment_id) DO UPDATE SET
+                    draft_id = excluded.draft_id,
+                    remote_attachment_id = excluded.remote_attachment_id,
+                    filename = excluded.filename,
+                    mime_type = excluded.mime_type,
+                    data = excluded.data,
+                    is_inline = excluded.is_inline,
+                    content_id = excluded.content_id;
+                """, bindings: [
+                    .text(accountID),
+                    .text(mailboxKey),
+                    .text(attachment.id),
+                    .text(attachment.draftID),
+                    .optionalText(attachment.remoteAttachmentID),
+                    .text(attachment.filename),
+                    .text(attachment.mimeType),
+                    .blob(attachment.data),
+                    .int(attachment.isInline ? 1 : 0),
+                    .optionalText(attachment.contentID)
+                ])
+                try commit()
+            } catch {
+                try? rollback()
+                throw normalized(error)
+            }
+        }
+    }
+
+    public func stagedAttachment(
+        id: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws -> MicrosoftGraphStagedAttachment? {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(id)
+        return try lock.withLock {
+            let statement = try prepare("""
+            SELECT attachment_id, draft_id, remote_attachment_id, filename, mime_type, data, is_inline, content_id
+            FROM graph_staged_attachments
+            WHERE account_id = ? AND mailbox_key = ? AND attachment_id = ?;
+            """)
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            bind(mailboxKey, to: statement, at: 2)
+            bind(id, to: statement, at: 3)
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return nil }
+            guard step == SQLITE_ROW else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return try decodeStagedAttachmentRow(statement)
+        }
+    }
+
+    public func stagedAttachments(
+        forDraftIDs draftIDs: Set<String>,
+        accountID: String,
+        mailboxKey: String
+    ) async throws -> [MicrosoftGraphStagedAttachment] {
+        try validate(accountID)
+        try validate(mailboxKey)
+        let sortedIDs = draftIDs.sorted()
+        guard !sortedIDs.isEmpty else { return [] }
+        for draftID in sortedIDs {
+            try validate(draftID)
+        }
+        return try lock.withLock {
+            let placeholders = Array(repeating: "?", count: sortedIDs.count).joined(separator: ", ")
+            let statement = try prepare("""
+            SELECT attachment_id, draft_id, remote_attachment_id, filename, mime_type, data, is_inline, content_id
+            FROM graph_staged_attachments
+            WHERE account_id = ? AND mailbox_key = ? AND draft_id IN (\(placeholders))
+            ORDER BY rowid ASC;
+            """)
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            bind(mailboxKey, to: statement, at: 2)
+            for (index, draftID) in sortedIDs.enumerated() {
+                bind(draftID, to: statement, at: Int32(index + 3))
+            }
+            var result: [MicrosoftGraphStagedAttachment] = []
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                try result.append(decodeStagedAttachmentRow(statement))
+                step = sqlite3_step(statement)
+            }
+            guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return result
+        }
+    }
+
+    public func removeStagedAttachments(
+        ids: [String],
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(accountID)
+        try validate(mailboxKey)
+        guard !ids.isEmpty else { return }
+        try lock.withLock {
+            try begin()
+            do {
+                for id in ids {
+                    try validate(id)
+                    try execute(
+                        "DELETE FROM graph_staged_attachments WHERE account_id = ? AND mailbox_key = ? AND attachment_id = ?;",
+                        bindings: [.text(accountID), .text(mailboxKey), .text(id)]
+                    )
+                }
+                try commit()
+            } catch {
+                try? rollback()
+                throw normalized(error)
+            }
+        }
+    }
+
+    public func removeStagedAttachments(
+        forDraftIDs draftIDs: Set<String>,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(accountID)
+        try validate(mailboxKey)
+        guard !draftIDs.isEmpty else { return }
+        try lock.withLock {
+            try begin()
+            do {
+                for draftID in draftIDs {
+                    try validate(draftID)
+                    try execute(
+                        "DELETE FROM graph_staged_attachments WHERE account_id = ? AND mailbox_key = ? AND draft_id = ?;",
+                        bindings: [.text(accountID), .text(mailboxKey), .text(draftID)]
+                    )
+                }
+                try commit()
+            } catch {
+                try? rollback()
+                throw normalized(error)
+            }
+        }
+    }
+
+    private func decodeStagedAttachmentRow(
+        _ statement: OpaquePointer
+    ) throws -> MicrosoftGraphStagedAttachment {
+        guard let id = string(statement, column: 0),
+              let draftID = string(statement, column: 1),
+              let filename = string(statement, column: 3),
+              let mimeType = string(statement, column: 4),
+              let data = blob(statement, column: 5)
+        else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+        }
+        return MicrosoftGraphStagedAttachment(
+            id: id,
+            draftID: draftID,
+            remoteAttachmentID: string(statement, column: 2),
+            filename: filename,
+            mimeType: mimeType,
+            data: data,
+            isInline: sqlite3_column_int64(statement, 6) != 0,
+            contentID: string(statement, column: 7)
+        )
+    }
+
     public func upsertSharedMailbox(_ record: MicrosoftGraphSharedMailboxRecord, accountID: String) async throws {
         try validate(accountID)
         try validate(record.email)
@@ -1035,6 +1308,8 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             try begin()
             do {
                 let tables = [
+                    "graph_staged_attachments",
+                    "graph_staged_drafts",
                     "graph_attachments",
                     "graph_raw_sources",
                     "graph_bodies",
@@ -1064,6 +1339,8 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             try begin()
             do {
                 let tables = [
+                    "graph_staged_attachments",
+                    "graph_staged_drafts",
                     "graph_attachments",
                     "graph_raw_sources",
                     "graph_bodies",
@@ -1223,6 +1500,37 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         PRIMARY KEY (account_id, mailbox_key, category_id),
         FOREIGN KEY (account_id) REFERENCES graph_accounts(account_id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS graph_staged_drafts (
+        account_id TEXT NOT NULL,
+        mailbox_key TEXT NOT NULL,
+        remote_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        draft_json BLOB NOT NULL,
+        PRIMARY KEY (account_id, mailbox_key, remote_id),
+        FOREIGN KEY (account_id) REFERENCES graph_accounts(account_id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_graph_staged_drafts_local
+        ON graph_staged_drafts (account_id, mailbox_key, local_id);
+
+    CREATE TABLE IF NOT EXISTS graph_staged_attachments (
+        account_id TEXT NOT NULL,
+        mailbox_key TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        draft_id TEXT NOT NULL,
+        remote_attachment_id TEXT,
+        filename TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        data BLOB NOT NULL,
+        is_inline INTEGER NOT NULL DEFAULT 0,
+        content_id TEXT,
+        PRIMARY KEY (account_id, mailbox_key, attachment_id),
+        FOREIGN KEY (account_id) REFERENCES graph_accounts(account_id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_graph_staged_attachments_draft
+        ON graph_staged_attachments (account_id, mailbox_key, draft_id);
     """
 
     // MARK: Private SQL helpers
