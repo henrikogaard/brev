@@ -69,4 +69,26 @@ struct AvatarCacheSchemaTests {
         }
         #expect(!columns.contains("etag"))
     }
+
+    @Test("disk-backed SQLiteAvatarCache enables WAL journal mode")
+    func enablesWALJournalMode() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BrevAvatarsWALTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let databaseURL = directory.appendingPathComponent("avatars.sqlite")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let cache = try SQLiteAvatarCache(databaseURL: databaseURL)
+        _ = cache
+
+        var database: OpaquePointer?
+        #expect(sqlite3_open(databaseURL.path, &database) == SQLITE_OK)
+        defer { sqlite3_close(database) }
+        var statement: OpaquePointer?
+        #expect(sqlite3_prepare_v2(database, "PRAGMA journal_mode;", -1, &statement, nil) == SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        #expect(sqlite3_step(statement) == SQLITE_ROW)
+        let mode = sqlite3_column_text(statement, 0).map { String(cString: $0).lowercased() }
+        #expect(mode == "wal")
+    }
 }

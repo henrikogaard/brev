@@ -162,8 +162,14 @@ public protocol GmailAccountStore: Sendable {
     /// Reads an ID-ordered page of one cached native thread, scoped to its account.
     func cachedConversationMessages(accountID: String, threadID: String, afterMessageID: String?, limit: Int) async throws
         -> [GmailMessage]
-    /// Reads a bounded label page, newest first, without decoding the whole account.
+    /// Reads a bounded label page, newest first by internal receive date, without decoding the whole account.
     func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage]
+    /// Reads bounded label messages ordered by projected header date (RFC 2822 `Date` falling back to `internalDate`), optionally
+    /// on or after `since`.
+    func boundedMessages(accountID: String, labelID: String, since: Date?, limit: Int) async throws -> [GmailMessage]
+    /// Reads bounded All Mail messages (excluding `TRASH` and `SPAM`) ordered by projected header date, optionally on or after
+    /// `since`.
+    func allMailMessages(accountID: String, since: Date?, limit: Int) async throws -> [GmailMessage]
     /// Looks up one account-wide Gmail message.
     func message(accountID: String, messageID: String) async throws -> GmailMessage?
     /// Lists the current label catalog.
@@ -536,17 +542,108 @@ func validate(snapshot: GmailAccountSnapshot) throws {
     }
 }
 
+enum GmailMessageDateOrdering {
+    private static let formatterLock = NSLock()
+    private static let rfc2822DateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        return formatter
+    }()
+
+    /// Parses stored millisecond `internalDate` matching SQLite `CAST(json_extract(..., '$.internalDate') AS INTEGER)`.
+    static func internalDateMilliseconds(of message: GmailMessage) -> Int64? {
+        message.internalDate.map { Int64($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+    }
+
+    /// Computes the canonical `MessageHeader.date` for a Gmail message: RFC 2822 `Date` header first, then `internalDate`, then
+    /// `.distantPast`.
+    static func parseDate(_ headerDateValue: String?, internalDate: String?) -> Date {
+        if let headerDateValue {
+            let parsed = formatterLock.withLock {
+                rfc2822DateFormatter.date(from: headerDateValue)
+            }
+            if let parsed { return parsed }
+        }
+        if let internalDate, let milliseconds = Double(internalDate) {
+            return Date(timeIntervalSince1970: milliseconds / 1000)
+        }
+        return .distantPast
+    }
+
+    /// Returns the projected `MessageHeader.date` for `message` using the exact same rules as
+    /// `GmailAPIBackend.header(from:folderID:labels:)`.
+    static func projectedDate(of message: GmailMessage) -> Date {
+        let dateHeader = message.payload?.headers.first { $0.name.lowercased() == "date" }?.value
+        return parseDate(dateHeader, internalDate: message.internalDate)
+    }
+
+    /// Matches SQLite `ORDER BY internal_date DESC, message_id ASC` (NULLs last).
+    static func isOrderedBefore(_ lhs: GmailMessage, _ rhs: GmailMessage) -> Bool {
+        switch (internalDateMilliseconds(of: lhs), internalDateMilliseconds(of: rhs)) {
+        case (let left?, let right?):
+            return left == right ? lhs.id < rhs.id : left > right
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        case (nil, nil):
+            return lhs.id < rhs.id
+        }
+    }
+
+    /// Matches SQLite `ORDER BY header_date DESC, message_id ASC`.
+    static func isOrderedBeforeByProjectedDate(_ lhs: GmailMessage, _ rhs: GmailMessage) -> Bool {
+        let left = projectedDate(of: lhs).timeIntervalSince1970
+        let right = projectedDate(of: rhs).timeIntervalSince1970
+        return left == right ? lhs.id < rhs.id : left > right
+    }
+}
+
 public extension GmailAccountStore {
     /// Default projection for in-memory/custom stores; SQLite overrides with an indexed query.
     func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
         guard limit > 0 else { return [] }
         return try await Array(messages(accountID: accountID)
             .filter { $0.labelIDs.contains(labelID) }
-            .sorted {
-                let left = Int64($0.internalDate ?? "") ?? 0
-                let right = Int64($1.internalDate ?? "") ?? 0
-                return left == right ? $0.id < $1.id : left > right
+            .sorted(by: GmailMessageDateOrdering.isOrderedBefore)
+            .dropFirst(max(0, offset))
+            .prefix(limit))
+    }
+
+    /// Default bounded label projection ordered and filtered by projected header date; SQLite overrides with an indexed query.
+    func boundedMessages(
+        accountID: String,
+        labelID: String,
+        since: Date?,
+        limit: Int
+    ) async throws -> [GmailMessage] {
+        guard limit > 0 else { return [] }
+        let cutoff = since?.timeIntervalSince1970
+        return try await Array(messages(accountID: accountID)
+            .filter { message in
+                guard message.labelIDs.contains(labelID) else { return false }
+                guard let cutoff else { return true }
+                return GmailMessageDateOrdering.projectedDate(of: message).timeIntervalSince1970 >= cutoff
             }
-            .dropFirst(max(0, offset)).prefix(limit))
+            .sorted(by: GmailMessageDateOrdering.isOrderedBeforeByProjectedDate)
+            .prefix(limit))
+    }
+
+    /// Default bounded All Mail projection excluding `TRASH` and `SPAM`, ordered and filtered by projected header date; SQLite
+    /// overrides with an indexed query.
+    func allMailMessages(accountID: String, since: Date?, limit: Int) async throws -> [GmailMessage] {
+        guard limit > 0 else { return [] }
+        let cutoff = since?.timeIntervalSince1970
+        return try await Array(messages(accountID: accountID)
+            .filter { message in
+                guard !message.labelIDs.contains("TRASH"), !message.labelIDs.contains("SPAM") else {
+                    return false
+                }
+                guard let cutoff else { return true }
+                return GmailMessageDateOrdering.projectedDate(of: message).timeIntervalSince1970 >= cutoff
+            }
+            .sorted(by: GmailMessageDateOrdering.isOrderedBeforeByProjectedDate)
+            .prefix(limit))
     }
 }
