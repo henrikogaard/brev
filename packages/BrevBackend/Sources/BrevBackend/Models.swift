@@ -25,6 +25,8 @@ public struct BrevAccount: Sendable, Hashable, Identifiable, Codable {
     public static let gmailAPIBackendDisplayName = "Gmail"
     public static let jmapBackendIdentifier = "jmap"
     public static let jmapBackendDisplayName = "JMAP"
+    public static let microsoftGraphBackendIdentifier = "microsoft-graph"
+    public static let microsoftGraphBackendDisplayName = "Microsoft 365"
     /// Backend identifier of the session-scoped demo/preview mailbox.
     /// Demo accounts are never persisted to the account store — they
     /// cannot be restored, and a persisted record surfaces as a permanent
@@ -63,6 +65,15 @@ public struct BrevAccount: Sendable, Hashable, Identifiable, Codable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         return "\(jmapBackendIdentifier):\(normalized)"
+    }
+
+    /// Canonical account id for a native Microsoft Graph account derived from
+    /// its normalized email address.
+    public static func microsoftGraphAccountID(forEmailAddress emailAddress: String) -> String {
+        let normalized = emailAddress
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return "\(microsoftGraphBackendIdentifier):\(normalized)"
     }
 
     public init(
@@ -140,6 +151,8 @@ public struct BrevAccount: Sendable, Hashable, Identifiable, Codable {
             gmailAPIBackendDisplayName
         case jmapBackendIdentifier:
             jmapBackendDisplayName
+        case microsoftGraphBackendIdentifier:
+            microsoftGraphBackendDisplayName
         case imapSMTPBackendIdentifier:
             imapSMTPBackendDisplayName
         default:

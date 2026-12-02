@@ -1,0 +1,567 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "The Microsoft Graph request URL is not valid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Microsoft Graph request URL is not valid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forespørselsadressen til Microsoft Graph er ikke gyldig."
+          }
+        }
+      }
+    },
+    "Microsoft Graph redirected to an insecure address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft Graph redirected to an insecure address."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft Graph viderekoblet til en usikker adresse."
+          }
+        }
+      }
+    },
+    "Microsoft Graph redirected to an untrusted host.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft Graph redirected to an untrusted host."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft Graph viderekoblet til en uklarert vert."
+          }
+        }
+      }
+    },
+    "Microsoft Graph redirected too many times.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft Graph redirected too many times."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft Graph viderekoblet for mange ganger."
+          }
+        }
+      }
+    },
+    "Microsoft 365 authorization is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 authorization is unavailable."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365-autorisasjon er utilgjengelig."
+          }
+        }
+      }
+    },
+    "Your Microsoft 365 sign-in has expired. Sign in again to continue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Microsoft 365 sign-in has expired. Sign in again to continue."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365-innloggingen din har utløpt. Logg inn på nytt for å fortsette."
+          }
+        }
+      }
+    },
+    "Microsoft 365 denied access to this mailbox action.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 denied access to this mailbox action."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 avslo tilgang til denne postkassehandlingen."
+          }
+        }
+      }
+    },
+    "Microsoft 365 could not find %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 could not find %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 fant ikke %@."
+          }
+        }
+      }
+    },
+    "Microsoft 365 is throttling requests. Try again in %lld seconds.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 is throttling requests. Try again in %lld seconds."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 begrenser forespørsler. Prøv igjen om %lld sekunder."
+          }
+        }
+      }
+    },
+    "Microsoft 365 is throttling requests. Try again later.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 is throttling requests. Try again later."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 begrenser forespørsler. Prøv igjen senere."
+          }
+        }
+      }
+    },
+    "Microsoft 365 returned a temporary server error (HTTP %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 returned a temporary server error (HTTP %lld)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 returnerte en midlertidig tjenerfeil (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "Microsoft 365 rejected the request (HTTP %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 rejected the request (HTTP %lld)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 avviste forespørselen (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "Microsoft 365 returned an unreadable response.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 returned an unreadable response."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 returnerte et uleselig svar."
+          }
+        }
+      }
+    },
+    "Could not reach Microsoft 365. Check your network connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not reach Microsoft 365. Check your network connection."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke nå Microsoft 365. Sjekk nettverkstilkoblingen."
+          }
+        }
+      }
+    },
+    "Enter a valid shared mailbox email address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid shared mailbox email address."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn en gyldig e-postadresse for den delte postkassen."
+          }
+        }
+      }
+    },
+    "Microsoft 365 sync state expired and must refresh.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 sync state expired and must refresh."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synkroniseringstilstanden for Microsoft 365 har utløpt og må oppdateres."
+          }
+        }
+      }
+    },
+    "Brev could not read or update the local Microsoft 365 mail cache.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not read or update the local Microsoft 365 mail cache."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke lese eller oppdatere den lokale Microsoft 365-hurtigbufferen."
+          }
+        }
+      }
+    },
+    "Brev could not open the Microsoft 365 local cache.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not open the Microsoft 365 local cache."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke åpne den lokale Microsoft 365-hurtigbufferen."
+          }
+        }
+      }
+    },
+    "The Microsoft 365 local cache uses newer schema version %lld (supported: %lld). Update Brev before opening it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Microsoft 365 local cache uses newer schema version %lld (supported: %lld). Update Brev before opening it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den lokale Microsoft 365-hurtigbufferen bruker nyere skjemaversjon %lld (støttet: %lld). Oppdater Brev før du åpner den."
+          }
+        }
+      }
+    },
+    "Brev could not initialize the Microsoft 365 local cache schema.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not initialize the Microsoft 365 local cache schema."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke opprette det lokale Microsoft 365-skjemaet."
+          }
+        }
+      }
+    },
+    "Brev could not complete a Microsoft 365 local cache operation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not complete a Microsoft 365 local cache operation."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke fullføre en lokal Microsoft 365-bufferoperasjon."
+          }
+        }
+      }
+    },
+    "A cached Microsoft 365 mail record could not be read.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cached Microsoft 365 mail record could not be read."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En bufret Microsoft 365-postoppføring kunne ikke leses."
+          }
+        }
+      }
+    },
+    "A Microsoft 365 cache identifier was invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Microsoft 365 cache identifier was invalid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En Microsoft 365-bufferidentifikator var ugyldig."
+          }
+        }
+      }
+    },
+    "This email address is already the primary mailbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This email address is already the primary mailbox."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne e-postadressen er allerede hovedpostkassen."
+          }
+        }
+      }
+    },
+    "Microsoft 365 Search (KQL)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365 Search (KQL)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 365-søk (KQL)"
+          }
+        }
+      }
+    },
+    "Search Microsoft 365 server-side using Keyword Query Language (KQL) operators.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Microsoft 365 server-side using Keyword Query Language (KQL) operators."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i Microsoft 365 på tjenersiden med KQL-operatorer."
+          }
+        }
+      }
+    },
+    "Messages from a specific sender": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages from a specific sender"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldinger fra en bestemt avsender"
+          }
+        }
+      }
+    },
+    "Messages with matching subject and attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages with matching subject and attachments"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldinger med matchende emne og vedlegg"
+          }
+        }
+      }
+    },
+    "Microsoft did not provide an email address for this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft did not provide an email address for this account."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft oppga ikke en e-postadresse for denne kontoen."
+          }
+        }
+      }
+    },
+    "This account is not configured for Microsoft Graph access.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account is not configured for Microsoft Graph access."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen er ikke konfigurert for Microsoft Graph-tilgang."
+          }
+        }
+      }
+    },
+    "Saved Microsoft 365 account metadata does not match this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved Microsoft 365 account metadata does not match this account."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagrede kontodata for Microsoft 365 samsvarer ikke med denne kontoen."
+          }
+        }
+      }
+    },
+    "Brev could not remove the Microsoft 365 account's local data. Try removing it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not remove the Microsoft 365 account's local data. Try removing it again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke fjerne de lokale dataene for Microsoft 365-kontoen. Prøv å fjerne kontoen på nytt."
+          }
+        }
+      }
+    },
+    "Brev could not restore the previous Microsoft 365 sign-in state. Try connecting the account again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not restore the previous Microsoft 365 sign-in state. Try connecting the account again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke gjenopprette forrige innloggingstilstand for Microsoft 365. Prøv å koble til kontoen på nytt."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

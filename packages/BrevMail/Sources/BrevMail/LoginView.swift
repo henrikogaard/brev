@@ -192,7 +192,8 @@ public struct LoginView: View {
         if session.canUseIMAPAccountSetup
             || session.canUseJMAPAccountSetup
             || session.canUseInteractiveSignIn
-            || session.canStartGoogleSignIn {
+            || session.canStartGoogleSignIn
+            || session.canStartNativeMicrosoftSignIn {
             accountSetupControls
         } else {
             Text(
@@ -269,6 +270,27 @@ public struct LoginView: View {
                 .brevFont(supportingFont)
                 .foregroundStyle(theme.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if session.canStartNativeMicrosoftSignIn {
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                    BrevButton(
+                        "Continue with Microsoft 365",
+                        style: .secondary,
+                        bundle: .module
+                    ) {
+                        startAuthentication {
+                            await session.signInWithIMAPOAuthProvider(.microsoft)
+                        }
+                    }
+                    .disabled(isAuthenticationActionBlocked)
+                    .loginTouchTarget()
+
+                    Text("Uses Microsoft's secure sign-in and Microsoft Graph.", bundle: .module)
+                        .brevFont(supportingFont)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             if session.canUseJMAPAccountSetup {
@@ -420,12 +442,18 @@ public struct LoginView: View {
             failedEmail: session.authFailedIMAPAccountEmail,
             canRetry: session.canRetrySessionRestore,
             canUseGoogleIMAPFallback: session.canUseGoogleIMAPFallback,
-            googleReauthentication: session.canStartGoogleReauthentication
+            googleReauthentication: session.canStartGoogleReauthentication,
+            canUseMicrosoftIMAPFallback: session.canUseMicrosoftIMAPFallback,
+            microsoftReauthentication: session.canStartMicrosoftReauthentication
         ) {
         case .googleIMAPFallback:
             return String(localized: "Use Google IMAP/SMTP instead", bundle: .module)
         case .googleReauthentication:
             return String(localized: "Sign in with Google again", bundle: .module)
+        case .microsoftIMAPFallback:
+            return String(localized: "Use Microsoft IMAP/SMTP instead", bundle: .module)
+        case .microsoftReauthentication:
+            return String(localized: "Sign in with Microsoft again", bundle: .module)
         case .updatePassword:
             return String(localized: "Update password", bundle: .module)
         case .retry:
@@ -440,7 +468,9 @@ public struct LoginView: View {
             failedEmail: session.authFailedIMAPAccountEmail,
             canRetry: session.canRetrySessionRestore,
             canUseGoogleIMAPFallback: session.canUseGoogleIMAPFallback,
-            googleReauthentication: session.canStartGoogleReauthentication
+            googleReauthentication: session.canStartGoogleReauthentication,
+            canUseMicrosoftIMAPFallback: session.canUseMicrosoftIMAPFallback,
+            microsoftReauthentication: session.canStartMicrosoftReauthentication
         ) {
         case .googleIMAPFallback:
             return {
@@ -452,6 +482,18 @@ public struct LoginView: View {
             return {
                 startAuthentication {
                     await session.signInWithIMAPOAuthProvider(.google)
+                }
+            }
+        case .microsoftIMAPFallback:
+            return {
+                startAuthentication {
+                    await session.signInWithMicrosoftIMAPFallback()
+                }
+            }
+        case .microsoftReauthentication:
+            return {
+                startAuthentication {
+                    await session.signInWithIMAPOAuthProvider(.microsoft)
                 }
             }
         case .updatePassword:
@@ -527,6 +569,8 @@ public enum LoginViewPresentation {
     public enum RecoveryAction: Equatable, Sendable {
         case googleIMAPFallback
         case googleReauthentication
+        case microsoftIMAPFallback
+        case microsoftReauthentication
         case updatePassword
         case retry
     }
@@ -538,19 +582,28 @@ public enum LoginViewPresentation {
     }
 
     /// Chooses one recovery action so a failed restore never presents duplicate
-    /// retry/update controls. A native Gmail account is repaired through Google
-    /// sign-in because a password cannot restore its OAuth grant.
+    /// retry/update controls. Native Gmail and Microsoft Graph accounts are
+    /// repaired through OAuth sign-in because a password cannot restore their
+    /// OAuth grant.
     public static func recoveryAction(
         failedEmail: String?,
         canRetry: Bool,
         canUseGoogleIMAPFallback: Bool = false,
-        googleReauthentication: Bool = false
+        googleReauthentication: Bool = false,
+        canUseMicrosoftIMAPFallback: Bool = false,
+        microsoftReauthentication: Bool = false
     ) -> RecoveryAction? {
         if canUseGoogleIMAPFallback {
             return .googleIMAPFallback
         }
+        if canUseMicrosoftIMAPFallback {
+            return .microsoftIMAPFallback
+        }
         if failedEmail != nil, googleReauthentication {
             return .googleReauthentication
+        }
+        if failedEmail != nil, microsoftReauthentication {
+            return .microsoftReauthentication
         }
         if failedEmail != nil {
             return .updatePassword
