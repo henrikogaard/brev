@@ -243,7 +243,8 @@ public struct MicrosoftGraphAccountConnector: Sendable {
         applicationSupportURL: URL,
         configurationStore: any MicrosoftGraphAccountConfigurationStore = UserDefaultsMicrosoftGraphAccountConfigurationStore(),
         tokenStore: any TokenStore = KeychainTokenStore(),
-        microsoftClientID: String = OutlookOAuthClientID
+        microsoftClientID: String = OutlookOAuthClientID,
+        storeCipher: LocalStoreCipher = .defaultForDiskStore()
     ) -> MicrosoftGraphAccountConnector {
         let refreshCoordinator = OAuthRefreshCoordinator()
         let refresher = MicrosoftGraphOAuthScopes.makeTokenRefresher(
@@ -255,7 +256,7 @@ public struct MicrosoftGraphAccountConnector: Sendable {
         return MicrosoftGraphAccountConnector(
             configurationStore: configurationStore,
             tokenStore: tokenStore,
-            storeFactory: { _ in try SQLiteMicrosoftGraphAccountStore(databaseURL: databaseURL) },
+            storeFactory: { _ in try SQLiteMicrosoftGraphAccountStore(databaseURL: databaseURL, cipher: storeCipher) },
             clientFactory: { _, tokenProvider in
                 try MicrosoftGraphClient(
                     transport: URLSessionMicrosoftGraphHTTPTransport.shared,

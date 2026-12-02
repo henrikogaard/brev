@@ -1031,7 +1031,8 @@ extension AppSession {
             tokenStore: KeychainTokenStore(),
             localSearchIndexFactory: { accountID in
                 try? BrevSyncEngine(
-                    databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID)
+                    databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID),
+                    cipher: .deviceKeychain()
                 )
             }
         )
@@ -1046,7 +1047,8 @@ extension AppSession {
                 oauthPresentationAnchor: oauthPresentationAnchor,
                 localSearchIndex: { accountID in
                     try? BrevSyncEngine(
-                        databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID)
+                        databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID),
+                        cipher: .deviceKeychain()
                     )
                 },
                 makeDemoBackend: {
