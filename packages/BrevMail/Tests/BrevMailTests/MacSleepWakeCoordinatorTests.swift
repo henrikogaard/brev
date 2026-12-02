@@ -15,6 +15,7 @@ import AppKit
 import BrevBackend
 import BrevCalendar
 @testable import BrevMail
+import BrevSettings
 import Foundation
 import Testing
 
@@ -311,6 +312,199 @@ struct MacSleepWakeCoordinatorTests {
         #expect(syncedPIMSourceIDs == ["pim-1"])
     }
 
+    @Test("sleep during active wake replay stops refresh, PIM sync, and background indexing")
+    func sleepDuringActiveWakeReplayStopsFollowUpWork() async throws {
+        let workspaceCenter = NotificationCenter()
+        let appCenter = NotificationCenter()
+        let suite = "MacSleepWakeCoordinatorTests-replay-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (replayEntered, replayEnteredContinuation) = AsyncStream<Void>.makeStream()
+        var replayEnteredIterator = replayEntered.makeAsyncIterator()
+        let replayGate = AsyncGate()
+
+        let backend = SleepWakeSpyBackend(
+            account: BrevAccount(
+                id: "live-cancel-replay",
+                displayName: "Live",
+                emailAddress: "live@example.test",
+                backendIdentifier: BrevAccount.imapSMTPBackendIdentifier
+            ),
+            onReplay: {
+                replayEnteredContinuation.yield()
+                await replayGate.wait()
+            }
+        )
+
+        let indexingEnvCalls = AtomicCounter()
+        let indexing = BackgroundRecentIndexingCoordinator(
+            settingsProvider: {
+                BackgroundIndexingSettings(
+                    isEnabled: true,
+                    windowDays: .days30,
+                    indexAttachments: false,
+                    requireUnmeteredNetworkAndPower: true
+                )
+            },
+            environmentProvider: {
+                indexingEnvCalls.increment()
+                return BackgroundIndexingEnvironmentSnapshot()
+            },
+            progressStore: BackgroundIndexingProgressStore(defaults: defaults),
+            pacingDelay: .zero
+        )
+
+        let pimSource = PIMSource(
+            id: "pim-cancel-1",
+            kind: .calendar,
+            provider: .calDAV,
+            displayName: "Work Calendar",
+            syncEnabled: true,
+            status: .ready
+        )
+        var syncedPIMSourceIDs: [String] = []
+        let session = AppSession(
+            backend: backend,
+            accountStore: InMemoryAccountStore(),
+            tokenStore: SleepWakeTokenStore(),
+            notificationCenter: appCenter,
+            backgroundIndexing: indexing
+        )
+        session.pimSyncScheduler.sourcesProvider = { [pimSource] }
+        session.pimSyncScheduler.syncSource = { source in
+            syncedPIMSourceIDs.append(source.id)
+            return nil
+        }
+        session.pimSyncScheduler.start(interval: 300)
+        session.backgroundMail.start(interval: 300)
+        session.startSleepWakeLifecycle(
+            notificationCenter: workspaceCenter,
+            wakeDebounceDuration: .milliseconds(10)
+        )
+        defer {
+            Task { await replayGate.release() }
+            session.stopSleepWakeLifecycle()
+            session.pimSyncScheduler.stop()
+            session.backgroundMail.stop()
+            session.backgroundIndexing.stop()
+        }
+
+        workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        _ = await replayEnteredIterator.next()
+
+        // Sleep again before the wake replay finishes.
+        workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(session.isSystemAsleep == true)
+
+        await replayGate.release()
+        try? await Task.sleep(for: .milliseconds(60))
+
+        #expect(session.isSystemAsleep == true)
+        #expect(await backend.refreshCount == 0)
+        #expect(syncedPIMSourceIDs.isEmpty)
+        #expect(indexingEnvCalls.value == 0)
+        #expect(session.backgroundIndexing.state == .idle)
+    }
+
+    @Test("sleep during in-flight wake refresh stops onRefreshCompleted and trailing reconcile from restarting indexing")
+    func sleepDuringWakeRefreshStopsTrailingReconcile() async throws {
+        let workspaceCenter = NotificationCenter()
+        let appCenter = NotificationCenter()
+        let suite = "MacSleepWakeCoordinatorTests-refresh-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (refreshEntered, refreshEnteredContinuation) = AsyncStream<Void>.makeStream()
+        var refreshEnteredIterator = refreshEntered.makeAsyncIterator()
+        let refreshGate = AsyncGate()
+
+        let backend = SleepWakeSpyBackend(
+            account: BrevAccount(
+                id: "live-cancel-refresh",
+                displayName: "Live",
+                emailAddress: "live@example.test",
+                backendIdentifier: BrevAccount.imapSMTPBackendIdentifier
+            ),
+            onRefresh: {
+                refreshEnteredContinuation.yield()
+                await refreshGate.wait()
+            }
+        )
+
+        let indexingEnvCalls = AtomicCounter()
+        let indexing = BackgroundRecentIndexingCoordinator(
+            settingsProvider: {
+                BackgroundIndexingSettings(
+                    isEnabled: true,
+                    windowDays: .days30,
+                    indexAttachments: false,
+                    requireUnmeteredNetworkAndPower: true
+                )
+            },
+            environmentProvider: {
+                indexingEnvCalls.increment()
+                return BackgroundIndexingEnvironmentSnapshot()
+            },
+            progressStore: BackgroundIndexingProgressStore(defaults: defaults),
+            pacingDelay: .zero
+        )
+
+        let pimSource = PIMSource(
+            id: "pim-cancel-2",
+            kind: .calendar,
+            provider: .calDAV,
+            displayName: "Work Calendar",
+            syncEnabled: true,
+            status: .ready
+        )
+        var syncedPIMSourceIDs: [String] = []
+        let session = AppSession(
+            backend: backend,
+            accountStore: InMemoryAccountStore(),
+            tokenStore: SleepWakeTokenStore(),
+            notificationCenter: appCenter,
+            backgroundIndexing: indexing
+        )
+        session.pimSyncScheduler.sourcesProvider = { [pimSource] }
+        session.pimSyncScheduler.syncSource = { source in
+            syncedPIMSourceIDs.append(source.id)
+            return nil
+        }
+        session.pimSyncScheduler.start(interval: 300)
+        session.backgroundMail.start(interval: 300)
+        session.startSleepWakeLifecycle(
+            notificationCenter: workspaceCenter,
+            wakeDebounceDuration: .milliseconds(10)
+        )
+        defer {
+            Task { await refreshGate.release() }
+            session.stopSleepWakeLifecycle()
+            session.pimSyncScheduler.stop()
+            session.backgroundMail.stop()
+            session.backgroundIndexing.stop()
+        }
+
+        workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        _ = await refreshEnteredIterator.next()
+
+        // Sleep while the wake mail refresh is already awaiting the backend.
+        workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(session.isSystemAsleep == true)
+
+        await refreshGate.release()
+        try? await Task.sleep(for: .milliseconds(60))
+
+        #expect(session.isSystemAsleep == true)
+        #expect(syncedPIMSourceIDs.isEmpty)
+        #expect(indexingEnvCalls.value == 0)
+        #expect(session.backgroundIndexing.state == .idle)
+    }
+
     @Test("AppSession sleep/wake skips demo-only sessions")
     func appSessionSleepWakeSkipsDemoSessions() async {
         let workspaceCenter = NotificationCenter()
@@ -447,10 +641,33 @@ private final class AtomicCounter: @unchecked Sendable {
     }
 }
 
+private actor AsyncGate {
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !released else { return }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        released = true
+        let pending = waiters
+        waiters.removeAll()
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+}
+
 private final class SleepWakeSpyBackend: MailBackend, MailboxBackgroundRefreshing, @unchecked Sendable {
     let account: BrevAccount
     let capabilities: BackendCapabilities = .full
     private let state = SleepWakeSpyState()
+    private let onReplay: (@Sendable () async -> Void)?
+    private let onRefresh: (@Sendable () async -> Void)?
 
     var replayCount: Int {
         get async { await state.replayCount }
@@ -460,13 +677,23 @@ private final class SleepWakeSpyBackend: MailBackend, MailboxBackgroundRefreshin
         get async { await state.refreshCount }
     }
 
-    init(account: BrevAccount) {
+    init(
+        account: BrevAccount,
+        onReplay: (@Sendable () async -> Void)? = nil,
+        onRefresh: (@Sendable () async -> Void)? = nil
+    ) {
         self.account = account
+        self.onReplay = onReplay
+        self.onRefresh = onRefresh
     }
 
     func connect() async throws {}
     func disconnect() async {}
-    func replayOfflineMutations() async { await state.incrementReplay() }
+    func replayOfflineMutations() async {
+        await state.incrementReplay()
+        await onReplay?()
+    }
+
     func folders() async throws -> [Folder] {
         [Folder(id: "INBOX", name: "Inbox", role: .inbox)]
     }
@@ -480,10 +707,12 @@ private final class SleepWakeSpyBackend: MailBackend, MailboxBackgroundRefreshin
 
     func refresh(folder _: Folder) async throws {
         await state.incrementRefresh()
+        await onRefresh?()
     }
 
     func refreshMailbox(for _: MailSourceID) async throws {
         await state.incrementRefresh()
+        await onRefresh?()
     }
 
     func body(for messageID: MessageHeader.ID) async throws -> MessageBody {
