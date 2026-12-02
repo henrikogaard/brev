@@ -260,12 +260,16 @@ public enum AppSessionFactory {
         #else
         let davCredentials: any CalDAVCredentialStore = CalDAVKeychainCredentialStore()
         #endif
+        let pimOfflineWriteQueue = PIMOfflineWriteQueue(
+            localDataStore: pimLocalDataStore
+        )
         let pimSourceCoordinator = PIMSourceCoordinator(
             store: JSONPIMSourceStore(
                 fileURL: pimBrevDirectory.appendingPathComponent("pim-sources.json")
             ),
             credentials: davCredentials,
-            localData: pimLocalDataStore
+            localData: pimLocalDataStore,
+            offlineWriteQueue: pimOfflineWriteQueue
         )
         // The JSON stores cache reads in memory per instance, so every
         // consumer must share one instance — a write through a second
@@ -328,6 +332,7 @@ public enum AppSessionFactory {
             collectionStore: pimCollectionStore,
             eventStore: pimEventStore,
             credentials: davCredentials,
+            offlineQueue: pimOfflineWriteQueue,
             googleAccessToken: configuration.googlePIMAccessTokenProvider
         )
 
@@ -339,6 +344,7 @@ public enum AppSessionFactory {
             coordinator: pimSourceCoordinator,
             contactStore: pimContactStore,
             credentials: davCredentials,
+            offlineQueue: pimOfflineWriteQueue,
             googleAccessToken: configuration.googlePIMAccessTokenProvider
         )
 
@@ -366,7 +372,15 @@ public enum AppSessionFactory {
             collectionStore: pimCollectionStore,
             taskStore: pimTaskStore,
             credentials: davCredentials,
+            offlineQueue: pimOfflineWriteQueue,
             googleAccessToken: configuration.googlePIMAccessTokenProvider
+        )
+        let pimOfflineWriteReplayer = PIMOfflineWriteReplayer(
+            queue: pimOfflineWriteQueue,
+            coordinator: pimSourceCoordinator,
+            eventWriteService: pimEventWriteService,
+            contactWriteService: pimContactWriteService,
+            taskWriteService: pimTaskWriteService
         )
 
         // ADR-0072 #14: Drive rides the shared Google grant — the
@@ -426,6 +440,8 @@ public enum AppSessionFactory {
                 pimEventWriteService: pimEventWriteService,
                 pimContactWriteService: pimContactWriteService,
                 pimTaskWriteService: pimTaskWriteService,
+                pimOfflineWriteQueue: pimOfflineWriteQueue,
+                pimOfflineWriteReplayer: pimOfflineWriteReplayer,
                 googleDriveFeature: googleDriveFeature,
                 aiProviderAssignmentCleanup: cleanupAIProviderAssignment
             )
@@ -581,6 +597,8 @@ public enum AppSessionFactory {
             pimEventWriteService: pimEventWriteService,
             pimContactWriteService: pimContactWriteService,
             pimTaskWriteService: pimTaskWriteService,
+            pimOfflineWriteQueue: pimOfflineWriteQueue,
+            pimOfflineWriteReplayer: pimOfflineWriteReplayer,
             googleDriveFeature: googleDriveFeature,
             googlePIMEnablementCoordinator: configuration.googlePIMEnablementCoordinator,
             aiProviderAssignmentCleanup: cleanupAIProviderAssignment

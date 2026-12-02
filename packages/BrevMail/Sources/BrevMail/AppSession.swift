@@ -381,6 +381,14 @@ public final class AppSession {
     /// support.
     public let pimTaskWriteService: PIMTaskWriteService?
 
+    /// Persistent per-source offline PIM write queue for Calendar, Contacts,
+    /// and Tasks (docs/design/calendar-contacts-tasks.md).
+    public let pimOfflineWriteQueue: PIMOfflineWriteQueue?
+
+    /// Replays queued offline PIM writes in FIFO order on reconnect and
+    /// before PIM sync passes.
+    public let pimOfflineWriteReplayer: PIMOfflineWriteReplayer?
+
     /// The opt-in Google Drive attachment feature (#14): scope state,
     /// the enablement coordinator, and account-scoped file operations.
     /// Nil in sessions without a Google configuration provider.
@@ -448,6 +456,8 @@ public final class AppSession {
         pimEventWriteService: PIMEventWriteService? = nil,
         pimContactWriteService: PIMContactWriteService? = nil,
         pimTaskWriteService: PIMTaskWriteService? = nil,
+        pimOfflineWriteQueue: PIMOfflineWriteQueue? = nil,
+        pimOfflineWriteReplayer: PIMOfflineWriteReplayer? = nil,
         googleDriveFeature: GoogleDriveFeature? = nil,
         googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator? = nil,
         aiProviderAssignmentCleanup: @escaping AIProviderAssignmentCleanup = { accountID in
@@ -464,6 +474,8 @@ public final class AppSession {
         self.pimEventWriteService = pimEventWriteService
         self.pimContactWriteService = pimContactWriteService
         self.pimTaskWriteService = pimTaskWriteService
+        self.pimOfflineWriteQueue = pimOfflineWriteQueue
+        self.pimOfflineWriteReplayer = pimOfflineWriteReplayer
         self.googleDriveFeature = googleDriveFeature
         self.googlePIMEnablementCoordinator = googlePIMEnablementCoordinator
         self.themeDefaults = themeDefaults
@@ -709,7 +721,8 @@ public final class AppSession {
         restoreAccountsTask = nil
     }
 
-    /// Replays pending offline mutations across every currently connected backend.
+    /// Replays pending offline mutations across every currently connected backend
+    /// and queued offline PIM writes across Calendar, Contacts, and Tasks.
     /// Owned at the session lifecycle level so windowless macOS offline actions
     /// drain on reconnect without requiring a mounted mail window (#307, ADR-0075).
     public func replayOfflineMutationsForAllBackends() async {
@@ -717,6 +730,7 @@ public final class AppSession {
         for backend in connected {
             await backend.replayOfflineMutations()
         }
+        await pimOfflineWriteReplayer?.replayAllPendingWrites()
     }
 
     /// Reconfigures the push relay verification dependencies and `.brevPushRelaySettingsDidChange`
@@ -1050,6 +1064,9 @@ public final class AppSession {
     /// the session has no service for the source's kind (a session wiring
     /// gap, not a provider failure the user can act on).
     private func syncPIMSource(_ source: PIMSource) async -> String? {
+        // Replay any pending offline writes for this source before pulling
+        // remote state so optimistic local changes commit cleanly first.
+        _ = await pimOfflineWriteReplayer?.replayPendingWrites(for: source.id)
         do {
             switch source.kind {
             case .calendar:

@@ -1,5 +1,34 @@
 # Worklog
 
+## 2026-12-02 — Agent — Wave 2 PR-E: Single-Occurrence Recurring Event Edits & Offline PIM Write Queue (`feat/calendar-occurrence-and-offline-pim-queue`)
+
+- Goal: implement single-occurrence recurring calendar event edits/deletes (`EXDATE` + `RECURRENCE-ID` on CalDAV and recurring instance patch/delete on Google Calendar) and the persistent, per-source Offline PIM Write Queue (per `docs/design/calendar-contacts-tasks.md`, former ADR-0084) for Calendar, Contacts, and Tasks on a clean branch from `origin/main` (`d2ae9c93`).
+- Changes:
+  - Single-occurrence recurring calendar event edits (`packages/BrevCalendar/` + `packages/BrevMail/`):
+    - `PIMEventICSWriter.swift`: added `excludingOccurrence`, `upsertingOccurrenceException`, `rruleValue(for:isAllDay:)`, `exdateDescriptorBody(for:basis:)`, and multi-component `VCALENDAR` parsing/serialization preserving `VTIMEZONE`, sibling `RECURRENCE-ID` exceptions, unknown RFC 5545 properties, and matching master `DTSTART` value types (`VALUE=DATE` / `TZID` / UTC); fixed all-day `UNTIL` formatting.
+    - `GoogleCalendarEventWriter.swift`: added `recurringInstanceID(masterEventID:originalStart:isAllDay:)`, `patchInstance(...)`, `deleteInstance(...)`, and `instanceBody(...)` with `If-Match` ETag preconditions.
+    - `PIMOccurrenceProjector.swift`: ensured `appendRawRow` records `originalStart: event.recurrenceID ?? event.start`.
+    - `PIMEventWriteService.swift`: added `updateOccurrence` and `deleteOccurrence` for CalDAV and Google Calendar with immediate cache updates matching `PIMOccurrenceProjector` (including cancelled instance markers for Google deletes).
+    - `CalendarEventDraft.swift`, `CalendarEditingModel.swift`, `CalendarEventEditorView.swift`, `CalendarEventDetailView.swift`, `CalendarRootView.swift`: added `CalendarRecurringEditScope.thisOccurrence` (`"This Event Only"`), unlocked editing/deleting across all projected occurrences, preserved `occurrenceOriginalStart`, kept `.series` DTSTART delta preservation and `.future` splitting accurate from later occurrences, and added `en` + `nb` localizations in both `BrevCalendar` and `BrevMail` `Localizable.xcstrings`.
+  - Offline PIM Write Queue (`packages/BrevCalendar/` + `packages/BrevMail/`):
+    - Added `PIMOfflineWriteQueue.swift` (`PIMOfflineWriteErrorClassifier`, `PIMOfflineWriteOperation`, `PIMOfflineWriteConflict`, `PIMOfflineWriteReplayContext`, `PIMOfflineWriteReplayOutcome`, `PIMOfflineWriteReplaySummary`, `actor PIMOfflineWriteQueue`) and `PIMOfflineWriteReplayer.swift`. Persists per-source queues under `<sourceID>/write-queue/` with iOS `completeFileProtectionUntilFirstUserAuthentication` and macOS `0o600` permissions (plus `.inMemory()` for tests), enforces strict FIFO per source, chains re-keyed server IDs and ETags across dependent offline writes (including edits/deletes targeting `offline-pending-*` placeholders), never queues auth/400/read-only errors, and surfaces HTTP 412 conflicts non-destructively.
+    - Updated `PIMSourceLocalDataStore.swift` and `PIMSourceCoordinator.swift` to wipe pending queues on `removeSource` (`clearPendingWrites(for:)`).
+    - Wired offline capture, optimistic cache updates, and FIFO replay into `PIMEventWriteService.swift`, `PIMContactWriteService.swift`, `PIMTaskWriteService.swift`, `AppSessionFactory.swift`, and `AppSession.swift` (reconnect via `replayOfflineMutationsForAllBackends` and pre-sync replay in `syncPIMSource`).
+    - Added `PIMOfflineQueueBanner.swift` (`PIMPendingSyncBadge`, `PIMOfflineQueueBanner`) and wired observable pending-sync badges, queue counts, conflict Retry/Discard actions, and replay-before-sync into `CalendarEditingModel`, `ContactsEditingModel`, `TasksEditingModel`, `CalendarRootView`, `CalendarEventDetailView`, `ContactsRootView`, `ContactDetailView`, `TasksRootView`, and `TaskDetailView`.
+  - Tests & Docs:
+    - Added `PIMSingleOccurrenceEditTests.swift` (6 tests) and `PIMOfflineWriteQueueTests.swift` (6 tests) in `packages/BrevCalendar/Tests/BrevCalendarTests/`.
+    - Extended `CalendarEditingModelTests.swift` (+5 tests), `ContactsEditingModelTests.swift` (+1 test), and `TasksEditingModelTests.swift` (+1 test) in `packages/BrevMail/Tests/BrevMailTests/`.
+    - Updated `docs/design/calendar-contacts-tasks.md`, `CHANGELOG.md`, and `WORKLOG.md`. No new external network endpoints or privacy posture changes, so `PRIVACY.md` and `docs/design/privacy-and-security.md` required no edits.
+- Verification:
+  - Local Mac Studio (headless only): `scripts/format.sh` (`format.sh: OK`), `scripts/lint.sh` (`swiftformat --lint`, `swiftlint --strict`, `test-swiftlint-coverage`: `lint.sh: OK`), `git diff --check origin/main` (clean), and a Python invariant audit over all 29 touched Swift files (no telemetry imports, no Realm imports, no literal colors, no secret/token logging, no provider type-checks in views; `scripts/privacy-audit.sh` could not run directly because `rg` is not installed on Mac Studio or `macmini-devbox` and runs in CI).
+  - Remote `macmini-devbox` (isolated `/tmp/brev-wave2-pre`, deleted afterwards and verified absent):
+    - `swift test --package-path packages/BrevCalendar`: 317/317 tests in 30 suites passed (zero warnings in touched files).
+    - `swift test --package-path packages/BrevMail --filter 'Calendar|Contact|PIM|Task' --skip 'Snapshot|snapshots'`: 261/261 tests in 37 suites passed (zero warnings in touched files).
+    - `tuist install && tuist generate --no-open` + `xcodebuild -workspace Brev.xcworkspace -scheme BrevMacOS -configuration Debug -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO build`: `** BUILD SUCCEEDED **` (zero warnings in touched files).
+    - `xcodebuild -workspace Brev.xcworkspace -scheme BrevIOS -configuration Debug -destination 'generic/platform=iOS Simulator' ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build`: `** BUILD SUCCEEDED **` (zero warnings in touched files).
+- Skipped: macOS pixel-snapshot suite run on `macmini-devbox` (host runs macOS 27.0 beta vs. macOS 26 CI snapshot baselines; no default rendered pixels changed when `isPendingSync == false` and no pending writes/conflicts exist); live CalDAV/Google Calendar server QA remains for Henrik/CI.
+- Next: commit on `feat/calendar-occurrence-and-offline-pim-queue`, push, and open PR targeting `main`.
+
 ## 2026-11-26 — Agent — macOS 26/27 Sidebar Visual Hierarchy & Indent Polish (`feat/polish-macos-sidebar-hierarchy`)
 
 - Goal: refine Brev's macOS 26/27 sidebar hierarchy to match Apple Mail's calm, understated section headers and clean inward row indentation with leading disclosure chevrons tucked into the gutter beneath section titles, without altering iOS/iPadOS layouts.
@@ -9059,6 +9088,33 @@ buttons, and package-aware localization.
   - Local Mac Studio (CLI checks only): `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check origin/main`.
 - **Skipped:** `RelatedConversationBarSnapshotTests` (3 macOS 27 vs macOS 26 baseline pixel-snapshot mismatches on `macmini-devbox`; untouched surface, covered by CI `snapshot-macos` on macOS 26).
 - **Next:** Push `perf/navigation-reader-and-sqlite-hot-paths` and open PR targeting `main`.
+
+## 2026-12-02 — Agent — perf/gmail-wal-bounded-and-ci-stability
+
+- **Goal:** Deliver Wave 1 PR-B on Brev: Gmail `BoundedCachedHeaderProviding` + SQLite WAL parity, `SQLiteAvatarCache` WAL + `busy_timeout`, safe CoreFoundation PKCS#12 identity extraction, and fixes for three recurring CI test flakes (`BrevAI` prompt-temp sweep race, `test-profile-navigation-selection.sh` slow-runner race, and `test-release-dmg.sh` / `release-artifact-verify.sh` `hdiutil` `Resource busy` race).
+- **Changes:**
+  - **Gmail WAL + bounded header reads (`packages/BrevGmail/`):** Enabled `PRAGMA journal_mode = WAL;` (via `executeScript`) in `SQLiteGmailAccountStore.configureAndMigrate()`; added `messages(accountID:labelID:since:offset:limit:)` and `allMailMessages(accountID:since:limit:)` to `GmailAccountStore` (with default fallback in extension) and indexed SQLite implementations in `SQLiteGmailAccountStore` using `gmail_messages_received_idx` (`internal_date DESC, message_id`) and `TRASH`/`SPAM` exclusion; conformed `GmailAPIBackend` to `BoundedCachedHeaderProviding` and registered it in `extensionService(_:)`. Added unit and query-plan regression tests in `GmailAccountStoreTests.swift` and `GmailAPIBackendTests.swift`.
+  - **AvatarCache WAL + busy timeout (`packages/BrevAvatars/`):** Added `sqlite3_busy_timeout(database, 3000)` and `PRAGMA journal_mode = WAL;` on open in `SQLiteAvatarCache`, plus a WAL regression test in `AvatarCacheSchemaTests.swift`.
+  - **Safe PKCS#12 identity extraction (`packages/BrevSettings/`):** Replaced `value as! SecIdentity` in `SecurityKeyMaterialPayloadDecoder.importPKCS12` with `CFGetTypeID` verification (`extractSecIdentity` / `extractSecCertificate`) using `Unmanaged` bridging after verifying `SecIdentityGetTypeID()` / `SecCertificateGetTypeID()`. Added regression tests in `SecurityKeyMaterialPayloadDecoderTests.swift` covering non-identity CF objects (including `SecCertificate`) and malformed PKCS#12 payloads.
+  - **CI flake fixes (`packages/BrevAI/`, `scripts/`):**
+    - Added in-process `LocalModelPromptTempStorage.storageLock` serializing `mkdir`→`open`→`flock` with `cleanupAbandonedPromptDirectories(in:)` in `LocalDownloadedModelAIBackend.swift`, and passed isolated per-test `promptTempRoot` paths to all `DefaultLocalModelInferenceRuntime` instances in `LocalModelDownloadAndBackendTests.swift`.
+    - Hardened `scripts/test-profile-navigation-selection.sh` with atomic `.partial`→`mv` PID files, expanded polling budgets (`pgrep`, `workload`/`xcrun` handshake loops, `interrupted`, process reap, and `sleep 1` acceleration), and scoped synthetic PID overrides in stub `ps` to `ppid=` queries.
+    - Added bounded retry loops around `hdiutil create` (`scripts/test-release-dmg.sh`, `scripts/release-dmg.sh`) with unique per-defect volume names and bounded `hdiutil attach` / `detach` retries with `-force` fallback and clean `EXIT` trap teardown in `scripts/release-artifact-verify.sh`.
+  - **Docs:** Updated `CHANGELOG.md` under `## [Unreleased]`. No `README.md`, `PRIVACY.md`, or `docs/design/` updates needed (no repo structure, privacy posture, external network calls, or architectural boundary changes).
+- **Verification:**
+  - Local Mac Studio (CLI checks only): `bash -n` on modified scripts, `scripts/format.sh`, `scripts/lint.sh` (`swiftformat --lint`, `swiftlint --strict`, `test-swiftlint-coverage`), and `git diff --check origin/main` — all OK.
+  - Remote `macmini-devbox` (isolated `/tmp/brev-wave1-prb` and `/tmp/brev-wave1-prb-dd`, both removed afterwards):
+    - `swift test --package-path packages/BrevGmail`: 216/216 tests in 19 suites passed (4.669 s).
+    - `swift test --package-path packages/BrevAvatars`: 47/47 tests in 6 suites passed (0.039 s).
+    - `swift test --package-path packages/BrevSettings --filter "SecurityKeyMaterial"`: 16/16 tests in 4 suites passed (0.100 s).
+    - `swift test --package-path packages/BrevSettings --skip "Snapshot"`: 543/543 tests in 73 suites passed (1.510 s).
+    - `swift test --package-path packages/BrevAI` (10× loop): 96/96 tests in 13 suites passed × 10 consecutive runs (~0.18 s/run, 0 failures).
+    - `bash scripts/test-profile-navigation-selection.sh`: 3/3 consecutive runs passed.
+    - `bash scripts/test-release-dmg.sh`: 2/2 consecutive runs passed (42 s, 45 s).
+    - `swift build --package-path packages/BrevMail`: succeeded (45.53 s).
+    - `tuist install && tuist generate --no-open`, `xcodebuild ... -scheme BrevMacOS -configuration Debug ... build` (`** BUILD SUCCEEDED **`), and `xcodebuild ... -scheme BrevIOS -configuration Debug -destination "generic/platform=iOS Simulator" ... build` (`** BUILD SUCCEEDED **`).
+- **Skipped:** `BrevSettings` pixel-snapshot suites (`--skip "Snapshot"` on `macmini-devbox`, which runs macOS 27 vs macOS 26 snapshot baselines; untouched views, covered by CI `snapshot-macos`).
+- **Next:** Commit on `perf/gmail-wal-bounded-and-ci-stability`, push, and open PR targeting `main`.
 
 ## 2026-12-02 — Agent — feat/jmap-sqlite-cache-and-send-at
 

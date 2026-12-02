@@ -99,6 +99,9 @@ public actor PIMContactWriteService {
     private let credentials: any CalDAVCredentialStore
     private let googleWriter: GooglePeopleContactWriter
     private let davWriter: PIMDAVContactWriter
+    /// Optional offline write queue; when provided, transport-unreachable writes
+    /// apply optimistically to the local cache and enqueue for FIFO replay.
+    public nonisolated let offlineQueue: PIMOfflineWriteQueue?
     /// Resolves a Google access token for a linked mail account ID —
     /// injected by the session so this package stays provider-agnostic.
     private let googleAccessToken: (@Sendable (String) async throws -> String)?
@@ -110,6 +113,7 @@ public actor PIMContactWriteService {
         credentials: any CalDAVCredentialStore,
         googleWriter: GooglePeopleContactWriter = GooglePeopleContactWriter(),
         davWriter: PIMDAVContactWriter = PIMDAVContactWriter(),
+        offlineQueue: PIMOfflineWriteQueue? = nil,
         googleAccessToken: (@Sendable (String) async throws -> String)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
@@ -118,6 +122,7 @@ public actor PIMContactWriteService {
         self.credentials = credentials
         self.googleWriter = googleWriter
         self.davWriter = davWriter
+        self.offlineQueue = offlineQueue
         self.googleAccessToken = googleAccessToken
         self.now = now
     }
@@ -163,6 +168,82 @@ public actor PIMContactWriteService {
         let uid = contact.uid ?? UUID().uuidString + "@brev"
         var draft = contact
         draft.uid = uid
+        do {
+            return try await performCreate(
+                draft,
+                in: collection,
+                source: source,
+                supersedingLocalID: nil
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            let operationID = UUID()
+            let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
+                operationID: operationID
+            )
+            var optimisticDraft = draft
+            if source.provider == .google,
+               let collection,
+               !collection.providerKey.hasSuffix("/myContacts"),
+               !optimisticDraft.groupKeys.contains(collection.providerKey) {
+                optimisticDraft.groupKeys.append(collection.providerKey)
+            } else if source.provider == .cardDAV, let collection {
+                optimisticDraft.collectionID = collection.id
+            }
+            let optimistic = PIMContact(
+                id: PIMContact.makeID(
+                    sourceID: source.id,
+                    providerItemKey: pendingKey
+                ),
+                sourceID: source.id,
+                collectionID: optimisticDraft.collectionID,
+                providerItemKey: pendingKey,
+                providerVersion: nil,
+                uid: uid,
+                displayName: optimisticDraft.displayName,
+                givenName: optimisticDraft.givenName,
+                familyName: optimisticDraft.familyName,
+                nickname: optimisticDraft.nickname,
+                organization: optimisticDraft.organization,
+                jobTitle: optimisticDraft.jobTitle,
+                note: optimisticDraft.note,
+                emails: optimisticDraft.emails,
+                phones: optimisticDraft.phones,
+                addresses: optimisticDraft.addresses,
+                dates: optimisticDraft.dates,
+                urls: optimisticDraft.urls,
+                photoURL: optimisticDraft.photoURL,
+                photoData: optimisticDraft.photoData,
+                groupKeys: optimisticDraft.groupKeys,
+                rawPayload: optimisticDraft.rawPayload,
+                providerUpdatedAt: optimisticDraft.providerUpdatedAt,
+                syncedAt: now()
+            )
+            try await store(optimistic)
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    id: operationID,
+                    sourceID: source.id,
+                    payload: .createContact(contact: optimistic, collection: collection),
+                    localItemID: optimistic.id,
+                    itemTitle: optimistic.displayName,
+                    createdAt: now()
+                )
+            )
+            return optimistic
+        }
+    }
+
+    private func performCreate(
+        _ contact: PIMContact,
+        in collection: PIMCollection?,
+        source: PIMSource,
+        supersedingLocalID: PIMContact.ID?
+    ) async throws -> PIMContact {
+        var draft = contact
+        draft.uid = contact.uid ?? UUID().uuidString + "@brev"
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
@@ -214,6 +295,7 @@ public actor PIMContactWriteService {
             draft.providerItemKey = result.resourceURL.absoluteString
             draft.providerVersion = result.etag
             draft.collectionID = collection.id
+            draft.rawPayload = vcard
         case .calDAV:
             throw WriteError.unsupportedProvider
         }
@@ -249,7 +331,7 @@ public actor PIMContactWriteService {
             providerUpdatedAt: draft.providerUpdatedAt,
             syncedAt: now()
         )
-        try await store(stored)
+        try await store(stored, superseding: supersedingLocalID)
         return stored
     }
 
@@ -274,11 +356,73 @@ public actor PIMContactWriteService {
         guard canWrite(source: source, collection: nil) else {
             throw WriteError.notWritable
         }
-        var updated = contact
+        var target = contact
         if let stored = try await storedRecord(matching: contact) {
-            updated.providerItemKey = stored.providerItemKey
-            updated.providerVersion = stored.providerVersion
+            target.providerItemKey = stored.providerItemKey
+            target.providerVersion = stored.providerVersion
         }
+        if let offlineQueue,
+           PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
+            return try await enqueueOptimisticUpdate(
+                target,
+                supersedingID: contact.id,
+                source: source,
+                queue: offlineQueue
+            )
+        }
+        do {
+            return try await performUpdate(
+                target,
+                source: source,
+                supersedingID: contact.id
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            return try await enqueueOptimisticUpdate(
+                target,
+                supersedingID: contact.id,
+                source: source,
+                queue: offlineQueue
+            )
+        }
+    }
+
+    private func enqueueOptimisticUpdate(
+        _ target: PIMContact,
+        supersedingID: PIMContact.ID,
+        source: PIMSource,
+        queue: PIMOfflineWriteQueue
+    ) async throws -> PIMContact {
+        var optimistic = target
+        if source.provider == .cardDAV {
+            optimistic.rawPayload = PIMVCardWriter.mergedVCard(
+                for: optimistic,
+                revisedAt: now()
+            )
+        }
+        optimistic.syncedAt = now()
+        let record = reanchored(optimistic)
+        try await store(record, superseding: supersedingID)
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                sourceID: source.id,
+                payload: .updateContact(contact: record),
+                localItemID: record.id,
+                itemTitle: record.displayName,
+                createdAt: now()
+            )
+        )
+        return record
+    }
+
+    private func performUpdate(
+        _ contact: PIMContact,
+        source: PIMSource,
+        supersedingID: PIMContact.ID?
+    ) async throws -> PIMContact {
+        var updated = contact
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
@@ -314,7 +458,7 @@ public actor PIMContactWriteService {
         }
         updated.syncedAt = now()
         let record = reanchored(updated)
-        try await store(record, superseding: contact.id)
+        try await store(record, superseding: supersedingID)
         return record
     }
 
@@ -384,6 +528,54 @@ public actor PIMContactWriteService {
             target.providerItemKey = stored.providerItemKey
             target.providerVersion = stored.providerVersion
         }
+        if let offlineQueue,
+           PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
+            try await removeFromCache(
+                ids: [contact.id, stored?.id, target.id].compactMap { $0 },
+                sourceID: source.id
+            )
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    sourceID: source.id,
+                    payload: .deleteContact(contact: target),
+                    localItemID: target.id,
+                    itemTitle: target.displayName,
+                    createdAt: now()
+                )
+            )
+            return
+        }
+        do {
+            try await performDelete(
+                target,
+                extraRemovedIDs: [contact.id, stored?.id].compactMap { $0 },
+                source: source
+            )
+        } catch {
+            guard let offlineQueue,
+                  PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
+            else { throw error }
+            try await removeFromCache(
+                ids: [contact.id, stored?.id, target.id].compactMap { $0 },
+                sourceID: source.id
+            )
+            try await offlineQueue.enqueue(
+                PIMOfflineWriteOperation(
+                    sourceID: source.id,
+                    payload: .deleteContact(contact: target),
+                    localItemID: target.id,
+                    itemTitle: target.displayName,
+                    createdAt: now()
+                )
+            )
+        }
+    }
+
+    private func performDelete(
+        _ target: PIMContact,
+        extraRemovedIDs: [PIMContact.ID],
+        source: PIMSource
+    ) async throws {
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
@@ -401,13 +593,177 @@ public actor PIMContactWriteService {
         case .calDAV:
             throw WriteError.unsupportedProvider
         }
-        var remaining = try await contactStore.contacts(
-            for: source.id
+        var removedIDs = extraRemovedIDs
+        removedIDs.append(target.id)
+        removedIDs.append(
+            PIMContact.makeID(
+                sourceID: source.id,
+                providerItemKey: target.providerItemKey
+            )
         )
-        let removedIDs = [contact.id, stored?.id].compactMap { $0 }
-        remaining.removeAll { removedIDs.contains($0.id) }
-        try await contactStore.saveContacts(remaining, for: source.id)
+        try await removeFromCache(ids: removedIDs, sourceID: source.id)
+    }
+
+    private func removeFromCache(
+        ids: [PIMContact.ID],
+        sourceID: PIMSource.ID
+    ) async throws {
+        var remaining = try await contactStore.contacts(for: sourceID)
+        remaining.removeAll { ids.contains($0.id) }
+        try await contactStore.saveContacts(remaining, for: sourceID)
         NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+    }
+
+    // MARK: - Offline replay
+
+    /// Replays queued contact writes for `sourceID` in strict FIFO order.
+    @discardableResult
+    public func replayPendingWrites(
+        for sourceID: PIMSource.ID
+    ) async -> PIMOfflineWriteReplaySummary {
+        guard let offlineQueue else { return PIMOfflineWriteReplaySummary() }
+        return await offlineQueue.replayPendingWrites(for: sourceID) { op, context in
+            await self.replayOperation(op, context: context)
+        }
+    }
+
+    /// Replays queued contact writes across all contacts sources.
+    @discardableResult
+    public func replayAllPendingWrites() async -> PIMOfflineWriteReplaySummary {
+        guard offlineQueue != nil else { return PIMOfflineWriteReplaySummary() }
+        let sources = await (try? coordinator.allSources()) ?? []
+        var total = PIMOfflineWriteReplaySummary()
+        for source in sources where source.kind == .contacts {
+            let sub = await replayPendingWrites(for: source.id)
+            total.merge(sub)
+        }
+        return total
+    }
+
+    /// Executes one queued contact operation during FIFO replay.
+    func replayOperation(
+        _ operation: PIMOfflineWriteOperation,
+        context: PIMOfflineWriteReplayContext
+    ) async -> PIMOfflineWriteReplayOutcome {
+        do {
+            guard let source = try await coordinator.source(id: operation.sourceID) else {
+                return .conflicted(
+                    reason: .rejectedByServer,
+                    message: WriteError.notWritable.errorDescription ?? ""
+                )
+            }
+            switch operation.payload {
+            case .createContact(let contact, let collection):
+                guard canWrite(source: source, collection: collection) else {
+                    throw WriteError.notWritable
+                }
+                let created = try await performCreate(
+                    contact,
+                    in: collection,
+                    source: source,
+                    supersedingLocalID: operation.localItemID
+                )
+                return .succeeded(
+                    rekeyedItemKey: created.providerItemKey,
+                    updatedVersion: created.providerVersion
+                )
+
+            case .updateContact(var contact):
+                guard canWrite(source: source, collection: nil) else {
+                    throw WriteError.notWritable
+                }
+                var staleID: PIMContact.ID? = contact.id
+                if let rekeyed = context.rekeyedItemKey {
+                    contact.providerItemKey = rekeyed
+                    contact.providerVersion = context.updatedVersion
+                } else if let updatedVersion = context.updatedVersion {
+                    contact.providerVersion = updatedVersion
+                } else if context.resolveLatestPrecondition,
+                          let stored = try await storedRecord(matching: contact) {
+                    contact.providerItemKey = stored.providerItemKey
+                    contact.providerVersion = stored.providerVersion
+                    if source.provider == .cardDAV, let raw = stored.rawPayload {
+                        contact.rawPayload = raw
+                    }
+                    staleID = stored.id
+                }
+                let saved = try await performUpdate(
+                    contact,
+                    source: source,
+                    supersedingID: staleID
+                )
+                return .succeeded(
+                    rekeyedItemKey: saved.providerItemKey,
+                    updatedVersion: saved.providerVersion
+                )
+
+            case .deleteContact(var contact):
+                guard canWrite(source: source, collection: nil) else {
+                    throw WriteError.notWritable
+                }
+                var extraIDs = [operation.localItemID, contact.id]
+                if let rekeyed = context.rekeyedItemKey {
+                    contact.providerItemKey = rekeyed
+                    contact.providerVersion = context.updatedVersion
+                } else if let updatedVersion = context.updatedVersion {
+                    contact.providerVersion = updatedVersion
+                } else if context.resolveLatestPrecondition,
+                          let stored = try await storedRecord(matching: contact) {
+                    contact.providerItemKey = stored.providerItemKey
+                    contact.providerVersion = stored.providerVersion
+                    extraIDs.append(stored.id)
+                }
+                try await performDelete(
+                    contact,
+                    extraRemovedIDs: extraIDs,
+                    source: source
+                )
+                return .succeeded()
+
+            default:
+                return .conflicted(
+                    reason: .rejectedByServer,
+                    message: WriteError.unsupportedProvider.errorDescription ?? ""
+                )
+            }
+        } catch {
+            return Self.mapReplayError(error)
+        }
+    }
+
+    private static func mapReplayError(_ error: any Error) -> PIMOfflineWriteReplayOutcome {
+        if PIMOfflineWriteErrorClassifier.shouldQueueOffline(error) {
+            return .deferred(
+                errorMessage: (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            )
+        }
+        if let writeError = error as? WriteError {
+            switch writeError {
+            case .conflict:
+                return .conflicted(
+                    reason: .preconditionFailed,
+                    message: writeError.errorDescription ?? error.localizedDescription
+                )
+            case .authenticationRequired, .missingCredential:
+                return .pausedForAuthentication(
+                    errorMessage: writeError.errorDescription ?? error.localizedDescription
+                )
+            case .notWritable, .invalidResponse, .unsupportedProvider:
+                return .conflicted(
+                    reason: .rejectedByServer,
+                    message: writeError.errorDescription ?? error.localizedDescription
+                )
+            case .transportFailed:
+                return .deferred(
+                    errorMessage: writeError.errorDescription ?? error.localizedDescription
+                )
+            }
+        }
+        return .conflicted(
+            reason: .rejectedByServer,
+            message: error.localizedDescription
+        )
     }
 
     // MARK: - Cache
