@@ -73,6 +73,8 @@ public struct JMAPEmailCacheUpsert: Sendable, Equatable {
     public let messageID: String
     /// Optional JMAP `Email.blobId` for raw RFC 5322 downloads after cold restart.
     public let blobID: String?
+    /// Optional JMAP `Email.receivedAt` timestamp (matching `Email/query` sort order).
+    public let serverReceivedAt: Date?
     /// Active mailbox IDs this email currently belongs to.
     public let activeFolderIDs: Set<String>
     /// Mapped `MessageHeader` per active folder ID.
@@ -82,11 +84,13 @@ public struct JMAPEmailCacheUpsert: Sendable, Equatable {
     public init(
         messageID: String,
         blobID: String?,
+        serverReceivedAt: Date? = nil,
         activeFolderIDs: Set<String>,
         headersByFolder: [String: MessageHeader]
     ) {
         self.messageID = messageID
         self.blobID = blobID
+        self.serverReceivedAt = serverReceivedAt
         self.activeFolderIDs = activeFolderIDs
         self.headersByFolder = headersByFolder
     }
@@ -134,17 +138,20 @@ public protocol JMAPAccountStore: Sendable {
     func replaceFolderHeaders(
         _ headers: [MessageHeader],
         blobIDsByMessageID: [String: String],
+        serverReceivedAtByMessageID: [String: Date],
         accountID: String,
         folderID: String
     ) async throws
-    /// Atomically upserts headers into `jmap_headers`, optionally pruning stale entries at or after `pruneNewerOrEqualTo`
-    /// in `pruneFolderID` that are absent from `headers`.
+    /// Atomically upserts headers into `jmap_headers`, optionally pruning stale entries whose
+    /// `server_received_at` is strictly greater than `pruneStrictlyNewerThanServerReceivedAt`
+    /// in `pruneFolderID` and absent from `headers`.
     func upsertHeaders(
         _ headers: [MessageHeader],
         blobIDsByMessageID: [String: String],
+        serverReceivedAtByMessageID: [String: Date],
         accountID: String,
         pruneFolderID: String?,
-        pruneNewerOrEqualTo: Date?
+        pruneStrictlyNewerThanServerReceivedAt: Date?
     ) async throws
     /// Atomically removes headers, bodies, and raw sources for `messageIDs` under `accountID`,
     /// returning removed message IDs grouped by the folder IDs they belonged to.
@@ -644,6 +651,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     public func replaceFolderHeaders(
         _ headers: [MessageHeader],
         blobIDsByMessageID: [String: String],
+        serverReceivedAtByMessageID: [String: Date] = [:],
         accountID: String,
         folderID: String
     ) async throws {
@@ -666,6 +674,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                     try upsertHeaderUnlocked(
                         normalized,
                         blobID: blobIDsByMessageID[header.id],
+                        serverReceivedAt: serverReceivedAtByMessageID[header.id],
                         accountID: accountID
                     )
                 }
@@ -673,14 +682,16 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         }
     }
 
-    /// Atomically upserts headers into `jmap_headers`, optionally pruning stale entries at or after `pruneNewerOrEqualTo`
-    /// in `pruneFolderID` that are absent from `headers`.
+    /// Atomically upserts headers into `jmap_headers`, optionally pruning stale entries whose
+    /// `server_received_at` is strictly greater than `pruneStrictlyNewerThanServerReceivedAt`
+    /// in `pruneFolderID` and absent from `headers`.
     public func upsertHeaders(
         _ headers: [MessageHeader],
         blobIDsByMessageID: [String: String],
+        serverReceivedAtByMessageID: [String: Date] = [:],
         accountID: String,
         pruneFolderID: String? = nil,
-        pruneNewerOrEqualTo: Date? = nil
+        pruneStrictlyNewerThanServerReceivedAt: Date? = nil
     ) async throws {
         try validateIdentifier(accountID)
         if let pruneFolderID {
@@ -693,12 +704,12 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         try lock.withLock {
             try inTransaction {
                 try ensureAccountRowUnlocked(accountID: accountID)
-                if let pruneFolderID, let cutoff = pruneNewerOrEqualTo {
+                if let pruneFolderID, let cutoff = pruneStrictlyNewerThanServerReceivedAt {
                     let keepingIDs = Set(headers.filter { $0.folderID == pruneFolderID }.map(\.id))
                     try pruneFolderWindowUnlocked(
                         accountID: accountID,
                         folderID: pruneFolderID,
-                        newerOrEqualTo: cutoff,
+                        strictlyNewerThanServerReceivedAt: cutoff,
                         keepingMessageIDs: keepingIDs
                     )
                 }
@@ -706,6 +717,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                     try upsertHeaderUnlocked(
                         header,
                         blobID: blobIDsByMessageID[header.id],
+                        serverReceivedAt: serverReceivedAtByMessageID[header.id],
                         accountID: accountID
                     )
                 }
@@ -951,7 +963,12 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                         )
                         for folderID in activeFolders {
                             if let header = item.headersByFolder[folderID] {
-                                try upsertHeaderUnlocked(header, blobID: item.blobID, accountID: accountID)
+                                try upsertHeaderUnlocked(
+                                    header,
+                                    blobID: item.blobID,
+                                    serverReceivedAt: item.serverReceivedAt,
+                                    accountID: accountID
+                                )
                             }
                         }
                     }
@@ -1228,19 +1245,21 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     private func upsertHeaderUnlocked(
         _ header: MessageHeader,
         blobID: String?,
+        serverReceivedAt: Date? = nil,
         accountID: String
     ) throws {
         let data = try Self.encoder.encode(header)
         let threadID = header.threadID.isEmpty ? header.id : header.threadID
         try execute("""
         INSERT INTO jmap_headers (
-            account_id, folder_id, message_id, thread_id, received_at,
+            account_id, folder_id, message_id, thread_id, received_at, server_received_at,
             is_read, is_flagged, has_attachments, blob_id, header_json
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id, folder_id, message_id) DO UPDATE SET
             thread_id = excluded.thread_id,
             received_at = excluded.received_at,
+            server_received_at = COALESCE(excluded.server_received_at, jmap_headers.server_received_at),
             is_read = excluded.is_read,
             is_flagged = excluded.is_flagged,
             has_attachments = excluded.has_attachments,
@@ -1252,6 +1271,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             .text(header.id),
             .text(threadID),
             .double(header.date.timeIntervalSince1970),
+            .optionalDouble(serverReceivedAt?.timeIntervalSince1970),
             .int64(header.isRead ? 1 : 0),
             .int64(header.isFlagged ? 1 : 0),
             .int64(header.hasAttachments ? 1 : 0),
@@ -1263,14 +1283,16 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     private func pruneFolderWindowUnlocked(
         accountID: String,
         folderID: String,
-        newerOrEqualTo cutoff: Date,
+        strictlyNewerThanServerReceivedAt cutoff: Date,
         keepingMessageIDs: Set<String>
     ) throws {
         let sortedKeeping = keepingMessageIDs.sorted()
         if sortedKeeping.isEmpty {
             try execute("""
             DELETE FROM jmap_headers
-            WHERE account_id = ? AND folder_id = ? AND received_at >= ?;
+            WHERE account_id = ? AND folder_id = ?
+              AND server_received_at IS NOT NULL
+              AND server_received_at > ?;
             """, bindings: [.text(accountID), .text(folderID), .double(cutoff.timeIntervalSince1970)])
             return
         }
@@ -1282,7 +1304,9 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         ] + sortedKeeping.map { .text($0) }
         try execute("""
         DELETE FROM jmap_headers
-        WHERE account_id = ? AND folder_id = ? AND received_at >= ?
+        WHERE account_id = ? AND folder_id = ?
+          AND server_received_at IS NOT NULL
+          AND server_received_at > ?
           AND message_id NOT IN (\(placeholders));
         """, bindings: bindings)
     }
@@ -1550,6 +1574,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         message_id TEXT NOT NULL,
         thread_id TEXT NOT NULL,
         received_at REAL NOT NULL,
+        server_received_at REAL,
         is_read INTEGER NOT NULL DEFAULT 0,
         is_flagged INTEGER NOT NULL DEFAULT 0,
         has_attachments INTEGER NOT NULL DEFAULT 0,

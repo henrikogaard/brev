@@ -841,7 +841,7 @@ struct JMAPCacheAndSendAtTests {
 
     // MARK: - RFC 8621 Server-Side Send-Later (`sendAt` / `maxDelayedSend` / `FUTURERELEASE`)
 
-    @Test("maxDelayedSend capability gates ScheduledSendManaging and emits RFC 8621 sendAt + undoStatus + HOLDUNTIL")
+    @Test("maxDelayedSend + FUTURERELEASE gates ScheduledSendManaging and schedules via HOLDUNTIL without server-set fields")
     func rfc8621ScheduledSendSerializationAndCapabilityGating() async throws {
         let fixedNow = try #require(JMAPDateCoding.parse("2026-12-02T10:00:00Z"))
         let scheduledAt = fixedNow.addingTimeInterval(2 * 3600) // 2026-12-02T12:00:00Z
@@ -918,8 +918,9 @@ struct JMAPCacheAndSendAtTests {
         let submitRequest = try #require(await log.requests.last)
         let submitCall = try #require(submitRequest.methodCalls.first(where: { $0.name == "EmailSubmission/set" }))
         let sendObj = try #require(submitCall.arguments["create"]?.objectValue?["send"]?.objectValue)
-        #expect(sendObj["sendAt"]?.stringValue == "2026-12-02T12:00:00Z")
-        #expect(sendObj["undoStatus"]?.stringValue == "pending")
+        // RFC 8621 §7: `sendAt` and `undoStatus` are server-set on creation.
+        #expect(sendObj["sendAt"] == nil)
+        #expect(sendObj["undoStatus"] == nil)
 
         let mailFrom = try #require(sendObj["envelope"]?.objectValue?["mailFrom"]?.objectValue)
         #expect(mailFrom["parameters"]?.objectValue?["HOLDUNTIL"]?.stringValue == "2026-12-02T12:00:00Z")
@@ -979,11 +980,15 @@ struct JMAPCacheAndSendAtTests {
         let zeroMethods = await zeroLog.requests.flatMap { $0.methodCalls.map(\.name) }
         #expect(!zeroMethods.contains("EmailSubmission/set"))
 
-        // 2. Server with maxDelayedSend = 3600 rejects a 7200-second delay without sending.
+        // 2. Server with maxDelayedSend = 3600 + FUTURERELEASE rejects a 7200-second delay without sending.
         let capLog = RequestLog()
         let capTransport = MockJMAPHTTPTransport { request in
             if request.url == Self.sessionURL {
-                return JMAPHTTPResponse(statusCode: 200, body: Self.makeSessionJSON(maxDelayedSend: 3600), finalURL: request.url)
+                return JMAPHTTPResponse(
+                    statusCode: 200,
+                    body: Self.makeSessionJSON(maxDelayedSend: 3600, includeFutureReleaseExtension: true),
+                    finalURL: request.url
+                )
             }
             let decoded = try JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data())
             await capLog.record(url: request.url, request: decoded)
@@ -1060,25 +1065,176 @@ struct JMAPCacheAndSendAtTests {
         #expect(sendObj["sendAt"] == nil)
         #expect(sendObj["undoStatus"] == nil)
 
-        // 4. Server with maxDelayedSend > 0 but WITHOUT FUTURERELEASE omits mailFrom.parameters.HOLDUNTIL
-        //    while still emitting sendAt + undoStatus: "pending" and falling back to Sent when no Scheduled mailbox exists.
-        let validScheduledAt = fixedNow.addingTimeInterval(1800)
+        // 4. Server with maxDelayedSend > 0 WITHOUT FUTURERELEASE does not advertise ScheduledSendManaging
+        //    and rejects future-dated drafts without transmitting (avoiding immediate unintended delivery).
+        let noExtLog = RequestLog()
+        let noExtTransport = MockJMAPHTTPTransport { request in
+            if request.url == Self.sessionURL {
+                return JMAPHTTPResponse(
+                    statusCode: 200,
+                    body: Self.makeSessionJSON(maxDelayedSend: 3600, includeFutureReleaseExtension: false),
+                    finalURL: request.url
+                )
+            }
+            let decoded = try JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data())
+            await noExtLog.record(url: request.url, request: decoded)
+            if decoded.methodCalls.first?.name == "Mailbox/get" {
+                return try Self.jsonResponse(Self.bootstrapResponse())
+            }
+            throw JMAPError.invalidResponse
+        }
+        let noFutureReleaseBackend = JMAPBackend(
+            account: Self.makeAccount(),
+            sessionURL: Self.sessionURL,
+            tokenProvider: StaticJMAPAccessTokenProvider(token: "tok-1"),
+            transport: noExtTransport,
+            now: { fixedNow }
+        )
+        try await noFutureReleaseBackend.connect()
+        #expect(noFutureReleaseBackend.maxDelayedSendSeconds == 3600)
+        #expect(noFutureReleaseBackend.supportsDelayedSend == false)
+        #expect(noFutureReleaseBackend.extensionService(ScheduledSendManaging.self) == nil)
+
         let validFutureDraft = Draft(
             id: UUID().uuidString,
             to: [Correspondent(email: "alice@example.org")],
-            subject: "Within limit without FUTURERELEASE",
+            subject: "Requires FUTURERELEASE",
             htmlBody: "<p>Send in 30 minutes</p>",
-            scheduledFor: validScheduledAt
+            scheduledFor: fixedNow.addingTimeInterval(1800)
         )
-        let validResult = try await cappedBackend.send(draft: validFutureDraft)
-        #expect(validResult.scheduledFor == validScheduledAt)
-        let noExtSubmit = try #require(await capLog.requests.last?.methodCalls.first(where: { $0.name == "EmailSubmission/set" }))
-        let noExtSendObj = try #require(noExtSubmit.arguments["create"]?.objectValue?["send"]?.objectValue)
-        #expect(noExtSendObj["sendAt"]?.stringValue == "2026-12-02T10:30:00Z")
-        #expect(noExtSendObj["undoStatus"]?.stringValue == "pending")
-        let noExtMailFrom = try #require(noExtSendObj["envelope"]?.objectValue?["mailFrom"]?.objectValue)
-        #expect(noExtMailFrom["parameters"] == nil)
-        let noExtPatch = try #require(noExtSubmit.arguments["onSuccessUpdateEmail"]?.objectValue?["#send"]?.objectValue)
-        #expect(noExtPatch["mailboxIds/mb-sent"] == .bool(true))
+        do {
+            _ = try await noFutureReleaseBackend.send(draft: validFutureDraft)
+            Issue.record("Expected delayedSendUnsupported when FUTURERELEASE is absent")
+        } catch let error as MailBackendError {
+            if case .backendSpecific(let message) = error {
+                #expect(message == JMAPError.delayedSendUnsupported.localizedDescription)
+            } else {
+                Issue.record("Unexpected MailBackendError: \(error)")
+            }
+        }
+        let noExtMethods = await noExtLog.requests.flatMap { $0.methodCalls.map(\.name) }
+        #expect(!noExtMethods.contains("EmailSubmission/set"))
+    }
+
+    @Test("refreshing page 0 of a multi-page folder preserves boundary ties and divergent sentAt rows on later pages")
+    func multiPageRefreshPreservesBoundaryTiesAndDivergentSentAt() async throws {
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        let account = Self.makeAccount()
+        let inbox = Folder(id: "mb-inbox", name: "Inbox", role: .inbox)
+
+        let tBoundary = try #require(JMAPDateCoding.parse("2026-12-01T10:00:00Z"))
+        let tNewer = try #require(JMAPDateCoding.parse("2026-12-01T12:00:00Z"))
+        let tOlder = try #require(JMAPDateCoding.parse("2026-12-01T09:00:00Z"))
+
+        // Pre-populate SQLite cache with:
+        // - `e-stale`: strictly newer receivedAt (12:00) -> absent from refreshed page 0 -> MUST be pruned.
+        // - `e-tie`: exact same receivedAt as page 0 boundary (10:00) -> belongs to page 1 -> MUST be preserved.
+        // - `e-skewed`: older receivedAt (09:00) on page 1, but sentAt/header.date is 14:00 (newer!) -> MUST be preserved.
+        let staleHeader = MessageHeader(
+            id: "e-stale",
+            threadID: "thr-stale",
+            folderID: inbox.id,
+            from: Correspondent(email: "a@example.org"),
+            subject: "Deleted from page 0",
+            snippet: "",
+            date: tNewer,
+            isRead: true
+        )
+        let tieHeader = MessageHeader(
+            id: "e-tie",
+            threadID: "thr-tie",
+            folderID: inbox.id,
+            from: Correspondent(email: "b@example.org"),
+            subject: "Boundary tie on page 1",
+            snippet: "",
+            date: tBoundary,
+            isRead: true
+        )
+        let skewedHeader = try MessageHeader(
+            id: "e-skewed",
+            threadID: "thr-skewed",
+            folderID: inbox.id,
+            from: Correspondent(email: "c@example.org"),
+            subject: "Future sentAt on page 1",
+            snippet: "",
+            date: #require(JMAPDateCoding.parse("2026-12-01T14:00:00Z")),
+            isRead: true
+        )
+        try await store.upsertHeaders(
+            [staleHeader, tieHeader, skewedHeader],
+            blobIDsByMessageID: [:],
+            serverReceivedAtByMessageID: [
+                "e-stale": tNewer,
+                "e-tie": tBoundary,
+                "e-skewed": tOlder
+            ],
+            accountID: account.id
+        )
+
+        // Server returns page 0 with 2 items (`e-keep-top` at 13:00, `e-keep-boundary` at 10:00) and `total: 60` (`nextToken !=
+        // nil`).
+        let transport = MockJMAPHTTPTransport { request in
+            if request.url == Self.sessionURL {
+                return JMAPHTTPResponse(statusCode: 200, body: Self.makeSessionJSON(), finalURL: request.url)
+            }
+            let decoded = try JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data())
+            if decoded.methodCalls.first?.name == "Mailbox/get" {
+                return try Self.jsonResponse(Self.bootstrapResponse())
+            }
+            let list = [
+                Self.emailJSON(
+                    id: "e-keep-top",
+                    mailboxIDs: ["mb-inbox": true],
+                    subject: "Top of page 0",
+                    receivedAt: "2026-12-01T13:00:00Z"
+                ),
+                Self.emailJSON(
+                    id: "e-keep-boundary",
+                    mailboxIDs: ["mb-inbox": true],
+                    subject: "Bottom of page 0",
+                    receivedAt: "2026-12-01T10:00:00Z"
+                )
+            ]
+            return try Self.jsonResponse(
+                JMAPResponse(
+                    methodResponses: [
+                        JMAPInvocation(
+                            name: "Email/query",
+                            arguments: [
+                                "accountId": .string("u123"),
+                                "position": .int(0),
+                                "ids": .array([.string("e-keep-top"), .string("e-keep-boundary")]),
+                                "total": .int(60)
+                            ],
+                            callID: "q0"
+                        ),
+                        JMAPInvocation(
+                            name: "Email/get",
+                            arguments: ["accountId": .string("u123"), "state": .string("em-2"), "list": .array(list)],
+                            callID: "g0"
+                        )
+                    ],
+                    sessionState: "sess-1"
+                )
+            )
+        }
+
+        let backend = JMAPBackend(
+            account: account,
+            sessionURL: Self.sessionURL,
+            tokenProvider: StaticJMAPAccessTokenProvider(token: "tok-1"),
+            transport: transport,
+            store: store
+        )
+        try await backend.connect()
+        let (_, nextToken) = try await backend.messages(in: inbox, pageToken: nil)
+        #expect(nextToken != nil)
+
+        let cachedIDs = try await Set(store.headers(accountID: account.id, folderID: inbox.id).map(\.id))
+        #expect(cachedIDs.contains("e-keep-top"))
+        #expect(cachedIDs.contains("e-keep-boundary"))
+        #expect(!cachedIDs.contains("e-stale"))
+        #expect(cachedIDs.contains("e-tie"))
+        #expect(cachedIDs.contains("e-skewed"))
     }
 }

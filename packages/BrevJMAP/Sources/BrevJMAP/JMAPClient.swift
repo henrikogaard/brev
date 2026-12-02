@@ -443,14 +443,18 @@ public struct JMAPClient: Sendable {
         ]
 
         var mailFromObject: [String: JMAPJSONValue] = ["email": .string(mailFrom)]
-        let formattedSendAt = sendAt.map(JMAPDateCoding.formatUTC)
-        if let formattedSendAt, session.supportsFutureRelease(forAccountID: accountId) {
+        if let sendAt {
+            guard session.supportsFutureRelease(forAccountID: accountId) else {
+                throw JMAPError.delayedSendUnsupported
+            }
             mailFromObject["parameters"] = .object([
-                "HOLDUNTIL": .string(formattedSendAt)
+                "HOLDUNTIL": .string(JMAPDateCoding.formatUTC(sendAt))
             ])
         }
 
-        var submissionObject: [String: JMAPJSONValue] = [
+        // RFC 8621 §7 defines `sendAt` and `undoStatus` as server-set on creation;
+        // delayed delivery is requested strictly via SMTP FUTURERELEASE (`HOLDUNTIL`).
+        let submissionObject: [String: JMAPJSONValue] = [
             "identityId": .string(identityId),
             "emailId": .string("#\(creationID)"),
             "envelope": .object([
@@ -458,10 +462,6 @@ public struct JMAPClient: Sendable {
                 "rcptTo": .array(rcptTo.map { .object(["email": .string($0)]) })
             ])
         ]
-        if let formattedSendAt {
-            submissionObject["sendAt"] = .string(formattedSendAt)
-            submissionObject["undoStatus"] = .string("pending")
-        }
         let submissionArgs: [String: JMAPJSONValue] = [
             "accountId": .string(accountId),
             "create": .object(["send": .object(submissionObject)]),

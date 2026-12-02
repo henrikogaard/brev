@@ -140,9 +140,14 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
-    /// Whether the connected JMAP session advertises server-side delayed sending (`maxDelayedSend > 0`).
+    /// Whether the connected JMAP session advertises server-side delayed sending
+    /// (`maxDelayedSend > 0` and SMTP `FUTURERELEASE` submission extension).
     public var supportsDelayedSend: Bool {
-        maxDelayedSendSeconds > 0
+        lock.withLock {
+            guard isConnected, let session, let primaryAccountID else { return false }
+            return session.maxDelayedSend(forAccountID: primaryAccountID) > 0
+                && session.supportsFutureRelease(forAccountID: primaryAccountID)
+        }
     }
 
     /// Advertised provider capabilities driven strictly by the discovered JMAP session.
@@ -1137,9 +1142,10 @@ public final class JMAPBackend: MailBackend,
             try await store?.upsertHeaders(
                 [cachedDraftHeader],
                 blobIDsByMessageID: [:],
+                serverReceivedAtByMessageID: [:],
                 accountID: account.id,
                 pruneFolderID: nil,
-                pruneNewerOrEqualTo: nil
+                pruneStrictlyNewerThanServerReceivedAt: nil
             )
             // Destroy the superseded remote draft separately; cleanup failure must not lose the new remoteID.
             if let existingRemoteID = draft.remoteID, !existingRemoteID.isEmpty, existingRemoteID != createdID {
@@ -1399,11 +1405,11 @@ public final class JMAPBackend: MailBackend,
     }
 
     /// Sends a draft using `Identity/get` + batched `Email/set` + `EmailSubmission/set`, moving the sent copy to Sent
-    /// (or Scheduled when scheduling server-side delivery via RFC 8621 `sendAt`).
+    /// (or Scheduled when scheduling server-side delivery via RFC 4865 `FUTURERELEASE`).
     ///
-    /// When `draft.scheduledFor` is in the future, validates the delay against the session's `maxDelayedSend`
-    /// capability and emits RFC 8621 `EmailSubmission/set` with `sendAt` (UTC RFC 3339) and `undoStatus: "pending"`
-    /// so the JMAP server itself delivers the email even when Brev is closed.
+    /// When `draft.scheduledFor` is in the future, validates both `maxDelayedSend` and the `FUTURERELEASE`
+    /// submission extension and requests delayed release via `envelope.mailFrom.parameters.HOLDUNTIL` (omitting
+    /// server-set `sendAt`/`undoStatus` per RFC 8621 §7) so the JMAP server itself delivers the email while Brev is closed.
     /// Keeps any previously saved draft intact until submission succeeds so retries never lose the draft,
     /// and reports post-delivery cleanup issues as non-fatal `SendResultWarning` entries.
     public func send(draft: Draft) async throws -> SendResult {
@@ -1423,7 +1429,7 @@ public final class JMAPBackend: MailBackend,
             let delaySeconds = requestedDate.timeIntervalSince(now())
             if delaySeconds > 0 {
                 let maxDelayedSend = session.maxDelayedSend(forAccountID: accountId)
-                guard maxDelayedSend > 0 else {
+                guard maxDelayedSend > 0, session.supportsFutureRelease(forAccountID: accountId) else {
                     throw JMAPError.delayedSendUnsupported.asMailBackendError()
                 }
                 guard delaySeconds <= Double(maxDelayedSend) else {
@@ -2089,6 +2095,12 @@ public final class JMAPBackend: MailBackend,
                     return (email.id, blobId)
                 }
             )
+            let serverReceivedAtByMessageID = Dictionary(
+                uniqueKeysWithValues: get.list.compactMap { email -> (String, Date)? in
+                    guard let received = email.receivedAt.flatMap(JMAPDateCoding.parse) else { return nil }
+                    return (email.id, received)
+                }
+            )
             let timestamp = now()
             lock.withLock {
                 // Seed the reconciled emailState only when establishing the initial baseline
@@ -2117,24 +2129,33 @@ public final class JMAPBackend: MailBackend,
                 try await store?.replaceFolderHeaders(
                     headers,
                     blobIDsByMessageID: blobIDsByMessageID,
+                    serverReceivedAtByMessageID: serverReceivedAtByMessageID,
                     accountID: account.id,
                     folderID: folder.id
                 )
             } else if position == 0 {
+                // Only prune rows strictly newer than page 0's oldest server `receivedAt`
+                // (matching `Email/query`'s `receivedAt DESC` order) so ties and page 1+ rows
+                // or messages whose `sentAt` differs from `receivedAt` are never evicted.
+                let pruneCutoff: Date? = serverReceivedAtByMessageID.count == get.list.count
+                    ? serverReceivedAtByMessageID.values.min()
+                    : nil
                 try await store?.upsertHeaders(
                     headers,
                     blobIDsByMessageID: blobIDsByMessageID,
+                    serverReceivedAtByMessageID: serverReceivedAtByMessageID,
                     accountID: account.id,
-                    pruneFolderID: folder.id,
-                    pruneNewerOrEqualTo: headers.map(\.date).min()
+                    pruneFolderID: pruneCutoff == nil ? nil : folder.id,
+                    pruneStrictlyNewerThanServerReceivedAt: pruneCutoff
                 )
             } else {
                 try await store?.upsertHeaders(
                     headers,
                     blobIDsByMessageID: blobIDsByMessageID,
+                    serverReceivedAtByMessageID: serverReceivedAtByMessageID,
                     accountID: account.id,
                     pruneFolderID: nil,
-                    pruneNewerOrEqualTo: nil
+                    pruneStrictlyNewerThanServerReceivedAt: nil
                 )
             }
             return (headers, nextToken)
@@ -2347,6 +2368,7 @@ public final class JMAPBackend: MailBackend,
                     JMAPEmailCacheUpsert(
                         messageID: email.id,
                         blobID: email.blobId,
+                        serverReceivedAt: email.receivedAt.flatMap(JMAPDateCoding.parse),
                         activeFolderIDs: activeFolderIDs,
                         headersByFolder: mappedHeadersByFolder
                     )
