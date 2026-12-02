@@ -69,7 +69,8 @@ if [[ "$*" == *--build-tests* ]]; then
   [[ "$PROFILE_TEST_CASE" != existing-output ]] || exit 23
 else
   echo test-log
-  echo "$$" > "$fixture_root/test-pid"
+  printf '%s\n' "$$" > "$fixture_root/test-pid.partial"
+  mv "$fixture_root/test-pid.partial" "$fixture_root/test-pid"
   [[ "$PROFILE_TEST_CASE" != test-failure ]] || exit 42
   if [[ "$PROFILE_TEST_CASE" == detached-workload ]]; then set -m; fi
   bash "$fixture_root/bin/workload" &
@@ -79,14 +80,16 @@ STUB
 cat > "$TMP/bin/workload" <<'STUB'
 #!/usr/bin/env bash
 source "$(dirname "$0")/../fixture.sh"
-echo "$$" > "$fixture_root/workload-pid"
+printf '%s\n' "$$" > "$fixture_root/workload-pid.partial"
+mv "$fixture_root/workload-pid.partial" "$fixture_root/workload-pid"
 if [[ "$PROFILE_TEST_CASE" == stubborn-child ]]; then
   /bin/bash -c 'trap "" TERM; exec /bin/sleep 60' &
 else
   /bin/sleep 60 &
 fi
 child=$!
-echo "$child" > "$fixture_root/workload-child-pid"
+printf '%s\n' "$child" > "$fixture_root/workload-child-pid.partial"
+mv "$fixture_root/workload-child-pid.partial" "$fixture_root/workload-child-pid"
 trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true' EXIT
 trap 'exit 143' TERM
 [[ "$PROFILE_TEST_CASE" != missing-process ]] || exit 0
@@ -99,7 +102,7 @@ pid=$$
 [[ "$PROFILE_TEST_CASE" != malformed-pid ]] || pid=not-a-pid
 printf '%s' "$pid" > "$directory/workload.pid.partial"
 mv "$directory/workload.pid.partial" "$directory/workload.pid"
-for attempt in {1..400}; do
+for attempt in {1..1000}; do
   if [[ -f "$directory/tracer.started" ]]; then
     printf '%s' "${BREV_PROFILE_TRACING_NOTIFICATION:-missing}" > "$directory/workload.ready.partial"
     mv "$directory/workload.ready.partial" "$directory/workload.ready"
@@ -116,9 +119,9 @@ cat > "$TMP/bin/pgrep" <<'STUB'
 #!/usr/bin/env bash
 source "$(dirname "$0")/../fixture.sh"
 [[ "$PROFILE_TEST_CASE" != missing-process ]] || exit 1
-for attempt in {1..50}; do
+for attempt in {1..300}; do
   [[ ! -s "$fixture_root/test-pid" ]] || break
-  sleep 0.01
+  /bin/sleep 0.02
 done
 if [[ "$PROFILE_TEST_CASE" == unrelated-only ]]; then
   echo 99999
@@ -159,9 +162,9 @@ if [[ "$PROFILE_TEST_CASE" == recycled-root && "$1" == -axo && -f "$fixture_root
   printf '%s 1 %s Mon Nov 2 22:00:01 2026\n99991 %s 99991 Mon Nov 2 22:00:01 2026\n' "$root" "$root" "$root"
   exit 0
 fi
-if [[ "$2" == 99999 ]]; then echo 1; exit; fi
-if [[ "$2" == 12345 ]]; then cat "$fixture_root/test-pid"; exit; fi
-if [[ "$PROFILE_TEST_CASE" == ownership-lost && "$4" == ppid= &&
+if [[ "$2" == 99999 && "${4:-}" == ppid= ]]; then echo 1; exit; fi
+if [[ "$2" == 12345 && "${4:-}" == ppid= && -s "$fixture_root/test-pid" ]]; then cat "$fixture_root/test-pid"; exit; fi
+if [[ "$PROFILE_TEST_CASE" == ownership-lost && "${4:-}" == ppid= &&
       "$2" == "$(cat "$fixture_root/workload-pid")" ]]; then
   if [[ -f "$fixture_root/ownership-checked" ]]; then echo 1; exit; fi
   touch "$fixture_root/ownership-checked"
@@ -177,10 +180,12 @@ if [[ "$2" == export ]]; then
   [[ "$PROFILE_TEST_CASE" != export-failure ]] || exit 44
   exit 0
 fi
-echo "$$" > "$fixture_root/tracer-pid"
+printf '%s\n' "$$" > "$fixture_root/tracer-pid.partial"
+mv "$fixture_root/tracer-pid.partial" "$fixture_root/tracer-pid"
 /bin/sleep 60 &
 child=$!
-echo "$child" > "$fixture_root/tracer-child-pid"
+printf '%s\n' "$child" > "$fixture_root/tracer-child-pid.partial"
+mv "$fixture_root/tracer-child-pid.partial" "$fixture_root/tracer-child-pid"
 trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true' EXIT
 trap 'exit 143' TERM
 [[ "$PROFILE_TEST_CASE" != tracer-failure && "$PROFILE_TEST_CASE" != stubborn-child &&
@@ -202,7 +207,7 @@ done
 [[ "$PROFILE_TEST_CASE" != tracer-timeout && "$PROFILE_TEST_CASE" != interrupted ]] || { wait "$child"; exit; }
 /bin/sleep 0.2
 touch "$directory/tracer.started"
-for attempt in {1..400}; do
+for attempt in {1..1000}; do
   [[ ! -f "$directory/workload.completed" ]] || exit 0
   /bin/sleep 0.01
 done
@@ -210,8 +215,12 @@ exit 34
 STUB
 cat > "$TMP/bin/sleep" <<'STUB'
 #!/usr/bin/env bash
-# Accelerate only harness polling, not the workload/tracer fixture.
-/bin/sleep 0.01
+# Accelerate only harness polling while preserving enough budget under loaded CI runners.
+if [[ "${1:-}" == 1 ]]; then
+  /bin/sleep 0.03
+else
+  /bin/sleep 0.01
+fi
 STUB
 chmod +x "$TMP/bin/"*
 
@@ -225,7 +234,7 @@ run_case() {
   PROFILE_TEST_CASE="$1"
   PROFILE_TEST_CALLS="$TMP/$1.calls"
   printf '%s' "$1" > "$TMP/case"
-  rm -f "$TMP/"*-pid "$TMP/ownership-checked"
+  rm -f "$TMP/"*-pid "$TMP/"*-pid.partial "$TMP/ownership-checked"
   : > "$PROFILE_TEST_CALLS"
   : > "$TMP/$1.env"
   local status=0
@@ -237,7 +246,7 @@ run_case() {
     > "$TMP/$1.log" 2>&1 &
   local harness_pid=$! attempt
   if [[ "$1" == interrupted ]]; then
-    for attempt in {1..200}; do
+    for attempt in {1..500}; do
       [[ ! -s "$TMP/tracer-pid" ]] || break
       /bin/sleep 0.01
     done
@@ -250,7 +259,7 @@ run_case() {
   for pid_file in "$TMP/"*-pid; do
     [[ -f "$pid_file" ]] || continue
     pid="$(cat "$pid_file")"
-    for attempt in {1..50}; do
+    for attempt in {1..200}; do
       kill -0 "$pid" 2>/dev/null || break
       /bin/sleep 0.01
     done

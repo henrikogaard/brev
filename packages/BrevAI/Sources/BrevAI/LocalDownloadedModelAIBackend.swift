@@ -277,6 +277,12 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
 /// unlocked/abandoned prompt directories without touching a live invocation in another process.
 public enum LocalModelPromptTempStorage {
     static let lockFileName = ".lock"
+    #if os(macOS)
+    /// Serializes in-process directory creation (`mkdir` → `open` → `flock`) with
+    /// abandoned-directory sweeps so concurrent initializations cannot delete a
+    /// freshly created session directory before its advisory lock is acquired.
+    static let storageLock = NSLock()
+    #endif
 
     /// Dedicated root folder under the system temporary directory for private local-AI prompts.
     public static var defaultRootDirectory: URL {
@@ -289,24 +295,26 @@ public enum LocalModelPromptTempStorage {
         in root: URL = defaultRootDirectory
     ) {
         #if os(macOS)
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: root,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: []
-        ) else { return }
+        storageLock.withLock {
+            guard let entries = try? FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: []
+            ) else { return }
 
-        for entry in entries {
-            guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-                continue
+            for entry in entries {
+                guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                    continue
+                }
+                let lockURL = entry.appendingPathComponent(lockFileName, isDirectory: false)
+                let fd = open(lockURL.path, O_RDWR | O_CREAT, 0o600)
+                guard fd >= 0 else { continue }
+                if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                    try? FileManager.default.removeItem(at: entry)
+                    _ = flock(fd, LOCK_UN)
+                }
+                close(fd)
             }
-            let lockURL = entry.appendingPathComponent(lockFileName, isDirectory: false)
-            let fd = open(lockURL.path, O_RDWR | O_CREAT, 0o600)
-            guard fd >= 0 else { continue }
-            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                try? FileManager.default.removeItem(at: entry)
-                _ = flock(fd, LOCK_UN)
-            }
-            close(fd)
         }
         #else
         _ = root
@@ -416,33 +424,36 @@ private struct PrivatePromptFiles: Sendable {
         instructions: String,
         prompt: String
     ) throws -> PrivatePromptFiles {
-        if mkdir(root.path, 0o700) != 0 && errno != EEXIST {
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        }
-        _ = chmod(root.path, 0o700)
-
         let sessionID = UUID()
         let directoryURL = root.appendingPathComponent(sessionID.uuidString, isDirectory: true)
-        guard mkdir(directoryURL.path, 0o700) == 0 else {
-            throw AIBackendError.unavailable(
-                String(
-                    localized: "Could not prepare private temporary prompt files for local inference.",
-                    bundle: .module
-                )
-            )
-        }
+        let lockFD: Int32 = try LocalModelPromptTempStorage.storageLock.withLock {
+            if mkdir(root.path, 0o700) != 0 && errno != EEXIST {
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            }
+            _ = chmod(root.path, 0o700)
 
-        let lockURL = directoryURL.appendingPathComponent(LocalModelPromptTempStorage.lockFileName, isDirectory: false)
-        let lockFD = open(lockURL.path, O_RDWR | O_CREAT | O_EXCL, 0o600)
-        guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB) == 0 else {
-            if lockFD >= 0 { close(lockFD) }
-            try? FileManager.default.removeItem(at: directoryURL)
-            throw AIBackendError.unavailable(
-                String(
-                    localized: "Could not prepare private temporary prompt files for local inference.",
-                    bundle: .module
+            guard mkdir(directoryURL.path, 0o700) == 0 else {
+                throw AIBackendError.unavailable(
+                    String(
+                        localized: "Could not prepare private temporary prompt files for local inference.",
+                        bundle: .module
+                    )
                 )
-            )
+            }
+
+            let lockURL = directoryURL.appendingPathComponent(LocalModelPromptTempStorage.lockFileName, isDirectory: false)
+            let fd = open(lockURL.path, O_RDWR | O_CREAT | O_EXCL, 0o600)
+            guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+                if fd >= 0 { close(fd) }
+                try? FileManager.default.removeItem(at: directoryURL)
+                throw AIBackendError.unavailable(
+                    String(
+                        localized: "Could not prepare private temporary prompt files for local inference.",
+                        bundle: .module
+                    )
+                )
+            }
+            return fd
         }
 
         let instructionsURL = directoryURL.appendingPathComponent("instructions.txt", isDirectory: false)

@@ -75,6 +75,8 @@ final class SQLiteAvatarCache: AvatarCacheStoring, @unchecked Sendable {
         }
 
         self.database = database
+        sqlite3_busy_timeout(database, 3000)
+        try execute("PRAGMA journal_mode = WAL;")
         try execute(Self.createTableSQL)
         try migrateLegacySchemaIfNeeded()
     }
