@@ -222,8 +222,12 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         return decoder
     }()
 
-    /// Shared default disk-backed store at `Application Support/Brev/jmap-cache.sqlite`.
-    public static let sharedDefault: SQLiteJMAPAccountStore? = try? SQLiteJMAPAccountStore(databaseURL: defaultDatabaseURL())
+    /// Shared default disk-backed store at `Application Support/Brev/jmap-cache.sqlite`
+    /// encrypted with the device-only Keychain key.
+    public static let sharedDefault: SQLiteJMAPAccountStore? = try? SQLiteJMAPAccountStore(
+        databaseURL: defaultDatabaseURL(),
+        cipher: .deviceKeychain()
+    )
 
     /// Default per-device SQLite cache location inside `BrevStoreProtection.storeRoot()`.
     public static func defaultDatabaseURL(fileManager: FileManager = .default) -> URL {
@@ -235,14 +239,17 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     private let lock = NSLock()
     private let database: OpaquePointer?
     private let databaseURL: URL?
+    private let cipher: LocalStoreCipher
 
     /// Opens or creates a disk-backed SQLite JMAP cache at `databaseURL`.
     ///
     /// Configures `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, a 3-second
-    /// busy timeout, `BrevStoreProtection` on iOS, and migrates fresh schemas while
-    /// refusing unknown future schema versions without modifying existing data.
-    public init(databaseURL: URL) throws {
+    /// busy timeout, `BrevStoreProtection` on iOS, Layer B payload encryption via `cipher`,
+    /// and migrates fresh schemas while refusing unknown future schema versions without
+    /// modifying existing data.
+    public init(databaseURL: URL, cipher: LocalStoreCipher = .processEphemeral) throws {
         self.databaseURL = databaseURL
+        self.cipher = cipher
         let parentDirectory = databaseURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: parentDirectory,
@@ -270,12 +277,13 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     }
 
     /// Creates an isolated in-memory (`:memory:`) SQLite JMAP cache for unit tests.
-    public static func inMemory() throws -> SQLiteJMAPAccountStore {
-        try SQLiteJMAPAccountStore(inMemory: true)
+    public static func inMemory(cipher: LocalStoreCipher = .ephemeral()) throws -> SQLiteJMAPAccountStore {
+        try SQLiteJMAPAccountStore(inMemory: true, cipher: cipher)
     }
 
-    private init(inMemory _: Bool) throws {
+    private init(inMemory _: Bool, cipher: LocalStoreCipher) throws {
         databaseURL = nil
+        self.cipher = cipher
         var pointer: OpaquePointer?
         let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(":memory:", &pointer, flags, nil) == SQLITE_OK else {
@@ -333,8 +341,8 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     /// Persists or updates sync state tokens, capabilities, and identities for `state.accountID`.
     public func saveAccountState(_ state: JMAPAccountSyncState) async throws {
         try validateIdentifier(state.accountID)
-        let identitiesData = try Self.encoder.encode(state.identities)
-        let capabilitiesData = try Self.encoder.encode(state.capabilities)
+        let identitiesData = try cipher.seal(Self.encoder.encode(state.identities))
+        let capabilitiesData = try cipher.seal(Self.encoder.encode(state.capabilities))
         try lock.withLock {
             try inTransaction {
                 try execute("""
@@ -478,11 +486,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             var results: [MessageHeader] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let header = try? Self.decoder.decode(MessageHeader.self, from: data)
-                else {
+                guard let data = blob(statement, column: 0) else {
                     throw JMAPAccountStoreError.malformedStoredRecord
                 }
+                let header = try decodeStoredHeader(data)
                 results.append(header)
                 step = sqlite3_step(statement)
             }
@@ -515,12 +522,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             guard step == SQLITE_ROW else {
                 throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
             }
-            guard let data = blob(statement, column: 0),
-                  let header = try? Self.decoder.decode(MessageHeader.self, from: data)
-            else {
+            guard let data = blob(statement, column: 0) else {
                 throw JMAPAccountStoreError.malformedStoredRecord
             }
-            return header
+            return try decodeStoredHeader(data)
         }
     }
 
@@ -560,11 +565,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             var results: [MessageHeader] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let header = try? Self.decoder.decode(MessageHeader.self, from: data)
-                else {
+                guard let data = blob(statement, column: 0) else {
                     throw JMAPAccountStoreError.malformedStoredRecord
                 }
+                let header = try decodeStoredHeader(data)
                 results.append(header)
                 step = sqlite3_step(statement)
             }
@@ -628,11 +632,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             var seenIDs: Set<String> = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let header = try? Self.decoder.decode(MessageHeader.self, from: data)
-                else {
+                guard let data = blob(statement, column: 0) else {
                     throw JMAPAccountStoreError.malformedStoredRecord
                 }
+                let header = try decodeStoredHeader(data)
                 if query.matches(header), seenIDs.insert(header.id).inserted {
                     results.append(header)
                 }
@@ -996,9 +999,11 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             guard step == SQLITE_ROW else {
                 throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
             }
-            guard let data = blob(statement, column: 0),
-                  let body = try? Self.decoder.decode(MessageBody.self, from: data)
-            else {
+            guard let data = blob(statement, column: 0) else {
+                throw JMAPAccountStoreError.malformedStoredRecord
+            }
+            let plaintext = try cipher.open(data)
+            guard let body = try? Self.decoder.decode(MessageBody.self, from: plaintext) else {
                 throw JMAPAccountStoreError.malformedStoredRecord
             }
             return body
@@ -1009,7 +1014,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     public func saveBody(_ body: MessageBody, accountID: String) async throws {
         try validateIdentifier(accountID)
         try validateIdentifier(body.messageID)
-        let data = try Self.encoder.encode(body)
+        let data = try cipher.seal(Self.encoder.encode(body))
         try lock.withLock {
             try inTransaction {
                 try ensureAccountRowUnlocked(accountID: accountID)
@@ -1039,7 +1044,8 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             guard step == SQLITE_ROW else {
                 throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
             }
-            return blob(statement, column: 0) ?? Data()
+            guard let stored = blob(statement, column: 0) else { return Data() }
+            return try cipher.open(stored)
         }
     }
 
@@ -1047,6 +1053,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     public func saveRawSource(_ data: Data, accountID: String, messageID: String) async throws {
         try validateIdentifier(accountID)
         try validateIdentifier(messageID)
+        let sealed = try cipher.seal(data)
         try lock.withLock {
             try inTransaction {
                 try ensureAccountRowUnlocked(accountID: accountID)
@@ -1054,7 +1061,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                 INSERT INTO jmap_raw_sources (account_id, message_id, raw_data)
                 VALUES (?, ?, ?)
                 ON CONFLICT(account_id, message_id) DO UPDATE SET raw_data = excluded.raw_data;
-                """, bindings: [.text(accountID), .text(messageID), .blob(data)])
+                """, bindings: [.text(accountID), .text(messageID), .blob(sealed)])
             }
         }
     }
@@ -1160,7 +1167,8 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         }
         let identities: [JMAPIdentity]
         if let data = blob(statement, column: 3) {
-            guard let decoded = try? Self.decoder.decode([JMAPIdentity].self, from: data) else {
+            let plaintext = try cipher.open(data)
+            guard let decoded = try? Self.decoder.decode([JMAPIdentity].self, from: plaintext) else {
                 throw JMAPAccountStoreError.malformedStoredRecord
             }
             identities = decoded
@@ -1169,7 +1177,8 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         }
         let capabilities: [String: JMAPJSONValue]
         if let data = blob(statement, column: 4) {
-            guard let decoded = try? Self.decoder.decode([String: JMAPJSONValue].self, from: data) else {
+            let plaintext = try cipher.open(data)
+            guard let decoded = try? Self.decoder.decode([String: JMAPJSONValue].self, from: plaintext) else {
                 throw JMAPAccountStoreError.malformedStoredRecord
             }
             capabilities = decoded
@@ -1199,9 +1208,11 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         var results: [JMAPMailbox] = []
         var step = sqlite3_step(statement)
         while step == SQLITE_ROW {
-            guard let data = blob(statement, column: 0),
-                  let mailbox = try? Self.decoder.decode(JMAPMailbox.self, from: data)
-            else {
+            guard let data = blob(statement, column: 0) else {
+                throw JMAPAccountStoreError.malformedStoredRecord
+            }
+            let plaintext = try cipher.open(data)
+            guard let mailbox = try? Self.decoder.decode(JMAPMailbox.self, from: plaintext) else {
                 throw JMAPAccountStoreError.malformedStoredRecord
             }
             results.append(mailbox)
@@ -1221,7 +1232,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     }
 
     private func upsertMailboxUnlocked(_ mailbox: JMAPMailbox, accountID: String) throws {
-        let data = try Self.encoder.encode(mailbox)
+        let data = try cipher.seal(Self.encoder.encode(mailbox))
         try execute("""
         INSERT INTO jmap_mailboxes (
             account_id, mailbox_id, sort_order, unread_count, total_count, folder_json
@@ -1248,7 +1259,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         serverReceivedAt: Date? = nil,
         accountID: String
     ) throws {
-        let data = try Self.encoder.encode(header)
+        let data = try cipher.seal(Self.encoder.encode(header))
         let threadID = header.threadID.isEmpty ? header.id : header.threadID
         try execute("""
         INSERT INTO jmap_headers (
@@ -1328,11 +1339,10 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         var step = sqlite3_step(statement)
         while step == SQLITE_ROW {
             let blobID = string(statement, column: 0)
-            guard let data = blob(statement, column: 1),
-                  let header = try? Self.decoder.decode(MessageHeader.self, from: data)
-            else {
+            guard let data = blob(statement, column: 1) else {
                 throw JMAPAccountStoreError.malformedStoredRecord
             }
+            let header = try decodeStoredHeader(data)
             results.append((header, blobID))
             step = sqlite3_step(statement)
         }
@@ -1463,6 +1473,14 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         guard byteCount > 0 else { return Data() }
         guard let pointer = sqlite3_column_blob(statement, column) else { return nil }
         return Data(bytes: pointer, count: byteCount)
+    }
+
+    private func decodeStoredHeader(_ data: Data) throws -> MessageHeader {
+        let plaintext = try cipher.open(data)
+        guard let header = try? Self.decoder.decode(MessageHeader.self, from: plaintext) else {
+            throw JMAPAccountStoreError.malformedStoredRecord
+        }
+        return header
     }
 
     private func lastErrorMessage() -> String {

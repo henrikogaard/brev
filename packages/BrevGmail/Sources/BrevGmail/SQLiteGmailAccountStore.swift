@@ -23,13 +23,20 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     private let lock = NSLock()
     private let database: OpaquePointer?
     private let maxStagedAttachmentBytes: Int
+    private let cipher: LocalStoreCipher
 
     /// Opens or creates a Gmail account database and migrates an empty schema.
     /// - Parameters:
     ///   - databaseURL: Local account database, including compose staging.
     ///   - maxStagedAttachmentBytes: Per-account attachment bound, default 25 MiB; values below one are clamped to one.
-    public init(databaseURL: URL, maxStagedAttachmentBytes: Int = 25 * 1024 * 1024) throws {
+    ///   - cipher: Layer B AES-256-GCM payload cipher; production connectors pass `.deviceKeychain()`.
+    public init(
+        databaseURL: URL,
+        maxStagedAttachmentBytes: Int = 25 * 1024 * 1024,
+        cipher: LocalStoreCipher = .processEphemeral
+    ) throws {
         self.maxStagedAttachmentBytes = max(1, maxStagedAttachmentBytes)
+        self.cipher = cipher
         try FileManager.default.createDirectory(
             at: databaseURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -48,6 +55,9 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             try configureAndMigrate()
         } catch {
             sqlite3_close(pointer)
+            if error is LocalStoreCipherError {
+                throw error
+            }
             throw error is GmailAccountStoreError ? error : GmailAccountStoreError.migrationFailed
         }
     }
@@ -115,11 +125,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             var result: [GmailMessage] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let message = try? JSONDecoder().decode(GmailMessage.self, from: data) else {
+                guard let data = blob(statement, column: 0) else {
                     throw GmailAccountStoreError.malformedStoredMessage
                 }
-                result.append(message)
+                try result.append(decodeMessage(data))
                 step = sqlite3_step(statement)
             }
             guard step == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
@@ -146,10 +155,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             var result: [GmailMessage] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let message = try? JSONDecoder().decode(GmailMessage.self, from: data)
-                else { throw GmailAccountStoreError.malformedStoredMessage }
-                result.append(message)
+                guard let data = blob(statement, column: 0) else {
+                    throw GmailAccountStoreError.malformedStoredMessage
+                }
+                try result.append(decodeMessage(data))
                 step = sqlite3_step(statement)
             }
             guard step == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
@@ -251,10 +260,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         var messages: [GmailMessage] = []
         var status = sqlite3_step(statement)
         while status == SQLITE_ROW {
-            guard let data = blob(statement, column: 0),
-                  let message = try? decoder.decode(GmailMessage.self, from: data)
-            else { throw GmailAccountStoreError.malformedStoredMessage }
-            messages.append(message)
+            guard let data = blob(statement, column: 0) else {
+                throw GmailAccountStoreError.malformedStoredMessage
+            }
+            try messages.append(decodeMessage(data, using: decoder))
             status = sqlite3_step(statement)
         }
         guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
@@ -290,8 +299,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             bind(accountID, to: statement, at: 1)
             bind(messageID, to: statement, at: 2)
             guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-            guard let data = blob(statement, column: 0),
-                  let body = try? JSONDecoder().decode(MessageBody.self, from: data)
+            guard let data = blob(statement, column: 0) else {
+                throw GmailAccountStoreError.malformedStoredMessage
+            }
+            let plaintext = try openPayload(data)
+            guard let body = try? JSONDecoder().decode(MessageBody.self, from: plaintext)
             else { throw GmailAccountStoreError.malformedStoredMessage }
             return body
         }
@@ -300,7 +312,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func storeBody(_ body: MessageBody, accountID: String) async throws {
         try validate(accountID: accountID)
         try validate(messageID: body.messageID)
-        let data = try JSONEncoder().encode(body)
+        let data = try sealPayload(JSONEncoder().encode(body))
         try lock.withLock {
             try execute("""
             INSERT INTO gmail_bodies (account_id, message_id, body_json)
@@ -320,21 +332,24 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             bind(messageID, to: statement, at: 2)
             guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
             if sqlite3_column_type(statement, 0) == SQLITE_BLOB, let data = blob(statement, column: 0) {
-                return IMAPMessageBodyParser().rawMessageString(from: data)
+                let plaintext = try openPayload(data)
+                return IMAPMessageBodyParser().rawMessageString(from: plaintext)
             }
-            return string(statement, column: 0)
+            guard let stored = string(statement, column: 0) else { return nil }
+            return try openText(stored)
         }
     }
 
     public func storeRawSource(_ source: String, accountID: String, messageID: String) async throws {
         try validate(accountID: accountID)
         try validate(messageID: messageID)
+        let sealed = try sealText(source)
         try lock.withLock {
             try execute("""
             INSERT INTO gmail_raw_sources (account_id, message_id, raw_source)
             VALUES (?, ?, ?)
             ON CONFLICT(account_id, message_id) DO UPDATE SET raw_source = excluded.raw_source;
-            """, bindings: [.text(accountID), .text(messageID), .text(source)])
+            """, bindings: [.text(accountID), .text(messageID), .text(sealed)])
         }
     }
 
@@ -348,7 +363,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             bind(accountID, to: statement, at: 1)
             bind(messageID, to: statement, at: 2)
             guard sqlite3_step(statement) == SQLITE_ROW, sqlite3_column_type(statement, 0) == SQLITE_BLOB else { return nil }
-            return blob(statement, column: 0)
+            guard let data = blob(statement, column: 0) else { return nil }
+            return try openPayload(data)
         }
     }
 
@@ -356,12 +372,13 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func storeRawMessageData(_ data: Data, accountID: String, messageID: String) async throws {
         try validate(accountID: accountID)
         try validate(messageID: messageID)
+        let sealed = try sealPayload(data)
         try lock.withLock {
             try execute("""
             INSERT INTO gmail_raw_sources (account_id, message_id, raw_source)
             VALUES (?, ?, ?)
             ON CONFLICT(account_id, message_id) DO UPDATE SET raw_source = excluded.raw_source;
-            """, bindings: [.text(accountID), .text(messageID), .blob(data)])
+            """, bindings: [.text(accountID), .text(messageID), .blob(sealed)])
         }
     }
 
@@ -374,19 +391,21 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             bind(accountID, to: statement, at: 1)
             bind(attachmentID, to: statement, at: 2)
             guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-            return blob(statement, column: 0)
+            guard let data = blob(statement, column: 0) else { return nil }
+            return try openPayload(data)
         }
     }
 
     public func storeAttachment(_ data: Data, accountID: String, attachmentID: String) async throws {
         try validate(accountID: accountID)
         try validate(messageID: attachmentID)
+        let sealed = try sealPayload(data)
         try lock.withLock {
             try execute("""
             INSERT INTO gmail_attachments (account_id, attachment_id, data)
             VALUES (?, ?, ?)
             ON CONFLICT(account_id, attachment_id) DO UPDATE SET data = excluded.data;
-            """, bindings: [.text(accountID), .text(attachmentID), .blob(data)])
+            """, bindings: [.text(accountID), .text(attachmentID), .blob(sealed)])
         }
     }
 
@@ -455,40 +474,39 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         if !existing.contains("content_hash") {
             try execute("ALTER TABLE gmail_messages ADD COLUMN content_hash INTEGER;")
         }
-        // Backfill preserves the exact ordering semantics of the former
-        // json_extract sort expression (missing stays NULL, non-numeric is 0).
-        try execute("""
-        UPDATE gmail_messages SET internal_date =
-            CAST(json_extract(CAST(message_json AS TEXT), '$.internalDate') AS INTEGER)
-        WHERE internal_date IS NULL;
-        """)
+        // Backfill internal_date, content_hash, and header_date in Swift so both
+        // legacy plaintext rows and BRV1-encrypted rows migrate cleanly.
         let rows = try prepare("""
         SELECT account_id, message_id, message_json FROM gmail_messages
-        WHERE content_hash IS NULL OR header_date IS NULL;
+        WHERE internal_date IS NULL OR content_hash IS NULL OR header_date IS NULL;
         """)
+        defer { sqlite3_finalize(rows) }
         let decoder = JSONDecoder()
-        var updates: [(String, String, Int64, Date)] = []
+        var updates: [(String, String, Int?, Int64, Date)] = []
         while sqlite3_step(rows) == SQLITE_ROW {
             guard let accountID = string(rows, column: 0),
                   let messageID = string(rows, column: 1),
                   let data = blob(rows, column: 2)
             else { continue }
+            let plaintext = try openPayload(data)
             // Hash the canonical encoding so a backfilled marker matches the
             // one a later upsert computes for semantically identical content.
-            let decoded = try? decoder.decode(GmailMessage.self, from: data)
+            let decoded = try? decoder.decode(GmailMessage.self, from: plaintext)
+            let internalDate = decoded.flatMap(Self.internalDateMilliseconds(of:))
             let hash = decoded.map { GmailMessageSummary.contentHash(for: $0) }
-                ?? GmailMessageSummary.contentHash(for: data)
+                ?? GmailMessageSummary.contentHash(for: plaintext)
             let headerDate = decoded.map(GmailMessageDateOrdering.projectedDate(of:)) ?? .distantPast
-            updates.append((accountID, messageID, hash, headerDate))
+            updates.append((accountID, messageID, internalDate, hash, headerDate))
         }
-        sqlite3_finalize(rows)
-        for (accountID, messageID, hash, headerDate) in updates {
+        for (accountID, messageID, internalDate, hash, headerDate) in updates {
             try execute("""
             UPDATE gmail_messages
-            SET content_hash = COALESCE(content_hash, ?),
+            SET internal_date = COALESCE(internal_date, ?),
+                content_hash = COALESCE(content_hash, ?),
                 header_date = COALESCE(header_date, ?)
             WHERE account_id = ? AND message_id = ?;
             """, bindings: [
+                .optionalInt(internalDate),
                 .optionalInt(Int(hash)),
                 .optionalDate(headerDate),
                 .text(accountID),
@@ -598,10 +616,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             bind(accountID, to: statement, at: 1)
             var result: [GmailMessage] = []
             while sqlite3_step(statement) == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let message = try? JSONDecoder().decode(GmailMessage.self, from: data)
-                else { throw GmailAccountStoreError.malformedStoredMessage }
-                result.append(message)
+                guard let data = blob(statement, column: 0) else {
+                    throw GmailAccountStoreError.malformedStoredMessage
+                }
+                try result.append(decodeMessage(data))
             }
             return result
         }
@@ -617,10 +635,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             bind(accountID, to: statement, at: 1)
             bind(messageID, to: statement, at: 2)
             guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-            guard let data = blob(statement, column: 0),
-                  let message = try? JSONDecoder().decode(GmailMessage.self, from: data)
-            else { throw GmailAccountStoreError.malformedStoredMessage }
-            return message
+            guard let data = blob(statement, column: 0) else {
+                throw GmailAccountStoreError.malformedStoredMessage
+            }
+            return try decodeMessage(data)
         }
     }
 
@@ -639,9 +657,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 let color = blob(statement, column: 5).flatMap {
                     try? JSONDecoder().decode(GmailLabelColor.self, from: $0)
                 }
+                let storedName = string(statement, column: 1) ?? ""
+                let name = try openText(storedName)
                 result.append(GmailLabel(
                     id: string(statement, column: 0) ?? "",
-                    name: string(statement, column: 1) ?? "",
+                    name: name,
                     type: string(statement, column: 2),
                     labelListVisibility: string(statement, column: 3),
                     messageListVisibility: string(statement, column: 4),
@@ -720,6 +740,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
 
     private func insertLabel(_ label: GmailLabel, accountID: String) throws {
         let colorData = try label.color.map { try JSONEncoder().encode($0) }
+        let sealedName = try sealText(label.name)
         try execute("""
         INSERT INTO gmail_labels
             (account_id, label_id, name, type, label_list_visibility,
@@ -736,7 +757,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             threads_total = excluded.threads_total,
             threads_unread = excluded.threads_unread;
         """, bindings: [
-            .text(accountID), .text(label.id), .text(label.name), .optionalText(label.type),
+            .text(accountID), .text(label.id), .text(sealedName), .optionalText(label.type),
             .optionalText(label.labelListVisibility), .optionalText(label.messageListVisibility),
             .optionalBlob(colorData), .optionalInt(label.messagesTotal), .optionalInt(label.messagesUnread),
             .optionalInt(label.threadsTotal), .optionalInt(label.threadsUnread)
@@ -749,9 +770,9 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         preserveCachedContent: Bool = true
     ) throws {
         let merged = preserveCachedContent
-            ? message.preservingCachedContent(from: storedMessage(accountID: accountID, messageID: message.id))
+            ? try message.preservingCachedContent(from: storedMessage(accountID: accountID, messageID: message.id))
             : message
-        let messageData = try JSONEncoder().encode(merged)
+        let messageData = try sealPayload(JSONEncoder().encode(merged))
         try execute("""
         INSERT INTO gmail_messages
             (account_id, message_id, thread_id, internal_date, header_date, content_hash, message_json)
@@ -786,33 +807,32 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         message.internalDate.map { Int(Int64($0.trimmingCharacters(in: .whitespaces)) ?? 0) }
     }
 
-    private func storedMessage(accountID: String, messageID: String) -> GmailMessage? {
-        guard let statement =
-            try? prepare("SELECT message_json FROM gmail_messages WHERE account_id = ? AND message_id = ? LIMIT 1;") else {
-            return nil
-        }
+    private func storedMessage(accountID: String, messageID: String) throws -> GmailMessage? {
+        let statement = try prepare("SELECT message_json FROM gmail_messages WHERE account_id = ? AND message_id = ? LIMIT 1;")
         defer { sqlite3_finalize(statement) }
         bind(accountID, to: statement, at: 1)
         bind(messageID, to: statement, at: 2)
         guard sqlite3_step(statement) == SQLITE_ROW,
               let data = blob(statement, column: 0)
         else { return nil }
-        return try? JSONDecoder().decode(GmailMessage.self, from: data)
+        let plaintext = try openPayload(data)
+        return try? JSONDecoder().decode(GmailMessage.self, from: plaintext)
     }
 
     private func scrubLabelFromMessages(accountID: String, labelID: String) throws {
         let statement = try prepare("SELECT message_id, message_json FROM gmail_messages WHERE account_id = ?;")
+        defer { sqlite3_finalize(statement) }
         bind(accountID, to: statement, at: 1)
         var messages: [GmailMessage] = []
         while sqlite3_step(statement) == SQLITE_ROW {
-            guard let data = blob(statement, column: 1),
-                  let message = try? JSONDecoder().decode(GmailMessage.self, from: data)
+            guard let data = blob(statement, column: 1) else { continue }
+            let plaintext = try openPayload(data)
+            guard let message = try? JSONDecoder().decode(GmailMessage.self, from: plaintext)
             else { continue }
             if message.labelIDs.contains(labelID) {
                 messages.append(message.withoutLabel(labelID))
             }
         }
-        sqlite3_finalize(statement)
         for message in messages {
             try insertMessage(message, accountID: accountID)
         }
@@ -831,19 +851,20 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         SELECT message_id, message_json FROM gmail_messages
         WHERE account_id = ?\(predicate);
         """)
+        defer { sqlite3_finalize(statement) }
         for (offset, binding) in bindings.enumerated() {
             bind(binding, to: statement, at: Int32(offset + 1))
         }
         var messages: [GmailMessage] = []
         while sqlite3_step(statement) == SQLITE_ROW {
-            guard let data = blob(statement, column: 1),
-                  let message = try? JSONDecoder().decode(GmailMessage.self, from: data)
+            guard let data = blob(statement, column: 1) else { continue }
+            let plaintext = try openPayload(data)
+            guard let message = try? JSONDecoder().decode(GmailMessage.self, from: plaintext)
             else { continue }
             if messageIDs == nil || messageIDs?.contains(message.id) == true {
                 messages.append(message.withoutContent())
             }
         }
-        sqlite3_finalize(statement)
         for message in messages {
             try insertMessage(message, accountID: accountID, preserveCachedContent: false)
         }
@@ -1052,8 +1073,35 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
     }
 
+    private func sealPayload(_ data: Data) throws -> Data {
+        try cipher.seal(data)
+    }
+
+    private func openPayload(_ data: Data) throws -> Data {
+        try cipher.open(data)
+    }
+
+    private func sealText(_ value: String) throws -> String {
+        try cipher.sealString(value)
+    }
+
+    private func openText(_ value: String) throws -> String {
+        try cipher.openString(value)
+    }
+
+    private func decodeMessage(_ data: Data, using decoder: JSONDecoder = JSONDecoder()) throws -> GmailMessage {
+        let plaintext = try openPayload(data)
+        guard let message = try? decoder.decode(GmailMessage.self, from: plaintext) else {
+            throw GmailAccountStoreError.malformedStoredMessage
+        }
+        return message
+    }
+
     private func normalized(_ error: Error) -> Error {
-        error as? GmailAccountStoreError ?? GmailAccountStoreError.databaseFailure
+        if error is LocalStoreCipherError {
+            return error
+        }
+        return error as? GmailAccountStoreError ?? GmailAccountStoreError.databaseFailure
     }
 
     private static let schemaSQL = """
@@ -1305,7 +1353,7 @@ public extension SQLiteGmailAccountStore {
     func setDraft(_ draft: Draft, accountID: String) async throws {
         try validate(accountID: accountID)
         try validate(messageID: draft.id)
-        let bytes = try JSONEncoder().encode(draft)
+        let bytes = try sealPayload(JSONEncoder().encode(draft))
         try lock.withLock {
             try execute("""
             INSERT INTO gmail_staged_drafts(account_id, draft_id, remote_id, draft_json) VALUES (?, ?, ?, ?)
@@ -1330,7 +1378,7 @@ public extension SQLiteGmailAccountStore {
         guard attachment.data.count <= maxStagedAttachmentBytes else {
             throw GmailDraftStagingError.capacityExceeded(limit: maxStagedAttachmentBytes)
         }
-        let bytes = try JSONEncoder().encode(attachment)
+        let bytes = try sealPayload(JSONEncoder().encode(attachment))
         try lock.withLock {
             try begin()
             do {
@@ -1407,30 +1455,39 @@ public extension SQLiteGmailAccountStore {
         let status = sqlite3_step(statement)
         if status == SQLITE_DONE { return nil }
         guard status == SQLITE_ROW, let bytes = blob(statement, column: 0) else { throw GmailAccountStoreError.databaseFailure }
-        return try JSONDecoder().decode(type, from: bytes)
+        let plaintext = try openPayload(bytes)
+        return try JSONDecoder().decode(type, from: plaintext)
     }
 }
 
+private struct GmailDraftSubjectProjection: Decodable {
+    let subject: String?
+}
+
 public extension SQLiteGmailAccountStore {
-    /// Lists scheduling metadata without loading message bodies or MIME attachments.
+    /// Lists scheduling metadata without loading MIME attachments.
     func scheduledSends(accountID: String) async throws -> [PendingScheduledSend] {
         try validate(accountID: accountID)
         return try lock.withLock {
             let statement = try prepare("""
-            SELECT draft_id, scheduled_at, json_extract(CAST(draft_json AS TEXT), '$.subject'),
+            SELECT draft_id, scheduled_at, draft_json,
                    state, last_error, next_attempt_at FROM gmail_scheduled_sends
             WHERE account_id = ? ORDER BY scheduled_at, draft_id;
             """)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
+            let decoder = JSONDecoder()
             var result: [PendingScheduledSend] = []
             var status = sqlite3_step(statement)
             while status == SQLITE_ROW {
                 guard let id = string(statement, column: 0), let due = date(statement, column: 1),
+                      let draftBytes = blob(statement, column: 2),
                       let state = string(statement, column: 3).flatMap(ScheduledSendState.init(rawValue:)) else {
                     throw GmailAccountStoreError.malformedStoredMessage
                 }
-                result.append(PendingScheduledSend(draftID: id, scheduledFor: due, subject: string(statement, column: 2) ?? "",
+                let plaintext = try openPayload(draftBytes)
+                let subject = (try? decoder.decode(GmailDraftSubjectProjection.self, from: plaintext))?.subject ?? ""
+                result.append(PendingScheduledSend(draftID: id, scheduledFor: due, subject: subject,
                                                    state: state, lastError: string(statement, column: 4),
                                                    nextAttemptAt: date(statement, column: 5)))
                 status = sqlite3_step(statement)
@@ -1446,7 +1503,8 @@ public extension SQLiteGmailAccountStore {
         guard let due = draft.scheduledFor, due.timeIntervalSince1970.isFinite, !rawMIME.isEmpty, !draft.id.isEmpty else {
             throw GmailScheduledSendError.invalidSchedule
         }
-        let bytes = try JSONEncoder().encode(draft)
+        let bytes = try sealPayload(JSONEncoder().encode(draft))
+        let sealedMIME = try sealPayload(rawMIME)
         try lock.withLock {
             try execute("""
             INSERT INTO gmail_scheduled_sends(account_id, draft_id, draft_json, mime, scheduled_at)
@@ -1455,7 +1513,7 @@ public extension SQLiteGmailAccountStore {
                 mime = excluded.mime, scheduled_at = excluded.scheduled_at, attempt_count = 0,
                 next_attempt_at = NULL, last_error = NULL
             WHERE gmail_scheduled_sends.state = 'waiting';
-            """, bindings: [.text(accountID), .text(draft.id), .blob(bytes), .blob(rawMIME), .optionalDate(due)])
+            """, bindings: [.text(accountID), .text(draft.id), .blob(bytes), .blob(sealedMIME), .optionalDate(due)])
             guard sqlite3_changes(database) == 1 else { throw GmailScheduledSendError.inFlight }
         }
     }
@@ -1499,9 +1557,13 @@ public extension SQLiteGmailAccountStore {
                 bind(accountID, to: statement, at: 1)
                 bind(draftID, to: statement, at: 2)
                 guard sqlite3_step(statement) == SQLITE_ROW, let bytes = blob(statement, column: 0),
-                      let mime = blob(statement, column: 1),
-                      !mime.isEmpty else { throw GmailAccountStoreError.malformedStoredMessage }
-                let draft = try JSONDecoder().decode(Draft.self, from: bytes)
+                      let storedMIME = blob(statement, column: 1) else {
+                    throw GmailAccountStoreError.malformedStoredMessage
+                }
+                let plaintextDraft = try openPayload(bytes)
+                let mime = try openPayload(storedMIME)
+                guard !mime.isEmpty else { throw GmailAccountStoreError.malformedStoredMessage }
+                let draft = try JSONDecoder().decode(Draft.self, from: plaintextDraft)
                 let attempt = GmailScheduledSendAttempt(draft: draft, rawMIME: mime, attemptID: attemptID,
                                                         attemptCount: Int(sqlite3_column_int64(statement, 2)))
                 try commit()
@@ -1592,7 +1654,7 @@ public extension SQLiteGmailAccountStore {
                     .text(accountID),
                     .text(draftID),
                     .optionalText(draft.remoteID),
-                    .blob(JSONEncoder().encode(draft))
+                    .blob(sealPayload(JSONEncoder().encode(draft)))
                 ])
                 try commit()
                 return draft
@@ -1614,8 +1676,8 @@ public extension SQLiteGmailAccountStore {
                 UPDATE gmail_scheduled_sends SET draft_json = ?, scheduled_at = ?, state = 'waiting',
                     attempt_id = NULL, attempt_count = 0, next_attempt_at = NULL, last_error = NULL
                 WHERE account_id = ? AND draft_id = ? AND (state = 'waiting' OR (? = 1 AND state = 'needsReview'));
-                """, bindings: [.blob(JSONEncoder().encode(draft)), .optionalDate(date), .text(accountID), .text(draftID),
-                                .optionalInt(allowReview ? 1 : 0)])
+                """, bindings: [.blob(sealPayload(JSONEncoder().encode(draft))), .optionalDate(date), .text(accountID),
+                                .text(draftID), .optionalInt(allowReview ? 1 : 0)])
                 guard sqlite3_changes(database) == 1 else { throw GmailScheduledSendError.inFlight }
                 try commit()
             } catch { try? rollback(); throw error }

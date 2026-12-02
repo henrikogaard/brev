@@ -202,8 +202,8 @@ public struct GmailAccountConnector: Sendable {
         self.localSearchIndexFactory = localSearchIndexFactory
     }
 
-    /// Builds the production connector using UserDefaults, Keychain, SQLite,
-    /// and the Google REST transport.
+    /// Builds the production connector using UserDefaults, Keychain, SQLite
+    /// (with Layer B device-only Keychain payload encryption), and the Google REST transport.
     public static func standard(
         applicationSupportURL: URL,
         configurationStore: any GmailAccountConfigurationStore,
@@ -212,7 +212,8 @@ public struct GmailAccountConnector: Sendable {
         platform: GoogleOAuthPlatform? = nil,
         relatedConversationConsent: (any RelatedConversationConsenting)? = RelatedConversationConsentStore.shared,
         attachmentIndexConsent: AttachmentIndexConsentStore? = AttachmentIndexConsentStore.shared,
-        localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil
+        localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil,
+        storeCipher: LocalStoreCipher = .deviceKeychain()
     ) -> GmailAccountConnector {
         let refreshCoordinator = OAuthRefreshCoordinator()
         let refresher = OAuthTokenRefresher(
@@ -231,7 +232,7 @@ public struct GmailAccountConnector: Sendable {
         return GmailAccountConnector(
             configurationStore: configurationStore,
             tokenStore: tokenStore,
-            storeFactory: { _ in try SQLiteGmailAccountStore(databaseURL: databaseURL) },
+            storeFactory: { _ in try SQLiteGmailAccountStore(databaseURL: databaseURL, cipher: storeCipher) },
             transportFactory: { _, accessTokenProvider in
                 GmailAPITransport(accessTokenProvider: accessTokenProvider)
             },

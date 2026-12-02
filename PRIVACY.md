@@ -1022,6 +1022,18 @@ provider's own synchronization settings apply.
 - **Mail and drafts:** local SQLite databases and files in Application
   Support hold synchronized message and folder identifiers, headers,
   bodies, raw source, attachments, search indexes and sync cursors.
+  Persisted mail payloads inside Brev's IMAP, Gmail, and JMAP SQLite stores
+  (headers, bodies, raw source, cached and staged attachments, drafts,
+  scheduled-send MIME payloads, and custom folder/label names) are encrypted
+  at rest with AES-256-GCM using a device-only 256-bit key stored in the
+  system Keychain (`eu.brevmail.brev` on macOS, `eu.brevmail.brev.ios` on
+  iOS; `AfterFirstUnlockThisDeviceOnly`, never synced via iCloud Keychain or
+  included in portable backups). Pre-upgrade plaintext rows remain readable
+  and are encrypted as they are rewritten; corrupted or unauthenticated
+  encrypted payloads fail closed. Structural index metadata (identifiers,
+  timestamps, flags, sync cursors) and IMAP's local full-text search index
+  remain protected by OS storage protection (iOS Data Protection / macOS
+  FileVault).
   Drafts and staged attachment bytes are stored separately from
   evictable cache content; submitted Send Later messages can also keep
   frozen MIME content and delivery state until resolved or removed.
