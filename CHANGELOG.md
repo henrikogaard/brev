@@ -4,6 +4,29 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed broken inline `cid:` images (`[?]`) and duplicate inline attachment cards
+  in the message reader (#396):
+  - Aligned IMAP `BODYSTRUCTURE` inline `Content-ID` parsing
+    (`IMAPBodyStructurePlan`) with `IMAPMessageBodyParser` by trimming
+    whitespace/angle brackets, treating empty/`NIL` IDs as `nil`, and marking
+    parts with a non-empty `Content-ID` inline even when `Content-Disposition`
+    is omitted (while preserving explicit `Content-Disposition: attachment`).
+  - Updated `GmailAPIBackend` (`GmailModels` / `collectParts`) to capture
+    unnamed inline `Content-ID` `image/*` parts with a synthesized fallback
+    filename so inline `body.data` and provider `attachmentId` parts resolve
+    cleanly without losing cache cleanup IDs.
+  - Hardened `MessageInlineCIDRenderPolicy` with precompiled static regexes,
+    support for quoted (with whitespace) and unquoted `src=cid:...` attributes,
+    resolution of HTML-referenced `Content-ID` image parts even when marked
+    non-inline, safe raster MIME inference from `application/octet-stream` or
+    empty MIME types (never inferring SVG), and skipping downloads for
+    unreferenced inline parts.
+  - Added `MessageAttachmentListPolicy` and wired it into `MessageDetailView`
+    and `ThreadMessageCard` (preserving pre-rewrite `cid:` references on
+    `RenderedBody`) so inline `cid:` images no longer duplicate in the
+    attachment footer while genuine non-inline and unreferenced attachments
+    remain visible.
+
 - macOS sleep/wake reconnect & mutation replay, hot-path regex/disclosure caches, volatile view-state isolation, and DMG CI hardening:
   - Added `MacSleepWakeCoordinator` observing `NSWorkspace.willSleepNotification` and `NSWorkspace.didWakeNotification` for live macOS sessions (skipped in mock and demo sessions), cleanly pausing live change streams, `BackgroundMailCoordinator`, `PIMSyncScheduler`, and background indexing on sleep without discarding queued offline writes or flashing false errors, coalescing dark-wake/power-nap bursts on wake, and reconnecting live IMAP IDLE / JMAP SSE streams, delta-refreshing active accounts, and replaying queued mail and PIM offline writes once awake (`AppSession`, `BrevMailRootView`, `apps/macOS/Sources/BrevApp.swift`).
   - Precompiled remaining hot-path `NSRegularExpression` patterns in `MessageSecurityWarningPolicy`, `ComposeInlineImageRegistry`, and `ComposeHTMLPasteSanitizer` (with a bounded thread-safe static cache for HTML attribute extraction), and added bounded raw-`Data` in-memory decode caches (seeded on encode) for `FolderSidebarSourceExpansionPolicy` (`mailboxDisclosureData`) and `FolderDisclosureState` (`disclosureStateData`) so repeated sidebar renders avoid redundant `JSONDecoder` passes.

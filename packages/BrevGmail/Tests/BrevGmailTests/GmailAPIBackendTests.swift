@@ -80,6 +80,64 @@ struct GmailAPIBackendTests {
         #expect(await transport.networkCalls == 0)
     }
 
+    @Test("unnamed inline CID image parts are captured and downloadable from inline data or attachment ID")
+    func unnamedInlineCIDImagesAreCapturedAndDownloadable() async throws {
+        let inlinePNG = Data([0x89, 0x50, 0x4E, 0x47])
+        let html = #"<p><img src="cid:inline-data@example.com"><img src="cid:remote-att@example.com"></p>"#
+        let payload = GmailMessagePart(
+            mimeType: "multipart/related",
+            parts: [
+                GmailMessagePart(
+                    partID: "0",
+                    mimeType: "text/html",
+                    body: .init(size: html.utf8.count, data: Self.base64URL(html))
+                ),
+                GmailMessagePart(
+                    mimeType: "image/png",
+                    headers: [.init(name: "Content-ID", value: " <inline-data@example.com> ")],
+                    body: .init(size: inlinePNG.count, data: Self.base64URL(inlinePNG))
+                ),
+                GmailMessagePart(
+                    partID: "2",
+                    mimeType: "image/jpeg",
+                    headers: [.init(name: "Content-ID", value: "<remote-att@example.com>")],
+                    body: .init(size: 2, attachmentID: "provider-cid-2")
+                ),
+                GmailMessagePart(
+                    partID: "3",
+                    mimeType: "image/png",
+                    headers: [.init(name: "Content-ID", value: "<empty-body@example.com>")],
+                    body: .init(size: 0)
+                ),
+            ]
+        )
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(id: "unnamed-cid", threadID: "t-unnamed", labels: ["INBOX"], payload: payload),
+        ]))
+        let transport = StubGmailTransport()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+
+        let body = try await backend.body(for: "unnamed-cid")
+        #expect(body.attachments.count == 2)
+        #expect(payload.cachedAttachmentIDs(messageID: "unnamed-cid") == body.attachments.map(\.id))
+
+        let inlineAttachment = try #require(body.attachments.first { $0.contentID == "inline-data@example.com" })
+        #expect(inlineAttachment.name == "inline-image.png")
+        #expect(inlineAttachment.isInline == true)
+        #expect(inlineAttachment.mimeType == "image/png")
+        #expect(try await backend.downloadAttachment(inlineAttachment) == inlinePNG)
+        #expect(await transport.attachmentRequestCount() == 0)
+
+        let remoteAttachment = try #require(body.attachments.first { $0.contentID == "remote-att@example.com" })
+        #expect(remoteAttachment.name == "inline-image.jpg")
+        #expect(remoteAttachment.isInline == true)
+        #expect(remoteAttachment.mimeType == "image/jpeg")
+        #expect(try await backend.downloadAttachment(remoteAttachment) == Data("Hi".utf8))
+        #expect(await transport.attachmentRequestCount() == 1)
+    }
+
     @Test("cached attachment enumeration reads only the requested label without fetching bodies")
     func cachedAttachmentsStayLocal() async throws {
         let store = InMemoryGmailAccountStore()
@@ -1258,7 +1316,11 @@ struct GmailAPIBackendTests {
     }
 
     private static func base64URL(_ value: String) -> String {
-        Data(value.utf8)
+        base64URL(Data(value.utf8))
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data
             .base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
