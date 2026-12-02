@@ -64,7 +64,8 @@ struct ThreadMessageAttachmentSnapshotTests {
             initialRenderedBody: RenderedBody(
                 html: nil,
                 plainText: "Floor plan and a photo from the last trip.",
-                attachments: Self.attachments
+                attachments: Self.attachments,
+                referencedInlineContentIDs: ["logo@example.org"]
             )
         ) {}
             .frame(width: size.width, height: size.height, alignment: .top)

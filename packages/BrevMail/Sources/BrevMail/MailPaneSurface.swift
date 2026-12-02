@@ -168,10 +168,8 @@ enum MessageReaderLayoutPolicy {
         density: MailboxListDensity
     ) -> MessageReaderLayout {
         switch platform {
-        case .macOS:
+        case .macOS, .iPad:
             boundedLayout(maximumContentWidth: 760, density: density, usesCardSurface: false)
-        case .iPad:
-            boundedLayout(maximumContentWidth: 760, density: density)
         case .iPhone:
             MessageReaderLayout(
                 maximumContentWidth: nil,
@@ -186,7 +184,7 @@ enum MessageReaderLayoutPolicy {
     private static func boundedLayout(
         maximumContentWidth: CGFloat,
         density: MailboxListDensity,
-        usesCardSurface: Bool = true
+        usesCardSurface: Bool = false
     ) -> MessageReaderLayout {
         let outerPadding = max(BrevSpacing.md, density.metadataSpacing * 2)
         let contentPadding: CGFloat = switch density {

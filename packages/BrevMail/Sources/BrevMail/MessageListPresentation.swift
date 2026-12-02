@@ -42,6 +42,30 @@ struct MessageListChromePresentation: Equatable, Sendable {
     let rendersDateHeadersAsRows: Bool
 }
 
+/// Platform-specific selection-pill geometry for message list rows.
+struct MessageListRowSelectionChrome: Equatable, Sendable {
+    let cornerRadius: CGFloat
+    let horizontalInset: CGFloat
+    let verticalInset: CGFloat
+
+    static func resolve(platform: MailPanePlatform) -> MessageListRowSelectionChrome {
+        switch platform {
+        case .iPhone, .iPad:
+            MessageListRowSelectionChrome(
+                cornerRadius: BrevRadius.md,
+                horizontalInset: BrevSpacing.xs,
+                verticalInset: BrevSpacing.xxs
+            )
+        case .macOS:
+            MessageListRowSelectionChrome(
+                cornerRadius: BrevRadius.md,
+                horizontalInset: BrevSpacing.xxs,
+                verticalInset: 0
+            )
+        }
+    }
+}
+
 struct MessageListFolderStats: Equatable, Sendable {
     let folderName: String
     let totalCount: Int

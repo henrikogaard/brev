@@ -96,14 +96,19 @@ public struct MessageListView: View {
     /// Recent server arrivals, kept briefly so only genuinely new cached-first
     /// reconciliation rows animate into the list.
     @State private var refreshArrivalIDs: [MessageHeader.ID] = []
-    @State private var refreshArrivalClearTask: Task<Void, Never>?
     /// Identity (`account:mailbox:folder`) of the folder whose headers are
     /// currently loaded. Used to detect a folder/account switch so a refresh
     /// merge never carries one mailbox's messages into another.
     @State private var loadedFolderIdentity: String?
     @State private var errorMessage: String?
-    @State private var mutationErrorStatus: MessageListFooterStatus?
-    @State private var loadMoreErrorStatus: MessageListFooterStatus?
+    /// Isolated error banner state read only inside `MessageListMutationErrorBanner`
+    /// (and equality-guarded on pagination clears) so banner updates don't re-diff rows.
+    @State private var statusBannerState = MessageListStatusBannerState()
+    /// Isolated transient dialog/alert/sheet presentation state read only inside
+    /// `MessageListDialogsHost` so presenting confirmations never re-diffs the list.
+    @State private var dialogState = MessageListDialogState()
+    /// Unobserved task/bookkeeping box so row opens and debounced work never write `@State`.
+    @State private var workState = MessageListWorkStateBox()
     @State private var needsReloadAfterWorkUnblocks = false
     @State private var activeFolderLoadRequest: MessageListFolderLoadRequest?
     @State private var activeLoadMoreRequest: MessageListPageRequest?
@@ -111,19 +116,83 @@ public struct MessageListView: View {
     @State private var activeAttachmentSearchQuery: SearchQuery?
     @State private var searchProgress = MailSearchProgressState()
     @State private var searchWork = MailSearchTaskOwner()
-    @State private var nextMutationRequestID = 0
     @State private var activeMutationRequest: MessageListMutationRequest?
     @State private var collapsedDateSectionIDs: Set<MessageListDateSection.ID> = []
     @State private var expandedThreadIDs: Set<String> = []
-    @State private var pendingDeleteHeaderID: MessageHeader.ID?
-    /// The row whose phone "More" swipe sheet is open.
-    @State private var swipeMoreHeader: MessageHeader?
-    @State private var isBulkPermanentDeletePresented = false
-    @State private var pendingBlockSenderHeader: MessageHeader?
-    @State private var pendingSnoozeHeaders: [MessageHeader] = []
     /// Progressive disclosure for search execution / scope chips. Expands
     /// automatically when the user leaves the default search options.
     @State private var isSearchOptionsExpanded = false
+
+    private var mutationErrorStatus: MessageListFooterStatus? {
+        get { statusBannerState.mutationErrorStatus }
+        nonmutating set { statusBannerState.setMutationError(newValue) }
+    }
+
+    private var loadMoreErrorStatus: MessageListFooterStatus? {
+        get { statusBannerState.loadMoreErrorStatus }
+        nonmutating set { statusBannerState.setLoadMoreError(newValue) }
+    }
+
+    private var pendingDeleteHeaderID: MessageHeader.ID? {
+        get { dialogState.pendingDeleteHeaderID }
+        nonmutating set { dialogState.pendingDeleteHeaderID = newValue }
+    }
+
+    private var swipeMoreHeader: MessageHeader? {
+        get { dialogState.swipeMoreHeader }
+        nonmutating set { dialogState.swipeMoreHeader = newValue }
+    }
+
+    private var isBulkPermanentDeletePresented: Bool {
+        get { dialogState.isBulkPermanentDeletePresented }
+        nonmutating set { dialogState.isBulkPermanentDeletePresented = newValue }
+    }
+
+    private var pendingBlockSenderHeader: MessageHeader? {
+        get { dialogState.pendingBlockSenderHeader }
+        nonmutating set { dialogState.pendingBlockSenderHeader = newValue }
+    }
+
+    private var pendingSnoozeHeaders: [MessageHeader] {
+        get { dialogState.pendingSnoozeHeaders }
+        nonmutating set { dialogState.pendingSnoozeHeaders = newValue }
+    }
+
+    private var refreshArrivalClearTask: Task<Void, Never>? {
+        get { workState.refreshArrivalClearTask }
+        nonmutating set { workState.refreshArrivalClearTask = newValue }
+    }
+
+    private var threadCountsRebuildTask: Task<Void, Never>? {
+        get { workState.threadCountsRebuildTask }
+        nonmutating set { workState.threadCountsRebuildTask = newValue }
+    }
+
+    private var workflowSnoozeLookupTask: Task<Void, Never>? {
+        get { workState.workflowSnoozeLookupTask }
+        nonmutating set { workState.workflowSnoozeLookupTask = newValue }
+    }
+
+    private var workflowSnoozeRequestGeneration: Int {
+        get { workState.workflowSnoozeRequestGeneration }
+        nonmutating set { workState.workflowSnoozeRequestGeneration = newValue }
+    }
+
+    private var nextMutationRequestID: Int {
+        get { workState.nextMutationRequestID }
+        nonmutating set { workState.nextMutationRequestID = newValue }
+    }
+
+    private var peopleUpdatesScannedScopeKey: String {
+        get { workState.peopleUpdatesScannedScopeKey }
+        nonmutating set { workState.peopleUpdatesScannedScopeKey = newValue }
+    }
+
+    private var peopleUpdatesScannedMessageIDs: Set<MessageHeader.ID> {
+        get { workState.peopleUpdatesScannedMessageIDs }
+        nonmutating set { workState.peopleUpdatesScannedMessageIDs = newValue }
+    }
+
     #if os(macOS)
     /// Keyboard focus on the message list — up/down arrows move the
     /// selection through visible headers while the list is focused.
@@ -173,8 +242,6 @@ public struct MessageListView: View {
     @State private var inboxCategoryOverrideStore = InboxCategoryOverrideStore()
     @State private var senderCategoryOverrideStore = InboxSenderCategoryOverrideStore.shared
     @State private var peopleUpdatesSignalsByMessageID: [MessageHeader.ID: PeopleUpdatesHeaderSignals] = [:]
-    @State private var peopleUpdatesScannedScopeKey = ""
-    @State private var peopleUpdatesScannedMessageIDs: Set<MessageHeader.ID> = []
     @State private var peopleUpdatesRepliedSenders: Set<String> = []
     @State private var peopleUpdatesSignalsRevision = 0
     @State private var expandedUpdateBundleIDs: Set<String> = []
@@ -202,14 +269,8 @@ public struct MessageListView: View {
     /// of per row.
     @State private var workflowLookupCache = LocalMessageWorkflowLookupCache()
     @State private var workflowConversationProjectionCache = LocalMessageWorkflowConversationProjectionCache()
-    @State private var workflowSnoozeLookupTask: Task<Void, Never>?
-    @State private var workflowSnoozeRequestGeneration = 0
     /// Memoizes search-chip detection per (text, folder, execution, scope).
     @State private var searchChipsCache = MessageListSearchChipsCache()
-    // Debounce handle for `rebuildThreadCounts`. Rapid `headers` changes (sync
-    // bursts, flag-only mutations) coalesce into one O(n) pass instead of
-    // rebuilding on every intermediate update.
-    @State private var threadCountsRebuildTask: Task<Void, Never>?
     @State private var snoozeWakeScheduleRevision = 0
     /// Precomputed per-thread header groups & fingerprints for O(1) per-row proactive triage lookup.
     @State private var triageThreadIndex = ProactiveTriageThreadIndex.empty
@@ -333,14 +394,6 @@ public struct MessageListView: View {
                 }
             }
         #endif
-            .confirmationDialog(
-                swipeMoreHeader?.subject ?? "",
-                isPresented: isSwipeMorePresented,
-                titleVisibility: .visible,
-                presenting: swipeMoreHeader
-            ) { header in
-                swipeMoreActionButtons(for: header)
-            }
     }
 
     @ViewBuilder
@@ -441,66 +494,30 @@ public struct MessageListView: View {
             .onChange(of: folder?.id) { _, _ in
                 expandedThreadIDs.removeAll()
             }
-            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteMessageAlertPresented) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    Task { await confirmContextMenuDelete() }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingDeleteHeaderID = nil
-                }
-            } message: {
-                if let header = pendingDeleteHeader {
-                    if isPermanentDelete(for: header) {
-                        Text(MailUndoableDelete.permanentDeleteMessage(count: 1, folders: allFolders))
-                    } else {
-                        Text("Delete \"\(header.subject)\"?", bundle: .module)
+            .background {
+                MessageListDialogsHost(
+                    dialogState: dialogState,
+                    allFolders: allFolders,
+                    workflowSourceID: workflowSourceID,
+                    resolveHeader: { id in headers.first(where: { $0.id == id }) },
+                    isPermanentDelete: { isPermanentDelete(for: $0) },
+                    bulkSelectionCount: { navigation.bulkSelection.count },
+                    onConfirmDelete: {
+                        Task { await confirmContextMenuDelete() }
+                    },
+                    onConfirmBulkPermanentDelete: {
+                        Task { await bulkDelete(confirmedPermanent: true) }
+                    },
+                    onConfirmBlockSender: {
+                        Task { await confirmBlockSender() }
+                    },
+                    onConfirmSnooze: { wakeAt in
+                        snoozePendingHeaders(until: wakeAt)
+                    },
+                    swipeMoreActions: { header in
+                        swipeMoreActionButtons(for: header)
                     }
-                } else {
-                    Text("Delete this message?", bundle: .module)
-                }
-            }
-            .alert(String(localized: "Permanently Delete?", bundle: .module),
-                   isPresented: $isBulkPermanentDeletePresented) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    Task { await bulkDelete(confirmedPermanent: true) }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-            } message: {
-                Text(MailUndoableDelete.permanentDeleteMessage(
-                    count: navigation.bulkSelection.count, folders: allFolders
-                ))
-            }
-            .alert(String(localized: "Block Sender?", bundle: .module), isPresented: isBlockSenderAlertPresented) {
-                Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    Task { await confirmBlockSender() }
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    pendingBlockSenderHeader = nil
-                }
-            } message: {
-                if let header = pendingBlockSenderHeader {
-                    Text(
-                        "Block \"\(header.from.email)\"? Future messages from this address will be marked as junk.",
-                        bundle: .module
-                    )
-                } else {
-                    Text("Block this sender?", bundle: .module)
-                }
-            }
-            .sheet(isPresented: isSnoozePickerPresented) {
-                if let header = pendingSnoozeHeaders.first {
-                    SnoozePickerView(
-                        header: header,
-                        sourceID: workflowSourceID,
-                        onConfirm: { wakeAt in
-                            snoozePendingHeaders(until: wakeAt)
-                        },
-                        onCancel: {
-                            pendingSnoozeHeaders = []
-                        }
-                    )
-                    .brevSheetAppearance(theme)
-                }
+                )
             }
     }
 
@@ -513,18 +530,8 @@ public struct MessageListView: View {
                 bulkActionBar(visibleHeaders: renderedSelectableHeaders(in: presentation))
             }
             #endif
-            if let mutationErrorStatus {
-                BrevInlineStatus(
-                    message: mutationErrorStatus.message,
-                    tone: .danger,
-                    actionTitle: mutationErrorStatus.actionTitle,
-                    onAction: {
-                        Task { await reloadVisibleMessages() }
-                    },
-                    onDismiss: {
-                        self.mutationErrorStatus = nil
-                    }
-                )
+            MessageListMutationErrorBanner(statusState: statusBannerState) {
+                Task { await reloadVisibleMessages() }
             }
             // iOS keeps search chrome in the system search field (scope bar, tokens)
             // and reports status in a footnote under the results, so no bands stack
@@ -608,24 +615,6 @@ public struct MessageListView: View {
         // `BrevMailRootView`).
     }
 
-    private var isSnoozePickerPresented: Binding<Bool> {
-        Binding(
-            get: { !pendingSnoozeHeaders.isEmpty },
-            set: { isPresented in
-                if !isPresented { pendingSnoozeHeaders = [] }
-            }
-        )
-    }
-
-    private var isBlockSenderAlertPresented: Binding<Bool> {
-        Binding(
-            get: { pendingBlockSenderHeader != nil },
-            set: { isPresented in
-                if !isPresented { pendingBlockSenderHeader = nil }
-            }
-        )
-    }
-
     private func confirmBlockSender() async {
         guard let header = pendingBlockSenderHeader else {
             pendingBlockSenderHeader = nil
@@ -633,28 +622,6 @@ public struct MessageListView: View {
         }
         defer { pendingBlockSenderHeader = nil }
         await blockSender(email: header.from.email, header: header)
-    }
-
-    private var isSwipeMorePresented: Binding<Bool> {
-        Binding(
-            get: { swipeMoreHeader != nil },
-            set: { isPresented in
-                if !isPresented {
-                    swipeMoreHeader = nil
-                }
-            }
-        )
-    }
-
-    private var isDeleteMessageAlertPresented: Binding<Bool> {
-        Binding(
-            get: { pendingDeleteHeaderID != nil },
-            set: { isPresented in
-                if !isPresented {
-                    pendingDeleteHeaderID = nil
-                }
-            }
-        )
     }
 
     private var pendingDeleteHeader: MessageHeader? {
@@ -1677,7 +1644,7 @@ public struct MessageListView: View {
         #endif
         .draggable(draggablePayload(for: header))
         .listRowInsets(EdgeInsets())
-        .listRowSeparator(rowSeparatorVisibility)
+        .listRowSeparator(selectedRowID == header.id ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
             .listRowSeparatorTint(theme.separator.color)
         #endif
@@ -5659,12 +5626,22 @@ struct MessageListRow: View {
         return isHovered ? theme.bgSecondary.color : theme.bgPrimary.color
     }
 
+    private static var selectionChrome: MessageListRowSelectionChrome {
+        #if os(macOS)
+        MessageListRowSelectionChrome.resolve(platform: .macOS)
+        #else
+        MessageListRowSelectionChrome.resolve(platform: .iPad)
+        #endif
+    }
+
     @ViewBuilder
     private var rowBackground: some View {
         if isSelected || isHovered {
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+            let chrome = Self.selectionChrome
+            RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
                 .fill(isSelected ? selectionFill : theme.bgSecondary.color)
-                .padding(.horizontal, BrevSpacing.xxs)
+                .padding(.horizontal, chrome.horizontalInset)
+                .padding(.vertical, chrome.verticalInset)
         } else {
             Color.clear
         }

@@ -102,7 +102,10 @@ public struct FolderSidebar: View {
     }
 
     private func saveDisclosureState(_ state: FolderDisclosureState) {
-        disclosureStateData = (try? JSONEncoder().encode(state)) ?? Data()
+        let encoded = FolderDisclosureState.encode(state)
+        if disclosureStateData != encoded {
+            disclosureStateData = encoded
+        }
     }
 
     @State private var selectedPluginContribution: RegisteredContribution?
@@ -332,7 +335,12 @@ public struct FolderSidebar: View {
                 sidebarKeyboardFocus = true
                 #endif
             }
-            .onChange(of: disclosureStateData) { disclosureState = loadDisclosureState() }
+            .onChange(of: disclosureStateData) {
+                let loaded = loadDisclosureState()
+                if disclosureState != loaded {
+                    disclosureState = loaded
+                }
+            }
         #if os(macOS)
             .onChange(of: selectedPhysicalFolderTarget) { _, _ in
                 revealSelectedFolderAncestorsIfNeeded()
@@ -345,10 +353,14 @@ public struct FolderSidebar: View {
             }
         #endif
             .onChange(of: expandedSourceIDs) {
-                mailboxDisclosureData = (try? JSONEncoder().encode(expandedSourceIDs)) ?? Data()
+                let encoded = FolderSidebarSourceExpansionPolicy.encodeExpandedSourceIDs(expandedSourceIDs)
+                if mailboxDisclosureData != encoded {
+                    mailboxDisclosureData = encoded
+                }
             }
             .onChange(of: mailboxDisclosureData) {
-                if let saved = try? JSONDecoder().decode(Set<MailSourceID>.self, from: mailboxDisclosureData) {
+                if let saved = FolderSidebarSourceExpansionPolicy.decodeExpandedSourceIDs(from: mailboxDisclosureData),
+                   saved != expandedSourceIDs {
                     expandedSourceIDs = saved
                 }
             }
@@ -605,8 +617,8 @@ public struct FolderSidebar: View {
 
     // MARK: - iOS Mailboxes list
 
-    /// The Mailboxes screen as an inset-grouped list: Favorites and Smart Views,
-    /// apps, then one collapsible Accounts section.
+    /// The Mailboxes screen as a borderless native sidebar: Favorites and Smart
+    /// Views, apps, then collapsible Accounts directly on the sidebar surface.
     private var mailboxesList: some View {
         List {
             if !sourceSections.isEmpty {
@@ -617,7 +629,8 @@ public struct FolderSidebar: View {
             accountListSections
             pluginListSection
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
         .listSectionSpacing(.compact)
         .brevIOSSoftScrollEdge()
         .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
@@ -636,15 +649,19 @@ public struct FolderSidebar: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// Row surface: the theme card, with the selection tint and bar on top.
+    /// Borderless row surface: transparent at rest, soft floating pill when selected.
+    @ViewBuilder
     private func listRowSurface(isSelected: Bool) -> some View {
-        ZStack(alignment: .leading) {
-            theme.bgPrimary.color
-            if isSelected {
-                folderSelectionColor
-                RoundedRectangle(cornerRadius: 1).fill(selectionPalette.indicator.color)
-                    .frame(width: 2).padding(.vertical, BrevSpacing.xs)
-            }
+        if isSelected {
+            RoundedRectangle(
+                cornerRadius: FolderSidebarIOSPresentation.selectionCornerRadius,
+                style: .continuous
+            )
+            .fill(folderSelectionColor)
+            .padding(.horizontal, FolderSidebarIOSPresentation.selectionHorizontalInset)
+            .padding(.vertical, FolderSidebarIOSPresentation.selectionVerticalInset)
+        } else {
+            Color.clear
         }
     }
 
@@ -658,7 +675,7 @@ public struct FolderSidebar: View {
         spokenValue: String? = nil,
         isSelected: Bool,
         depth: Int = 0,
-        showsChevron: Bool = true,
+        showsChevron: Bool = false,
         @ViewBuilder accessory: () -> Accessory,
         action: @escaping () -> Void
     ) -> some View {
@@ -667,7 +684,7 @@ public struct FolderSidebar: View {
             subtitle: subtitle,
             systemImage: showSidebarIcons ? systemImage : nil,
             fillsSymbol: fillsSymbol,
-            iconTint: iconTint ?? theme.textSecondary.color,
+            iconTint: iconTint ?? FolderSidebarIconTint.iOSRowColor(in: theme),
             unreadCount: unreadCount,
             spokenValue: spokenValue,
             isSelected: isSelected,
@@ -679,7 +696,7 @@ public struct FolderSidebar: View {
             accessory: accessory()
         )
         .listRowBackground(listRowSurface(isSelected: isSelected))
-        .listRowSeparatorTint(theme.separator.color)
+        .listRowSeparator(.hidden)
         // The row owns its 44 pt height; the default insets would add to it.
         .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
     }
@@ -693,7 +710,7 @@ public struct FolderSidebar: View {
         unreadCount: Int = 0,
         spokenValue: String? = nil,
         isSelected: Bool,
-        showsChevron: Bool = true,
+        showsChevron: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         destinationRow(
@@ -777,7 +794,8 @@ public struct FolderSidebar: View {
                 },
                 accessory: { EmptyView() }
             )
-            .listRowBackground(theme.bgPrimary.color)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
             .contextMenu {
                 Button(String(localized: "New Smart View", bundle: .module)) {
@@ -930,7 +948,8 @@ public struct FolderSidebar: View {
                 )
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
-                .listRowBackground(theme.bgPrimary.color)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         } else {
             // Startup, cache and error states before the sources are discovered,
@@ -938,7 +957,8 @@ public struct FolderSidebar: View {
             if profiles.isEmpty, mailboxes.count > 1 {
                 Section {
                     mailboxHeader
-                        .listRowBackground(theme.bgPrimary.color)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
             Section {
@@ -971,7 +991,8 @@ public struct FolderSidebar: View {
             },
             accessory: { EmptyView() }
         )
-        .listRowBackground(theme.bgPrimary.color)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.md, bottom: 0, trailing: BrevSpacing.md))
         .contextMenu {
             // The local account's account-level menu (ADR-0077).
@@ -1004,7 +1025,8 @@ public struct FolderSidebar: View {
             isOffline: !monitor.isOnline
         ) {
             sidebarStatus(status)
-                .listRowBackground(theme.bgPrimary.color)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
         } else {
             let collapsedIDs = collapsedFolderIDs(for: sourceID)
             let hasCollapsibleFolders = !FolderDisclosureState.collapsibleFolderIDs(in: folders).isEmpty
@@ -1055,11 +1077,11 @@ public struct FolderSidebar: View {
             unreadCount: folder.unreadCount,
             isSelected: isSelected(folder, in: sourceID, activeFavoriteID: nil),
             depth: row.depth,
-            // A folder with children shows its disclosure control instead of a
-            // second chevron.
-            showsChevron: !row.hasChildren,
+            // Leaf rows stay clean without navigation chevrons; only expandable
+            // parent folders render a disclosure control.
+            showsChevron: FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: row.hasChildren),
             accessory: {
-                if row.hasChildren {
+                if FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: row.hasChildren) {
                     disclosureControl(for: row, sourceID: sourceID, isExpanded: contextMetrics.isExpanded)
                 }
             },
@@ -2985,9 +3007,9 @@ private struct FolderSidebarScrollEdgeEffectModifier: ViewModifier {
 #endif
 
 #if os(iOS)
-/// One destination row of the iOS Mailboxes list: icon, title, trailing unread
-/// count and, in compact width, a navigation chevron. VoiceOver reads it as a
-/// single button whose value is "16 unread", and marks the selected mailbox.
+/// One destination row of the iOS Mailboxes sidebar: accent-tinted icon, title,
+/// and trailing muted unread count. VoiceOver reads it as a single button whose
+/// value is "16 unread", and marks the selected mailbox.
 private struct MailboxListRow<Accessory: View>: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -3056,6 +3078,7 @@ private struct MailboxListRow<Accessory: View>: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)
                     .brevFont(.body)
+                    .fontWeight(isSelected ? .semibold : .regular)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 if let subtitle {
@@ -3150,7 +3173,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                 HStack(spacing: BrevSpacing.sm) {
                     if let systemImage {
                         Image(systemName: systemImage)
-                            .foregroundStyle(theme.textSecondary.color)
+                            .foregroundStyle(FolderSidebarIconTint.iOSRowColor(in: theme))
                             .frame(width: iconWidth)
                     }
                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {

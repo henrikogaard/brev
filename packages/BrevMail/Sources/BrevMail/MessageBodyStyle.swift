@@ -56,6 +56,16 @@ struct MessageBodyStyle: Equatable, Sendable {
         max(0, (bodyPointSize * CGFloat(lineHeight - 1.25)).rounded())
     }
 
+    /// Resolves the HTML document body inset, adding breathing room inside the
+    /// rounded light paper card only when `.original` forces a white canvas in
+    /// a dark theme.
+    static func resolvedBodyInsetPoints(
+        requested: CGFloat,
+        forcesOriginalLightCanvas: Bool
+    ) -> CGFloat {
+        forcesOriginalLightCanvas ? max(requested, BrevSpacing.md) : requested
+    }
+
     static func resolve(
         theme: BrevTheme,
         fontFamily: MailboxFontFamily,
@@ -81,7 +91,7 @@ struct MessageBodyStyle: Equatable, Sendable {
                 bodyPointSize: bodyPointSize,
                 textColorHex: textHex,
                 linkColorHex: linkHex,
-                backgroundColorHex: cssColor(theme.bgPrimary.hex),
+                backgroundColorHex: nil,
                 mutedTextColorCSS: mutedHex,
                 borderColorCSS: borderHex,
                 metadataBackgroundCSS: metadataBackground,
@@ -126,6 +136,17 @@ struct MessageBodyStyle: Equatable, Sendable {
         } else {
             bodyTextColor = textColorHex
         }
+        // Scope table borders and cell padding strictly to semantic data tables
+        // (direct `<thead>`, direct header `<th>` rows, or explicit non-zero
+        // `border` attributes) so HTML layout `<table>` wrappers stay clean —
+        // even when a layout table wraps an inner data table.
+        let dataTableSelector =
+            "table:has(>thead),table:has(>tbody>tr>th),table:has(>tr>th),table[border]:not([border=\"0\"])"
+        let dataTableCellSelector =
+            "table:has(>thead)>tbody>tr>td,table:has(>thead)>tr>td,table:has(>thead)>tfoot>tr>td,"
+                + "table:has(>tbody>tr>th)>tbody>tr>td,table:has(>tr>th)>tr>td,"
+                + "table[border]:not([border=\"0\"])>tbody>tr>td,"
+                + "table[border]:not([border=\"0\"])>tr>td"
         let darkOverrides: String
         if renderingMode == .dark {
             darkOverrides = """
@@ -133,14 +154,14 @@ struct MessageBodyStyle: Equatable, Sendable {
             color:\(bodyTextColor)!important;}\
             body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg){\
             background-color:transparent!important;\
-            color:inherit!important;\
-            border-color:\(borderColorCSS)!important;}\
+            color:inherit!important;}\
             a{color:\(linkColorHex)!important}\
             blockquote{border-left:3px solid \(borderColorCSS)!important;\
             color:\(mutedTextColorCSS)!important}\
             pre,code{background:\(codeBackgroundCSS)!important;\
             color:inherit!important}\
-            hr{border-color:\(borderColorCSS)!important}\
+            pre,hr,th,\(dataTableSelector),\(dataTableCellSelector){\
+            border-color:\(borderColorCSS)!important}\
             .brev-mail-metadata{background:\(metadataBackgroundCSS)!important;\
             color:\(metadataTextColorCSS)!important;\
             border-color:\(borderColorCSS)!important}\
@@ -178,10 +199,14 @@ struct MessageBodyStyle: Equatable, Sendable {
         margin:8px 0;overflow-x:auto}\
         code{padding:1px 4px;border-radius:4px}\
         pre code{padding:0;background:transparent;border:0}\
-        table{border-collapse:collapse;margin:8px 0;max-width:100%}\
-        th,td{border:1px solid \(borderColorCSS);padding:6px 10px;\
-        text-align:left;vertical-align:top}\
-        th{font-weight:600;background:\(metadataBackgroundCSS)}\
+        table{border-collapse:collapse;max-width:100%}\
+        \(dataTableSelector){margin:8px 0}\
+        td{vertical-align:top}\
+        th{border:1px solid \(borderColorCSS);padding:6px 10px;\
+        text-align:left;vertical-align:top;font-weight:600;\
+        background:\(metadataBackgroundCSS)}\
+        \(dataTableCellSelector){border:1px solid \(borderColorCSS);\
+        padding:6px 10px;text-align:left;vertical-align:top}\
         h1{font-size:1.5em;margin:.6em 0 .35em}\
         h2{font-size:1.3em;margin:.55em 0 .3em}\
         h3{font-size:1.15em;margin:.5em 0 .25em}\

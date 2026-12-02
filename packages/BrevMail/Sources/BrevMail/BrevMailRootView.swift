@@ -321,18 +321,38 @@ public struct BrevMailRootView: View {
     /// Startup phase controller: cold → cachedUsable → interactive → background.
     @State private var startupPhase = MailStartupPhaseController()
     @State private var deferredStartupAccountIDs: Set<ObjectIdentifier> = []
-    /// Determinate progress of the visible account's multi-folder refresh,
-    /// or `nil` when no sync is in flight. Drives the download indicator.
-    @State private var syncProgress: MailSyncProgress?
-    @State private var importSyncHealth: AccountSyncHealth?
-    @State private var importSyncHealthPollingTask: Task<Void, Never>?
+    /// Isolated top-banner state (sync progress, import health, transient root status)
+    /// read only inside `MailRootTopChromeStatusRail` so sync ticks never re-diff the split view.
+    @State private var statusBannerState = MailRootStatusBannerState()
+    /// Isolated bottom-toast presentation and auto-dismiss timer state read only
+    /// inside `MailRootToastOverlay`.
+    @State private var toastState = MailRootToastState()
+    /// Unobserved heartbeat and polling-task box so backend events never mutate `@State`.
+    @State private var watchdogState = MailRootWatchdogStateBox()
+    #if os(macOS)
+    @State private var isSystemAsleep = false
+    @State private var liveSubscriptionWakeGeneration = 0
+    #endif
     @State private var folderLoadError: FolderLoadError?
     @State private var mailboxes: [Mailbox] = []
     @State private var activeMailboxID: String?
-    @State private var rootStatus: MailRootStatus?
-    @State private var ephemeralToast: MailRootEphemeralToast?
-    @State private var ephemeralToastDismissTask: Task<Void, Never>?
     @State private var mailboxSwitchRetryID: String?
+
+    private var syncProgress: MailSyncProgress? {
+        get { statusBannerState.syncProgress }
+        nonmutating set { statusBannerState.setSyncProgress(newValue) }
+    }
+
+    private var importSyncHealth: AccountSyncHealth? {
+        get { statusBannerState.importSyncHealth }
+        nonmutating set { statusBannerState.setImportSyncHealth(newValue) }
+    }
+
+    private var rootStatus: MailRootStatus? {
+        get { statusBannerState.rootStatus }
+        nonmutating set { statusBannerState.setRootStatus(newValue) }
+    }
+
     @State private var shouldRetryMailboxLoad = false
     @State private var shouldRetrySourceSections = false
     @State private var shouldRetryFolderLoad = false
@@ -367,10 +387,6 @@ public struct BrevMailRootView: View {
     @State private var isLoadingSources = false
     @State private var sourceLoadWorkTask: Task<Void, Never>?
     @State private var sourceLoadTimeoutTask: Task<Void, Never>?
-    /// Monotonic heartbeat: bumped whenever outstanding root work makes progress
-    /// (a backend event arrives, an operation hits a milestone). The stale-work
-    /// watchdog watches this so a slow-but-progressing operation isn't recovered.
-    @State private var rootWorkProgressTick = 0
     @State private var shouldRefreshAfterSheetDismissal = false
     @State private var undoQueue = UndoQueue()
     @State private var triageSession: TriageSession?
@@ -769,72 +785,25 @@ public struct BrevMailRootView: View {
         #endif
     }
 
-    /// The status rail with its transitions animated in isolation. These
-    /// animations must stay scoped to the rail: attached to the whole
-    /// workspace they animate every coincident change in the window, which
-    /// showed up as a full-window cross-fade at launch (network monitor
-    /// coming online while the first folder load applies) and again at quit.
+    /// The status rail rendered inside its own child view so transitions and
+    /// sync-progress ticks remain isolated from the 3-pane split hierarchy.
     private var animatedTopChromeStatusRail: some View {
-        topChromeStatusRail
-            .animation(.default, value: importSyncHealth)
-            .animation(.default, value: syncProgress)
-            .animation(.default, value: rootStatus)
-            .animation(.default, value: monitor.isOnline)
-    }
-
-    @ViewBuilder
-    private var topChromeStatusRail: some View {
-        let chrome = MailRootChromeStatusPolicy.resolve(
-            rootStatus: rootStatus,
-            isOnline: monitor.isOnline,
-            importHealth: importSyncHealth,
-            folderSyncProgress: syncProgress
+        MailRootTopChromeStatusRail(
+            statusBannerState: statusBannerState,
+            monitor: monitor,
+            onRetryRootStatus: {
+                Task { await retryRootStatusAction() }
+            },
+            onDismissRootStatus: {
+                clearRootStatus()
+            },
+            onRetryOffline: {
+                Task { await refreshVisibleMail() }
+            },
+            onImportBannerAction: { action in
+                Task { await runImportBannerAction(action) }
+            }
         )
-        // iOS presents the rail as an inset card so the banner doesn't read
-        // as part of the navigation bar it sits directly beneath; macOS keeps
-        // the full-width band inside the workspace chrome.
-        #if os(iOS)
-        let isInsetBanner = true
-        #else
-        let isInsetBanner = false
-        #endif
-        switch chrome {
-        case .rootStatus(let status):
-            BrevInlineStatus(
-                message: status.message,
-                tone: status.tone.inlineStatusTone,
-                actionTitle: status.actionTitle,
-                onAction: {
-                    Task { await retryRootStatusAction() }
-                },
-                onDismiss: {
-                    clearRootStatus()
-                },
-                inset: isInsetBanner
-            )
-        case .offline:
-            BrevInlineStatus(
-                message: String(localized: "You're offline. Changes are queued.", bundle: .module),
-                tone: .warning,
-                actionTitle: String(localized: "Retry", bundle: .module),
-                onAction: {
-                    Task { await refreshVisibleMail() }
-                },
-                onDismiss: nil,
-                inset: isInsetBanner
-            )
-        case .importProgress(let presentation):
-            ImportProgressBanner(
-                presentation: presentation,
-                onAction: presentation.action.map { action in
-                    { Task { await runImportBannerAction(action) } }
-                },
-                inset: isInsetBanner
-            )
-            .transition(.move(edge: .top).combined(with: .opacity))
-        case nil:
-            EmptyView()
-        }
     }
 
     private var mailRootCacheContent: some View {
@@ -907,11 +876,20 @@ public struct BrevMailRootView: View {
             .task(id: rootWorkBlockSnapshot) {
                 await recoverFromStaleRootWorkBlockIfNeeded(snapshot: rootWorkBlockSnapshot)
             }
-            // Live IMAP change streams start only after first usable content.
-            .task(id: backendTaskID) {
+            // Live IMAP/JMAP change streams start only after first usable content,
+            // tear down cleanly on macOS sleep, and reconnect fresh after wake.
+            .task(id: liveChangeSubscriptionTaskID) {
                 guard startupPhase.allows(.interactive) else { return }
+                #if os(macOS)
+                guard !isSystemAsleep else { return }
+                #endif
                 await startLiveChangeSubscriptionIfNeeded()
             }
+        #if os(macOS)
+            .task {
+                await observeSystemSleepWake()
+            }
+        #endif
             // Non-critical startup work waits for background phase.
             .task(id: backendTaskID) {
                 guard startupPhase.allows(.background) else { return }
@@ -1288,15 +1266,7 @@ public struct BrevMailRootView: View {
             .readerCommandHandler(handleDetachedMessageCommand)
             .overlay(alignment: .bottom) { undoToastOverlay }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if folderExportController.state != .idle {
-                    MailFolderExportStatusView(
-                        state: folderExportController.state, sourceTitle: folderExportController.sourceTitle,
-                        onCancel: { folderExportController.cancel() }, onDismiss: { folderExportController.dismiss() }
-                    )
-                    .frame(maxWidth: 640)
-                    .padding(BrevSpacing.sm)
-                    .frame(maxWidth: .infinity)
-                }
+                MailRootFolderExportInset(controller: folderExportController)
             }
     }
 
@@ -1331,32 +1301,18 @@ public struct BrevMailRootView: View {
 
     /// Changes whenever a different toast should replace the visible one.
     private var undoToastIdentity: String {
-        "\(undoQueue.current?.id.uuidString ?? "-")|\(undoQueue.errorMessage ?? "-")|\(ephemeralToast?.id.uuidString ?? "-")"
+        "\(undoQueue.current?.id.uuidString ?? "-")|\(undoQueue.errorMessage ?? "-")|\(toastState.ephemeralToast?.id.uuidString ?? "-")"
     }
 
-    @ViewBuilder
     private func undoToastContent(bottomPadding: CGFloat = BrevSpacing.xl) -> some View {
-        if undoQueue.isUndoing || undoQueue.errorMessage != nil || undoQueue.current != nil {
-            MailUndoToast(
-                queue: undoQueue,
-                isBlocked: isCommandMutationBlocked || activeCommandMutationRequest != nil || undoQueue.isMutationInFlight,
-                onUndo: { performUndo() },
-                onRetry: { performUndo(retry: true) }
-            )
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.bottom, bottomPadding)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let ephemeralToast {
-            BrevToast(
-                message: ephemeralToast.message,
-                tone: ephemeralToast.tone.inlineStatusTone,
-                onDismiss: { clearEphemeralToast() }
-            )
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.bottom, bottomPadding)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .animation(.easeInOut(duration: 0.2), value: ephemeralToast.id)
-        }
+        MailRootToastOverlay(
+            undoQueue: undoQueue,
+            toastState: toastState,
+            isCommandBlocked: isCommandMutationBlocked || activeCommandMutationRequest != nil,
+            bottomPadding: bottomPadding,
+            onUndo: { performUndo() },
+            onRetry: { performUndo(retry: true) }
+        )
     }
 
     @ViewBuilder
@@ -6038,6 +5994,14 @@ public struct BrevMailRootView: View {
 
     private var backendTaskID: String { "\(backendSessionIDs):\(startupPhase.phase)" }
 
+    private var liveChangeSubscriptionTaskID: String {
+        #if os(macOS)
+        "\(backendTaskID):\(isSystemAsleep):\(liveSubscriptionWakeGeneration)"
+        #else
+        backendTaskID
+        #endif
+    }
+
     private func loadWorkspace(supersedingActiveLoads: Bool = false) async {
         let startedAt = Date()
         await MailRootWorkspaceLoader.load(
@@ -6143,12 +6107,44 @@ public struct BrevMailRootView: View {
         selectedSearchSyntaxDescription = try? await provider.serverSearchSyntax(for: sourceID)
     }
 
+    #if os(macOS)
+    /// Pauses live backend streams and health polling during macOS sleep, then
+    /// restarts fresh streams and refreshes outbox/health state after wake.
+    private func observeSystemSleepWake() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                let sleepEvents = NotificationCenter.default.notifications(
+                    named: .brevSystemWillSleep
+                ).map { _ in () }
+                for await _ in sleepEvents {
+                    guard !Task.isCancelled else { break }
+                    isSystemAsleep = true
+                    stopImportSyncHealthPolling()
+                }
+            }
+            group.addTask { @MainActor in
+                let wakeEvents = NotificationCenter.default.notifications(
+                    named: .brevSystemDidWake
+                ).map { _ in () }
+                for await _ in wakeEvents {
+                    guard !Task.isCancelled else { break }
+                    isSystemAsleep = false
+                    liveSubscriptionWakeGeneration &+= 1
+                    scheduleWorkflowSnoozeReconciliation()
+                    await observeImportSyncHealth()
+                    await refreshOutboxCount()
+                }
+            }
+        }
+    }
+    #endif
+
     private func startImportSyncHealthPolling(
         sourceID: MailSourceID,
         backend: any MailBackend
     ) {
-        importSyncHealthPollingTask?.cancel()
-        importSyncHealthPollingTask = Task {
+        watchdogState.cancelImportSyncHealthPolling()
+        watchdogState.importSyncHealthPollingTask = Task {
             while !Task.isCancelled {
                 guard let intervalNanoseconds = ImportProgressPresentation.pollingIntervalNanoseconds(
                     health: importSyncHealth
@@ -6165,8 +6161,7 @@ public struct BrevMailRootView: View {
     }
 
     private func stopImportSyncHealthPolling() {
-        importSyncHealthPollingTask?.cancel()
-        importSyncHealthPollingTask = nil
+        watchdogState.cancelImportSyncHealthPolling()
     }
 
     private func runImportBannerAction(_ action: ImportProgressBannerAction) async {
@@ -7712,20 +7707,11 @@ public struct BrevMailRootView: View {
     }
 
     private func presentEphemeralToast(_ toast: MailRootEphemeralToast) {
-        ephemeralToastDismissTask?.cancel()
-        ephemeralToast = toast
-        let toastID = toast.id
-        ephemeralToastDismissTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
-            guard !Task.isCancelled, ephemeralToast?.id == toastID else { return }
-            ephemeralToast = nil
-        }
+        toastState.show(toast)
     }
 
     private func clearEphemeralToast() {
-        ephemeralToastDismissTask?.cancel()
-        ephemeralToastDismissTask = nil
-        ephemeralToast = nil
+        toastState.dismiss()
     }
 
     /// Apply persisted avatar preferences to the shared resolver on
@@ -8434,6 +8420,9 @@ public struct BrevMailRootView: View {
         var backoff = MailFetchBackoffSchedule()
         for await _ in MailFetchScheduler.ticks(every: baseInterval) {
             guard !Task.isCancelled else { break }
+            #if os(macOS)
+            guard !isSystemAsleep else { continue }
+            #endif
             guard BackgroundMailOwnershipPolicy.rootViewOwnsTicks(
                 backgroundMailEnabled: NotificationSettings.load().backgroundMailEnabled
             ) else { continue }
@@ -9364,7 +9353,7 @@ public struct BrevMailRootView: View {
         // milestones resets the elapsed counter, so a slow-but-progressing
         // operation is not mistaken for a stuck one. Recovery fires only after a
         // full stale timeout with no progress at all.
-        var lastObservedTick = rootWorkProgressTick
+        var lastObservedTick = watchdogState.rootWorkProgressTick
         var nanosecondsWithoutProgress: UInt64 = 0
         while !MailRootWorkBlockRecoveryPolicy.hasExceededStaleTimeout(
             nanosecondsWithoutProgress: nanosecondsWithoutProgress
@@ -9380,7 +9369,7 @@ public struct BrevMailRootView: View {
             // restarts the watchdog for the new snapshot, so stop here.
             guard rootWorkBlockSnapshot == snapshot else { return }
 
-            let tick = rootWorkProgressTick
+            let tick = watchdogState.rootWorkProgressTick
             if tick != lastObservedTick {
                 lastObservedTick = tick
                 nanosecondsWithoutProgress = 0
@@ -9410,7 +9399,7 @@ public struct BrevMailRootView: View {
     /// Heartbeat for the stale-work watchdog: signals that outstanding root work
     /// is making progress so the watchdog doesn't recover a slow operation.
     private func bumpRootWorkProgress() {
-        rootWorkProgressTick &+= 1
+        watchdogState.bumpProgress()
     }
 
     private func clearStaleRootWorkBlock() {
@@ -9885,11 +9874,7 @@ public struct BrevMailRootView: View {
             // so a background sync of another account doesn't show a bar over
             // the visible one.
             guard backend.account.id == selectedBackend.account.id else { return }
-            if total > 0, completed < total {
-                syncProgress = MailSyncProgress(completed: completed, total: total)
-            } else {
-                syncProgress = nil
-            }
+            statusBannerState.updateSyncProgress(completed: completed, total: total)
         }
     }
 }
@@ -9932,7 +9917,7 @@ enum BrevMailToolbarRuntime {
     }
 }
 
-private extension MailRootStatus.Tone {
+extension MailRootStatus.Tone {
     var inlineStatusTone: BrevInlineStatusTone {
         switch self {
         case .info:
