@@ -94,7 +94,7 @@ struct FolderSidebarChromePresentationTests {
         )
         #expect(FolderSidebarIOSPresentation.rowMinimumHeight == 26)
         #expect(FolderSidebarIOSPresentation.sectionHeaderMinimumHeight == 20)
-        #expect(FolderSidebarIOSPresentation.sectionSpacing == 6)
+        #expect(FolderSidebarIOSPresentation.sectionSpacing == 16)
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: false))
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: true))
         #expect(!FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: false))

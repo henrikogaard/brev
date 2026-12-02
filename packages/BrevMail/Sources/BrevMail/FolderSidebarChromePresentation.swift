@@ -190,8 +190,10 @@ enum FolderSidebarIOSPresentation {
     /// Compact vertical height for flush-left section header rows (`Favorites`,
     /// `Smart Views`, and per-account headers) so headers hug their folders.
     static let sectionHeaderMinimumHeight: CGFloat = 20
-    /// Inter-section vertical gap between sidebar groups (#398).
-    static let sectionSpacing: CGFloat = 6
+    /// Generous inter-section vertical gap between sidebar groups (Favorites,
+    /// Smart Views, and accounts) so groupings separate cleanly while rows
+    /// inside each group stay compact (#398).
+    static let sectionSpacing: CGFloat = BrevSpacing.lg
 
     /// Leaf destinations never show a trailing navigation chevron; disclosure
     /// chevrons appear only on expandable parent folders and collapsible
