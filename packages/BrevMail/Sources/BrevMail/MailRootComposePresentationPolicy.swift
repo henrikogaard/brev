@@ -326,11 +326,16 @@ enum MailRootSettingsToolbarPolicy {
 
     /// Whether the Mailboxes screen mounts Apple Mail's bottom status + Compose
     /// bar on iOS.
+    ///
+    /// On regular-width iPad split views the adjacent message list column
+    /// already mounts Compose in its bottom bar, so the sidebar omits the
+    /// duplicate bar and leaves room for the anchored utility dock (#398).
     static func showsSidebarBottomBar(
         platform: MailRootToolbarPlatform,
-        hasContent: Bool
+        hasContent: Bool,
+        isCompactWidth: Bool = true
     ) -> Bool {
-        platform == .iOS && hasContent
+        platform == .iOS && hasContent && isCompactWidth
     }
 }
 
@@ -358,6 +363,14 @@ enum MailRootMailboxActionToolbarPolicy {
         platform: MailRootToolbarPlatform
     ) -> Bool {
         Self.section(platform: platform) == section
+    }
+
+    /// Whether the message list top toolbar shows a manual Refresh button.
+    ///
+    /// iPhone and iPad rely on pull-to-refresh and keyboard shortcut `⌘R`,
+    /// keeping the iOS/iPadOS list toolbar focused on Filter and Select (#398).
+    static func showsListRefreshButton(platform: MailRootToolbarPlatform) -> Bool {
+        platform == .macOS
     }
 }
 

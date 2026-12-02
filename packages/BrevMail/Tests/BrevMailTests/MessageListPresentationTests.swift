@@ -34,6 +34,21 @@ struct MessageListPresentationTests {
         #expect(macOS.verticalInset == 0)
     }
 
+    @Test("message list rows use 1-line subjects, 30 pt iOS avatars, and calm dividers")
+    func rowPresentationPolicyMatchesPlatformRhythm() {
+        #expect(MessageListRowPresentationPolicy.subjectLineLimit(usesAccessibilityLayout: false) == 1)
+        #expect(MessageListRowPresentationPolicy.subjectLineLimit(usesAccessibilityLayout: true) == nil)
+
+        for density in MailboxListDensity.allCases {
+            #expect(MessageListRowPresentationPolicy.avatarSize(density: density, platform: .macOS) == density.avatarSize)
+            #expect(MessageListRowPresentationPolicy.avatarSize(density: density, platform: .iPhone) <= 30)
+            #expect(MessageListRowPresentationPolicy.avatarSize(density: density, platform: .iPad) <= 30)
+            #expect(MessageListRowPresentationPolicy.compactVerticalPadding(density: density) >= 10)
+        }
+        #expect(MessageListPresentation.iOSRowSeparatorOpacity < 0.6)
+        #expect(MessageListPresentation.iOSRowSeparatorOpacity > 0.2)
+    }
+
     @Test("load errors include a retry action")
     func loadErrorsIncludeRetryAction() {
         #expect(MessageListPresentation.errorStatus(

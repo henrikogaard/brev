@@ -33,19 +33,53 @@ struct FolderSidebarChromePresentationTests {
         }
     }
 
-    @Test("iOS row icons use the active theme accent token across light and dark themes")
+    @Test("iOS row icons lift monochrome themes to their semantic info accent and keep chromatic themes on accent")
     func iOSRowIconColors() {
-        for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight, .brevPaper, .brevSlate] {
-            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.accent.color)
+        for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
+            #expect(MailAccentHierarchyPolicy.isAchromatic(theme.accent))
+            #expect(MailAccentHierarchyPolicy.semanticAccentToken(in: theme) == theme.info)
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.info.color.opacity(0.84))
+            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.info.color)
+            #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.info.color)
+            #expect(
+                MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme)
+                    == theme.info.color.opacity(theme.mode == .dark ? 0.22 : 0.14)
+            )
+            #expect(
+                MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
+                    == theme.info.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
+            )
+            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 0, in: theme) == theme.info.color)
+            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 1, in: theme) == theme.success.color)
+            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 2, in: theme) == theme.warning.color)
+            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 3, in: theme) == theme.danger.color)
+        }
+        for theme in [BrevTheme.brevPaper, .brevForest, .brevSlate] {
+            #expect(!MailAccentHierarchyPolicy.isAchromatic(theme.accent))
+            #expect(MailAccentHierarchyPolicy.semanticAccentToken(in: theme) == theme.accent)
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.accent.color.opacity(0.84))
+            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.accent.color)
+            #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.accent.color)
+            #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.selection.color)
+            #expect(
+                MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
+                    == theme.selection.color
+            )
+            #expect(MailAccentHierarchyPolicy.iOSAccountDotColor(index: 0, in: theme) == theme.avatarPalette[0].color)
         }
     }
 
-    @Test("iOS sidebar uses borderless sidebar style, pill selection, and disclosure chevrons only on parents")
+    @Test("iOS sidebar uses borderless sidebar style, compact dock, expanded primary account, and inline Favorites edit")
     func iOSSidebarPresentationRules() {
         #expect(FolderSidebarIOSPresentation.listStyle == .sidebar)
         #expect(!FolderSidebarIOSPresentation.showsRowSeparators)
         #expect(!FolderSidebarIOSPresentation.showsRowCardBackground)
         #expect(!FolderSidebarIOSPresentation.showsSelectionAccentBar)
+        #expect(FolderSidebarIOSPresentation.usesCompactUtilityDock)
+        #expect(FolderSidebarIOSPresentation.startsPrimaryAccountExpanded)
+        #expect(FolderSidebarIOSPresentation.startsSubfoldersCollapsed)
+        #expect(!FolderSidebarIOSPresentation.showsTopBarEditButton)
+        #expect(FolderSidebarIOSPresentation.showsInlineFavoritesEditButton)
         #expect(FolderSidebarIOSPresentation.selectionCornerRadius == FolderSidebarSelectionPresentation.cornerRadius)
         #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.xs)
         #expect(FolderSidebarIOSPresentation.selectionVerticalInset == BrevSpacing.xxs)

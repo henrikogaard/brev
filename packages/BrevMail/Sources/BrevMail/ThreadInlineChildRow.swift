@@ -110,7 +110,11 @@ struct ThreadInlineChildRow: View {
             // Diameter matches the parent row's dot so children align to
             // the same dot column; the child indent lives on the avatar.
             Circle()
+            #if os(iOS)
+                .fill(header.isRead ? Color.clear : MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
+            #else
                 .fill(header.isRead ? Color.clear : theme.textPrimary.color)
+            #endif
                 .frame(width: 8, height: 8)
                 .accessibilityLabel(String(localized: "Unread", bundle: .module))
                 .accessibilityHidden(header.isRead)
@@ -209,8 +213,15 @@ struct ThreadInlineChildRow: View {
                 cornerRadius: ThreadInlineChildRowPresentation.selectionCornerRadius,
                 style: .continuous
             )
-            .fill(selectionPalette.background.color)
-            .padding(.horizontal, ThreadInlineChildRowPresentation.selectionHorizontalInset)
+            #if os(iOS)
+            .fill(MailAccentHierarchyPolicy.iOSMessageListSelectionFill(
+                in: theme,
+                fallback: selectionPalette.background.color
+            ))
+            #else
+                .fill(selectionPalette.background.color)
+            #endif
+                .padding(.horizontal, ThreadInlineChildRowPresentation.selectionHorizontalInset)
         } else {
             Color.clear
         }

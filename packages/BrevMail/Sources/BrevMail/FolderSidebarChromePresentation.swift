@@ -16,6 +16,106 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+/// Resolves calm semantic accent, selection, unread, and account-dot tokens
+/// for iOS/iPadOS without literal colors (#398).
+///
+/// Monochrome built-in themes (`brevMonoLight`, `brevMonoGrey`, `brevMonoDark`)
+/// use an achromatic `accent` token (`#1F1F1F` / `#E6E6E6`) while carrying a
+/// dedicated Nordic slate/frost blue `info` token (`#4E667D` / `#ADC2D4` /
+/// `#9BB2C7`). Promoting `info` on iOS/iPadOS keeps active selections, unread
+/// markers, and folder glyphs immediately scannable while preserving every
+/// chromatic theme's own `accent` and `selection` palette verbatim.
+enum MailAccentHierarchyPolicy {
+    /// Maximum sRGB channel spread (0–255) still treated as achromatic/monochrome.
+    private static let achromaticChannelSpreadThreshold = 12
+
+    /// Returns `true` when `color` is neutral grey/black/white (channel spread <= 12).
+    static func isAchromatic(_ color: BrevColor) -> Bool {
+        guard let channels = sRGBByteChannels(from: color.hex) else {
+            return false
+        }
+        let maxChannel = max(channels.red, channels.green, channels.blue)
+        let minChannel = min(channels.red, channels.green, channels.blue)
+        return (maxChannel - minChannel) <= achromaticChannelSpreadThreshold
+    }
+
+    /// Semantic accent token: lifts monochrome themes to their `info` token
+    /// (Nordic slate/frost blue) and keeps chromatic themes on `accent`.
+    static func semanticAccentToken(in theme: BrevTheme) -> BrevColor {
+        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
+            return theme.info
+        }
+        return theme.accent
+    }
+
+    /// iOS/iPadOS sidebar folder icon color: crisp semantic accent when
+    /// selected and slightly softened at rest so labels lead the eye.
+    static func iOSSidebarFolderIconColor(isSelected: Bool = false, in theme: BrevTheme) -> Color {
+        let token = semanticAccentToken(in: theme)
+        return isSelected ? token.color : token.color.opacity(0.84)
+    }
+
+    /// Soft tinted selection pill for iOS/iPadOS sidebar destinations.
+    static func iOSSidebarSelectionFill(in theme: BrevTheme) -> Color {
+        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
+            return theme.info.color.opacity(theme.mode == .dark ? 0.22 : 0.14)
+        }
+        return theme.selection.color
+    }
+
+    /// Soft tinted selection fill for iOS/iPadOS message list rows, keeping
+    /// `BrevSelectionPalette`'s primary text contrast AAA-safe.
+    static func iOSMessageListSelectionFill(in theme: BrevTheme, fallback: Color) -> Color {
+        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
+            return theme.info.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
+        }
+        return fallback
+    }
+
+    /// Unread indicator dot color on iOS/iPadOS message list rows.
+    static func iOSUnreadIndicatorColor(in theme: BrevTheme) -> Color {
+        semanticAccentToken(in: theme).color
+    }
+
+    /// Calm account marker dot color for iOS/iPadOS sidebar account headers.
+    static func iOSAccountDotColor(index: Int, in theme: BrevTheme) -> Color {
+        let safeIndex = max(0, index)
+        if isAchromatic(theme.accent) {
+            let semanticCycle = [theme.info, theme.success, theme.warning, theme.danger]
+            return semanticCycle[safeIndex % semanticCycle.count].color
+        }
+        if !theme.avatarPalette.isEmpty {
+            return theme.avatarPalette[safeIndex % theme.avatarPalette.count].color
+        }
+        let fallbackCycle = [theme.accent, theme.info, theme.success, theme.warning]
+        return fallbackCycle[safeIndex % fallbackCycle.count].color
+    }
+
+    private static func sRGBByteChannels(from hex: String) -> (red: Int, green: Int, blue: Int)? {
+        var stripped = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if stripped.hasPrefix("#") {
+            stripped.removeFirst()
+        }
+        guard let raw = UInt64(stripped, radix: 16) else { return nil }
+        switch stripped.count {
+        case 6:
+            return (
+                Int((raw & 0xFF0000) >> 16),
+                Int((raw & 0x00FF00) >> 8),
+                Int(raw & 0x0000FF)
+            )
+        case 8:
+            return (
+                Int((raw & 0xFF00_0000) >> 24),
+                Int((raw & 0x00FF_0000) >> 16),
+                Int((raw & 0x0000_FF00) >> 8)
+            )
+        default:
+            return nil
+        }
+    }
+}
+
 /// Which theme token tints a sidebar status symbol or row icon (#306).
 /// Status symbols retain semantic tints; macOS sidebar row icons stay
 /// monochrome via `macOSRowColor(isSelected:in:)`.
@@ -34,10 +134,11 @@ enum FolderSidebarIconTint: Equatable, Sendable {
         isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.82)
     }
 
-    /// Accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows (Apple Mail
-    /// style), respecting the active theme and accent color token.
-    static func iOSRowColor(in theme: BrevTheme) -> Color {
-        theme.accent.color
+    /// Semantic accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows,
+    /// lifting monochrome themes to their Nordic `info` accent while keeping
+    /// chromatic themes on `theme.accent` (#398).
+    static func iOSRowColor(isSelected: Bool = false, in theme: BrevTheme) -> Color {
+        MailAccentHierarchyPolicy.iOSSidebarFolderIconColor(isSelected: isSelected, in: theme)
     }
 
     /// The resolved theme colour.
@@ -53,9 +154,10 @@ enum FolderSidebarIconTint: Equatable, Sendable {
     }
 }
 
-/// Presentation rules for the simplified borderless iOS/iPadOS folder sidebar
-/// (#394): native `.sidebar` list without inset-grouped cards, row dividers,
-/// or trailing leaf chevrons, using a soft inset rounded selection pill.
+/// Presentation rules for the calm, borderless iOS/iPadOS folder sidebar
+/// (#394, #398): native `.sidebar` list with visible primary-account folders,
+/// compact bottom PIM utility dock, inline Favorites edit, and soft rounded
+/// selection pills.
 enum FolderSidebarIOSPresentation {
     enum ListStyle: Equatable, Sendable {
         case sidebar
@@ -66,6 +168,11 @@ enum FolderSidebarIOSPresentation {
     static let showsRowSeparators = false
     static let showsRowCardBackground = false
     static let showsSelectionAccentBar = false
+    static let usesCompactUtilityDock = true
+    static let startsPrimaryAccountExpanded = true
+    static let startsSubfoldersCollapsed = true
+    static let showsTopBarEditButton = false
+    static let showsInlineFavoritesEditButton = true
     static let selectionCornerRadius: CGFloat = FolderSidebarSelectionPresentation.cornerRadius
     static let selectionHorizontalInset: CGFloat = BrevSpacing.xs
     static let selectionVerticalInset: CGFloat = BrevSpacing.xxs

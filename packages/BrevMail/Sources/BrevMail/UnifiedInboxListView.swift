@@ -1867,7 +1867,7 @@ struct UnifiedInboxListView: View {
         .listRowInsets(EdgeInsets())
         .listRowSeparator(selectedRowID == item.id ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
-            .listRowSeparatorTint(theme.separator.color)
+            .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
         #endif
             .messageListThemedRowBackground()
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {

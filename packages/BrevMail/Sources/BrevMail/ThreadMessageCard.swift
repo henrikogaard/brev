@@ -94,6 +94,7 @@ struct ThreadMessageCard: View {
     let backend: any MailBackend
     let sourceID: MailSourceID?
     let showsAvatar: Bool
+    let showsPerCardDisplayMenu: Bool
     let isWorkBlocked: Bool
     let dateTextOverride: String?
     let onBodyLoaded: ((MessageHeader.ID, RenderedBody) -> Void)?
@@ -165,6 +166,7 @@ struct ThreadMessageCard: View {
         backend: any MailBackend,
         sourceID: MailSourceID?,
         showsAvatar: Bool = true,
+        showsPerCardDisplayMenu: Bool = true,
         isWorkBlocked: Bool = false,
         dateTextOverride: String? = nil,
         initialRenderedBody: RenderedBody? = nil,
@@ -180,6 +182,7 @@ struct ThreadMessageCard: View {
         self.backend = backend
         self.sourceID = sourceID
         self.showsAvatar = showsAvatar
+        self.showsPerCardDisplayMenu = showsPerCardDisplayMenu
         self.isWorkBlocked = isWorkBlocked
         self.dateTextOverride = dateTextOverride
         self.onBodyLoaded = onBodyLoaded
@@ -214,7 +217,7 @@ struct ThreadMessageCard: View {
     }
 
     private var showsOverflowMenu: Bool {
-        isExpanded && renderedBody?.html?.isEmpty == false
+        showsPerCardDisplayMenu && isExpanded && renderedBody?.html?.isEmpty == false
     }
     #endif
 
@@ -238,16 +241,18 @@ struct ThreadMessageCard: View {
                         localized: "Collapsed message",
                         bundle: .module
                     ))
-                if isExpanded, renderedBody?.html?.isEmpty == false {
+                if showsPerCardDisplayMenu, isExpanded, renderedBody?.html?.isEmpty == false {
                     Menu {
                         Button(htmlRenderingMode.toggleAccessibilityLabel) { toggleHTMLRenderingMode() }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .foregroundStyle(theme.textSecondary.color)
                         #if os(iOS)
+                            .brevFont(.footnote)
+                            .foregroundStyle(theme.textTertiary.color)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                         #else
+                            .foregroundStyle(theme.textSecondary.color)
                             .frame(width: 24, height: 28)
                         #endif
                     }

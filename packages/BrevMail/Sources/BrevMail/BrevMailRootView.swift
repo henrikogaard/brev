@@ -3118,7 +3118,8 @@ public struct BrevMailRootView: View {
         #if os(iOS)
         if MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
             platform: toolbarPlatform,
-            hasContent: !profiles.isEmpty || !sourceSections.isEmpty
+            hasContent: !profiles.isEmpty || !sourceSections.isEmpty,
+            isCompactWidth: horizontalSizeClass == .compact
         ) {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
@@ -3331,8 +3332,9 @@ public struct BrevMailRootView: View {
                     mailboxFilterToolbarControl
                 }
 
-                // iOS Mail has no Refresh button on the phone: pull to refresh does it.
-                if horizontalSizeClass != .compact,
+                // iOS and iPadOS rely on pull-to-refresh and ⌘R, keeping the
+                // list toolbar focused on Filter and Select (#398).
+                if MailRootMailboxActionToolbarPolicy.showsListRefreshButton(platform: toolbarPlatform),
                    MailRootMailboxActionToolbarPolicy.showsMailboxActions(
                        on: .messageList,
                        platform: toolbarPlatform

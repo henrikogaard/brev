@@ -363,6 +363,7 @@ public struct ThreadConversationView: View {
                                 backend: backend,
                                 sourceID: sourceID,
                                 showsAvatar: showsAvatars,
+                                showsPerCardDisplayMenu: showsPerCardDisplayMenu,
                                 isWorkBlocked: isWorkBlocked,
                                 dateTextOverride: dateTextProvider?(header),
                                 initialRenderedBody: preloadedBodies[header.id],
@@ -1202,6 +1203,14 @@ public struct ThreadConversationView: View {
 
     private var aiSummaryMenuDisabled: Bool {
         aiSummarySession.state?.isLoading == true
+    }
+
+    private var showsPerCardDisplayMenu: Bool {
+        #if os(iOS)
+        visibleHeaders.count > 1
+        #else
+        true
+        #endif
     }
 
     private var shouldShowAISummaryMenu: Bool {
