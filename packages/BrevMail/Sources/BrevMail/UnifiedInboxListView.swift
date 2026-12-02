@@ -643,7 +643,11 @@ struct UnifiedInboxListView: View {
             .mailListHeader {
                 VStack(spacing: 0) {
                     if BrevMailToolbarRuntime.usesNativeToolbar, let paneTitle {
-                        MailListTitle(title: paneTitle, context: nil)
+                        MailListTitle(
+                            title: paneTitle,
+                            context: nil,
+                            unreadCount: paneUnreadCount
+                        )
                     }
                     if showsInboxCategoryBar {
                         InboxCategoryBar(activeCategory: $activeInboxCategory)
@@ -651,9 +655,11 @@ struct UnifiedInboxListView: View {
                 }
             }
             #endif
+            #if !os(iOS)
             if let folderStatsFooterPresentation = folderStatsFooterPresentation(for: presentation) {
                 MessageListFolderStatsFooter(presentation: folderStatsFooterPresentation)
             }
+            #endif
         }
         .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
             applyLocalReadStateMutation(mutation)
@@ -1358,13 +1364,23 @@ struct UnifiedInboxListView: View {
         items.filter { selectedItemIDs.contains($0.id) }
     }
 
+    private var paneUnreadCount: Int? {
+        guard smartView == nil, savedSearchTitle == nil, !isCrossAccountFolderSearch else { return nil }
+        return unifiedInboxUnreadCount
+    }
+
+    private var listSelectionIsFocused: Bool {
+        #if os(macOS)
+        listKeyboardFocus
+        #else
+        true
+        #endif
+    }
+
     private func folderStatsFooterPresentation(
         for presentation: UnifiedInboxPresentationSnapshot
     ) -> MessageListFolderStatsFooterPresentation? {
         guard showFolderStats else { return nil }
-        #if os(iOS)
-        guard horizontalSizeClass != .compact else { return nil }
-        #endif
         // Smart views and saved searches are scoped lists, not inboxes —
         // counting the unified inbox's totals against them reports mail the
         // view can never show. Their scope is the view's own matching items.
@@ -1571,6 +1587,7 @@ struct UnifiedInboxListView: View {
             MailSelectionToolbar(
                 selectionCount: selectedItemIDs.count,
                 allSelected: !allVisible.isEmpty && allVisible.isSubset(of: selectedItemIDs),
+                canSelectAll: !allVisible.isEmpty,
                 isDisabled: isMutationActionBlocked,
                 showsArchive: true,
                 // Unified rows mix sources: Archive stays visible but disables
@@ -1614,19 +1631,35 @@ struct UnifiedInboxListView: View {
     private func selectionMarkMenu(selectedItems: [UnifiedInboxItem]) -> some View {
         Button(String(localized: "Mark as Read", bundle: .module), systemImage: "envelope.open") {
             performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleRead))
-            Task { await bulkSetRead(true) }
+            Task {
+                await bulkSetRead(true)
+                selectedItemIDs.removeAll()
+                navigation.endSelection()
+            }
         }
         Button(String(localized: "Mark as Unread", bundle: .module), systemImage: "envelope.badge") {
             performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleRead))
-            Task { await bulkSetRead(false) }
+            Task {
+                await bulkSetRead(false)
+                selectedItemIDs.removeAll()
+                navigation.endSelection()
+            }
         }
         Button(String(localized: "Flag", bundle: .module), systemImage: "flag") {
             performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
-            Task { await bulkSetFlag(true) }
+            Task {
+                await bulkSetFlag(true)
+                selectedItemIDs.removeAll()
+                navigation.endSelection()
+            }
         }
         Button(String(localized: "Unflag", bundle: .module), systemImage: "flag.slash") {
             performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
-            Task { await bulkSetFlag(false) }
+            Task {
+                await bulkSetFlag(false)
+                selectedItemIDs.removeAll()
+                navigation.endSelection()
+            }
         }
         Button(String(localized: "Snooze…", bundle: .module), systemImage: "clock") {
             pendingSnoozeItems = selectedItems
@@ -1642,6 +1675,8 @@ struct UnifiedInboxListView: View {
             } else {
                 markDone(items: selectedItems)
             }
+            selectedItemIDs.removeAll()
+            navigation.endSelection()
         }
     }
     #endif
@@ -1764,6 +1799,7 @@ struct UnifiedInboxListView: View {
                 ThreadInlineChildRow(
                     header: child.header,
                     isSelected: selectedRowID == child.id,
+                    isFocusedPane: listSelectionIsFocused,
                     onSelect: {
                         if !isInSelectionMode {
                             selectMessage(child)
@@ -1775,7 +1811,6 @@ struct UnifiedInboxListView: View {
                     textSize: mailboxTextSize,
                     density: mailboxListDensity
                 )
-                .padding(.leading, BrevSpacing.xl)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .messageListThemedRowBackground()
@@ -1808,6 +1843,7 @@ struct UnifiedInboxListView: View {
             header: item.header,
             threadCount: threadCount,
             isSelected: selectedRowID == item.id,
+            isFocusedPane: listSelectionIsFocused,
             isChecked: selectedItemIDs.contains(item.id),
             isInSelectionMode: isInSelectionMode,
             isPinned: pinnedMessageIDs.contains(item.pinID),

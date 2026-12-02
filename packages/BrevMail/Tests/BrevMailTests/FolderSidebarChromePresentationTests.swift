@@ -129,6 +129,19 @@ struct FolderSidebarChromePresentationTests {
         #expect(macMetrics.folderRowMinimumHeight == FolderSidebarIOSPresentation.rowMinimumHeight)
         #expect(macMetrics.sourceHeaderMinimumHeight == FolderSidebarIOSPresentation.sectionHeaderMinimumHeight)
         #expect(macMetrics.sectionSpacing == FolderSidebarIOSPresentation.sectionSpacing)
+
+        let account = BrevAccount.preview
+        let mailbox = Mailbox(id: "primary", email: account.emailAddress, displayName: account.displayName)
+        let sourceID = MailSourceID(accountID: account.id, mailboxID: mailbox.id)
+        let candidates = MailboxFavorite.candidates(sections: [
+            MailSourceSection(id: sourceID, account: account, mailbox: mailbox, folders: [
+                Folder(id: "inbox", name: "Inbox", role: .inbox),
+                Folder(id: "drafts", name: "Drafts", role: .drafts),
+                Folder(id: "sent", name: "Sent", role: .sent),
+            ]),
+        ])
+        let draftsFavorite = candidates.first { $0.id == .folder(SourceFolderID(sourceID: sourceID, folderID: "drafts")) }
+        #expect(draftsFavorite?.symbol == "doc.text")
     }
 
     @Test("macOS 26 sidebar honors default glass, explicit Off, sidebar opacity endpoints, and Reduce Transparency")

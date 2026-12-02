@@ -32,6 +32,10 @@ struct MessageCommandPresentationTests {
                 #expect(menu.action(action)?.isEnabled == false)
             }
         }
+        let iOSOverflowMenu = thread.cardMenuPresentation(for: header, includePrintExportAndWindow: false)
+        #expect(iOSOverflowMenu.action(.print) == nil)
+        #expect(iOSOverflowMenu.action(.exportPDF) == nil)
+        #expect(iOSOverflowMenu.action(.openInNewWindow) == nil)
     }
 
     @Test("confirmation-backed commands reserve presentation and mutation availability")

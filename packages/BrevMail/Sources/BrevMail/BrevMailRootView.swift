@@ -2099,13 +2099,6 @@ public struct BrevMailRootView: View {
             activeProfileID: normalizedActiveProfileID,
             profiles: profiles
         )))
-        .navigationBarTitleDisplayMode(
-            MailRootSettingsToolbarPolicy.usesInlineProfileTitleMenu(
-                platform: toolbarPlatform,
-                profileCount: profiles.count,
-                canManageProfiles: true
-            ) ? .inline : .large
-        )
         .safeAreaInset(edge: .top, spacing: 0) {
             // Compact shows a single column; the message-list copy covers
             // regular width, so mounting here too would duplicate it.
@@ -3342,7 +3335,7 @@ public struct BrevMailRootView: View {
                     refreshToolbarButton
                 }
 
-                if !navigation.isAllAttachmentsSelected {
+                if !navigation.isAllAttachmentsSelected, !navigation.isSubscriptionsSelected {
                     selectToolbarButton
                 }
 
@@ -3378,7 +3371,7 @@ public struct BrevMailRootView: View {
     #if os(iOS)
     /// What the system search field offers for the list on screen.
     private var listSearchConfiguration: MailListSearchConfiguration {
-        if navigation.isAllAttachmentsSelected {
+        if navigation.isAllAttachmentsSelected || navigation.isSubscriptionsSelected {
             return MailListSearchConfiguration(
                 showsMailboxScope: false,
                 offersFieldTokens: false,
@@ -3559,10 +3552,11 @@ public struct BrevMailRootView: View {
         )
     }
 
-    /// The attachment surfaces are not message lists, so nothing there responds
-    /// to a quick filter and the control would be inert.
+    /// Attachment and Subscriptions surfaces are not standard message lists, so
+    /// quick filters would be inert there.
     private var showsMailboxFilterControl: Bool {
         !navigation.isAllAttachmentsSelected
+            && !navigation.isSubscriptionsSelected
             && selectedSavedSearch?.kind != .attachmentSearch
     }
 
@@ -3636,48 +3630,38 @@ public struct BrevMailRootView: View {
             if MailRootDetailToolbarPolicy.usesCondensedLayout(platform: toolbarPlatform) {
                 ToolbarItemGroup(placement: .primaryAction) {
                     #if os(iOS)
-                    if horizontalSizeClass == .compact {
-                        Menu {
-                            Button {
-                                presentReplyAll(to: header)
-                            } label: {
-                                Label(
-                                    String(localized: "Reply All", bundle: .module),
-                                    systemImage: "arrowshape.turn.up.left.2"
-                                )
-                            }
-                            Button {
-                                presentForward(of: header)
-                            } label: {
-                                Label(
-                                    String(localized: "Forward", bundle: .module),
-                                    systemImage: "arrowshape.turn.up.right"
-                                )
-                            }
-                        } label: {
-                            Image(systemName: "arrowshape.turn.up.left")
-                        } primaryAction: {
-                            presentReply(to: header)
-                        }
-                        .disabled(!canPresentCompose())
-                        .accessibilityLabel(String(localized: "Reply", bundle: .module))
-                        .help(MailSingleKeyShortcut.reply.help(
-                            String(localized: "Reply", bundle: .module),
-                            enabled: showsSingleKeyHints
-                        ))
-                    } else {
+                    Menu {
                         Button {
-                            presentReply(to: header)
+                            presentReplyAll(to: header)
                         } label: {
-                            Image(systemName: "arrowshape.turn.up.left")
+                            Label(
+                                String(localized: "Reply All", bundle: .module),
+                                systemImage: "arrowshape.turn.up.left.2"
+                            )
                         }
-                        .disabled(!canPresentCompose())
-                        .accessibilityLabel(String(localized: "Reply", bundle: .module))
-                        .help(MailSingleKeyShortcut.reply.help(
+                        Button {
+                            presentForward(of: header)
+                        } label: {
+                            Label(
+                                String(localized: "Forward", bundle: .module),
+                                systemImage: "arrowshape.turn.up.right"
+                            )
+                        }
+                    } label: {
+                        Label(
                             String(localized: "Reply", bundle: .module),
-                            enabled: showsSingleKeyHints
-                        ))
+                            systemImage: "arrowshape.turn.up.left"
+                        )
+                        .labelStyle(.iconOnly)
+                    } primaryAction: {
+                        presentReply(to: header)
                     }
+                    .disabled(!canPresentCompose())
+                    .accessibilityLabel(String(localized: "Reply", bundle: .module))
+                    .help(MailSingleKeyShortcut.reply.help(
+                        String(localized: "Reply", bundle: .module),
+                        enabled: showsSingleKeyHints
+                    ))
                     #else
                     Button {
                         presentReply(to: header)
@@ -3716,9 +3700,13 @@ public struct BrevMailRootView: View {
                     }
                 }
                 // Reply and filing actions read as two capsules (#306); macOS 26
-                // otherwise draws adjacent groups in one shared container.
+                // and iPadOS 26 otherwise draw adjacent groups in one container.
                 #if os(macOS) && compiler(>=6.2)
                 if #available(macOS 26.0, *) {
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
+                #elseif os(iOS) && compiler(>=6.2)
+                if #available(iOS 26.0, *) {
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
                 #endif
@@ -3726,7 +3714,12 @@ public struct BrevMailRootView: View {
                     Button {
                         Task { await archive(header: header) }
                     } label: {
+                        #if os(iOS)
+                        Label(String(localized: "Archive", bundle: .module), systemImage: "archivebox")
+                            .labelStyle(.iconOnly)
+                        #else
                         Image(systemName: "archivebox")
+                        #endif
                     }
                     .disabled(folder(role: .archive) == nil || !canStartCommandMutation())
                     .accessibilityLabel(String(localized: "Archive", bundle: .module))
@@ -3738,7 +3731,12 @@ public struct BrevMailRootView: View {
                     Button {
                         Task { await trash(header: header) }
                     } label: {
+                        #if os(iOS)
+                        Label(String(localized: "Delete", bundle: .module), systemImage: "trash")
+                            .labelStyle(.iconOnly)
+                        #else
                         Image(systemName: "trash")
+                        #endif
                     }
                     .disabled(!canStartCommandMutation())
                     .accessibilityLabel(String(localized: "Delete", bundle: .module))
@@ -4205,14 +4203,7 @@ public struct BrevMailRootView: View {
             .disabled(!canPresentCompose())
             .accessibilityLabel(String(localized: "Reply", bundle: .module))
         case .compose:
-            Button {
-                presentNewMessage()
-            } label: {
-                Label(String(localized: "New Message", bundle: .module), systemImage: "square.and.pencil")
-                    .labelStyle(.iconOnly)
-            }
-            .disabled(!canPresentCompose())
-            .accessibilityLabel(String(localized: "New Message", bundle: .module))
+            composeToolbarButton
         case .overflow:
             EmptyView()
         }
