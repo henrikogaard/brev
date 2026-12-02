@@ -33,18 +33,27 @@ struct FolderSidebarChromePresentationTests {
         }
     }
 
-    @Test("iOS row icons lift monochrome themes to their semantic info accent and keep chromatic themes on accent")
+    @Test("iOS sidebar recedes headers, icons, and counts behind folder names while keeping list accents crisp")
     func iOSRowIconColors() {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(MailAccentHierarchyPolicy.isAchromatic(theme.accent))
             #expect(MailAccentHierarchyPolicy.semanticAccentToken(in: theme) == theme.info)
-            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.info.color.opacity(0.84))
-            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.info.color)
-            #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.info.color)
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.textTertiary.color.opacity(0.68))
+            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.textSecondary.color)
             #expect(
-                MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme)
-                    == theme.info.color.opacity(theme.mode == .dark ? 0.22 : 0.14)
+                MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme)
+                    == theme.textTertiary.color.opacity(0.62)
             )
+            #expect(
+                MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: false, in: theme)
+                    == theme.textTertiary.color.opacity(0.68)
+            )
+            #expect(
+                MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: true, in: theme)
+                    == theme.textSecondary.color
+            )
+            #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.selection.color)
+            #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.info.color)
             #expect(
                 MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
                     == theme.info.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
@@ -53,7 +62,7 @@ struct FolderSidebarChromePresentationTests {
         for theme in [BrevTheme.brevPaper, .brevForest, .brevSlate] {
             #expect(!MailAccentHierarchyPolicy.isAchromatic(theme.accent))
             #expect(MailAccentHierarchyPolicy.semanticAccentToken(in: theme) == theme.accent)
-            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.accent.color.opacity(0.84))
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.accent.color.opacity(0.70))
             #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.accent.color)
             #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.accent.color)
             #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.selection.color)

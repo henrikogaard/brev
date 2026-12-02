@@ -48,19 +48,35 @@ enum MailAccentHierarchyPolicy {
         return theme.accent
     }
 
-    /// iOS/iPadOS sidebar folder icon color: crisp semantic accent when
-    /// selected and slightly softened at rest so labels lead the eye.
+    /// iOS/iPadOS sidebar folder icon color: softly muted neutral grey on
+    /// monochrome themes (matching Apple Mail's contrast ladder so folder names
+    /// lead the visual hierarchy), and subtly softened theme accent on
+    /// chromatic themes (#398).
     static func iOSSidebarFolderIconColor(isSelected: Bool = false, in theme: BrevTheme) -> Color {
-        let token = semanticAccentToken(in: theme)
-        return isSelected ? token.color : token.color.opacity(0.84)
+        if isAchromatic(theme.accent) {
+            return isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
+        }
+        return isSelected ? theme.accent.color : theme.accent.color.opacity(0.70)
     }
 
-    /// Soft tinted selection pill for iOS/iPadOS sidebar destinations.
+    /// Soft muted foreground colour for iOS/iPadOS sidebar section headers
+    /// (`Favorites`, `Smart Views`, and per-account headings) so headings sit
+    /// calmly behind primary folder names (#398).
+    static func iOSSidebarSectionHeaderColor(in theme: BrevTheme) -> Color {
+        theme.textTertiary.color.opacity(0.62)
+    }
+
+    /// Soft muted foreground colour for iOS/iPadOS sidebar unread counts so
+    /// numbers stay subordinate to folder labels and lift gently when selected.
+    static func iOSSidebarUnreadCountColor(isSelected: Bool, in theme: BrevTheme) -> Color {
+        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
+    }
+
+    /// Calm selection pill fill for iOS/iPadOS sidebar destinations: uses the
+    /// theme's native neutral/tinted `selection` token so active rows lift
+    /// cleanly without overpowering folder typography.
     static func iOSSidebarSelectionFill(in theme: BrevTheme) -> Color {
-        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
-            return theme.info.color.opacity(theme.mode == .dark ? 0.22 : 0.14)
-        }
-        return theme.selection.color
+        theme.selection.color
     }
 
     /// Soft tinted selection fill for iOS/iPadOS message list rows, keeping

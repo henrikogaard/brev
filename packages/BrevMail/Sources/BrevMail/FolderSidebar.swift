@@ -686,7 +686,7 @@ public struct FolderSidebar: View {
     private func listSectionHeader(_ title: String) -> some View {
         Text(verbatim: title)
             .brevFont(.footnote).fontWeight(.semibold)
-            .foregroundStyle(theme.textTertiary.color)
+            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
     }
@@ -701,7 +701,7 @@ public struct FolderSidebar: View {
                 }
                 .brevFont(.footnote)
                 .fontWeight(.medium)
-                .foregroundStyle(MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color)
+                .foregroundStyle(theme.textTertiary.color.opacity(0.75))
                 .buttonStyle(.plain)
                 .textCase(nil)
                 .padding(.vertical, BrevSpacing.xxs)
@@ -3208,7 +3208,10 @@ private struct MailboxListRow<Accessory: View>: View {
             if !dynamicTypeSize.isAccessibilitySize, unreadCount > 0 {
                 Text(verbatim: "\(unreadCount)")
                     .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
+                        isSelected: isSelected,
+                        in: theme
+                    ))
                     .monospacedDigit()
             }
             if showsChevron, horizontalSizeClass == .compact {
@@ -3365,7 +3368,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                         Text(verbatim: title)
                             .brevFont(.footnote).fontWeight(.semibold)
-                            .foregroundStyle(theme.textTertiary.color)
+                            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
                             // Two lines so a long account name wraps instead of truncating.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                             .multilineTextAlignment(.leading)
@@ -3385,13 +3388,16 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                     } else if !isExpanded, collapsedCount > 0, !dynamicTypeSize.isAccessibilitySize {
                         Text(verbatim: "\(collapsedCount)")
                             .brevFont(.footnote).fontWeight(.medium)
-                            .foregroundStyle(theme.textTertiary.color)
+                            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
+                                isSelected: false,
+                                in: theme
+                            ))
                             .monospacedDigit()
                     }
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .brevFont(.caption).fontWeight(.semibold)
                         .dynamicTypeSize(...DynamicTypeSize.large)
-                        .foregroundStyle(theme.textTertiary.color.opacity(0.8))
+                        .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
                 }
                 .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.xs : 0)
                 .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
