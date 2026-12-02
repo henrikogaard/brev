@@ -32,29 +32,35 @@ public struct JMAPAccountConnector: Sendable {
     private let configurationStore: any JMAPAccountConfigurationStore
     private let tokenStore: any TokenStore
     private let transport: any JMAPHTTPTransport
+    private let accountStore: (any JMAPAccountStore)?
 
-    /// Creates a JMAP account connector with injected configuration, Keychain, and transport seams.
+    /// Creates a JMAP account connector with injected configuration, Keychain, transport, and cache store seams.
     public init(
         configurationStore: any JMAPAccountConfigurationStore,
         tokenStore: any TokenStore,
-        transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared
+        transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared,
+        accountStore: (any JMAPAccountStore)? = nil
     ) {
         self.configurationStore = configurationStore
         self.tokenStore = tokenStore
         self.transport = transport
+        self.accountStore = accountStore
     }
 
     /// Creates the production connector backed by `UserDefaultsJMAPAccountConfigurationStore`,
-    /// `KeychainTokenStore`, and `URLSessionJMAPHTTPTransport.shared`.
+    /// `KeychainTokenStore`, `URLSessionJMAPHTTPTransport.shared`, and a persistent
+    /// `SQLiteJMAPAccountStore` under `Application Support/Brev/jmap-cache.sqlite`.
     public static func standard(
         configurationStore: any JMAPAccountConfigurationStore = UserDefaultsJMAPAccountConfigurationStore(),
         tokenStore: any TokenStore = KeychainTokenStore(),
-        transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared
+        transport: any JMAPHTTPTransport = URLSessionJMAPHTTPTransport.shared,
+        accountStore: (any JMAPAccountStore)? = nil
     ) -> JMAPAccountConnector {
         JMAPAccountConnector(
             configurationStore: configurationStore,
             tokenStore: tokenStore,
-            transport: transport
+            transport: transport,
+            accountStore: accountStore ?? SQLiteJMAPAccountStore.sharedDefault
         )
     }
 
@@ -103,7 +109,8 @@ public struct JMAPAccountConnector: Sendable {
                 account: account,
                 sessionURL: discoveryURL,
                 tokenProvider: tokenProvider,
-                transport: transport
+                transport: transport,
+                store: accountStore
             )
             try await backend.connect()
 
@@ -153,13 +160,14 @@ public struct JMAPAccountConnector: Sendable {
             account: account,
             sessionURL: configuration.sessionURL,
             tokenProvider: tokenProvider,
-            transport: transport
+            transport: transport,
+            store: accountStore
         )
         try await backend.connect()
         return JMAPConnectedAccount(account: account, backend: backend)
     }
 
-    /// Removes the JMAP account's Keychain bearer token and non-secret metadata.
+    /// Removes the JMAP account's Keychain bearer token, non-secret metadata, and local SQLite cache rows.
     public func remove(accountID: String) async throws {
         let configuration = await configurationStore.configuration(for: accountID)
         if let credentialID = configuration?.credentialID, credentialID != accountID {
@@ -167,5 +175,6 @@ public struct JMAPAccountConnector: Sendable {
         }
         try await tokenStore.clearTokenChecked(for: accountID)
         await configurationStore.clearConfiguration(for: accountID)
+        try await accountStore?.removeAccount(accountID: accountID)
     }
 }

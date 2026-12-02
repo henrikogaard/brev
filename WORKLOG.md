@@ -9059,3 +9059,20 @@ buttons, and package-aware localization.
   - Local Mac Studio (CLI checks only): `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check origin/main`.
 - **Skipped:** `RelatedConversationBarSnapshotTests` (3 macOS 27 vs macOS 26 baseline pixel-snapshot mismatches on `macmini-devbox`; untouched surface, covered by CI `snapshot-macos` on macOS 26).
 - **Next:** Push `perf/navigation-reader-and-sqlite-hot-paths` and open PR targeting `main`.
+
+## 2026-12-02 — Agent — feat/jmap-sqlite-cache-and-send-at
+
+- **Goal:** Implement persistent SQLite caching (`SQLiteJMAPAccountStore`), `BoundedCachedHeaderProviding` / `CachedConversationProviding`, and RFC 8621 server-side Send-Later (`EmailSubmission` `sendAt` / `FUTURERELEASE`) in `packages/BrevJMAP/` without touching parallel Wave 1 packages.
+- **Changes:**
+  - **SQLite cache (`packages/BrevJMAP/Sources/BrevJMAP/SQLiteJMAPAccountStore.swift`, `packages/BrevJMAP/Package.swift`):** Linked system `sqlite3` and implemented `JMAPAccountStore` + `SQLiteJMAPAccountStore` with `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, `sqlite3_busy_timeout(3000)`, `PRAGMA user_version` forward-version refusal without wiping, iOS `BrevStoreProtection`, disk + `:memory:` initialization, composite folder `(account_id, folder_id, received_at DESC, message_id ASC)` and thread `(account_id, thread_id, received_at ASC, message_id ASC)` indexes, transactional mutations/delta applies, and strict per-account isolation on `removeAccount(accountID:)`.
+  - **Backend & Connector hydration (`JMAPBackend.swift`, `JMAPAccountConnector.swift`):** Defaulted `JMAPAccountConnector.standard(...)` to `Application Support/Brev/jmap-cache.sqlite` (leaving direct test initializers isolated in-memory), wired `JMAPBackend` cold-start hydration across `folders()`, `messages()`, `cachedMessageHeaders()`, `cachedMessageHeader()`, `body()`/`cachedBody()`, `rawSource()`/`rawMessageData()`, `search(.cacheOnly)`, `cachedConversation()`, and `syncHealth()`, resumed `Mailbox/changes` + `Email/changes` from persisted state tokens across relaunches, exposed `BoundedCachedHeaderProviding` and `CachedConversationProviding` via `extensionService(_:)`, and purged per-account SQLite rows on `JMAPAccountConnector.remove(accountID:)`.
+  - **RFC 8621 server-side Send-Later (`JMAPModels.swift`, `JMAPClient.swift`, `JMAPBackend.swift`, `Localizable.xcstrings`):** Parsed `maxDelayedSend` and `submissionExtensions` (`FUTURERELEASE`) from `urn:ietf:params:jmap:submission` (RFC 8621 §1.3.2), exposed `ScheduledSendManaging` via `extensionService(_:)` when `maxDelayedSend > 0`, validated `Draft.scheduledFor` bounds with localized `en` + `nb` errors, and emitted `EmailSubmission/set` with UTC RFC 3339 `sendAt`, `undoStatus: "pending"`, optional `envelope.mailFrom.parameters.HOLDUNTIL`, and `onSuccessUpdateEmail` targeting the `scheduled` (or `sent`) mailbox.
+  - **Tests & Docs:** Added `SQLiteJMAPAccountStoreTests.swift` and `JMAPCacheAndSendAtTests.swift`; updated `docs/design/providers.md` and `CHANGELOG.md` under `## [Unreleased]`.
+- **Verification:**
+  - Local Mac Studio: `mise exec -- swiftformat packages/BrevJMAP`, `scripts/lint.sh` (`0/1542 files require formatting`, `swiftlint --strict`, `test-swiftlint-coverage: OK`), and `git diff --check origin/main`.
+  - Remote `macmini-devbox` (isolated `/tmp/brev-wave1-prc`, cleaned up and verified absent afterwards):
+    - `swift test --package-path packages/BrevJMAP`: 45/45 tests in 4 suites passed (0 compiler warnings in `BrevJMAP`).
+    - `swift build --package-path packages/BrevMail`: succeeded.
+    - `tuist install` + `tuist generate --no-open`, `xcodebuild` `BrevMacOS` Debug (`** BUILD SUCCEEDED **`), and `xcodebuild` `BrevIOS` Simulator Debug (`** BUILD SUCCEEDED **`).
+- **Skipped:** Local `xcodebuild`/`swift test` on Mac Studio (per isolation rules; executed on `macmini-devbox`). No new external network calls were added beyond existing user-configured JMAP endpoints, so `PRIVACY.md` required no update.
+- **Next:** Commit staged files on `feat/jmap-sqlite-cache-and-send-at`, push, and open PR targeting `main`.

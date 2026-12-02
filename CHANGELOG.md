@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Native JMAP (`BrevJMAP`) persistent SQLite cache, bounded hot-path reads, and RFC 8621 server-side Send-Later:
+  - Added persistent `SQLiteJMAPAccountStore` (WAL mode, `PRAGMA foreign_keys = ON`, `PRAGMA user_version` forward-version safety, iOS `BrevStoreProtection`, and composite folder/thread indexes) wired into `JMAPBackend` and `JMAPAccountConnector.standard(...)` (`Application Support/Brev/jmap-cache.sqlite`) so JMAP accounts hydrate folders, headers, bodies, raw RFC 5322 sources, offline `.cacheOnly` search, and `CachedConversationProviding` immediately on cold launch, resume `Mailbox/changes` and `Email/changes` delta sync from persisted state tokens across relaunches, persist local mutations transactionally, and purge per-account rows cleanly on account removal.
+  - Conformed `JMAPBackend` to `BoundedCachedHeaderProviding` (backed by indexed SQLite `limit`/`since` queries or bounded in-memory slices) and `CachedConversationProviding`, exposed through `extensionService(_:)`.
+  - Added RFC 8621 §1.3.2 `maxDelayedSend` / `FUTURERELEASE` capability parsing and server-side delayed `EmailSubmission/set` (`sendAt` UTC RFC 3339, `undoStatus: "pending"`, optional `HOLDUNTIL`, and `scheduled`/`sent` `onSuccessUpdateEmail` routing) gated via `ScheduledSendManaging` so scheduled JMAP emails deliver server-side even when Brev is closed.
+
 - Cross-platform scrolling, hover, and list-rendering hot-path performance fixes (macOS & iOS):
   - Precompiled all `SignInCodeDetector` regular expressions once as static `NSRegularExpression` instances (using `firstMatch` for presence checks), added raw-`Data` in-memory decode caching in `SignInCodeSettings.load(from:)`, and hoisted settings lookup out of per-row rendering in `MessageListView` and `UnifiedInboxListView` with O(1) short-circuiting when sign-in codes are disabled.
   - Replaced `@State` visible-row sets (`visibleTriageRowIDs` / `visibleTriageItemIDs`) in `MessageListView` and `UnifiedInboxListView` with an unobserved `ProactiveTriageViewportTracker` that debounces scheduling only when proactive triage is active, eliminated read-time LRU mutation in SwiftUI `body` via `OnDeviceThreadTriageStore.insightForDisplay` + `hasCachedInsights`, and replaced O(N) LRU array shifts with O(1) access ticks.

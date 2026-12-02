@@ -414,10 +414,13 @@ public struct JMAPClient: Sendable {
 
     /// Creates an outbound email and submits it in a single batched `Email/set` + `EmailSubmission/set` request.
     ///
+    /// When `sendAt` is supplied for RFC 8621 server-side delayed sending, emits `sendAt` (UTC RFC 3339) and
+    /// `undoStatus: "pending"` on the `EmailSubmission` object (plus `HOLDUNTIL` on `envelope.mailFrom.parameters`
+    /// when the server advertises SMTP `FUTURERELEASE` in `submissionExtensions`).
     /// Leaves any previously saved draft untouched until submission is confirmed; if `EmailSubmission/set`
     /// fails after `Email/set` created a staging copy, best-effort destroys the staging copy before rethrowing.
     /// Once `EmailSubmission/set` succeeds, any subsequent error or `notUpdated` failure for the implicit
-    /// `onSuccessUpdateEmail` Sent move is reported via `onSuccessUpdateFailed` without failing delivery.
+    /// `onSuccessUpdateEmail` move is reported via `onSuccessUpdateFailed` without failing delivery.
     public func createAndSubmitEmail(
         session: JMAPSession,
         accountId: String,
@@ -426,6 +429,7 @@ public struct JMAPClient: Sendable {
         identityId: String,
         mailFrom: String,
         rcptTo: [String],
+        sendAt: Date? = nil,
         onSuccessUpdateEmail: [String: JMAPJSONValue]
     ) async throws -> (
         emailSet: JMAPSetResponse,
@@ -438,14 +442,26 @@ public struct JMAPClient: Sendable {
             "create": .object([creationID: .object(emailObject)])
         ]
 
-        let submissionObject: [String: JMAPJSONValue] = [
+        var mailFromObject: [String: JMAPJSONValue] = ["email": .string(mailFrom)]
+        let formattedSendAt = sendAt.map(JMAPDateCoding.formatUTC)
+        if let formattedSendAt, session.supportsFutureRelease(forAccountID: accountId) {
+            mailFromObject["parameters"] = .object([
+                "HOLDUNTIL": .string(formattedSendAt)
+            ])
+        }
+
+        var submissionObject: [String: JMAPJSONValue] = [
             "identityId": .string(identityId),
             "emailId": .string("#\(creationID)"),
             "envelope": .object([
-                "mailFrom": .object(["email": .string(mailFrom)]),
+                "mailFrom": .object(mailFromObject),
                 "rcptTo": .array(rcptTo.map { .object(["email": .string($0)]) })
             ])
         ]
+        if let formattedSendAt {
+            submissionObject["sendAt"] = .string(formattedSendAt)
+            submissionObject["undoStatus"] = .string("pending")
+        }
         let submissionArgs: [String: JMAPJSONValue] = [
             "accountId": .string(accountId),
             "create": .object(["send": .object(submissionObject)]),
