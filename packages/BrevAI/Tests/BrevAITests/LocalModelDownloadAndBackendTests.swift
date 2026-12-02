@@ -462,7 +462,10 @@ struct LocalModelDownloadAndBackendTests {
 
         let payload = Data("weights".utf8)
         let descriptor = Self.makeDescriptor(id: "no-binary", payload: payload)
-        let runtime = DefaultLocalModelInferenceRuntime(executableSearchPaths: ["/nonexistent/brev-llama-cli"])
+        let runtime = DefaultLocalModelInferenceRuntime(
+            executableSearchPaths: ["/nonexistent/brev-llama-cli"],
+            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
+        )
 
         await #expect(throws: AIBackendError.self) {
             _ = try await runtime.generate(
@@ -612,7 +615,10 @@ struct LocalModelDownloadAndBackendTests {
         )
 
         let descriptor = Self.makeDescriptor(id: "pipe-test", payload: Data("w".utf8))
-        let runtime = DefaultLocalModelInferenceRuntime(executableSearchPaths: [scriptURL.path])
+        let runtime = DefaultLocalModelInferenceRuntime(
+            executableSearchPaths: [scriptURL.path],
+            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
+        )
         let output = try await runtime.generate(
             modelURL: tempRoot.appendingPathComponent("model.gguf"),
             descriptor: descriptor,
@@ -639,7 +645,10 @@ struct LocalModelDownloadAndBackendTests {
         )
 
         let descriptor = Self.makeDescriptor(id: "cancel-proc", payload: Data("w".utf8))
-        let runtime = DefaultLocalModelInferenceRuntime(executableSearchPaths: [scriptURL.path])
+        let runtime = DefaultLocalModelInferenceRuntime(
+            executableSearchPaths: [scriptURL.path],
+            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
+        )
         let startedAt = Date()
 
         let generationTask = Task {
@@ -698,7 +707,10 @@ struct LocalModelDownloadAndBackendTests {
         )
 
         let descriptor = Self.makeDescriptor(id: "args-check", payload: Data("w".utf8))
-        let runtime = DefaultLocalModelInferenceRuntime(executableSearchPaths: [scriptURL.path])
+        let runtime = DefaultLocalModelInferenceRuntime(
+            executableSearchPaths: [scriptURL.path],
+            promptTempRoot: tempRoot.appendingPathComponent("prompts", isDirectory: true)
+        )
         let output = try await runtime.generate(
             modelURL: tempRoot.appendingPathComponent("model.gguf"),
             descriptor: descriptor,
@@ -800,8 +812,10 @@ struct LocalModelDownloadAndBackendTests {
             promptTempRoot: promptRoot
         )
         #expect(installedRuntime.isInferenceRuntimeInstalled)
-        #expect(!DefaultLocalModelInferenceRuntime(executableSearchPaths: ["/nonexistent/brev-llama-cli"])
-            .isInferenceRuntimeInstalled)
+        #expect(!DefaultLocalModelInferenceRuntime(
+            executableSearchPaths: ["/nonexistent/brev-llama-cli"],
+            promptTempRoot: promptRoot
+        ).isInferenceRuntimeInstalled)
 
         let backend = LocalDownloadedModelAIBackend(
             modelID: descriptor.id,

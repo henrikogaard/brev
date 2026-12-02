@@ -41,7 +41,8 @@ public enum GmailAccountIdentity {
 public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderLabelCatalogManaging,
     ServerSearchSyntaxProviding, MailboxBackgroundRefreshing, SyncHealthReporting,
     MutationApplying, OutboxManaging, SyncConflictManaging, ScheduledSendEditing, ProgressiveMailSearching,
-    CachedMessageHeaderProviding, CachedConversationProviding, RelatedConversationLoading, @unchecked Sendable {
+    CachedMessageHeaderProviding, BoundedCachedHeaderProviding, CachedConversationProviding, RelatedConversationLoading,
+    @unchecked Sendable {
     private static let pageSize = 50
 
     /// The account this adapter serves.
@@ -771,17 +772,33 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
 
     /// Reads cached label membership without fetching MIME data or using the primary folder.
     public func cachedMessageHeaders(in folder: Folder, sourceID: MailSourceID) async throws -> [MessageHeader] {
+        try await cachedMessageHeaders(in: folder, sourceID: sourceID, limit: Int.max, since: nil)
+    }
+
+    /// Returns at most `limit` newest cached headers in `folder` without network access, optionally bounded by `since`.
+    public func cachedMessageHeaders(
+        in folder: Folder,
+        sourceID: MailSourceID,
+        limit: Int,
+        since: Date?
+    ) async throws -> [MessageHeader] {
         try validateSource(sourceID)
         guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
+        guard limit > 0 else { return [] }
+        try Task.checkCancellation()
         let labels = try await store.labels(accountID: account.id)
         let cached: [GmailMessage]
-        if folder.role == .allMail {
-            cached = try await store.messages(accountID: account.id).filter {
-                !$0.labelIDs.contains("TRASH") && !$0.labelIDs.contains("SPAM")
-            }
+        if folder.role == .allMail || folder.id == "ALL_MAIL" {
+            cached = try await store.allMailMessages(accountID: account.id, since: since, limit: limit)
         } else {
-            cached = try await store.messages(accountID: account.id, labelID: folder.id, offset: 0, limit: Int.max)
+            cached = try await store.boundedMessages(
+                accountID: account.id,
+                labelID: folder.id,
+                since: since,
+                limit: limit
+            )
         }
+        try Task.checkCancellation()
         return cached.map { Self.header(from: $0, folderID: folder.id, labels: labels) }
     }
 
@@ -1981,6 +1998,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     public func extensionService<Service>(_ type: Service.Type) -> Service? {
         switch ObjectIdentifier(type) {
         case ObjectIdentifier(CachedMessageHeaderProviding.self),
+             ObjectIdentifier(BoundedCachedHeaderProviding.self),
              ObjectIdentifier(CachedMessageBodyProviding.self),
              ObjectIdentifier(CachedListUnsubscribeProviding.self),
              ObjectIdentifier(CachedConversationProviding.self):
@@ -2916,23 +2934,8 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     private static func parseDate(_ value: String?, internalDate: String?) -> Date {
-        if let value {
-            if let date = rfc2822DateFormatter.date(from: value) { return date }
-        }
-        if let internalDate, let milliseconds = Double(internalDate) {
-            return Date(timeIntervalSince1970: milliseconds / 1000)
-        }
-        return .distantPast
+        GmailMessageDateOrdering.parseDate(value, internalDate: internalDate)
     }
-
-    /// Shared RFC 2822 parser for message Date headers. `DateFormatter`
-    /// construction is expensive and this runs once per synced message.
-    private static let rfc2822DateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        return formatter
-    }()
 
     /// Shared `yyyy/MM/dd` writer for Gmail search query date ranges.
     private static let searchQueryDateFormatter: DateFormatter = {

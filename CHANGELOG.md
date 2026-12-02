@@ -4,6 +4,12 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Gmail & Avatar SQLite WAL parity, bounded Gmail header reads, safe PKCS#12 decoding, and CI stability:
+  - Enabled SQLite WAL mode (`PRAGMA journal_mode = WAL;`) in `SQLiteGmailAccountStore` and `SQLiteAvatarCache` (plus `sqlite3_busy_timeout(..., 3000)` in `SQLiteAvatarCache`) to match `SQLiteSyncStore`.
+  - Conformed `GmailAPIBackend` to `BoundedCachedHeaderProviding` (exposed via `extensionService(_:)`) backed by indexed `SQLiteGmailAccountStore` queries supporting `limit` and optional `since` filtering for both single-label folders and `ALL_MAIL` (excluding `TRASH` and `SPAM`), avoiding full-mailbox cache loads in bounded UI hot paths.
+  - Replaced the `as! SecIdentity` force-cast in `SecurityKeyMaterialPayloadDecoder.importPKCS12` with CoreFoundation `CFGetTypeID` verification for both `SecIdentity` and certificate-chain entries so malformed PKCS#12 items fail cleanly instead of crashing.
+  - Eliminated three recurring CI test flakes: serialized `LocalModelPromptTempStorage` directory creation/sweep and isolated per-test `promptTempRoot` paths in `LocalModelDownloadAndBackendTests`, hardened PID-file atomicity and polling budgets in `scripts/test-profile-navigation-selection.sh`, and added bounded `hdiutil` create/attach/detach retries with `-force` detach fallback across `scripts/test-release-dmg.sh`, `scripts/release-artifact-verify.sh`, and `scripts/release-dmg.sh`.
+
 - Cross-platform scrolling, hover, and list-rendering hot-path performance fixes (macOS & iOS):
   - Precompiled all `SignInCodeDetector` regular expressions once as static `NSRegularExpression` instances (using `firstMatch` for presence checks), added raw-`Data` in-memory decode caching in `SignInCodeSettings.load(from:)`, and hoisted settings lookup out of per-row rendering in `MessageListView` and `UnifiedInboxListView` with O(1) short-circuiting when sign-in codes are disabled.
   - Replaced `@State` visible-row sets (`visibleTriageRowIDs` / `visibleTriageItemIDs`) in `MessageListView` and `UnifiedInboxListView` with an unobserved `ProactiveTriageViewportTracker` that debounces scheduling only when proactive triage is active, eliminated read-time LRU mutation in SwiftUI `body` via `OnDeviceThreadTriageStore.insightForDisplay` + `hasCachedInsights`, and replaced O(N) LRU array shifts with O(1) access ticks.
