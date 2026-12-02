@@ -29,11 +29,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     /// - Parameters:
     ///   - databaseURL: Local account database, including compose staging.
     ///   - maxStagedAttachmentBytes: Per-account attachment bound, default 25 MiB; values below one are clamped to one.
-    ///   - cipher: Layer B AES-256-GCM payload cipher; production connectors pass `.deviceKeychain()`.
+    ///   - cipher: Layer B AES-256-GCM payload cipher; defaults to `.defaultForDiskStore()` (persistent device-only Keychain
+    /// outside test harnesses).
     public init(
         databaseURL: URL,
         maxStagedAttachmentBytes: Int = 25 * 1024 * 1024,
-        cipher: LocalStoreCipher = .processEphemeral
+        cipher: LocalStoreCipher = .defaultForDiskStore()
     ) throws {
         self.maxStagedAttachmentBytes = max(1, maxStagedAttachmentBytes)
         self.cipher = cipher

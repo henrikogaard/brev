@@ -82,7 +82,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     // MARK: Init / deinit
 
-    init(databaseURL: URL, cipher: LocalStoreCipher = .processEphemeral) throws {
+    init(databaseURL: URL, cipher: LocalStoreCipher = .defaultForDiskStore()) throws {
         self.databaseURL = databaseURL
         self.cipher = cipher
         try FileManager.default.createDirectory(

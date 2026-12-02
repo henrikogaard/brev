@@ -252,11 +252,17 @@ public struct LocalStoreCipher: Sendable {
     /// Minimum length of `AES.GCM.SealedBox.combined` (12-byte nonce + 16-byte tag).
     private static let minimumCombinedLength = 12 + 16
 
-    /// Shared in-memory ephemeral cipher used by low-level SQLite initializers in unit tests
-    /// so reopening a temp file in the same test process works without touching the host Keychain.
+    /// Shared in-memory ephemeral cipher used by low-level SQLite initializers under
+    /// automated test harnesses so reopening a temp file in the same test process works
+    /// without touching the host login Keychain.
     public static let processEphemeral = LocalStoreCipher(keyProvider: StaticLocalStoreKeyProvider.ephemeral())
 
     private let keyProvider: any LocalStoreKeyProviding
+
+    /// True when this cipher resolves keys from the persistent device-only Keychain.
+    var usesDeviceKeychain: Bool {
+        keyProvider is KeychainLocalStoreKeyProvider
+    }
 
     /// Creates a cipher backed by `keyProvider`.
     public init(keyProvider: any LocalStoreKeyProviding) {
@@ -285,6 +291,50 @@ public struct LocalStoreCipher: Sendable {
         return LocalStoreCipher(
             keyProvider: KeychainLocalStoreKeyProvider(service: service, account: account)
         )
+    }
+
+    /// Returns the default cipher for disk-backed SQLite stores.
+    ///
+    /// Uses `.deviceKeychain()` in all normal runtime processes so any disk-backed store
+    /// opened via `init(databaseURL:)` remains decryptable across process restarts. Under
+    /// automated test harnesses (`xctest` / `swiftpm-testing-helper` / XCTest env vars),
+    /// returns `.processEphemeral` so tests never read or pollute the host login Keychain
+    /// unless they explicitly pass `.deviceKeychain(...)`.
+    public static func defaultForDiskStore(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        processName: String = ProcessInfo.processInfo.processName,
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> LocalStoreCipher {
+        if isRunningUnderTestHarness(
+            environment: environment,
+            processName: processName,
+            arguments: arguments
+        ) {
+            return .processEphemeral
+        }
+        return .deviceKeychain()
+    }
+
+    /// Returns `true` when executing inside XCTest or Swift Testing harnesses.
+    static func isRunningUnderTestHarness(
+        environment: [String: String],
+        processName: String,
+        arguments: [String]
+    ) -> Bool {
+        if environment["XCTestConfigurationFilePath"] != nil
+            || environment["XCTestSessionIdentifier"] != nil {
+            return true
+        }
+        if processName == "xctest" || processName == "swiftpm-testing-helper" {
+            return true
+        }
+        if let executable = arguments.first,
+           executable.hasSuffix("/xctest")
+           || executable.hasSuffix("/swiftpm-testing-helper")
+           || executable.contains(".xctest/") {
+            return true
+        }
+        return false
     }
 
     /// Creates an isolated cipher with a fresh random in-memory 256-bit key.

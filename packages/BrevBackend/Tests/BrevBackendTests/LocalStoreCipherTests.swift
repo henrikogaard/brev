@@ -189,4 +189,52 @@ struct LocalStoreCipherTests {
         #endif
         #expect(KeychainLocalStoreKeyProvider.defaultAccount == "local-store-encryption-key-v1")
     }
+
+    @Test("defaultForDiskStore uses persistent device Keychain outside test harnesses")
+    func defaultForDiskStoreSelection() {
+        let production = LocalStoreCipher.defaultForDiskStore(
+            environment: [:],
+            processName: "Brev",
+            arguments: ["/Applications/Brev.app/Contents/MacOS/Brev"]
+        )
+        #expect(production.usesDeviceKeychain)
+
+        let cliTool = LocalStoreCipher.defaultForDiskStore(
+            environment: [:],
+            processName: "brev-helper",
+            arguments: ["/usr/local/bin/brev-helper"]
+        )
+        #expect(cliTool.usesDeviceKeychain)
+
+        let xcTestEnv = LocalStoreCipher.defaultForDiskStore(
+            environment: ["XCTestConfigurationFilePath": "/tmp/run.xctestconfiguration"],
+            processName: "Brev",
+            arguments: ["/Applications/Brev.app/Contents/MacOS/Brev"]
+        )
+        #expect(!xcTestEnv.usesDeviceKeychain)
+
+        let xcSessionEnv = LocalStoreCipher.defaultForDiskStore(
+            environment: ["XCTestSessionIdentifier": "session-1"],
+            processName: "Brev",
+            arguments: ["/Applications/Brev.app/Contents/MacOS/Brev"]
+        )
+        #expect(!xcSessionEnv.usesDeviceKeychain)
+
+        let swiftTestingHelper = LocalStoreCipher.defaultForDiskStore(
+            environment: [:],
+            processName: "swiftpm-testing-helper",
+            arguments: ["/usr/bin/swiftpm-testing-helper"]
+        )
+        #expect(!swiftTestingHelper.usesDeviceKeychain)
+
+        let xcTestProcess = LocalStoreCipher.defaultForDiskStore(
+            environment: [:],
+            processName: "xctest",
+            arguments: ["/usr/bin/xctest"]
+        )
+        #expect(!xcTestProcess.usesDeviceKeychain)
+
+        // Live test runner resolves to process-ephemeral without touching the host Keychain.
+        #expect(!LocalStoreCipher.defaultForDiskStore().usesDeviceKeychain)
+    }
 }

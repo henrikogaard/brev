@@ -247,7 +247,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     /// busy timeout, `BrevStoreProtection` on iOS, Layer B payload encryption via `cipher`,
     /// and migrates fresh schemas while refusing unknown future schema versions without
     /// modifying existing data.
-    public init(databaseURL: URL, cipher: LocalStoreCipher = .processEphemeral) throws {
+    public init(databaseURL: URL, cipher: LocalStoreCipher = .defaultForDiskStore()) throws {
         self.databaseURL = databaseURL
         self.cipher = cipher
         let parentDirectory = databaseURL.deletingLastPathComponent()

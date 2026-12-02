@@ -58,10 +58,10 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
 
     /// Creates an engine backed by a new SQLite store at `databaseURL`.
     ///
-    /// Pass `cipher: .deviceKeychain()` at production entry points so persisted
-    /// payloads are encrypted with the device-only Keychain key; the default
-    /// process-ephemeral cipher keeps unit tests isolated from the login Keychain.
-    public init(databaseURL: URL, cipher: LocalStoreCipher = .processEphemeral) throws {
+    /// Defaults to `.defaultForDiskStore()`, which uses the persistent device-only
+    /// Keychain key in normal processes so data remains decryptable across restarts
+    /// and isolates automated test harnesses from the host login Keychain.
+    public init(databaseURL: URL, cipher: LocalStoreCipher = .defaultForDiskStore()) throws {
         store = try SQLiteSyncStore(databaseURL: databaseURL, cipher: cipher)
     }
 
