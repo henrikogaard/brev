@@ -45,15 +45,6 @@ public struct FolderSidebar: View {
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
-    private var selectionPalette: MailSelectionPalette {
-        #if os(macOS)
-        // Focused-pane selection tint (Apple Mail): the selected row keeps
-        // the full selection fill only while this pane holds keyboard focus.
-        MailSelectionPalette(theme: theme, isActive: controlActiveState != .inactive && sidebarKeyboardFocus)
-        #else
-        MailSelectionPalette(theme: theme)
-        #endif
-    }
 
     @Environment(\.brevTheme) private var theme
     @Environment(\.networkMonitor) private var monitor
@@ -481,13 +472,17 @@ public struct FolderSidebar: View {
                         if !sourceSections.isEmpty || !profiles.isEmpty {
                             sourceTree
                         } else if mailboxes.count > 1 {
-                            mailboxHeader
-                                .padding(.bottom, BrevSpacing.xs)
-                            outboxButton
-                            folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                mailboxHeader
+                                    .padding(.bottom, BrevSpacing.xs)
+                                outboxButton
+                                folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            }
                         } else {
-                            outboxButton
-                            folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                outboxButton
+                                folderList(folders: folders, sourceID: nil, loadError: loadError)
+                            }
                         }
                     }
                     .padding(sidebarMetrics.sidebarPadding)
@@ -1196,29 +1191,28 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private var sourceTree: some View {
         let activeFavoriteID = activeDesktopFavoriteID
-        VStack(alignment: .leading, spacing: 0) {
-            if !sourceSections.isEmpty {
-                desktopFavoritesSection(activeFavoriteID: activeFavoriteID)
-            }
-            if showsSmartViews, smartViewSettings.showInSidebar {
-                VStack(alignment: .leading, spacing: 0) {
-                    smartViewsSection
-                }
-                .padding(.top, BrevSpacing.md)
-            }
-            outboxButton
+        if !sourceSections.isEmpty {
+            desktopFavoritesSection(activeFavoriteID: activeFavoriteID)
         }
+        if showsSmartViews, smartViewSettings.showInSidebar {
+            VStack(alignment: .leading, spacing: 0) {
+                smartViewsSection
+            }
+        }
+        outboxButton
 
         if sourceSections.isEmpty {
             if normalizedActiveProfileID == MailProfile.allMailboxesID {
                 // Preserve the existing startup/cache/error presentation while
                 // the all-mailbox workspace is still discovering its sources.
-                folderList(
-                    folders: folders,
-                    sourceID: nil,
-                    loadError: loadError,
-                    activeFavoriteID: activeFavoriteID
-                )
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    folderList(
+                        folders: folders,
+                        sourceID: nil,
+                        loadError: loadError,
+                        activeFavoriteID: activeFavoriteID
+                    )
+                }
             } else {
                 Text(
                     "No available mailboxes in this profile. Check Accounts in Settings or choose another profile.",
@@ -1242,7 +1236,6 @@ public struct FolderSidebar: View {
                     )
                 }
             }
-            .padding(.top, BrevSpacing.md)
         }
         // Plugin-contributed sidebar panels live at the bottom, after the user's
         // own mailboxes and folders, so third-party extensions never sit above
@@ -1379,7 +1372,7 @@ public struct FolderSidebar: View {
                 HStack(spacing: BrevSpacing.xs) {
                     Text("Favorites", bundle: .module)
                         .brevFont(.footnote)
-                        .fontWeight(.medium)
+                        .fontWeight(.semibold)
                         .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: BrevSpacing.xs)
@@ -1395,7 +1388,6 @@ public struct FolderSidebar: View {
                 }
                 .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
                 .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-                .padding(.bottom, BrevSpacing.xxs)
                 .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -1490,7 +1482,7 @@ public struct FolderSidebar: View {
                     HStack(spacing: BrevSpacing.xs) {
                         Text(verbatim: section.title)
                             .brevFont(.footnote)
-                            .fontWeight(.medium)
+                            .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -1552,7 +1544,6 @@ public struct FolderSidebar: View {
             }
             .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
             .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-            .padding(.bottom, BrevSpacing.xxs)
             .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -1660,7 +1651,7 @@ public struct FolderSidebar: View {
                     HStack(spacing: BrevSpacing.xs) {
                         Text("Smart Views", bundle: .module)
                             .brevFont(.footnote)
-                            .fontWeight(.medium)
+                            .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                             .lineLimit(1)
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -1720,7 +1711,6 @@ public struct FolderSidebar: View {
             }
             .padding(.leading, sidebarMetrics.macOSSectionHeaderLeadingInset)
             .padding(.trailing, sidebarMetrics.folderRowTrailingPadding)
-            .padding(.bottom, BrevSpacing.xxs)
             .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -2015,15 +2005,23 @@ public struct FolderSidebar: View {
         folderVisibility.showIcons
     }
 
+    #if os(macOS)
     private var globalActionSelectionColor: Color {
-        selectionPalette.background.color
+        FolderSidebarSectionHeaderStyle.macOSSelectionFill(
+            isFocused: controlActiveState != .inactive && sidebarKeyboardFocus,
+            in: theme
+        )
     }
+    #endif
 
     private var folderSelectionColor: Color {
         #if os(iOS)
         MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme)
         #else
-        selectionPalette.background.color
+        FolderSidebarSectionHeaderStyle.macOSSelectionFill(
+            isFocused: controlActiveState != .inactive && sidebarKeyboardFocus,
+            in: theme
+        )
         #endif
     }
 
@@ -2783,7 +2781,7 @@ public struct FolderSidebar: View {
             Text(verbatim: "\(count)")
                 .brevFont(.caption)
                 .fontWeight(isSelected ? .medium : .regular)
-                .foregroundStyle(isSelected ? theme.textSecondary.color : theme.textTertiary.color)
+                .foregroundStyle(FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: isSelected, in: theme))
                 .monospacedDigit()
                 .frame(
                     minWidth: sidebarMetrics.unreadBadgeMinimumWidth,

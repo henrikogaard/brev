@@ -131,9 +131,9 @@ enum FolderSidebarIconTint: Equatable, Sendable {
 
     /// Monochrome SF Symbol colour for macOS sidebar rows: soft muted tertiary
     /// at rest and lifted to secondary when selected so primary mailbox labels
-    /// lead the visual hierarchy (Apple Mail style).
+    /// lead the visual hierarchy, harmonized with iOS/iPadOS and Apple Mail (#398).
     static func macOSRowColor(isSelected: Bool, in theme: BrevTheme) -> Color {
-        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.82)
+        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
     }
 
     /// Semantic accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows,
@@ -297,14 +297,27 @@ enum FolderSidebarProfileSwitcherPolicy {
     }
 }
 
-/// Visual styling for macOS sidebar section headers (`Favorites`, `Smart Views`,
-/// and account headings) so section titles stay calm and understated beneath
-/// the primary mailbox hierarchy.
+/// Visual styling for macOS sidebar section headers, unread counts, and
+/// selection pills harmonized with the iOS/iPadOS sidebar contrast ladder (#398).
 enum FolderSidebarSectionHeaderStyle {
     /// Soft muted foreground colour for macOS sidebar section headers across
-    /// both Light and Dark themes.
+    /// both Light and Dark themes (harmonized with iOS `0.62` tertiary).
     static func titleColor(in theme: BrevTheme) -> Color {
-        theme.textTertiary.color.opacity(0.76)
+        theme.textTertiary.color.opacity(0.62)
+    }
+
+    /// Soft muted foreground colour for macOS sidebar unread counts so numbers
+    /// stay subordinate to folder labels and lift gently when selected.
+    static func unreadCountColor(isSelected: Bool, in theme: BrevTheme) -> Color {
+        isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
+    }
+
+    /// Calm neutral selection pill fill for macOS sidebar rows: full theme
+    /// selection tint when the sidebar holds keyboard focus, stepping down to a
+    /// softly visible neutral pill when focus moves to the list or reader
+    /// (Apple Mail & iPadOS behavior).
+    static func macOSSelectionFill(isFocused: Bool, in theme: BrevTheme) -> Color {
+        isFocused ? theme.selection.color : theme.selection.color.opacity(0.68)
     }
 }
 

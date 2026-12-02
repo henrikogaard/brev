@@ -24,7 +24,7 @@ struct FolderSidebarChromePresentationTests {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(
                 FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme)
-                    == theme.textTertiary.color.opacity(0.82)
+                    == theme.textTertiary.color.opacity(0.68)
             )
             #expect(
                 FolderSidebarIconTint.macOSRowColor(isSelected: true, in: theme)
@@ -101,14 +101,34 @@ struct FolderSidebarChromePresentationTests {
         #expect(FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: true))
     }
 
-    @Test("macOS section header titles stay calm and muted across light and dark themes")
+    @Test("macOS sidebar headers, counts, selection pills, and spacing harmonize with iOS/iPadOS")
     func macOSSectionHeaderTitleColors() {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(
                 FolderSidebarSectionHeaderStyle.titleColor(in: theme)
-                    == theme.textTertiary.color.opacity(0.76)
+                    == theme.textTertiary.color.opacity(0.62)
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: false, in: theme)
+                    == theme.textTertiary.color.opacity(0.68)
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: true, in: theme)
+                    == theme.textSecondary.color
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.macOSSelectionFill(isFocused: true, in: theme)
+                    == theme.selection.color
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.macOSSelectionFill(isFocused: false, in: theme)
+                    == theme.selection.color.opacity(0.68)
             )
         }
+        let macMetrics = FolderSidebarPresentation.layoutMetrics(for: .macOS)
+        #expect(macMetrics.folderRowMinimumHeight == FolderSidebarIOSPresentation.rowMinimumHeight)
+        #expect(macMetrics.sourceHeaderMinimumHeight == FolderSidebarIOSPresentation.sectionHeaderMinimumHeight)
+        #expect(macMetrics.sectionSpacing == FolderSidebarIOSPresentation.sectionSpacing)
     }
 
     @Test("macOS 26 sidebar honors default glass, explicit Off, sidebar opacity endpoints, and Reduce Transparency")
