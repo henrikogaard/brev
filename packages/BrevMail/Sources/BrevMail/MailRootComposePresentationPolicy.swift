@@ -432,6 +432,20 @@ enum MailRootDetailToolbarPolicy {
     ) -> Bool {
         false
     }
+
+    /// Whether `BrevMailRootView.toolbarDetail` mounts its own `"More message actions"`
+    /// overflow menu.
+    ///
+    /// On iOS, the reader view (`MessageDetailView` or `ThreadConversationView`)
+    /// owns the single unified overflow menu across both compact and regular
+    /// widths because its inventory depends on reader state (related mail, HTML
+    /// rendering toggle, thread controls, capability-gated message actions, and
+    /// Ask AI). Mounting a root copy duplicated the ellipsis button on iPad and
+    /// unfolded iPhone Duo (#385). On macOS the reader views contribute no
+    /// toolbar overflow menu, so the root detail toolbar owns it.
+    static func showsRootOverflowMenu(platform: MailRootToolbarPlatform) -> Bool {
+        platform == .macOS
+    }
 }
 
 /// Whether a send or save result from the reply docked under the reader

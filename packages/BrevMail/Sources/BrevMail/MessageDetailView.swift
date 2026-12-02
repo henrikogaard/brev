@@ -118,6 +118,7 @@ public struct MessageDetailView: View {
     @Environment(\.readerAskAIAction) private var askAIAction
     @Environment(\.messageReaderReferenceDate) private var referenceDate
     @Environment(\.trustedSenderEvaluator) private var trustedSenderEvaluator
+    @Environment(\.mailPaneReaderHingeInsets) private var readerHingeInsets
     private let backend: any MailBackend
     private let sourceID: MailSourceID?
     private let header: MessageHeader?
@@ -876,74 +877,78 @@ public struct MessageDetailView: View {
                             driveAvailable: driveFeature?.isEligible(account: backend.account) == true
                         )
                     }
-                    #if !os(macOS)
-                    if let quickReplyFooter {
-                        quickReplyFooter
-                    } else if let readerFooter {
-                        readerFooter
-                    }
-                    #endif
                 }
             }
+            .padding(.leading, readerHingeInsets.leading)
+            .padding(.trailing, readerHingeInsets.trailing)
         }
         .brevIOSSoftScrollEdge()
         #if os(macOS)
             .scrollClipDisabled()
+        #endif
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let quickReplyFooter {
                     quickReplyFooter
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
                         .background {
                             ReaderQuickReplyBottomFade()
                         }
                 } else if let readerFooter {
                     readerFooter
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
                         .background {
                             ReaderQuickReplyBottomFade()
                         }
                 }
             }
-        #endif
             .toolbar {
                 #if os(iOS)
-                // The one reader overflow menu on the phone — the shared
-                // capability-gated inventory (`MessageCommandPresentation.readerMenu`)
-                // plus related mail, the Original toggle and Ask AI, in the order
-                // `CompactReaderChromePolicy.overflowSections` defines. The bottom
-                // bar no longer carries a second menu.
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        ForEach(
-                            CompactReaderChromePolicy.overflowSections(
-                                hasRelatedMail: relatedConversation != nil,
-                                showsRenderingToggle: showsHTMLRenderingToggle(for: header),
-                                canAskAI: askAIAction != nil
-                            ),
-                            id: \.self
-                        ) { section in
-                            switch section {
-                            case .relatedMail:
-                                if let relatedConversation {
-                                    RelatedConversationReaderMenuSection(controller: relatedConversation)
-                                }
-                            case .renderingToggle:
-                                htmlRenderingModeMenuButton(for: header)
-                                Divider()
-                            case .messageActions:
-                                readerMenuButtons(for: header)
-                            case .askAI:
-                                if let askAIAction {
+                // The single unified reader overflow menu on iOS (both compact
+                // and regular widths, #385) — the shared capability-gated
+                // inventory (`MessageCommandPresentation.readerMenu`) plus
+                // related mail, the Original toggle, and Ask AI, in the order
+                // `CompactReaderChromePolicy.overflowSections` defines.
+                // `BrevMailRootView.toolbarDetail` delegates the iOS overflow
+                // menu here so iPad and unfolded iPhone Duo never stack two
+                // "More message actions" buttons.
+                if CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .iOS) {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            ForEach(
+                                CompactReaderChromePolicy.overflowSections(
+                                    hasRelatedMail: relatedConversation != nil,
+                                    showsRenderingToggle: showsHTMLRenderingToggle(for: header),
+                                    canAskAI: askAIAction != nil
+                                ),
+                                id: \.self
+                            ) { section in
+                                switch section {
+                                case .relatedMail:
+                                    if let relatedConversation {
+                                        RelatedConversationReaderMenuSection(controller: relatedConversation)
+                                    }
+                                case .renderingToggle:
+                                    htmlRenderingModeMenuButton(for: header)
                                     Divider()
-                                    ReaderAskAIMenuButton(action: askAIAction)
+                                case .messageActions:
+                                    readerMenuButtons(for: header)
+                                case .askAI:
+                                    if let askAIAction {
+                                        Divider()
+                                        ReaderAskAIMenuButton(action: askAIAction)
+                                    }
                                 }
                             }
+                        } label: {
+                            Label(
+                                String(localized: "More message actions", bundle: .module),
+                                systemImage: "ellipsis.circle"
+                            )
                         }
-                    } label: {
-                        Label(
-                            String(localized: "More message actions", bundle: .module),
-                            systemImage: "ellipsis.circle"
-                        )
+                        .accessibilityLabel(String(localized: "More message actions", bundle: .module))
                     }
-                    .accessibilityLabel(String(localized: "More message actions", bundle: .module))
                 }
                 #endif
                 // macOS: Create Task and Move live in the root's reader cluster

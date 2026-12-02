@@ -304,6 +304,10 @@ public struct BrevMailRootView: View {
     /// iOS never condenses the reader toolbar by width; the shared call
     /// sites only need the symbol, and the policy returns early off macOS.
     private let readerPaneWidth: CGFloat? = nil
+    /// Active foldable-display hinge division observed on the root workspace (#384).
+    @State private var rootHingeObservation: HingeDivisionObservation = .empty
+    /// Active foldable-display hinge division observed in the regular reader pane (#384).
+    @State private var readerHingeObservation: HingeDivisionObservation = .empty
     #endif
     @State private var compactReaderHeader: MessageHeader?
     @State private var sourceSections: [MailSourceSection] = []
@@ -1385,6 +1389,12 @@ public struct BrevMailRootView: View {
         }
         .background {
             nativeToolbarBridge
+            #if os(iOS)
+            HingeDivisionRegionObserver { observation in
+                rootHingeObservation = observation
+            }
+            .ignoresSafeArea()
+            #endif
         }
         .sheet(isPresented: $isMailContextSheetPresented) {
             // iOS has no trailing column to host the Mail Context; the
@@ -2359,22 +2369,31 @@ public struct BrevMailRootView: View {
         }
         #if !os(macOS)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        #else
-        .frame(minWidth: readerMinimumWidth)
-        .mailToolbarScrollUnder()
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            // Teardown reports collapsing widths; acting on them would flip
-            // the toolbar mid-quit. The pane's own minimum (less rounding
-            // slack) is the floor of every width worth remembering.
-            guard width >= (readerMinimumWidth ?? 420) - 1 else { return }
-            settleReaderPaneWidth(width)
-        }
+        #if os(iOS)
+            .background {
+                HingeDivisionRegionObserver(syncsSplitViewTiling: true) { observation in
+                    readerHingeObservation = observation
+                }
+                .ignoresSafeArea()
+            }
+            .environment(\.mailPaneReaderHingeInsets, readerHingeInsets)
         #endif
-        // Before the toolbar modifiers, so window chrome stays System (ADR-0086).
-        .brevFontSection(.reader)
-        .brevMailPaneSurface(.content)
+        #else
+            .frame(minWidth: readerMinimumWidth)
+            .mailToolbarScrollUnder()
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { width in
+                // Teardown reports collapsing widths; acting on them would flip
+                // the toolbar mid-quit. The pane's own minimum (less rounding
+                // slack) is the floor of every width worth remembering.
+                guard width >= (readerMinimumWidth ?? 420) - 1 else { return }
+                settleReaderPaneWidth(width)
+            }
+        #endif
+            // Before the toolbar modifiers, so window chrome stays System (ADR-0086).
+            .brevFontSection(.reader)
+            .brevMailPaneSurface(.content)
         #if os(iOS)
             .safeAreaInset(edge: .top, spacing: 0) {
                 // A regular-width split view can collapse to detailOnly, which
@@ -2685,6 +2704,7 @@ public struct BrevMailRootView: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: undoToastIdentity)
             }
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
             .brevMailFallbackToolbar { compactReaderToolbar }
     }
 
@@ -2717,11 +2737,21 @@ public struct BrevMailRootView: View {
         }
         #else
         VStack(spacing: 0) {
-            messageListPane
-                .frame(minHeight: 220)
-            Divider()
-            readingPaneDetailPane
-                .frame(minHeight: 260)
+            if let horizontalSplit = bottomStackHingeSplit {
+                messageListPane
+                    .frame(height: horizontalSplit.topPaneHeight)
+                Divider()
+                Spacer()
+                    .frame(height: horizontalSplit.hingeGap)
+                readingPaneDetailPane
+                    .frame(maxHeight: .infinity)
+            } else {
+                messageListPane
+                    .frame(minHeight: 220)
+                Divider()
+                readingPaneDetailPane
+                    .frame(minHeight: 260)
+            }
         }
         #endif
     }
@@ -2980,6 +3010,9 @@ public struct BrevMailRootView: View {
                 }
             }
         }
+        #if os(iOS)
+        .padding(.trailing, messageListHingeTrailingClearance)
+        #endif
         .brevFontSection(.messageList)
         .brevMailPaneSurface(.messageList)
         // iOS uses the system search field (`.searchable`) with a scope bar, tokens and
@@ -3787,7 +3820,7 @@ public struct BrevMailRootView: View {
                         .help(MailSingleKeyShortcut.star.help(
                             MessageCommandPresentation.flagToggleTitle(for: header), enabled: showsSingleKeyHints
                         ))
-                    } else {
+                    } else if MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform: toolbarPlatform) {
                         Menu {
                             #if os(macOS)
                             Button {
@@ -3809,8 +3842,6 @@ public struct BrevMailRootView: View {
                             }
                             .disabled(!canStartCommandMutation())
 
-                            // The compact iPhone reader supplies its own bottom
-                            // toolbar and consolidated overflow menu.
                             Button {
                                 Task { await toggleStar(for: header) }
                             } label: {
@@ -3843,66 +3874,6 @@ public struct BrevMailRootView: View {
                                     Label(String(localized: "Forward", bundle: .module), systemImage: "arrowshape.turn.up.right")
                                 }
                                 .disabled(!canPresentCompose())
-                            }
-                            #endif
-
-                            // Compact iOS readers surface the response and
-                            // workflow actions in this overflow menu; wider
-                            // layouts keep them as direct toolbar buttons.
-                            #if os(iOS)
-                            Button {
-                                presentReply(to: header)
-                            } label: {
-                                Label(
-                                    String(localized: "Reply", bundle: .module),
-                                    systemImage: "arrowshape.turn.up.left"
-                                )
-                            }
-                            .disabled(!canPresentCompose())
-
-                            if !MailRootDetailToolbarPolicy.showsExtendedResponseActions(
-                                platform: toolbarPlatform,
-                                readerWidth: readerPaneWidth
-                            ) {
-                                Button {
-                                    presentReplyAll(to: header)
-                                } label: {
-                                    Label(
-                                        String(localized: "Reply All", bundle: .module),
-                                        systemImage: "arrowshape.turn.up.left.2"
-                                    )
-                                }
-                                .disabled(!canPresentCompose())
-
-                                Button {
-                                    presentForward(of: header)
-                                } label: {
-                                    Label(String(localized: "Forward", bundle: .module), systemImage: "arrowshape.turn.up.right")
-                                }
-                                .disabled(!canPresentCompose())
-                            }
-
-                            Button {
-                                readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
-                            } label: {
-                                Label(snoozeMenuTitle(for: header), systemImage: snoozeMenuSymbolName(for: header))
-                            }
-                            .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-
-                            Divider()
-                            #endif
-
-                            // The macOS AI Sidebar column presents as a sheet
-                            // on iOS; on macOS the View menu and toolbar own
-                            // the toggle, so it stays out of message actions.
-                            #if os(iOS)
-                            Button {
-                                isMailContextSheetPresented = true
-                            } label: {
-                                Label(
-                                    MailContextColumnVisibility.toolbarLabel,
-                                    systemImage: MailContextColumnVisibility.toolbarSymbolName
-                                )
                             }
                             #endif
 
@@ -4138,12 +4109,27 @@ public struct BrevMailRootView: View {
 
     #if os(iOS)
     /// The pushed reader's chrome, mirroring iOS Mail (`CompactReaderChromePolicy`):
-    /// the system Back button, previous/next chevrons in the navigation bar,
-    /// and Archive/Delete, Move, Reply and Compose along the bottom. The one
-    /// ••• menu is mounted by the reader itself (`MessageDetailView`,
-    /// `ThreadConversationView`) because its inventory depends on that view.
+    /// an explicitly labeled Back chevron (avoiding the unlabeled system back
+    /// element on iOS 27.2's folded iPhone Duo action rail, #385), previous/next
+    /// chevrons in the navigation bar, and Archive/Delete, Move, Reply and
+    /// Compose along the bottom. The one ••• menu is mounted by the reader
+    /// itself (`MessageDetailView`, `ThreadConversationView`) because its
+    /// inventory depends on that view.
     @ToolbarContentBuilder
     private var compactReaderToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                closeCompactReader()
+            } label: {
+                Label(
+                    CompactReaderChromePolicy.backButtonAccessibilityLabel,
+                    systemImage: "chevron.backward"
+                )
+                .labelStyle(.iconOnly)
+            }
+            .accessibilityLabel(CompactReaderChromePolicy.backButtonAccessibilityLabel)
+        }
+
         if let header = navigation.selectedHeader ?? compactReaderHeader {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -4679,8 +4665,40 @@ public struct BrevMailRootView: View {
     }
 
     private var messageListColumnWidth: MailPaneColumnWidth? {
+        #if os(iOS)
+        MailPaneHingeLayoutPolicy.messageListColumnWidth(
+            platform: mailPanePlatform,
+            containerSize: rootHingeObservation.containerSize,
+            divisionRect: rootHingeObservation.divisionRect,
+            splitViewVisibility: splitViewVisibility
+        )
+        #else
         MailPaneColumnWidthPolicy.messageList(platform: mailPanePlatform)
+        #endif
     }
+
+    #if os(iOS)
+    private var messageListHingeTrailingClearance: CGFloat {
+        MailPaneHingeLayoutPolicy.messageListTrailingClearance(
+            containerSize: rootHingeObservation.containerSize,
+            divisionRect: rootHingeObservation.divisionRect
+        )
+    }
+
+    private var readerHingeInsets: MailPaneReaderHingeInsets {
+        MailPaneHingeLayoutPolicy.readerInsets(
+            readerSize: readerHingeObservation.containerSize,
+            localDivisionRect: readerHingeObservation.divisionRect
+        )
+    }
+
+    private var bottomStackHingeSplit: MailPaneHorizontalHingeSplit? {
+        MailPaneHingeLayoutPolicy.bottomStackSplit(
+            containerSize: rootHingeObservation.containerSize,
+            divisionRect: rootHingeObservation.divisionRect
+        )
+    }
+    #endif
 
     private var folderSidebarColumnWidth: MailPaneColumnWidth? {
         MailPaneColumnWidthPolicy.folderSidebar(platform: mailPanePlatform)

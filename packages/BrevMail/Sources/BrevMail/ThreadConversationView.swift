@@ -89,6 +89,7 @@ public struct ThreadConversationView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mailPaneReaderHingeInsets) private var readerHingeInsets
     #if os(iOS)
     @Environment(\.relatedConversationController) private var relatedConversation
     @Environment(\.readerAskAIAction) private var askAIAction
@@ -396,36 +397,37 @@ public struct ThreadConversationView: View {
                     if hiddenReadCount > 0 {
                         hiddenReadMessagesFooter
                     }
-                    #if !os(macOS)
-                    if let quickReplyFooter {
-                        quickReplyFooter
-                    } else if let readerFooter {
-                        readerFooter
-                    }
-                    #endif
                 }
                 .padding(.bottom, BrevSpacing.lg)
                 .frame(maxWidth: 840)
                 // #306 slice 4: the capped column sits centred in a wide reader.
                 .frame(maxWidth: .infinity, alignment: .top)
+                .padding(.leading, readerHingeInsets.leading)
+                .padding(.trailing, readerHingeInsets.trailing)
             }
             .scrollContentBackground(.hidden)
             .brevIOSSoftScrollEdge()
             #if os(macOS)
                 .scrollClipDisabled()
+            #endif
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if let quickReplyFooter {
                         quickReplyFooter
+                            .padding(.leading, readerHingeInsets.leading)
+                            .padding(.trailing, readerHingeInsets.trailing)
                             .background {
                                 ReaderQuickReplyBottomFade()
                             }
                     } else if let readerFooter {
                         readerFooter
+                            .padding(.leading, readerHingeInsets.leading)
+                            .padding(.trailing, readerHingeInsets.trailing)
                             .background {
                                 ReaderQuickReplyBottomFade()
                             }
                     }
                 }
+            #if os(macOS)
                 .modifier(ReaderSingleKeyShortcutModifier { key in
                     let target = visibleHeaders.first { $0.id == navigation.selectedMessageID }
                     return key.performInReader(navigation: navigation, header: target, sourceID: sourceID) { action, header in
@@ -531,11 +533,15 @@ public struct ThreadConversationView: View {
                 }
                 .focusedSceneValue(\.mailPrintExportActions, printExportActions)
             #if os(iOS)
-                // The thread's one ••• menu lives in the navigation bar next to
-                // the previous/next chevrons, not in a row of its own.
+                // The single unified thread ••• menu on iOS across both compact
+                // and regular widths (#385); `BrevMailRootView.toolbarDetail`
+                // delegates the iOS overflow menu here so iPad and unfolded
+                // iPhone Duo never stack two "More message actions" menus.
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        threadActionsMenu
+                    if CompactReaderChromePolicy.showsReaderOverflowMenu(platform: .iOS) {
+                        ToolbarItem(placement: .primaryAction) {
+                            threadActionsMenu
+                        }
                     }
                 }
             #endif

@@ -3,7 +3,7 @@
 Modern, open-source mail client for macOS and iOS.
 Local-first, standards-friendly, and free of telemetry.
 
-**Status:** Pre-alpha. Not yet released.
+**Status:** Early release (`v0.3.0`). Active development toward v1.
 
 ## Screenshots
 
@@ -63,7 +63,7 @@ with:
 
 ## Features
 
-Brev is pre-alpha. The list below reflects what's actually wired up
+Brev is in active development toward v1 (current release: `v0.3.0`). The list below reflects what's actually wired up
 in the current `main`. Things marked _partial_ work in the common
 path but still have known gaps tracked on the GitHub project board.
 Anything not listed is roadmap, not release-blocker.
@@ -260,6 +260,13 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 - `GmailAPIBackend` (macOS and iOS): Gmail-native message and thread identity,
   labels, history synchronization, search, drafts, send-as identities, and
   provider errors behind the same `MailBackend` interface.
+- `JMAPBackend` (`BrevJMAP`, macOS and iOS): native RFC 8620 / RFC 8621 JMAP
+  adapter for Fastmail, Stalwart, Cyrus, and other standards-compliant JMAP
+  servers, with HTTPS session discovery (`/.well-known/jmap` or explicit
+  session URL), Keychain-backed Bearer/API token or OAuth 2.0 auth, batched
+  queries and server search, delta sync (`Mailbox/changes` + `Email/changes`),
+  `EventSource` SSE updates, drafts/attachments/sending, and opt-in WebPush
+  delivery bridge support.
 - `MockBackend`: two preview mailboxes with distinct folder/message
   stores, mailbox-change events, draft persistence with attachment
   bytes, demo calendar invite, useful Trash/Sent semantics. App demo and
@@ -329,6 +336,8 @@ Current:
 - OAuth/XOAUTH2 for Gmail and Microsoft accounts when the app build is
   generated with the required provider client IDs.
 - Native Gmail API support alongside the standards-first IMAP/SMTP path.
+- Native JMAP support (`BrevJMAP`) for Fastmail, Stalwart, Cyrus, and other
+  standards-compliant JMAP servers.
 
 Live-QA pending before v1:
 
@@ -341,7 +350,6 @@ Future/deferred:
 
 - Native Exchange / Microsoft 365 Graph or EWS support, shared
   mailboxes, delegated mailboxes, and enterprise/admin policy controls.
-- JMAP backend (Fastmail and beyond).
 - Calendar/contact result groups inside mail search, Meet creation,
   Drive picking, and Notes.
 - Single-occurrence edits of recurring events. The editor currently
@@ -354,7 +362,6 @@ Future/deferred:
 These appear in ADR-0028 so v1 and v2 decisions don't foreclose
 them. They are not committed.
 
-- Self-hosted JMAP backend support (Stalwart, Cyrus).
 - Privacy-proxy infrastructure on `brevmail.eu` so optional
   avatar / favicon / BIMI lookups go through Brev instead of
   directly to third parties.
