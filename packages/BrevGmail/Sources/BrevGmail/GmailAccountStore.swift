@@ -164,6 +164,10 @@ public protocol GmailAccountStore: Sendable {
         -> [GmailMessage]
     /// Reads a bounded label page, newest first, without decoding the whole account.
     func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage]
+    /// Reads a bounded label page, newest first, optionally restricted to messages dated on or after `since`.
+    func messages(accountID: String, labelID: String, since: Date?, offset: Int, limit: Int) async throws -> [GmailMessage]
+    /// Reads bounded All Mail messages (excluding `TRASH` and `SPAM`), newest first, optionally dated on or after `since`.
+    func allMailMessages(accountID: String, since: Date?, limit: Int) async throws -> [GmailMessage]
     /// Looks up one account-wide Gmail message.
     func message(accountID: String, messageID: String) async throws -> GmailMessage?
     /// Lists the current label catalog.
@@ -536,17 +540,81 @@ func validate(snapshot: GmailAccountSnapshot) throws {
     }
 }
 
+enum GmailMessageDateOrdering {
+    /// Parses stored millisecond `internalDate` matching SQLite `CAST(json_extract(..., '$.internalDate') AS INTEGER)`.
+    static func internalDateMilliseconds(of message: GmailMessage) -> Int64? {
+        message.internalDate.map { Int64($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+    }
+
+    /// Converts a `Date` lower bound to millisecond precision for `internal_date >= ?` queries.
+    static func millisecondsCutoff(for since: Date) -> Int64 {
+        let scaled = (since.timeIntervalSince1970 * 1000).rounded(.toNearestOrEven)
+        if scaled.isNaN || scaled <= Double(Int64.min) { return Int64.min }
+        if scaled >= Double(Int64.max) { return Int64.max }
+        return Int64(scaled)
+    }
+
+    /// Matches SQLite `ORDER BY internal_date DESC, message_id ASC` (NULLs last).
+    static func isOrderedBefore(_ lhs: GmailMessage, _ rhs: GmailMessage) -> Bool {
+        switch (internalDateMilliseconds(of: lhs), internalDateMilliseconds(of: rhs)) {
+        case (let left?, let right?):
+            return left == right ? lhs.id < rhs.id : left > right
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        case (nil, nil):
+            return lhs.id < rhs.id
+        }
+    }
+}
+
 public extension GmailAccountStore {
     /// Default projection for in-memory/custom stores; SQLite overrides with an indexed query.
     func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
+        try await messages(accountID: accountID, labelID: labelID, since: nil, offset: offset, limit: limit)
+    }
+
+    /// Default bounded label projection with optional lower date bound; SQLite overrides with an indexed query.
+    func messages(
+        accountID: String,
+        labelID: String,
+        since: Date?,
+        offset: Int,
+        limit: Int
+    ) async throws -> [GmailMessage] {
         guard limit > 0 else { return [] }
+        let cutoff = since.map(GmailMessageDateOrdering.millisecondsCutoff(for:))
         return try await Array(messages(accountID: accountID)
-            .filter { $0.labelIDs.contains(labelID) }
-            .sorted {
-                let left = Int64($0.internalDate ?? "") ?? 0
-                let right = Int64($1.internalDate ?? "") ?? 0
-                return left == right ? $0.id < $1.id : left > right
+            .filter { message in
+                guard message.labelIDs.contains(labelID) else { return false }
+                guard let cutoff else { return true }
+                guard let internalDate = GmailMessageDateOrdering.internalDateMilliseconds(of: message) else {
+                    return false
+                }
+                return internalDate >= cutoff
             }
-            .dropFirst(max(0, offset)).prefix(limit))
+            .sorted(by: GmailMessageDateOrdering.isOrderedBefore)
+            .dropFirst(max(0, offset))
+            .prefix(limit))
+    }
+
+    /// Default bounded All Mail projection excluding `TRASH` and `SPAM`; SQLite overrides with an indexed query.
+    func allMailMessages(accountID: String, since: Date?, limit: Int) async throws -> [GmailMessage] {
+        guard limit > 0 else { return [] }
+        let cutoff = since.map(GmailMessageDateOrdering.millisecondsCutoff(for:))
+        return try await Array(messages(accountID: accountID)
+            .filter { message in
+                guard !message.labelIDs.contains("TRASH"), !message.labelIDs.contains("SPAM") else {
+                    return false
+                }
+                guard let cutoff else { return true }
+                guard let internalDate = GmailMessageDateOrdering.internalDateMilliseconds(of: message) else {
+                    return false
+                }
+                return internalDate >= cutoff
+            }
+            .sorted(by: GmailMessageDateOrdering.isOrderedBefore)
+            .prefix(limit))
     }
 }

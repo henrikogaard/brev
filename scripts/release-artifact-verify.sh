@@ -94,12 +94,53 @@ echo "    OK"
 
 echo "==> mounted installer contents"
 MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/brev-dmg-verify.XXXXXX")"
-cleanup() {
-  hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1 || true
+MOUNTED=0
+detach_mount() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1; then
+      MOUNTED=0
+      return 0
+    fi
+    sleep 1
+  done
+  if hdiutil detach -force "$MOUNT_DIR" >/dev/null 2>&1; then
+    MOUNTED=0
+    return 0
+  fi
+  return 1
+}
+remove_mount_dir() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if [[ ! -d "$MOUNT_DIR" ]] || rmdir "$MOUNT_DIR" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
   rmdir "$MOUNT_DIR" 2>/dev/null || true
 }
+cleanup() {
+  if [[ "$MOUNTED" -eq 1 ]]; then
+    detach_mount || true
+  fi
+  remove_mount_dir
+}
 trap cleanup EXIT
-hdiutil attach "$DMG_PATH" -readonly -nobrowse -mountpoint "$MOUNT_DIR" >/dev/null
+attach_status=0
+for attempt in 1 2 3 4 5; do
+  if hdiutil attach "$DMG_PATH" -readonly -nobrowse -mountpoint "$MOUNT_DIR" >/dev/null; then
+    MOUNTED=1
+    attach_status=0
+    break
+  else
+    attach_status=$?
+  fi
+  sleep "$attempt"
+done
+if [[ "$MOUNTED" -ne 1 ]]; then
+  exit "$attach_status"
+fi
 python3 - "$MOUNT_DIR" <<'PY'
 import os
 import pathlib
@@ -131,8 +172,8 @@ if not match or int(match.group(1)) < MIN_SDK_MAJOR:
     sys.exit(f"App was built with the {sdk or 'unknown'} SDK; release builds need macosx{MIN_SDK_MAJOR} or newer")
 print(f"    OK: built with the {sdk} SDK")
 PY
-hdiutil detach "$MOUNT_DIR" >/dev/null
-rmdir "$MOUNT_DIR"
+detach_mount
+remove_mount_dir
 trap - EXIT
 
 if [[ $SKIP_STAPLER -eq 0 ]]; then

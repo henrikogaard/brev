@@ -9059,3 +9059,30 @@ buttons, and package-aware localization.
   - Local Mac Studio (CLI checks only): `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check origin/main`.
 - **Skipped:** `RelatedConversationBarSnapshotTests` (3 macOS 27 vs macOS 26 baseline pixel-snapshot mismatches on `macmini-devbox`; untouched surface, covered by CI `snapshot-macos` on macOS 26).
 - **Next:** Push `perf/navigation-reader-and-sqlite-hot-paths` and open PR targeting `main`.
+
+## 2026-12-02 — Agent — perf/gmail-wal-bounded-and-ci-stability
+
+- **Goal:** Deliver Wave 1 PR-B on Brev: Gmail `BoundedCachedHeaderProviding` + SQLite WAL parity, `SQLiteAvatarCache` WAL + `busy_timeout`, safe CoreFoundation PKCS#12 identity extraction, and fixes for three recurring CI test flakes (`BrevAI` prompt-temp sweep race, `test-profile-navigation-selection.sh` slow-runner race, and `test-release-dmg.sh` / `release-artifact-verify.sh` `hdiutil` `Resource busy` race).
+- **Changes:**
+  - **Gmail WAL + bounded header reads (`packages/BrevGmail/`):** Enabled `PRAGMA journal_mode = WAL;` (via `executeScript`) in `SQLiteGmailAccountStore.configureAndMigrate()`; added `messages(accountID:labelID:since:offset:limit:)` and `allMailMessages(accountID:since:limit:)` to `GmailAccountStore` (with default fallback in extension) and indexed SQLite implementations in `SQLiteGmailAccountStore` using `gmail_messages_received_idx` (`internal_date DESC, message_id`) and `TRASH`/`SPAM` exclusion; conformed `GmailAPIBackend` to `BoundedCachedHeaderProviding` and registered it in `extensionService(_:)`. Added unit and query-plan regression tests in `GmailAccountStoreTests.swift` and `GmailAPIBackendTests.swift`.
+  - **AvatarCache WAL + busy timeout (`packages/BrevAvatars/`):** Added `sqlite3_busy_timeout(database, 3000)` and `PRAGMA journal_mode = WAL;` on open in `SQLiteAvatarCache`, plus a WAL regression test in `AvatarCacheSchemaTests.swift`.
+  - **Safe PKCS#12 identity extraction (`packages/BrevSettings/`):** Replaced `value as! SecIdentity` in `SecurityKeyMaterialPayloadDecoder.importPKCS12` with `CFGetTypeID` verification (`extractSecIdentity` / `extractSecCertificate`) using `Unmanaged` bridging after verifying `SecIdentityGetTypeID()` / `SecCertificateGetTypeID()`. Added regression tests in `SecurityKeyMaterialPayloadDecoderTests.swift` covering non-identity CF objects (including `SecCertificate`) and malformed PKCS#12 payloads.
+  - **CI flake fixes (`packages/BrevAI/`, `scripts/`):**
+    - Added in-process `LocalModelPromptTempStorage.storageLock` serializing `mkdir`→`open`→`flock` with `cleanupAbandonedPromptDirectories(in:)` in `LocalDownloadedModelAIBackend.swift`, and passed isolated per-test `promptTempRoot` paths to all `DefaultLocalModelInferenceRuntime` instances in `LocalModelDownloadAndBackendTests.swift`.
+    - Hardened `scripts/test-profile-navigation-selection.sh` with atomic `.partial`→`mv` PID files, expanded polling budgets (`pgrep`, `workload`/`xcrun` handshake loops, `interrupted`, process reap, and `sleep 1` acceleration), and scoped synthetic PID overrides in stub `ps` to `ppid=` queries.
+    - Added bounded retry loops around `hdiutil create` (`scripts/test-release-dmg.sh`, `scripts/release-dmg.sh`) with unique per-defect volume names and bounded `hdiutil attach` / `detach` retries with `-force` fallback and clean `EXIT` trap teardown in `scripts/release-artifact-verify.sh`.
+  - **Docs:** Updated `CHANGELOG.md` under `## [Unreleased]`. No `README.md`, `PRIVACY.md`, or `docs/design/` updates needed (no repo structure, privacy posture, external network calls, or architectural boundary changes).
+- **Verification:**
+  - Local Mac Studio (CLI checks only): `bash -n` on modified scripts, `scripts/format.sh`, `scripts/lint.sh` (`swiftformat --lint`, `swiftlint --strict`, `test-swiftlint-coverage`), and `git diff --check origin/main` — all OK.
+  - Remote `macmini-devbox` (isolated `/tmp/brev-wave1-prb` and `/tmp/brev-wave1-prb-dd`, both removed afterwards):
+    - `swift test --package-path packages/BrevGmail`: 216/216 tests in 19 suites passed (4.669 s).
+    - `swift test --package-path packages/BrevAvatars`: 47/47 tests in 6 suites passed (0.039 s).
+    - `swift test --package-path packages/BrevSettings --filter "SecurityKeyMaterial"`: 16/16 tests in 4 suites passed (0.100 s).
+    - `swift test --package-path packages/BrevSettings --skip "Snapshot"`: 543/543 tests in 73 suites passed (1.510 s).
+    - `swift test --package-path packages/BrevAI` (10× loop): 96/96 tests in 13 suites passed × 10 consecutive runs (~0.18 s/run, 0 failures).
+    - `bash scripts/test-profile-navigation-selection.sh`: 3/3 consecutive runs passed.
+    - `bash scripts/test-release-dmg.sh`: 2/2 consecutive runs passed (42 s, 45 s).
+    - `swift build --package-path packages/BrevMail`: succeeded (45.53 s).
+    - `tuist install && tuist generate --no-open`, `xcodebuild ... -scheme BrevMacOS -configuration Debug ... build` (`** BUILD SUCCEEDED **`), and `xcodebuild ... -scheme BrevIOS -configuration Debug -destination "generic/platform=iOS Simulator" ... build` (`** BUILD SUCCEEDED **`).
+- **Skipped:** `BrevSettings` pixel-snapshot suites (`--skip "Snapshot"` on `macmini-devbox`, which runs macOS 27 vs macOS 26 snapshot baselines; untouched views, covered by CI `snapshot-macos`).
+- **Next:** Commit on `perf/gmail-wal-bounded-and-ci-stability`, push, and open PR targeting `main`.

@@ -7,6 +7,22 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/scripts" "$WORK/bin"
 cp "$ROOT/scripts/release-dmg.sh" "$ROOT/scripts/release-artifact-verify.sh" "$WORK/scripts/"
 
+hdiutil_create_with_retry() {
+  local dmg_path="$1"
+  shift
+  local attempt status=0
+  for attempt in 1 2 3 4 5; do
+    rm -f "$dmg_path"
+    if hdiutil create "$@" "$dmg_path"; then
+      return 0
+    else
+      status=$?
+    fi
+    sleep "$attempt"
+  done
+  return "$status"
+}
+
 cat > "$WORK/bin/xcodebuild" <<'SH'
 #!/bin/bash
 set -eu
@@ -44,7 +60,17 @@ dmg="$previous"
 [[ -d "$src/$TEST_APP" ]]
 [[ " $* " == *" --app-drop-link 430 180 "* ]]
 ln -s /Applications "$src/Applications"
-hdiutil create -volname "Brev Nightly Test" -srcfolder "$src" -format UDZO "$dmg"
+status=0
+for attempt in 1 2 3 4 5; do
+  rm -f "$dmg"
+  if hdiutil create -volname "Brev Nightly Test" -srcfolder "$src" -format UDZO "$dmg"; then
+    exit 0
+  else
+    status=$?
+  fi
+  sleep "$attempt"
+done
+exit "$status"
 SH
 chmod +x "$WORK/bin/create-dmg"
 export TEST_APP="Brev Nightly.app"
@@ -71,8 +97,8 @@ for defect in missing-shortcut wrong-shortcut export-log old-sdk; do
         > "$WORK/bad/Brev.app/Contents/Info.plist"
       ;;
   esac
-  hdiutil create -volname "Brev Broken Test" -srcfolder "$WORK/bad" \
-    -format UDZO "$WORK/$defect.dmg" >/dev/null
+  hdiutil_create_with_retry "$WORK/$defect.dmg" \
+    -volname "Brev Broken Test $defect" -srcfolder "$WORK/bad" -format UDZO >/dev/null
   shasum -a 256 "$WORK/$defect.dmg" > "$WORK/$defect.dmg.sha256"
   if bash "$WORK/scripts/release-artifact-verify.sh" --dmg-path "$WORK/$defect.dmg" \
       --skip-gatekeeper --skip-stapler > "$WORK/$defect.log" 2>&1; then

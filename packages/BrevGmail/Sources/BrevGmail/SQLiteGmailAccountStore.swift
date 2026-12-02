@@ -159,12 +159,24 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
 
     /// Reads only one label page in received-date order, with Gmail ID as a stable tie-breaker.
     public func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
+        try await messages(accountID: accountID, labelID: labelID, since: nil, offset: offset, limit: limit)
+    }
+
+    /// Reads a bounded label page in received-date order, optionally restricted to messages dated on or after `since`.
+    public func messages(
+        accountID: String,
+        labelID: String,
+        since: Date?,
+        offset: Int,
+        limit: Int
+    ) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
         return try lock.withLock {
+            let sincePredicate = since == nil ? "" : " AND m.internal_date >= ?"
             let statement = try prepare("""
             SELECT m.message_json FROM gmail_messages AS m
-            WHERE m.account_id = ? AND EXISTS (
+            WHERE m.account_id = ?\(sincePredicate) AND EXISTS (
                 SELECT 1 FROM gmail_message_labels AS l
                 WHERE l.account_id = m.account_id AND l.message_id = m.message_id AND l.label_id = ?
             )
@@ -172,22 +184,65 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             LIMIT ? OFFSET ?;
             """)
             defer { sqlite3_finalize(statement) }
-            bind(accountID, to: statement, at: 1)
-            bind(labelID, to: statement, at: 2)
-            sqlite3_bind_int64(statement, 3, Int64(limit))
-            sqlite3_bind_int64(statement, 4, Int64(max(0, offset)))
-            var messages: [GmailMessage] = []
-            var status = sqlite3_step(statement)
-            while status == SQLITE_ROW {
-                guard let data = blob(statement, column: 0),
-                      let message = try? JSONDecoder().decode(GmailMessage.self, from: data)
-                else { throw GmailAccountStoreError.malformedStoredMessage }
-                messages.append(message)
-                status = sqlite3_step(statement)
+            var parameterIndex: Int32 = 1
+            bind(accountID, to: statement, at: parameterIndex)
+            parameterIndex += 1
+            if let since {
+                sqlite3_bind_int64(statement, parameterIndex, GmailMessageDateOrdering.millisecondsCutoff(for: since))
+                parameterIndex += 1
             }
-            guard status == SQLITE_DONE else { throw GmailAccountStoreError.malformedStoredMessage }
-            return messages
+            bind(labelID, to: statement, at: parameterIndex)
+            parameterIndex += 1
+            sqlite3_bind_int64(statement, parameterIndex, Int64(limit))
+            parameterIndex += 1
+            sqlite3_bind_int64(statement, parameterIndex, Int64(max(0, offset)))
+            return try decodeMessageRows(from: statement)
         }
+    }
+
+    /// Reads bounded All Mail messages (excluding `TRASH` and `SPAM`) ordered newest-first without scanning the entire mailbox.
+    public func allMailMessages(accountID: String, since: Date?, limit: Int) async throws -> [GmailMessage] {
+        try validate(accountID: accountID)
+        guard limit > 0 else { return [] }
+        return try lock.withLock {
+            let sincePredicate = since == nil ? "" : " AND m.internal_date >= ?"
+            let statement = try prepare("""
+            SELECT m.message_json FROM gmail_messages AS m
+            WHERE m.account_id = ?\(sincePredicate) AND NOT EXISTS (
+                SELECT 1 FROM gmail_message_labels AS l
+                WHERE l.account_id = m.account_id
+                  AND l.message_id = m.message_id
+                  AND l.label_id IN ('TRASH', 'SPAM')
+            )
+            ORDER BY m.internal_date DESC, m.message_id
+            LIMIT ?;
+            """)
+            defer { sqlite3_finalize(statement) }
+            var parameterIndex: Int32 = 1
+            bind(accountID, to: statement, at: parameterIndex)
+            parameterIndex += 1
+            if let since {
+                sqlite3_bind_int64(statement, parameterIndex, GmailMessageDateOrdering.millisecondsCutoff(for: since))
+                parameterIndex += 1
+            }
+            sqlite3_bind_int64(statement, parameterIndex, Int64(limit))
+            return try decodeMessageRows(from: statement)
+        }
+    }
+
+    private func decodeMessageRows(from statement: OpaquePointer) throws -> [GmailMessage] {
+        let decoder = JSONDecoder()
+        var messages: [GmailMessage] = []
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+            guard let data = blob(statement, column: 0),
+                  let message = try? decoder.decode(GmailMessage.self, from: data)
+            else { throw GmailAccountStoreError.malformedStoredMessage }
+            messages.append(message)
+            status = sqlite3_step(statement)
+        }
+        guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+        return messages
     }
 
     /// Looks up one account-wide message.
@@ -321,6 +376,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
 
     private func configureAndMigrate() throws {
         try execute("PRAGMA foreign_keys = ON;")
+        // `PRAGMA journal_mode = WAL` returns a result row, so run via sqlite3_exec.
+        try executeScript("PRAGMA journal_mode = WAL;")
         guard let database else { throw GmailAccountStoreError.migrationFailed }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, "PRAGMA user_version;", -1, &statement, nil) == SQLITE_OK else {

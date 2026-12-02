@@ -313,6 +313,104 @@ struct GmailAPIBackendTests {
         }
     }
 
+    @Test("GmailAPIBackend exposes BoundedCachedHeaderProviding with limit, since, and ALL_MAIL Trash/Spam exclusion")
+    func boundedCachedHeaderProvidingWorksForLabelsAndAllMail() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-backend-bounded-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sqliteStore = try SQLiteGmailAccountStore(databaseURL: directory.appendingPathComponent("mail.sqlite"))
+        let memoryStore = InMemoryGmailAccountStore()
+
+        let baseSeconds: Double = 1_800_000_000
+        func ms(_ hoursOffset: Int) -> String {
+            String(Int64((baseSeconds + Double(hoursOffset * 3600)) * 1000))
+        }
+
+        let snapshot = GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
+                GmailLabel(id: "projects", name: "Projects", type: "user"),
+                GmailLabel(id: "TRASH", name: "Trash", type: "system"),
+                GmailLabel(id: "SPAM", name: "Spam", type: "system")
+            ],
+            messages: [
+                Self.message(id: "m1", threadID: "t1", labels: ["INBOX"], internalDate: ms(1)),
+                Self.message(id: "m2", threadID: "t2", labels: ["INBOX"], internalDate: ms(2)),
+                Self.message(id: "m3", threadID: "t3", labels: ["INBOX", "projects"], internalDate: ms(3)),
+                Self.message(id: "m4", threadID: "t4", labels: ["INBOX"], internalDate: ms(4)),
+                Self.message(id: "m5", threadID: "t5", labels: ["projects"], internalDate: ms(5)),
+                Self.message(id: "m6-trash", threadID: "t6", labels: ["TRASH"], internalDate: ms(6)),
+                Self.message(id: "m7-spam", threadID: "t7", labels: ["SPAM"], internalDate: ms(7))
+            ]
+        )
+        try await sqliteStore.replaceSnapshot(snapshot)
+        try await memoryStore.replaceSnapshot(snapshot)
+
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let projects = Folder(id: "projects", name: "Projects", role: .custom)
+        let allMail = Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)
+        let cutoff = Date(timeIntervalSince1970: baseSeconds + Double(3 * 3600))
+
+        for store in [sqliteStore as any GmailAccountStore, memoryStore as any GmailAccountStore] {
+            let transport = StubGmailTransport()
+            let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+            let bounded = try #require(backend.extensionService(BoundedCachedHeaderProviding.self))
+
+            let topTwoInbox = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 2)
+            #expect(topTwoInbox.map(\.id) == ["m4", "m3"])
+            #expect(topTwoInbox.allSatisfy { $0.folderID == "INBOX" })
+
+            let recentInbox = try await bounded.cachedMessageHeaders(
+                in: inbox,
+                sourceID: source,
+                limit: 10,
+                since: cutoff
+            )
+            #expect(recentInbox.map(\.id) == ["m4", "m3"])
+
+            let recentProjects = try await bounded.cachedMessageHeaders(
+                in: projects,
+                sourceID: source,
+                limit: 1,
+                since: cutoff
+            )
+            #expect(recentProjects.map(\.id) == ["m5"])
+
+            let topThreeAllMail = try await bounded.cachedMessageHeaders(in: allMail, sourceID: source, limit: 3)
+            #expect(topThreeAllMail.map(\.id) == ["m5", "m4", "m3"])
+            #expect(topThreeAllMail.allSatisfy { $0.folderID == "ALL_MAIL" })
+
+            let recentAllMail = try await bounded.cachedMessageHeaders(
+                in: allMail,
+                sourceID: source,
+                limit: 10,
+                since: cutoff
+            )
+            #expect(recentAllMail.map(\.id) == ["m5", "m4", "m3"])
+
+            let zeroLimit = try await bounded.cachedMessageHeaders(in: inbox, sourceID: source, limit: 0)
+            #expect(zeroLimit.isEmpty)
+
+            let negativeLimit = try await bounded.cachedMessageHeaders(in: allMail, sourceID: source, limit: -1)
+            #expect(negativeLimit.isEmpty)
+
+            await #expect(throws: MailBackendError.self) {
+                _ = try await bounded.cachedMessageHeaders(
+                    in: inbox,
+                    sourceID: MailSourceID(accountID: Self.account.id, mailboxID: "other"),
+                    limit: 5
+                )
+            }
+
+            #expect(await transport.networkCalls == 0)
+        }
+    }
+
     @Test("cached folder pagination returns every row once across multiple pages")
     func cachedPaginationDoesNotApplyOffsetTwice() async throws {
         let transport = StubGmailTransport(labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")])

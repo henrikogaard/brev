@@ -150,8 +150,10 @@ public enum SecurityKeyMaterialPayloadDecoder {
         }
 
         for item in items {
-            guard let value = item[kSecImportItemIdentity as String] else { continue }
-            let identity = (value as! SecIdentity)
+            guard let value = item[kSecImportItemIdentity as String],
+                  let identity = extractSecIdentity(from: value) else {
+                continue
+            }
             var leafCertOpt: SecCertificate?
             let leafDER: Data? = if SecIdentityCopyCertificate(identity, &leafCertOpt) == errSecSuccess,
                                     let leafCert = leafCertOpt {
@@ -159,7 +161,8 @@ public enum SecurityKeyMaterialPayloadDecoder {
             } else {
                 nil
             }
-            let rawChain = (item[kSecImportItemCertChain as String] as? [SecCertificate]) ?? []
+            let rawChain = (item[kSecImportItemCertChain as String] as? [Any])?
+                .compactMap(extractSecCertificate(from:)) ?? []
             // Re-materialize supporting certs as pure in-memory DER SecCertificates.
             let intermediates: [SecCertificate] = rawChain.compactMap { cert in
                 let certDER = SecCertificateCopyData(cert) as Data
@@ -173,6 +176,25 @@ public enum SecurityKeyMaterialPayloadDecoder {
             )
         }
         return nil
+    }
+
+    /// Verifies the CoreFoundation type ID before bridging so a malformed
+    /// `SecPKCS12Import` item can never trigger a force-cast crash or CF type confusion.
+    static func extractSecIdentity(from value: Any) -> SecIdentity? {
+        let cfValue = value as CFTypeRef
+        guard CFGetTypeID(cfValue) == SecIdentityGetTypeID() else { return nil }
+        return withExtendedLifetime(cfValue) {
+            Unmanaged<SecIdentity>.fromOpaque(Unmanaged.passUnretained(cfValue).toOpaque()).takeUnretainedValue()
+        }
+    }
+
+    /// Verifies the CoreFoundation type ID before bridging a certificate chain entry.
+    static func extractSecCertificate(from value: Any) -> SecCertificate? {
+        let cfValue = value as CFTypeRef
+        guard CFGetTypeID(cfValue) == SecCertificateGetTypeID() else { return nil }
+        return withExtendedLifetime(cfValue) {
+            Unmanaged<SecCertificate>.fromOpaque(Unmanaged.passUnretained(cfValue).toOpaque()).takeUnretainedValue()
+        }
     }
 
     /// Verifies that `data` is a readable PKCS#12 archive containing an identity

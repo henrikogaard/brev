@@ -438,6 +438,122 @@ struct GmailAccountStoreTests {
         #expect(try await store.messageLabelIDs(accountID: "acct-1", messageID: "message-1").isEmpty)
     }
 
+    @Test("SQLiteGmailAccountStore enables WAL journal mode on new and existing databases")
+    func sqliteStoreEnablesWALJournalMode() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-wal-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("mail.sqlite")
+
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        _ = store
+
+        var db: OpaquePointer?
+        #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        #expect(sqlite3_prepare_v2(db, "PRAGMA journal_mode;", -1, &statement, nil) == SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        #expect(sqlite3_step(statement) == SQLITE_ROW)
+        let mode = sqlite3_column_text(statement, 0).map { String(cString: $0).lowercased() }
+        #expect(mode == "wal")
+    }
+
+    @Test("SQLite bounded label and All Mail queries apply since, limit, Trash/Spam exclusion, and index order")
+    func sqliteBoundedLabelAndAllMailQueries() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-bounded-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("mail.sqlite")
+
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        let baseSeconds: Double = 1_800_000_000
+        func ms(_ hoursOffset: Int) -> String {
+            String(Int64((baseSeconds + Double(hoursOffset * 3600)) * 1000))
+        }
+
+        try await store.replaceSnapshot(Self.snapshot(
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox"),
+                GmailLabel(id: "SENT", name: "Sent"),
+                GmailLabel(id: "TRASH", name: "Trash"),
+                GmailLabel(id: "SPAM", name: "Spam")
+            ],
+            messages: [
+                GmailMessage(id: "inbox-1", labelIDs: ["INBOX"], internalDate: ms(1)),
+                GmailMessage(id: "inbox-2", labelIDs: ["INBOX"], internalDate: ms(2)),
+                GmailMessage(id: "inbox-3", labelIDs: ["INBOX"], internalDate: ms(3)),
+                GmailMessage(id: "inbox-4", labelIDs: ["INBOX"], internalDate: ms(4)),
+                GmailMessage(id: "archived-5", labelIDs: [], internalDate: ms(5)),
+                GmailMessage(id: "sent-6", labelIDs: ["SENT"], internalDate: ms(6)),
+                GmailMessage(id: "trash-7", labelIDs: ["INBOX", "TRASH"], internalDate: ms(7)),
+                GmailMessage(id: "spam-8", labelIDs: ["SPAM"], internalDate: ms(8)),
+                GmailMessage(id: "undated", labelIDs: ["INBOX"])
+            ]
+        ))
+
+        let cutoff = Date(timeIntervalSince1970: baseSeconds + Double(3 * 3600))
+        let boundedInbox = try await store.messages(
+            accountID: "acct-1",
+            labelID: "INBOX",
+            since: cutoff,
+            offset: 0,
+            limit: 2
+        )
+        #expect(boundedInbox.map(\.id) == ["trash-7", "inbox-4"])
+
+        let allRecentInbox = try await store.messages(
+            accountID: "acct-1",
+            labelID: "INBOX",
+            since: cutoff,
+            offset: 0,
+            limit: 10
+        )
+        #expect(allRecentInbox.map(\.id) == ["trash-7", "inbox-4", "inbox-3"])
+
+        let topAllMail = try await store.allMailMessages(accountID: "acct-1", since: nil, limit: 3)
+        #expect(topAllMail.map(\.id) == ["sent-6", "archived-5", "inbox-4"])
+
+        let recentAllMail = try await store.allMailMessages(accountID: "acct-1", since: cutoff, limit: 10)
+        #expect(recentAllMail.map(\.id) == ["sent-6", "archived-5", "inbox-4", "inbox-3"])
+
+        #expect(try await store.messages(accountID: "acct-1", labelID: "INBOX", since: nil, offset: 0, limit: 0).isEmpty)
+        #expect(try await store.allMailMessages(accountID: "acct-1", since: nil, limit: 0).isEmpty)
+        #expect(try await store.allMailMessages(accountID: "acct-1", since: nil, limit: -5).isEmpty)
+        #expect(try await store.allMailMessages(accountID: "other", since: nil, limit: 10).isEmpty)
+
+        // Confirm SQLite uses gmail_messages_received_idx without temp B-tree sorting.
+        var db: OpaquePointer?
+        #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var planStmt: OpaquePointer?
+        let planSQL = """
+        EXPLAIN QUERY PLAN
+        SELECT m.message_json FROM gmail_messages AS m
+        WHERE m.account_id = 'acct-1' AND m.internal_date >= 1800010800000 AND NOT EXISTS (
+            SELECT 1 FROM gmail_message_labels AS l
+            WHERE l.account_id = m.account_id
+              AND l.message_id = m.message_id
+              AND l.label_id IN ('TRASH', 'SPAM')
+        )
+        ORDER BY m.internal_date DESC, m.message_id
+        LIMIT 10;
+        """
+        #expect(sqlite3_prepare_v2(db, planSQL, -1, &planStmt, nil) == SQLITE_OK)
+        defer { sqlite3_finalize(planStmt) }
+        var planLines: [String] = []
+        while sqlite3_step(planStmt) == SQLITE_ROW {
+            if let detail = sqlite3_column_text(planStmt, 3) {
+                planLines.append(String(cString: detail))
+            }
+        }
+        let joinedPlan = planLines.joined(separator: "\n")
+        #expect(joinedPlan.contains("gmail_messages_received_idx"))
+        #expect(!joinedPlan.contains("USE TEMP B-TREE FOR ORDER BY"))
+    }
+
     private static func snapshot(
         accountID: String = "acct-1",
         state: GmailAccountState? = nil,
