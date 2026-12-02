@@ -14237,6 +14237,12 @@
     "Share": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share"
+          }
+        },
         "nb": {
           "stringUnit": {
             "state": "translated",
@@ -17111,6 +17117,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Videosamtale"
+          }
+        }
+      }
+    },
+    "View Message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Message"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis melding"
           }
         }
       }

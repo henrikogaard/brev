@@ -532,6 +532,7 @@ public struct ThreadConversationView: View {
                     await refreshProactiveThreadTriageIfEligible()
                 }
                 .focusedSceneValue(\.mailPrintExportActions, printExportActions)
+                .brevViewMessageHandoff(header: activeHandoffHeader, backend: backend)
             #if os(iOS)
                 // The single unified thread ••• menu on iOS across both compact
                 // and regular widths (#385); `BrevMailRootView.toolbarDetail`
@@ -572,6 +573,14 @@ public struct ThreadConversationView: View {
                     Text(AIWriterDisclosure.defaultProvider.consentMessage)
                 }
         }
+    }
+
+    private var activeHandoffHeader: MessageHeader? {
+        if let selectedID = navigation.selectedMessageID,
+           let match = threadHeaders.first(where: { $0.id == selectedID }) {
+            return match
+        }
+        return threadHeaders.last
     }
 
     private var printExportActions: MailPrintExportActions? {

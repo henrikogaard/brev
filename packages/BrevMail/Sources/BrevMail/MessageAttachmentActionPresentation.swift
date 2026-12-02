@@ -12,6 +12,8 @@
 
 enum MessageAttachmentActionKind: Equatable, Sendable, Hashable {
     case preview
+    /// Present the native iOS system Share Sheet (`UIActivityViewController`).
+    case share
     case save
     case open
     /// Upload the attachment into the user's Google Drive (#14).
@@ -26,11 +28,19 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
 
     var id: MessageAttachmentActionKind { kind }
 
+    /// Whether the current platform offers the native iOS Share Sheet action on attachment rows.
+    #if os(iOS)
+    static let isPlatformShareAvailable = true
+    #else
+    static let isPlatformShareAvailable = false
+    #endif
+
     static func actions(
         resourceAvailable: Bool,
         isDownloading: Bool,
         isWorkBlocked: Bool,
-        driveAvailable: Bool = false
+        driveAvailable: Bool = false,
+        shareAvailable: Bool = MessageAttachmentActionPresentation.isPlatformShareAvailable
     ) -> [MessageAttachmentActionPresentation] {
         let isDisabled = !resourceAvailable || isDownloading || isWorkBlocked
         var actions = [
@@ -39,7 +49,19 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
                 title: String(localized: "Preview", bundle: .module),
                 systemImage: "eye",
                 isDisabled: isDisabled
-            ),
+            )
+        ]
+        if shareAvailable {
+            actions.append(
+                MessageAttachmentActionPresentation(
+                    kind: .share,
+                    title: String(localized: "Share", bundle: .module),
+                    systemImage: "square.and.arrow.up",
+                    isDisabled: isDisabled
+                )
+            )
+        }
+        actions.append(contentsOf: [
             MessageAttachmentActionPresentation(
                 kind: .save,
                 title: String(localized: "Save", bundle: .module),
@@ -52,7 +74,7 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
                 systemImage: "arrow.up.forward",
                 isDisabled: isDisabled
             )
-        ]
+        ])
         if driveAvailable {
             actions.append(
                 MessageAttachmentActionPresentation(
@@ -74,6 +96,13 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
         in actions: [MessageAttachmentActionPresentation]
     ) -> MessageAttachmentActionPresentation? {
         actions.first { $0.kind == .preview }
+    }
+
+    /// Returns the native iOS Share Sheet action when offered on this platform.
+    static func shareAction(
+        in actions: [MessageAttachmentActionPresentation]
+    ) -> MessageAttachmentActionPresentation? {
+        actions.first { $0.kind == .share }
     }
 
     /// Returns file-management actions presented from the compact overflow menu.

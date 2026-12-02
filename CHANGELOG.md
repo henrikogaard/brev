@@ -9,6 +9,23 @@ All notable changes to Brev are documented here.
   - Replaced the unlabeled system back chevron in the pushed compact iOS reader (`compactReadingPaneDetailPane` / `compactReaderToolbar`) with an explicitly labeled `"Back"` / `"Tilbake"` (`en` + `nb` in `Localizable.xcstrings`) chevron button so VoiceOver announces a proper button name on the folded iPhone Duo landscape action rail (#385).
   - Added `MailPaneHingeLayoutPolicy` and `HingeDivisionRegionObserver` (`#if os(iOS) && compiler(>=6.4)` + `if #available(iOS 27.1, *)` over `UIView.reservedRegions(kind: .division, options: .includeInactive)`) to snap the unfolded landscape message-list column and `UISplitViewController` tiling directly to the vertical hinge (`~475 pt`), keep list timestamps and reader headers/body/reply controls clear of the 40 pt hinge band, anchor `ReaderQuickReplyBar` via `.safeAreaInset(edge: .bottom)` on iOS (eliminating portrait hinge overlap at `y ≈ 475 pt`), and align stacked bottom-reading-pane splits across horizontal hinges while leaving iPad, compact iPhone, and macOS layouts unchanged (#384).
 
+- On-device CoreSpotlight indexing (opt-in), Apple Handoff (`NSUserActivity`)
+  across macOS and iOS, and native iOS attachment Share Sheet:
+  - Added device-local opt-in toggle in Settings → Privacy & Security → Privacy
+    (**Index cached mail in Spotlight**, off by default and excluded from iCloud
+    preference sync and `.brevbackup`). Indexes only already-cached headers
+    locally with zero network calls, excludes Trash and Spam, redacts detected
+    sign-in codes/links, stays disabled in mock/demo mode, and purges
+    immediately on opt-out, account removal, or deletion.
+  - Added Apple Handoff support (`eu.brevmail.brev.view-message` and
+    `eu.brevmail.brev.compose`) across macOS and iOS with bounded,
+    credential-free payloads, local account validation on continuation, and
+    disabled advertising in mock/demo mode.
+  - Added a native iOS **Share** action (`UIActivityViewController`) on message
+    and thread attachments with sanitized temporary file staging, automatic
+    cleanup on dismissal, and iPad/foldable-safe `popoverPresentationController`
+    anchoring.
+
 - Native Microsoft 365 / Exchange Graph mail backend (`packages/BrevMicrosoftGraph/`):
   - Added the MIT-licensed `BrevMicrosoftGraph` SPM package implementing `MailBackend`, `BoundedCachedHeaderProviding`, `CachedConversationProviding`, `CachedMessageHeaderProviding`, `CachedMessageBodyProviding`, `CachedListUnsubscribeProviding`, `MailboxBackgroundRefreshing`, `ProviderLabelCatalogManaging`, `MessageLabelManaging`, `ServerSearchSyntaxProviding`, and `SyncHealthReporting` over Microsoft Graph v1.0 (`https://graph.microsoft.com/v1.0`), strictly opt-in upon adding a Microsoft 365 (Graph) account.
   - Added incremental Microsoft Graph OAuth scopes (`MicrosoftGraphOAuthScopes`: `openid`, `profile`, `email`, `offline_access`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`, plus opt-in `Mail.ReadWrite.Shared` / `Mail.Send.Shared`) cleanly decoupled from existing `OutlookOAuthFlow.scopes` so Outlook OAuth-over-IMAP accounts continue working unchanged.
