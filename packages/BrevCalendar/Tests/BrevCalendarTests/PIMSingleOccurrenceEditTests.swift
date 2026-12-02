@@ -595,10 +595,22 @@ struct PIMSingleOccurrenceEditTests {
         try await eventStore.saveEvents([master], for: source.id, collectionID: collection.id)
 
         let transport = ScriptedTransport(steps: [
+            // GET concrete instance for Oct 17 returns its own instance ETag (distinct from master's g-etag-1).
+            .response(
+                200,
+                body: #"{"id":"gmaster_20261017T070000Z","etag":"\"inst-etag-1\""}"#
+            ),
+            // PATCH Oct 17 with If-Match: "inst-etag-1".
             .response(
                 200,
                 body: #"{"id":"gmaster_20261017T070000Z","etag":"\"inst-etag-2\""}"#
             ),
+            // GET concrete instance for Oct 18 returns its own instance ETag.
+            .response(
+                200,
+                body: #"{"id":"gmaster_20261018T070000Z","etag":"\"inst-etag-3\""}"#
+            ),
+            // DELETE Oct 18 with If-Match: "inst-etag-3".
             .response(204),
         ])
         let service = PIMEventWriteService(
@@ -631,13 +643,17 @@ struct PIMSingleOccurrenceEditTests {
         #expect(edited.providerItemKey == "gmaster_20261017T070000Z")
         #expect(edited.seriesMasterItemKey == "gmaster")
         #expect(edited.recurrenceID == oct17)
-        #expect(transport.requests[0].httpMethod == "PATCH")
+        #expect(transport.requests[0].httpMethod == "GET")
         #expect(
             transport.requests[0].url?.path.hasSuffix("/events/gmaster_20261017T070000Z") == true
         )
-        #expect(transport.requests[0].value(forHTTPHeaderField: "If-Match") == "\"g-etag-1\"")
+        #expect(transport.requests[1].httpMethod == "PATCH")
+        #expect(
+            transport.requests[1].url?.path.hasSuffix("/events/gmaster_20261017T070000Z") == true
+        )
+        #expect(transport.requests[1].value(forHTTPHeaderField: "If-Match") == "\"inst-etag-1\"")
         let patchJSON = try #require(
-            transport.requests[0].httpBody.flatMap {
+            transport.requests[1].httpBody.flatMap {
                 try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
             }
         )
@@ -652,11 +668,15 @@ struct PIMSingleOccurrenceEditTests {
             in: collection,
             source: source
         )
-        #expect(transport.requests[1].httpMethod == "DELETE")
+        #expect(transport.requests[2].httpMethod == "GET")
         #expect(
-            transport.requests[1].url?.path.hasSuffix("/events/gmaster_20261018T070000Z") == true
+            transport.requests[2].url?.path.hasSuffix("/events/gmaster_20261018T070000Z") == true
         )
-        #expect(transport.requests[1].value(forHTTPHeaderField: "If-Match") == "\"g-etag-1\"")
+        #expect(transport.requests[3].httpMethod == "DELETE")
+        #expect(
+            transport.requests[3].url?.path.hasSuffix("/events/gmaster_20261018T070000Z") == true
+        )
+        #expect(transport.requests[3].value(forHTTPHeaderField: "If-Match") == "\"inst-etag-3\"")
 
         // 3. Round-trip through PIMOccurrenceProjector:
         //    Oct 16 (master), Oct 17 (Moved Sync 11:00), Oct 18 (cancelled marker -> hidden), Oct 19 (master).
@@ -674,5 +694,117 @@ struct PIMSingleOccurrenceEditTests {
             ]
         )
         #expect(projection.occurrences[1].event.summary == "Moved Sync")
+    }
+
+    @Test("Google Calendar occurrence conflict retry fetches the fresh concrete instance ETag instead of the master ETag")
+    func googleOccurrenceConflictRetryFetchesFreshInstanceETag() async throws {
+        let queue = PIMOfflineWriteQueue.inMemory()
+        let source = Self.googleSource()
+        let collection = Self.collection(source: source, key: "primary")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue
+        )
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([collection], for: source.id)
+        let eventStore = InMemoryEventStore()
+
+        let masterStart = Self.date("2026-10-16 09:00", zone: Self.oslo)
+        let oct17 = Self.date("2026-10-17 09:00", zone: Self.oslo)
+        let master = PIMEvent(
+            id: PIMEvent.makeID(collectionID: collection.id, providerItemKey: "gmaster"),
+            sourceID: source.id,
+            collectionID: collection.id,
+            providerItemKey: "gmaster",
+            providerVersion: "\"master-etag-1\"",
+            uid: "gmaster@google.com",
+            summary: "Team Sync",
+            start: masterStart,
+            end: masterStart.addingTimeInterval(1800),
+            timeZoneIdentifier: "Europe/Oslo",
+            recurrenceRule: ICSParser.RecurrenceRule(frequency: .daily, count: 4)
+        )
+        let cachedException = PIMEvent(
+            id: PIMEvent.makeID(
+                collectionID: collection.id,
+                providerItemKey: "gmaster_20261017T070000Z",
+                recurrenceID: oct17
+            ),
+            sourceID: source.id,
+            collectionID: collection.id,
+            providerItemKey: "gmaster_20261017T070000Z",
+            providerVersion: "\"stale-inst-etag\"",
+            uid: "gmaster@google.com",
+            summary: "Old Title",
+            start: Self.date("2026-10-17 10:00", zone: Self.oslo),
+            end: Self.date("2026-10-17 10:30", zone: Self.oslo),
+            timeZoneIdentifier: "Europe/Oslo",
+            recurrenceID: oct17,
+            seriesMasterItemKey: "gmaster"
+        )
+        try await eventStore.saveEvents([master, cachedException], for: source.id, collectionID: collection.id)
+
+        // First replay hits 412 with stale cached instance ETag; conflict retry
+        // fetches the concrete instance via GET and PATCHes with its fresh ETag.
+        let transport = ScriptedTransport(steps: [
+            .response(412),
+            .response(
+                200,
+                body: #"{"id":"gmaster_20261017T070000Z","etag":"\"fresh-inst-etag\""}"#
+            ),
+            .response(
+                200,
+                body: #"{"id":"gmaster_20261017T070000Z","etag":"\"updated-inst-etag\""}"#
+            ),
+        ])
+        let service = PIMEventWriteService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            eventStore: eventStore,
+            credentials: InMemoryCredentialStore(),
+            googleWriter: GoogleCalendarEventWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue,
+            googleAccessToken: { _ in "access-token" }
+        )
+        let replayer = PIMOfflineWriteReplayer(
+            queue: queue,
+            coordinator: coordinator,
+            eventWriteService: service
+        )
+
+        var edit = cachedException
+        edit.summary = "Retried Sync"
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                sourceID: source.id,
+                payload: .updateEventOccurrence(
+                    exception: edit,
+                    originalStart: oct17,
+                    master: master,
+                    collection: collection
+                ),
+                localItemID: cachedException.id,
+                originLocalItemID: master.id,
+                itemTitle: "Retried Sync"
+            )
+        )
+
+        let first = await replayer.replayPendingWrites(for: source.id)
+        #expect(first.conflictCount == 1)
+        #expect(transport.requests[0].httpMethod == "PATCH")
+        #expect(transport.requests[0].value(forHTTPHeaderField: "If-Match") == "\"stale-inst-etag\"")
+
+        let conflict = try #require(try await queue.conflicts(for: source.id).first)
+        let retried = await replayer.retryConflict(id: conflict.id, for: source.id)
+        #expect(retried.succeededCount == 1)
+        #expect(transport.requests[1].httpMethod == "GET")
+        #expect(transport.requests[1].url?.path.hasSuffix("/events/gmaster_20261017T070000Z") == true)
+        #expect(transport.requests[2].httpMethod == "PATCH")
+        #expect(transport.requests[2].value(forHTTPHeaderField: "If-Match") == "\"fresh-inst-etag\"")
     }
 }

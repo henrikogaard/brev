@@ -150,6 +150,85 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                 task.providerItemKey
             }
         }
+
+        /// True when the operation creates a brand-new item identity in another
+        /// collection rather than mutating the origin item in place.
+        var isCrossItemMove: Bool {
+            if case .moveTaskCollection = self {
+                return true
+            }
+            return false
+        }
+
+        /// Returns a copy of this payload with a chained server-assigned item
+        /// key and/or ETag applied to its target record so queued dependent
+        /// operations stay valid across interrupted replay passes and restarts.
+        func applying(itemKey: String?, version: String?) -> Payload {
+            func apply(
+                toKey key: inout String,
+                version currentVersion: inout String?
+            ) {
+                if let itemKey {
+                    if key != itemKey {
+                        key = itemKey
+                        currentVersion = version
+                    } else if let version {
+                        currentVersion = version
+                    }
+                } else if let version {
+                    currentVersion = version
+                }
+            }
+
+            switch self {
+            case .createEvent, .createContact, .createTask:
+                return self
+            case .updateEvent(var event, let collection):
+                apply(toKey: &event.providerItemKey, version: &event.providerVersion)
+                return .updateEvent(event: event, collection: collection)
+            case .deleteEvent(var event, let collection):
+                apply(toKey: &event.providerItemKey, version: &event.providerVersion)
+                return .deleteEvent(event: event, collection: collection)
+            case .updateEventOccurrence(let exception, let originalStart, var master, let collection):
+                apply(toKey: &master.providerItemKey, version: &master.providerVersion)
+                return .updateEventOccurrence(
+                    exception: exception,
+                    originalStart: originalStart,
+                    master: master,
+                    collection: collection
+                )
+            case .deleteEventOccurrence(let originalStart, var master, let collection):
+                apply(toKey: &master.providerItemKey, version: &master.providerVersion)
+                return .deleteEventOccurrence(
+                    originalStart: originalStart,
+                    master: master,
+                    collection: collection
+                )
+            case .updateContact(var contact):
+                apply(toKey: &contact.providerItemKey, version: &contact.providerVersion)
+                return .updateContact(contact: contact)
+            case .deleteContact(var contact):
+                apply(toKey: &contact.providerItemKey, version: &contact.providerVersion)
+                return .deleteContact(contact: contact)
+            case .updateTask(var task, let collection):
+                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                return .updateTask(task: task, collection: collection)
+            case .deleteTask(var task, let collection):
+                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                return .deleteTask(task: task, collection: collection)
+            case .moveTask(var task, let parent, let previous, let collection):
+                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                return .moveTask(
+                    task: task,
+                    parent: parent,
+                    previous: previous,
+                    collection: collection
+                )
+            case .moveTaskCollection(var task, let to, let from):
+                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                return .moveTaskCollection(task: task, to: to, from: from)
+            }
+        }
     }
 
     public let id: UUID
@@ -159,6 +238,11 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     /// Stable local cache record ID affected by this operation so views can
     /// render a pending-sync badge and chained offline operations stay linked.
     public let localItemID: String
+    /// Optional upstream local item ID when this operation depends on a
+    /// different optimistic record than `localItemID` (for example, a
+    /// cross-list task move whose destination placeholder has a new
+    /// `localItemID` while its origin delete depends on the earlier create).
+    public let originLocalItemID: String?
     /// Human-readable label for the edited event, contact, or task.
     public let itemTitle: String
     public let createdAt: Date
@@ -173,6 +257,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         sourceID: PIMSource.ID,
         payload: Payload,
         localItemID: String,
+        originLocalItemID: String? = nil,
         itemTitle: String,
         createdAt: Date = Date(),
         attemptCount: Int = 0,
@@ -184,11 +269,30 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         kind = payload.kind
         self.payload = payload
         self.localItemID = localItemID
+        self.originLocalItemID = originLocalItemID
         self.itemTitle = itemTitle
         self.createdAt = createdAt
         self.attemptCount = attemptCount
         self.lastError = lastError
         self.resolveLatestPrecondition = resolveLatestPrecondition
+    }
+
+    func applyingChainedIdentity(
+        itemKey: String?,
+        version: String?
+    ) -> PIMOfflineWriteOperation {
+        PIMOfflineWriteOperation(
+            id: id,
+            sourceID: sourceID,
+            payload: payload.applying(itemKey: itemKey, version: version),
+            localItemID: localItemID,
+            originLocalItemID: originLocalItemID,
+            itemTitle: itemTitle,
+            createdAt: createdAt,
+            attemptCount: attemptCount,
+            lastError: lastError,
+            resolveLatestPrecondition: resolveLatestPrecondition
+        )
     }
 
     /// Prefix used for temporary local provider keys assigned to offline creates
@@ -570,14 +674,19 @@ public actor PIMOfflineWriteQueue {
         var conflictedLocalIDs: Set<String> = []
         var mutated = false
 
-        for var op in snapshot {
-            // Stop immediately if the source was purged concurrently.
+        let snapshotIDs = snapshot.map(\.id)
+        for opID in snapshotIDs {
+            // Reload the latest persisted copy so chained identity/ETag updates
+            // from earlier operations are visible and concurrent source purges
+            // stop replay immediately.
             let currentPending = (try? loadPending(for: sourceID)) ?? []
-            guard currentPending.contains(where: { $0.id == op.id }) else {
+            guard var op = currentPending.first(where: { $0.id == opID }) else {
                 break
             }
 
-            if conflictedLocalIDs.contains(op.localItemID) {
+            let hasConflictedDependency = conflictedLocalIDs.contains(op.localItemID)
+                || (op.originLocalItemID.map { conflictedLocalIDs.contains($0) } ?? false)
+            if hasConflictedDependency {
                 let message = String(
                     localized:
                     "An earlier offline change to this item conflicted with the server. Resolve it before retrying.",
@@ -592,12 +701,14 @@ public actor PIMOfflineWriteQueue {
                         detectedAt: now()
                     )
                 )
+                conflictedLocalIDs.insert(op.localItemID)
                 summary.conflictCount += 1
                 mutated = true
                 continue
             }
 
-            let rekeyed = rekeyedByLocalID[op.localItemID]
+            let rekeyed = op.originLocalItemID.flatMap { rekeyedByLocalID[$0] }
+                ?? rekeyedByLocalID[op.localItemID]
             let chainedVersion = rekeyed?.version
                 ?? op.payload.targetProviderItemKey.flatMap { versionByItemKey[$0] }
             let context = PIMOfflineWriteReplayContext(
@@ -615,7 +726,15 @@ public actor PIMOfflineWriteQueue {
 
             switch outcome {
             case .succeeded(let newKey, let newVersion):
-                try? await removePendingWithoutBroadcast(id: op.id, for: sourceID)
+                // Persist resolved server identities and ETags into remaining
+                // dependent operations atomically alongside removing `op`, so
+                // an interrupted replay pass or app restart never reverts to
+                // temporary `offline-pending-` keys or stale ETags.
+                try? completePendingAndPropagateWithoutBroadcast(
+                    completed: op,
+                    newKey: newKey,
+                    newVersion: newVersion
+                )
                 if let newKey {
                     rekeyedByLocalID[op.localItemID] = (newKey, newVersion)
                     if let newVersion {
@@ -694,6 +813,46 @@ public actor PIMOfflineWriteQueue {
     }
 
     // MARK: - Persistence internals
+
+    private func completePendingAndPropagateWithoutBroadcast(
+        completed: PIMOfflineWriteOperation,
+        newKey: String?,
+        newVersion: String?
+    ) throws {
+        var list = try loadPending(for: completed.sourceID)
+        list.removeAll { $0.id == completed.id }
+        if newKey != nil || newVersion != nil {
+            let previousKey = completed.payload.targetProviderItemKey
+            let effectiveKey = newKey ?? previousKey
+            let isCrossItemMove = completed.payload.isCrossItemMove
+            for index in list.indices {
+                let candidate = list[index]
+                let matchesLocalID = candidate.localItemID == completed.localItemID
+                    && candidate.originLocalItemID == nil
+                let matchesOriginID = !isCrossItemMove
+                    && candidate.originLocalItemID == completed.localItemID
+                let matchesProviderKey: Bool = {
+                    guard !isCrossItemMove,
+                          let candidateKey = candidate.payload.targetProviderItemKey
+                    else { return false }
+                    if let previousKey, candidateKey == previousKey {
+                        return true
+                    }
+                    if let effectiveKey, candidateKey == effectiveKey {
+                        return true
+                    }
+                    return false
+                }()
+                if matchesLocalID || matchesOriginID || matchesProviderKey {
+                    list[index] = candidate.applyingChainedIdentity(
+                        itemKey: newKey,
+                        version: newVersion
+                    )
+                }
+            }
+        }
+        try savePending(list, for: completed.sourceID)
+    }
 
     private func removePendingWithoutBroadcast(
         id: UUID,

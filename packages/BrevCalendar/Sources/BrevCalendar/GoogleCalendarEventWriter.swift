@@ -191,6 +191,32 @@ public struct GoogleCalendarEventWriter: Sendable {
 
     // MARK: - Single-occurrence instance writes
 
+    /// Fetches one event or recurring instance by ID and returns its current
+    /// provider identity and ETag, or `nil` when Google reports HTTP 404.
+    public func fetchEvent(
+        eventID: String,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws -> WriteResult? {
+        let url = try eventURL(
+            collection: collection,
+            eventID: eventID,
+            notifyGuests: false
+        )
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(
+            "Bearer \(accessToken)",
+            forHTTPHeaderField: "Authorization"
+        )
+        let (data, response) = try await send(request)
+        if response.statusCode == 404 {
+            return nil
+        }
+        try requireSuccess(response, allowed: 200 ..< 300)
+        return try parseResult(data)
+    }
+
     /// Computes Google Calendar's deterministic recurring instance ID for an
     /// occurrence of `masterEventID`: `<masterEventId>_<YYYYMMDDTHHMMSSZ>` for
     /// timed series and `<masterEventId>_<YYYYMMDD>` for all-day series.

@@ -595,6 +595,12 @@ public actor PIMContactWriteService {
         }
         var removedIDs = extraRemovedIDs
         removedIDs.append(target.id)
+        removedIDs.append(
+            PIMContact.makeID(
+                sourceID: source.id,
+                providerItemKey: target.providerItemKey
+            )
+        )
         try await removeFromCache(ids: removedIDs, sourceID: source.id)
     }
 

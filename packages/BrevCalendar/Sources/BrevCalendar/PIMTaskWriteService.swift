@@ -616,6 +616,20 @@ public actor PIMTaskWriteService {
             resolvedTask.providerItemKey = stored.providerItemKey
             resolvedTask.providerVersion = stored.providerVersion
         }
+        let originIDs = [task.id, stored?.id, resolvedTask.id].compactMap { $0 }
+        let originLocalItemID = stored?.id ?? resolvedTask.id
+        if let offlineQueue,
+           PIMOfflineWriteOperation.isOfflinePendingKey(resolvedTask.providerItemKey) {
+            return try await enqueueOptimisticCrossCollectionMove(
+                resolvedTask,
+                originIDs: originIDs,
+                originLocalItemID: originLocalItemID,
+                to: target,
+                from: collection,
+                source: source,
+                queue: offlineQueue
+            )
+        }
         do {
             return try await performCrossCollectionMove(
                 resolvedTask,
@@ -629,54 +643,75 @@ public actor PIMTaskWriteService {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
             else { throw error }
-            let operationID = UUID()
-            let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
-                operationID: operationID
+            return try await enqueueOptimisticCrossCollectionMove(
+                resolvedTask,
+                originIDs: originIDs,
+                originLocalItemID: originLocalItemID,
+                to: target,
+                from: collection,
+                source: source,
+                queue: offlineQueue
             )
-            let optimistic = PIMTask(
-                id: PIMTask.makeID(
-                    collectionID: target.id,
-                    providerItemKey: pendingKey
-                ),
-                sourceID: source.id,
-                collectionID: target.id,
-                providerItemKey: pendingKey,
-                providerVersion: nil,
-                uid: "\(UUID().uuidString)@brev",
-                title: resolvedTask.title,
-                notes: resolvedTask.notes,
-                due: resolvedTask.due,
-                completedAt: resolvedTask.completedAt,
-                status: resolvedTask.status,
-                position: nil,
-                parentKey: nil,
-                links: resolvedTask.links,
-                rawPayload: nil,
-                providerUpdatedAt: resolvedTask.providerUpdatedAt,
-                syncedAt: now()
-            )
-            try await store(optimistic, in: target)
-            try await removeFromCache(
-                ids: [task.id, stored?.id, resolvedTask.id].compactMap { $0 },
-                sourceID: source.id,
-                collectionID: collection.id
-            )
-            try await offlineQueue.enqueue(
-                PIMOfflineWriteOperation(
-                    id: operationID,
-                    sourceID: source.id,
-                    payload: .moveTaskCollection(
-                        task: resolvedTask,
-                        to: target,
-                        from: collection
-                    ),
-                    localItemID: optimistic.id,
-                    itemTitle: resolvedTask.title ?? "",
-                    createdAt: now()
-                )
-            )
-            return optimistic
         }
+    }
+
+    private func enqueueOptimisticCrossCollectionMove(
+        _ resolvedTask: PIMTask,
+        originIDs: [PIMTask.ID],
+        originLocalItemID: String,
+        to target: PIMCollection,
+        from collection: PIMCollection,
+        source: PIMSource,
+        queue: PIMOfflineWriteQueue
+    ) async throws -> PIMTask {
+        let operationID = UUID()
+        let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
+            operationID: operationID
+        )
+        let optimistic = PIMTask(
+            id: PIMTask.makeID(
+                collectionID: target.id,
+                providerItemKey: pendingKey
+            ),
+            sourceID: source.id,
+            collectionID: target.id,
+            providerItemKey: pendingKey,
+            providerVersion: nil,
+            uid: "\(UUID().uuidString)@brev",
+            title: resolvedTask.title,
+            notes: resolvedTask.notes,
+            due: resolvedTask.due,
+            completedAt: resolvedTask.completedAt,
+            status: resolvedTask.status,
+            position: nil,
+            parentKey: nil,
+            links: resolvedTask.links,
+            rawPayload: nil,
+            providerUpdatedAt: resolvedTask.providerUpdatedAt,
+            syncedAt: now()
+        )
+        try await store(optimistic, in: target)
+        try await removeFromCache(
+            ids: originIDs,
+            sourceID: source.id,
+            collectionID: collection.id
+        )
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                id: operationID,
+                sourceID: source.id,
+                payload: .moveTaskCollection(
+                    task: resolvedTask,
+                    to: target,
+                    from: collection
+                ),
+                localItemID: optimistic.id,
+                originLocalItemID: originLocalItemID,
+                itemTitle: resolvedTask.title ?? "",
+                createdAt: now()
+            )
+        )
+        return optimistic
     }
 
     private func performCrossCollectionMove(
@@ -816,6 +851,12 @@ public actor PIMTaskWriteService {
         }
         var removedIDs = extraRemovedIDs
         removedIDs.append(target.id)
+        removedIDs.append(
+            PIMTask.makeID(
+                collectionID: collection.id,
+                providerItemKey: target.providerItemKey
+            )
+        )
         try await removeFromCache(
             ids: removedIDs,
             sourceID: source.id,

@@ -545,6 +545,7 @@ public actor PIMEventWriteService {
                         collection: collection
                     ),
                     localItemID: optimistic.id,
+                    originLocalItemID: optimistic.id == resolved.master.id ? nil : resolved.master.id,
                     itemTitle: optimistic.summary ?? resolved.master.summary ?? "",
                     createdAt: now()
                 )
@@ -711,6 +712,13 @@ public actor PIMEventWriteService {
         }
         var removedIDs = extraRemovedIDs
         removedIDs.append(target.id)
+        removedIDs.append(
+            PIMEvent.makeID(
+                collectionID: collection.id,
+                providerItemKey: target.providerItemKey,
+                recurrenceID: target.recurrenceID
+            )
+        )
         try await removeFromCache(
             ids: removedIDs,
             sourceID: source.id,
@@ -838,7 +846,8 @@ public actor PIMEventWriteService {
                     exception,
                     originalStart: originalStart,
                     resolved: resolved,
-                    preconditionOverride: context.updatedVersion,
+                    preconditionOverride: source.provider == .calDAV ? context.updatedVersion : nil,
+                    resolveLatestPrecondition: context.resolveLatestPrecondition,
                     in: collection,
                     source: source
                 )
@@ -863,7 +872,8 @@ public actor PIMEventWriteService {
                 let newVersion = try await performDeleteOccurrence(
                     originalStart: originalStart,
                     resolved: resolved,
-                    preconditionOverride: context.updatedVersion,
+                    preconditionOverride: source.provider == .calDAV ? context.updatedVersion : nil,
+                    resolveLatestPrecondition: context.resolveLatestPrecondition,
                     in: collection,
                     source: source
                 )
@@ -986,9 +996,14 @@ public actor PIMEventWriteService {
             originalStart: originalStart,
             in: collection
         )
-        // On explicit conflict retry or when an earlier FIFO op updated this
-        // series in the same replay pass, merge onto the freshest cached master.
-        if context.resolveLatestPrecondition || context.updatedVersion != nil || context.rekeyedItemKey != nil {
+        // On explicit conflict retry, when an earlier FIFO op updated this
+        // series in the same pass, or when persisted version chaining already
+        // brought `queuedMaster` into parity with the cached master, merge onto
+        // the freshest cached master (preserving updated CalDAV rawPayload).
+        if context.resolveLatestPrecondition
+            || context.updatedVersion != nil
+            || context.rekeyedItemKey != nil
+            || live.master.providerVersion == queuedMaster.providerVersion {
             var updatedMaster = live.master
             if let rekeyed = context.rekeyedItemKey {
                 updatedMaster.providerItemKey = rekeyed
@@ -1016,6 +1031,7 @@ public actor PIMEventWriteService {
         originalStart: Date,
         resolved: ResolvedSeriesContext,
         preconditionOverride: String?,
+        resolveLatestPrecondition: Bool = false,
         in collection: PIMCollection,
         source: PIMSource
     ) async throws -> PIMEvent {
@@ -1115,9 +1131,14 @@ public actor PIMEventWriteService {
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
             )
-            let etag = preconditionOverride
-                ?? resolved.matchingException?.providerVersion
-                ?? master.providerVersion
+            let (etag, _) = try await resolveGoogleInstanceETag(
+                instanceID: instanceID,
+                matchingException: resolved.matchingException,
+                preconditionOverride: preconditionOverride,
+                resolveLatestPrecondition: resolveLatestPrecondition,
+                in: collection,
+                accessToken: token
+            )
             var normalized = exception
             normalized.uid = master.uid ?? exception.uid
             normalized.recurrenceRule = nil
@@ -1190,6 +1211,7 @@ public actor PIMEventWriteService {
         originalStart: Date,
         resolved: ResolvedSeriesContext,
         preconditionOverride: String?,
+        resolveLatestPrecondition: Bool = false,
         in collection: PIMCollection,
         source: PIMSource
     ) async throws -> String? {
@@ -1238,16 +1260,23 @@ public actor PIMEventWriteService {
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
             )
-            let etag = preconditionOverride
-                ?? resolved.matchingException?.providerVersion
-                ?? master.providerVersion
-            try await mapGoogleError {
-                try await googleWriter.deleteInstance(
-                    instanceID: instanceID,
-                    etag: etag,
-                    in: collection,
-                    accessToken: token
-                )
+            let (etag, exists) = try await resolveGoogleInstanceETag(
+                instanceID: instanceID,
+                matchingException: resolved.matchingException,
+                preconditionOverride: preconditionOverride,
+                resolveLatestPrecondition: resolveLatestPrecondition,
+                in: collection,
+                accessToken: token
+            )
+            if exists {
+                try await mapGoogleError {
+                    try await googleWriter.deleteInstance(
+                        instanceID: instanceID,
+                        etag: etag,
+                        in: collection,
+                        accessToken: token
+                    )
+                }
             }
             let marker = PIMEvent(
                 id: PIMEvent.makeID(
@@ -1336,7 +1365,9 @@ public actor PIMEventWriteService {
                 sourceID: source.id,
                 collectionID: collection.id,
                 providerItemKey: instanceID,
-                providerVersion: resolved.matchingException?.providerVersion ?? master.providerVersion,
+                // Never copy the series master's ETag onto an uncached Google
+                // instance; replay fetches the concrete instance's own ETag.
+                providerVersion: resolved.matchingException?.providerVersion,
                 uid: master.uid ?? exception.uid,
                 summary: exception.summary,
                 eventDescription: exception.eventDescription,
@@ -1433,6 +1464,38 @@ public actor PIMEventWriteService {
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
+    }
+
+    /// Resolves the concrete Google Calendar instance's ETag before a
+    /// conditional PATCH or DELETE. Never falls back to the series master's
+    /// ETag because Google checks `If-Match` against the instance resource.
+    private func resolveGoogleInstanceETag(
+        instanceID: String,
+        matchingException: PIMEvent?,
+        preconditionOverride: String?,
+        resolveLatestPrecondition: Bool,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws -> (etag: String?, exists: Bool) {
+        if !resolveLatestPrecondition {
+            if let preconditionOverride {
+                return (preconditionOverride, true)
+            }
+            if let cachedETag = matchingException?.providerVersion {
+                return (cachedETag, true)
+            }
+        }
+        let fetched = try await mapGoogleError {
+            try await googleWriter.fetchEvent(
+                eventID: instanceID,
+                in: collection,
+                accessToken: accessToken
+            )
+        }
+        guard let fetched else {
+            return (nil, false)
+        }
+        return (fetched.etag, true)
     }
 
     private static func googleInstanceID(
