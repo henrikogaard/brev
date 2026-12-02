@@ -265,7 +265,7 @@ public enum PIMOccurrenceProjector {
             PIMEventOccurrence(
                 id: event.id,
                 event: event,
-                originalStart: event.start,
+                originalStart: event.recurrenceID ?? event.start,
                 start: event.start,
                 end: event.end,
                 occurrenceIndex: nil

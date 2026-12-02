@@ -73,6 +73,20 @@ public struct CalendarEventEditorView: View {
         editedEvent = event
     }
 
+    /// Opens the editor for a specific occurrence row of a cached event,
+    /// preserving the occurrence's original boundary for single-occurrence
+    /// and this-and-future edits.
+    public init(
+        editing: CalendarEditingModel,
+        occurrence: PIMEventOccurrence,
+        onSaved: @escaping () async -> Void = {}
+    ) {
+        self.editing = editing
+        self.onSaved = onSaved
+        _draft = State(initialValue: CalendarEventDraft(occurrence: occurrence))
+        editedEvent = occurrence.event
+    }
+
     /// Opens the editor on a caller-built draft — for example a
     /// "Create Event from Message" pre-fill (#10). The draft must be a
     /// create draft (no provider identity); editing an existing event
@@ -134,7 +148,7 @@ public struct CalendarEventEditorView: View {
                 titleVisibility: .visible
             ) {
                 ForEach(
-                    CalendarRecurringEditScope.allCases,
+                    saveScopes,
                     id: \.self
                 ) { scope in
                     Button(scope.title) {
@@ -148,7 +162,7 @@ public struct CalendarEventEditorView: View {
             } message: {
                 Text(String(
                     localized:
-                    "This is a repeating event. Your change can apply to the whole series or start a new series from this date.",
+                    "This is a repeating event. Choose whether your change applies only to this occurrence, this and future events, or all events.",
                     bundle: .module
                 ))
             }
@@ -738,11 +752,20 @@ public struct CalendarEventEditorView: View {
         }
     }
 
-    /// Save entry point: recurring edits ask for the scope first.
+    private var saveScopes: [CalendarRecurringEditScope] {
+        guard let event = editedEvent else { return [] }
+        return editing.availableScopes(for: event)
+    }
+
+    /// Save entry point: recurring edits ask for the scope first when multiple
+    /// scopes apply; an already-detached exception updates that occurrence
+    /// directly.
     private func requestSave() {
-        if let event = editedEvent,
-           editing.needsScopeChoice(for: event) {
+        let scopes = saveScopes
+        if scopes.count > 1 {
             pendingScopeSave = true
+        } else if let onlyScope = scopes.first {
+            Task { await commitSave(scope: onlyScope) }
         } else {
             Task { await commitSave(scope: nil) }
         }

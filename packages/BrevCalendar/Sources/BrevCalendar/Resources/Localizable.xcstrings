@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "An earlier offline change to this item conflicted with the server. Resolve it before retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An earlier offline change to this item conflicted with the server. Resolve it before retrying."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En tidligere frakoblet endring på dette elementet er i konflikt med serveren. Løs den før du prøver igjen."
+          }
+        }
+      }
+    },
+    "Calendar editing is unavailable in this session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar editing is unavailable in this session."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kalenderredigering er ikke tilgjengelig i denne økten."
+          }
+        }
+      }
+    },
     "Connecting…": {
       "extractionState": "manual",
       "localizations": {
@@ -8,6 +42,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kobler til…"
+          }
+        }
+      }
+    },
+    "Contact editing is unavailable in this session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contact editing is unavailable in this session."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontaktredigering er ikke tilgjengelig i denne økten."
           }
         }
       }
@@ -283,6 +334,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Synkroniserer…"
+          }
+        }
+      }
+    },
+    "Task editing is unavailable in this session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task editing is unavailable in this session."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppgaveredigering er ikke tilgjengelig i denne økten."
           }
         }
       }

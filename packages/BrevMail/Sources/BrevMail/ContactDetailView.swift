@@ -52,6 +52,8 @@ public struct ContactDetailView: View {
     let duplicates: [ContactDuplicateSuggestions.Candidate]
     /// Opens a suggested candidate for review; nil keeps rows read-only.
     let onReviewDuplicate: ((PIMContact) -> Void)?
+    /// Whether this contact has a queued offline edit waiting to sync.
+    let isPendingSync: Bool
 
     @State private var showsDeleteConfirmation = false
 
@@ -63,7 +65,8 @@ public struct ContactDetailView: View {
         onEdit: (() -> Void)? = nil,
         onDelete: (() -> Void)? = nil,
         duplicates: [ContactDuplicateSuggestions.Candidate] = [],
-        onReviewDuplicate: ((PIMContact) -> Void)? = nil
+        onReviewDuplicate: ((PIMContact) -> Void)? = nil,
+        isPendingSync: Bool = false
     ) {
         self.contact = contact
         self.collection = collection
@@ -73,6 +76,7 @@ public struct ContactDetailView: View {
         self.onDelete = onDelete
         self.duplicates = duplicates
         self.onReviewDuplicate = onReviewDuplicate
+        self.isPendingSync = isPendingSync
     }
 
     public var body: some View {
@@ -337,6 +341,9 @@ public struct ContactDetailView: View {
                     Text(subtitle)
                         .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
+                }
+                if isPendingSync {
+                    PIMPendingSyncBadge()
                 }
             }
         }

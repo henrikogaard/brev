@@ -1023,6 +1023,23 @@
         }
       }
     },
+    "%lld offline changes waiting to sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld offline changes waiting to sync"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld frakoblede endringer venter på synkronisering"
+          }
+        }
+      }
+    },
     "%lld other remote assets": {
       "extractionState": "manual",
       "localizations": {
@@ -1698,6 +1715,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 minutt før"
+          }
+        }
+      }
+    },
+    "1 offline change waiting to sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 offline change waiting to sync"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 frakoblet endring venter på synkronisering"
           }
         }
       }
@@ -6132,6 +6166,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Forkast"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard"
           }
         }
       }
@@ -11763,6 +11803,23 @@
         }
       }
     },
+    "Pending sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending sync"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på synkronisering"
+          }
+        }
+      }
+    },
     "People": {
       "extractionState": "manual",
       "localizations": {
@@ -12806,6 +12863,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prøv igjen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
           }
         }
       }
@@ -15751,6 +15814,23 @@
         }
       }
     },
+    "This Event Only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Event Only"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare denne hendelsen"
+          }
+        }
+      }
+    },
     "This account does not support AI Writer.": {
       "extractionState": "manual",
       "localizations": {
@@ -15868,6 +15948,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne mappen"
+          }
+        }
+      }
+    },
+    "This is a repeating event. Choose whether to delete only this occurrence, this and future events, or all events.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is a repeating event. Choose whether to delete only this occurrence, this and future events, or all events."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette er en gjentakende hendelse. Velg om du vil slette bare denne forekomsten, denne og fremtidige hendelser, eller alle hendelser."
+          }
+        }
+      }
+    },
+    "This is a repeating event. Choose whether your change applies only to this occurrence, this and future events, or all events.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is a repeating event. Choose whether your change applies only to this occurrence, this and future events, or all events."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette er en gjentakende hendelse. Velg om endringen gjelder bare denne forekomsten, denne og fremtidige hendelser, eller alle hendelser."
           }
         }
       }
