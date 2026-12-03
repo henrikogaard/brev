@@ -203,6 +203,8 @@ public struct MessageListView: View {
     /// are checked.
     @State private var rangeAnchorID: MessageHeader.ID?
     @State private var rangeCursorID: MessageHeader.ID?
+    /// Avoids programmatic `scrollTo` jitter when the user directly clicked a visible row.
+    @State private var suppressNextSelectionScroll = false
     #endif
 
     /// Whether the list pane currently owns the selection tint (focused
@@ -456,6 +458,7 @@ public struct MessageListView: View {
                 )
             }
             .onChange(of: headers) {
+                guard !searchProgress.isSearching else { return }
                 refreshPinnedMessageIDSet()
                 rebuildProactiveTriageThreadIndex()
                 scheduleDebouncedThreadCountsRebuild()
@@ -1365,6 +1368,10 @@ public struct MessageListView: View {
                         .brevBottomBarScrollInset()
                     #if os(macOS)
                         .onChange(of: [navigation.selectedMessageID, selectedRowID]) { _, _ in
+                            if suppressNextSelectionScroll {
+                                suppressNextSelectionScroll = false
+                                return
+                            }
                             guard let selectedRowID else { return }
                             proxy.scrollTo(selectedRowID)
                         }
@@ -1638,6 +1645,10 @@ public struct MessageListView: View {
                             in: &expandedThreadIDs
                         )
                     }
+                    #if os(macOS)
+                    suppressNextSelectionScroll = true
+                    listKeyboardFocus = true
+                    #endif
                     selectMessage(header, expandsSelectedMessage: false)
                 } else {
                     toggleSelection(for: header)
@@ -5536,15 +5547,21 @@ struct MessageListRow: View {
                         usesAccessibilityLayout: usesAccessibilityLayout
                     )
                 } else if contentPresentation.previewLineCount > 0 {
-                    Text(MessageListPresentation.previewText(from: header.snippet, subject: header.subject))
-                        .font(fontFamily.font(size: detailPointSize))
-                        .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
-                        .lineLimit(usesAccessibilityLayout ? max(2, contentPresentation.previewLineCount) : contentPresentation
-                            .previewLineCount)
+                    let preview = MessageListPresentation.previewText(from: header.snippet, subject: header.subject)
+                    if !preview.isEmpty {
+                        Text(preview)
+                            .font(fontFamily.font(size: detailPointSize))
+                            .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
+                            .lineLimit(usesAccessibilityLayout ? max(2, contentPresentation.previewLineCount) :
+                                contentPresentation
+                                .previewLineCount)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
         #if os(iOS)
             .padding(.vertical, isCompactWidth
@@ -5557,7 +5574,8 @@ struct MessageListRow: View {
                 MessageListRowBackgroundView(
                     hoverState: hoverState,
                     isSelected: isSelected,
-                    selectionFill: selectionFill,
+                    selectionFill: rowSelectionFill,
+                    selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
                     hoverFill: theme.bgSecondary.color,
                     chrome: Self.selectionChrome
                 )
@@ -5684,7 +5702,7 @@ struct MessageListRow: View {
                 accountDotColor: accountDotColor,
                 rowAvatarSize: rowAvatarSize,
                 isSelected: isSelected,
-                selectionFill: selectionFill,
+                selectionFill: rowSelectionFill,
                 hoverRingColor: theme.bgSecondary.color,
                 restingRingColor: theme.bgPrimary.color
             )
@@ -5720,6 +5738,21 @@ struct MessageListRow: View {
         )
         #else
         selectionPalette.background.color
+        #endif
+    }
+
+    /// Keeps the selected message unmistakable in dark monochrome themes when
+    /// keyboard focus moves to the reader, inspector, or sidebar inside an
+    /// active macOS window (`bgSecondary` is nearly indistinguishable on dark
+    /// surfaces, whereas `bgTertiary` reads cleanly as an unfocused selection).
+    private var rowSelectionFill: Color {
+        #if os(macOS)
+        if isSelected, !isFocusedPane, controlActiveState != .inactive {
+            return theme.bgTertiary.color
+        }
+        return selectionFill
+        #else
+        return selectionFill
         #endif
     }
 
@@ -5822,7 +5855,8 @@ struct MessageListRow: View {
         } else if !showsAbsoluteArrivalTime {
             // In default relative-time mode, `primaryDate` and `compactDate`
             // are identical; skipping the redundant third ViewThatFits branch
-            // avoids an extra measurement pass on every scrolled row.
+            // avoids an extra measurement pass on every scrolled row while still
+            // letting very narrow panes stack metadata onto a second line.
             ViewThatFits(in: .horizontal) {
                 senderMetadataRow(
                     dateLabel: compactDate,
@@ -5896,11 +5930,11 @@ struct MessageListRow: View {
             maxWidth: .infinity,
             alignment: .leading
         )
-        .layoutPriority(1)
     }
 
-    /// The attachment clip, the time and (macOS) the thread toggle share the
-    /// row's trailing edge, so the time stays the last thing on the line.
+    /// The attachment clip, arrival time, and (macOS, on hover/selection) thread
+    /// toggle stay pinned flush-right at priority 1 so long sender names truncate
+    /// cleanly instead of clipping the timestamp.
     private func metadataTail(dateLabel: String, spokenDateLabel: String) -> some View {
         HStack(spacing: BrevSpacing.xs) {
             if header.hasAttachments, !isCompactWidth {
@@ -5917,6 +5951,8 @@ struct MessageListRow: View {
             }
             #endif
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(1)
     }
 
     private func senderName() -> some View {
@@ -5931,8 +5967,6 @@ struct MessageListRow: View {
             .foregroundStyle(theme.textPrimary.color)
             .lineLimit(usesAccessibilityLayout ? nil : 1)
             .truncationMode(.tail)
-            // The name gives way before the thread count beside it.
-            .layoutPriority(1)
     }
 
     #if os(macOS)
@@ -6296,13 +6330,20 @@ private struct MessageListRowBackgroundView: View {
     let hoverState: MessageListRowHoverState
     let isSelected: Bool
     let selectionFill: Color
+    let selectionBorder: Color?
     let hoverFill: Color
     let chrome: MessageListRowSelectionChrome
 
     var body: some View {
         if isSelected || hoverState.isHovered {
-            RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
+            shape
                 .fill(isSelected ? selectionFill : hoverFill)
+                .overlay {
+                    if isSelected, let selectionBorder {
+                        shape.strokeBorder(selectionBorder, lineWidth: 0.5)
+                    }
+                }
                 .padding(.horizontal, chrome.horizontalInset)
                 .padding(.vertical, chrome.verticalInset)
         } else {
@@ -6363,8 +6404,7 @@ private struct MessageListRowThreadControlView: View {
                     }
                 }
         } else {
-            Color.clear
-                .frame(width: side, height: side)
+            EmptyView()
         }
     }
 }

@@ -39,7 +39,7 @@ actor SenderContextSnapshotCache {
     private var entries: [SenderContextCacheKey: Entry] = [:]
     private var recency: [SenderContextCacheKey] = []
 
-    init(capacity: Int = 64, timeToLive: TimeInterval = 30) {
+    init(capacity: Int = 128, timeToLive: TimeInterval = 300) {
         self.capacity = max(1, capacity)
         self.timeToLive = max(0, timeToLive)
     }

@@ -12,6 +12,19 @@
 
 import SwiftUI
 
+#if os(macOS)
+/// Defers each mailbox construction stage into its own SwiftUI body frame
+/// without `AnyView` type erasure so macOS preserves static structural diffing.
+struct MailRootRenderStage<Content: View>: View {
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View { content() }
+}
+#else
 /// Defers each mailbox construction stage until SwiftUI evaluates its body.
 /// Computed `some View` properties alone still construct one deeply nested
 /// value on the caller's stack. Release builds exceeded the iPhone's 1 MiB
@@ -25,3 +38,4 @@ struct MailRootRenderStage: View {
 
     var body: some View { content() }
 }
+#endif

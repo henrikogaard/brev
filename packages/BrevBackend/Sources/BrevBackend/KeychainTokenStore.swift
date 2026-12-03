@@ -36,7 +36,32 @@ public enum KeychainTokenStoreError: Error, LocalizedError, Sendable, Equatable 
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so they survive
 /// reboots but never sync to iCloud Keychain.
 public actor KeychainTokenStore: TokenStore {
+    private struct CacheKey: Hashable, Sendable {
+        let service: String
+        let accountID: String
+    }
+
+    private final class TokenCache: @unchecked Sendable {
+        static let shared = TokenCache()
+        private let lock = NSLock()
+        private var tokens: [CacheKey: Token] = [:]
+
+        func token(for key: CacheKey) -> Token? {
+            lock.withLock { tokens[key] }
+        }
+
+        func set(_ token: Token, for key: CacheKey) {
+            lock.withLock { tokens[key] = token }
+        }
+
+        func remove(for key: CacheKey) {
+            lock.withLock { _ = tokens.removeValue(forKey: key) }
+        }
+    }
+
     private let service: String
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
 
     public init(service: String? = nil) {
         self.service = service
@@ -44,22 +69,29 @@ public actor KeychainTokenStore: TokenStore {
     }
 
     public func token(for accountID: String) -> Token? {
+        let key = CacheKey(service: service, accountID: accountID)
+        if let cached = TokenCache.shared.token(for: key) {
+            return cached
+        }
         var query = baseQuery(accountID: accountID)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else {
+        guard status == errSecSuccess, let data = item as? Data,
+              let token = try? decoder.decode(Token.self, from: data) else {
             return nil
         }
-        return try? JSONDecoder().decode(Token.self, from: data)
+        TokenCache.shared.set(token, for: key)
+        return token
     }
 
     public func setToken(_ token: Token, for accountID: String) throws {
-        guard let data = try? JSONEncoder().encode(token) else {
+        guard let data = try? encoder.encode(token) else {
             throw KeychainTokenStoreError.encodingFailed
         }
+        let key = CacheKey(service: service, accountID: accountID)
         let query = baseQuery(accountID: accountID)
         let attributes: [String: Any] = [
             kSecValueData as String: data,
@@ -70,18 +102,22 @@ public actor KeychainTokenStore: TokenStore {
             query as CFDictionary,
             attributes as CFDictionary
         )
-        if updateStatus == errSecSuccess { return }
+        if updateStatus == errSecSuccess {
+            TokenCache.shared.set(token, for: key)
+            return
+        }
         guard updateStatus == errSecItemNotFound else {
             throw KeychainTokenStoreError.keychain(status: updateStatus)
         }
         var addQuery = query
-        for (key, value) in attributes {
-            addQuery[key] = value
+        for (attrKey, value) in attributes {
+            addQuery[attrKey] = value
         }
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
             throw KeychainTokenStoreError.keychain(status: addStatus)
         }
+        TokenCache.shared.set(token, for: key)
     }
 
     public func clearToken(for accountID: String) {
@@ -90,11 +126,13 @@ public actor KeychainTokenStore: TokenStore {
 
     /// Removes a token and reports any Keychain failure to the caller.
     public func clearTokenChecked(for accountID: String) throws {
+        let key = CacheKey(service: service, accountID: accountID)
         let query = baseQuery(accountID: accountID)
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainTokenStoreError.keychain(status: status)
         }
+        TokenCache.shared.remove(for: key)
     }
 
     private func baseQuery(accountID: String) -> [String: Any] {

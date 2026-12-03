@@ -411,13 +411,18 @@ struct MailboxChatPanel: View {
     @ViewBuilder
     private var transcriptSection: some View {
         if controller.turns.isEmpty {
-            ContentUnavailableView {
-                Label(emptyTranscriptTitle, systemImage: "bubble.left.and.text.bubble.right")
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                Text(emptyTranscriptTitle)
+                    .brevFont(.subheadline)
+                    .fontWeight(.medium)
                     .foregroundStyle(theme.textPrimary.color)
-            } description: {
                 Text(emptyTranscriptMessage)
+                    .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.bottom, BrevSpacing.xs)
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {

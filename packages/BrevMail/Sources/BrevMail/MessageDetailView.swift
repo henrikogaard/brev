@@ -2769,19 +2769,21 @@ public struct MessageDetailView: View {
             ))
             messageSecurityState = rendered.securityState
             isLoading = false
-            let importRequest = nextNativeHTMLImportRequest()
-            let importedHTML = await Self.renderHTML(
-                rendered.html,
-                useRichRenderer: usesRichHTMLBodyRenderer,
-                allowRemoteContent: allowsRemoteContent(
-                    html: rendered.html,
-                    senderEmail: header.from.email
-                ),
-                stripTrackingPixels: importRequest.stripTrackingPixels
-            )
-            guard canApplyOrFinishLoad(request) else { return }
-            if canApplyNativeHTMLImport(importRequest) {
-                renderedHTML = importedHTML
+            if !usesRichHTMLBodyRenderer {
+                let importRequest = nextNativeHTMLImportRequest()
+                let importedHTML = await Self.renderHTML(
+                    rendered.html,
+                    useRichRenderer: false,
+                    allowRemoteContent: allowsRemoteContent(
+                        html: rendered.html,
+                        senderEmail: header.from.email
+                    ),
+                    stripTrackingPixels: importRequest.stripTrackingPixels
+                )
+                guard canApplyOrFinishLoad(request) else { return }
+                if canApplyNativeHTMLImport(importRequest) {
+                    renderedHTML = importedHTML
+                }
             }
             if MessageOpenRenderCompletionPolicy.stage(
                 hasHTML: rendered.html != nil,
@@ -2871,19 +2873,21 @@ public struct MessageDetailView: View {
                     rendered: rendered.replacingHTML(resolvedHTML),
                     fallbackSnippet: header.snippet
                 ))
-                let importRequest = nextNativeHTMLImportRequest()
-                let importedHTML = await Self.renderHTML(
-                    resolvedHTML,
-                    useRichRenderer: usesRichHTMLBodyRenderer,
-                    allowRemoteContent: allowsRemoteContent(
-                        html: resolvedHTML,
-                        senderEmail: header.from.email
-                    ),
-                    stripTrackingPixels: importRequest.stripTrackingPixels
-                )
-                guard !Task.isCancelled, canApplyPostVisibleResponse(request) else { return }
-                if canApplyNativeHTMLImport(importRequest) {
-                    renderedHTML = importedHTML
+                if !usesRichHTMLBodyRenderer {
+                    let importRequest = nextNativeHTMLImportRequest()
+                    let importedHTML = await Self.renderHTML(
+                        resolvedHTML,
+                        useRichRenderer: false,
+                        allowRemoteContent: allowsRemoteContent(
+                            html: resolvedHTML,
+                            senderEmail: header.from.email
+                        ),
+                        stripTrackingPixels: importRequest.stripTrackingPixels
+                    )
+                    guard !Task.isCancelled, canApplyPostVisibleResponse(request) else { return }
+                    if canApplyNativeHTMLImport(importRequest) {
+                        renderedHTML = importedHTML
+                    }
                 }
             }
             guard !Task.isCancelled, canApplyPostVisibleResponse(request) else { return }

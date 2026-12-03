@@ -74,6 +74,7 @@ enum MessageRemoteContentDetector {
     private static let reportCache: NSCache<NSString, CachedReport> = {
         let cache = NSCache<NSString, CachedReport>()
         cache.countLimit = 64
+        cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
 
@@ -90,7 +91,7 @@ enum MessageRemoteContentDetector {
                 likelyTrackerCount: assets.filter(\.isLikelyTracker).count,
                 hosts: Set(assets.map(\.host)).sorted()
             )
-        reportCache.setObject(CachedReport(report), forKey: key)
+        reportCache.setObject(CachedReport(report), forKey: key, cost: html.utf8.count)
         return report
     }
 
@@ -102,6 +103,7 @@ enum MessageRemoteContentDetector {
     private static let stripCache: NSCache<NSString, CachedStrip> = {
         let cache = NSCache<NSString, CachedStrip>()
         cache.countLimit = 64
+        cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
 
@@ -115,7 +117,7 @@ enum MessageRemoteContentDetector {
             return cached.result
         }
         let result = uncachedStrippingLikelyTrackers(html)
-        stripCache.setObject(CachedStrip(result), forKey: key)
+        stripCache.setObject(CachedStrip(result), forKey: key, cost: html.utf8.count + result.html.utf8.count)
         return result
     }
 
@@ -171,6 +173,7 @@ enum MessageRemoteContentDetector {
     private static let blockedImageCache: NSCache<NSString, CachedBlockedHTML> = {
         let cache = NSCache<NSString, CachedBlockedHTML>()
         cache.countLimit = 64
+        cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
 
@@ -372,33 +375,70 @@ enum MessageRemoteContentDetector {
             return attributes
         }
 
+        private static let cssCommentRegex = try? NSRegularExpression(pattern: #"/\*[\s\S]*?\*/"#)
+        private static let cssWidthRegex = try? NSRegularExpression(
+            pattern: #"(?<![-a-z])width\s*:\s*(\d+(?:\.\d+)?)(px|%)?(?![\w.%])\s*(!\s*important)?"#
+        )
+        private static let cssHeightRegex = try? NSRegularExpression(
+            pattern: #"(?<![-a-z])height\s*:\s*(\d+(?:\.\d+)?)(px|%)?(?![\w.%])\s*(!\s*important)?"#
+        )
+        private static let attrWidthRegex = try? NSRegularExpression(
+            pattern: #"\bwidth\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))"#,
+            options: [.caseInsensitive]
+        )
+        private static let attrHeightRegex = try? NSRegularExpression(
+            pattern: #"\bheight\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))"#,
+            options: [.caseInsensitive]
+        )
+
         /// An inline-CSS `width`/`height` in px (or unitless 0), ignoring
         /// `max-`/`min-` variants.
         private static func cssPixelSize(_ property: String, in html: String) -> Double? {
-            let pattern = #"(?<![-a-z])\#(property)\s*:\s*(\d+(?:\.\d+)?)(px|%)?(?![\w.%])\s*(!\s*important)?"#
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+            let regex: NSRegularExpression?
+            switch property {
+            case "width": regex = cssWidthRegex
+            case "height": regex = cssHeightRegex
+            default:
+                let pattern = #"(?<![-a-z])\#(property)\s*:\s*(\d+(?:\.\d+)?)(px|%)?(?![\w.%])\s*(!\s*important)?"#
+                regex = try? NSRegularExpression(pattern: pattern)
+            }
+            guard let regex else { return nil }
             // CSS comments are not declarations and may span lines. As in the
             // browser, a comment separates tokens: `1/**/px` is not `1px`.
-            let html = html.replacingOccurrences(of: #"/\*[\s\S]*?\*/"#, with: " ", options: .regularExpression)
-            let range = NSRange(html.startIndex ..< html.endIndex, in: html)
+            let cleanedHTML: String
+            if html.contains("/*"), let cssCommentRegex {
+                cleanedHTML = cssCommentRegex.stringByReplacingMatches(
+                    in: html,
+                    range: NSRange(html.startIndex ..< html.endIndex, in: html),
+                    withTemplate: " "
+                )
+            } else {
+                cleanedHTML = html
+            }
+            let range = NSRange(cleanedHTML.startIndex ..< cleanedHTML.endIndex, in: cleanedHTML)
             // As in the browser: the last `!important` declaration wins,
             // otherwise the last declaration.
-            let matches = regex.matches(in: html, range: range)
+            let matches = regex.matches(in: cleanedHTML, range: range)
             let important = matches.last { $0.range(at: 3).location != NSNotFound }
             guard let match = important ?? matches.last,
-                  let valueRange = Range(match.range(at: 1), in: html),
-                  let value = Double(html[valueRange]) else { return nil }
+                  let valueRange = Range(match.range(at: 1), in: cleanedHTML),
+                  let value = Double(cleanedHTML[valueRange]) else { return nil }
             // px counts as-is; `0`, `0px` and `0%` are all zero; any other
             // unit or percentage is not a known pixel size.
-            let unit = Range(match.range(at: 2), in: html).map { String(html[$0]) }
+            let unit = Range(match.range(at: 2), in: cleanedHTML).map { String(cleanedHTML[$0]) }
             return unit == "px" || value == 0 ? value : nil
         }
 
         private static func numericAttribute(_ name: String, in html: String) -> Int? {
-            let pattern = #"\b\#(name)\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))"#
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-                return nil
+            let regex: NSRegularExpression?
+            switch name {
+            case "width": regex = attrWidthRegex
+            case "height": regex = attrHeightRegex
+            default:
+                let pattern = #"\b\#(name)\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))"#
+                regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
             }
+            guard let regex else { return nil }
             let range = NSRange(html.startIndex ..< html.endIndex, in: html)
             guard let match = regex.firstMatch(in: html, range: range) else { return nil }
             for index in 1 ..< match.numberOfRanges {

@@ -52,6 +52,7 @@ struct SenderContextPanel: View {
     var contactActions: MailSenderContactActions?
 
     @State private var hoveredRecentItemID: SenderContextRecentItem.ID?
+    @State private var hoveredActionID: String?
     @State private var contactSheet: ContactSheet?
 
     /// The sheet the contact actions present.
@@ -358,34 +359,58 @@ struct SenderContextPanel: View {
     }
 
     private func actionsSection(for header: MessageHeader) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            MailContextSectionHeader(title: String(localized: "Actions", bundle: .module))
-
-            HStack(spacing: BrevSpacing.sm) {
-                Button(String(localized: "Reply", bundle: .module)) {
-                    composeActions.reply(header, sourceID: sourceID)
-                }
-                Button(String(localized: "Reply All", bundle: .module)) {
-                    composeActions.replyAll(header, sourceID: sourceID)
-                }
-                Button(String(localized: "Forward", bundle: .module)) {
-                    composeActions.forward(header, sourceID: sourceID)
-                }
-                Spacer(minLength: 0)
-            }
-
-            Button(String(localized: "Show all from sender", bundle: .module)) {
+        // Reply, Reply All, and Forward already live in the reader toolbar
+        // directly above; repeating them here as prominent bordered pills
+        // cluttered the inspector. Keep only sender-scoped rows styled calmly
+        // to match `recentSection`.
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            inspectorActionRow(
+                id: "show-all",
+                title: String(localized: "Show all from sender", bundle: .module),
+                systemImage: "magnifyingglass"
+            ) {
                 onShowAllFromSender(header.from.email)
             }
 
             contactActionRow(for: header)
         }
-        // Small controls, the size macOS inspectors use. At the default size
-        // four bordered buttons in a two-by-two block read as a form pasted
-        // into the column rather than as the tail of a panel.
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(theme.accent.color)
+    }
+
+    private func inspectorActionRow(
+        id: String,
+        title: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredActionID == id
+        return Button(action: action) {
+            HStack(spacing: BrevSpacing.sm) {
+                Image(systemName: systemImage)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .frame(width: 16, alignment: .center)
+                Text(title)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, BrevSpacing.xs)
+            .padding(.horizontal, BrevSpacing.sm)
+            .background(
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .fill(
+                        theme.textPrimary.color
+                            .opacity(isHovered ? MailContextSeparator.rowHoverOpacity : 0)
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -BrevSpacing.sm)
+        .onHover { isHovering in
+            hoveredActionID = isHovering ? id : nil
+        }
     }
 
     /// Open Contact / Add to Contacts for the sender (#10). Hidden
@@ -395,12 +420,18 @@ struct SenderContextPanel: View {
         if let actions = contactActions, actions.isAvailable {
             switch actions.state {
             case .existing(let contact):
-                Button(String(localized: "Open Contact", bundle: .module)) {
+                inspectorActionRow(
+                    id: "open-contact",
+                    title: String(localized: "Open Contact", bundle: .module),
+                    systemImage: "person.crop.circle"
+                ) {
                     contactSheet = .detail(contact)
                 }
             case .missing where actions.canAdd:
-                Button(
-                    String(localized: "Add to Contacts", bundle: .module)
+                inspectorActionRow(
+                    id: "add-contact",
+                    title: String(localized: "Add to Contacts", bundle: .module),
+                    systemImage: "person.crop.circle.badge.plus"
                 ) {
                     contactSheet = .create(
                         actions.draftForNewContact(

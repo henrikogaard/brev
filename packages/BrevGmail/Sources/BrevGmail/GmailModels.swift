@@ -256,6 +256,53 @@ extension GmailMessage {
             sizeEstimate: sizeEstimate
         )
     }
+
+    /// Strips inline MIME `body.data` payloads from text/HTML parts and parts
+    /// carrying a provider `attachmentID` while retaining headers, attachment
+    /// structure, and inline-only attachment/CID bytes that have no provider
+    /// `attachmentID` (and therefore cannot be re-downloaded via `getAttachment`).
+    func strippingInlineBodyData() -> GmailMessage {
+        guard let payload else { return self }
+        return GmailMessage(
+            id: id,
+            threadID: threadID,
+            labelIDs: labelIDs,
+            snippet: snippet,
+            historyID: historyID,
+            internalDate: internalDate,
+            sizeEstimate: sizeEstimate,
+            payload: payload.strippingInlineBodyData(),
+            raw: nil
+        )
+    }
+}
+
+extension GmailMessagePart {
+    func strippingInlineBodyData() -> GmailMessagePart {
+        let hasProviderAttachmentID = body?.attachmentID.map { !$0.isEmpty } ?? false
+        let preservesInlineAttachmentData = resolvedAttachmentFilename != nil && !hasProviderAttachmentID
+        let strippedBody: GmailMessageBody? = body.flatMap { partBody in
+            if preservesInlineAttachmentData {
+                return partBody
+            }
+            if partBody.attachmentID == nil, partBody.size == nil {
+                return nil
+            }
+            return GmailMessageBody(
+                size: partBody.size,
+                data: nil,
+                attachmentID: partBody.attachmentID
+            )
+        }
+        return GmailMessagePart(
+            partID: partID,
+            mimeType: mimeType,
+            filename: filename,
+            headers: headers,
+            body: strippedBody,
+            parts: parts.map { $0.strippingInlineBodyData() }
+        )
+    }
 }
 
 /// A Gmail MIME part and its child parts.
