@@ -1536,17 +1536,27 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     private func applyStoreDelta(_ delta: GmailStoreDelta) async throws {
-        let acceleratedStore = store as? any GmailStoreAcceleratedRead
-        let priorVersion = await acceleratedStore?.currentMutationVersion()
-        try await store.apply(delta)
-        guard let acceleratedStore,
-              let priorVersion,
-              delta.upsertedLabels.isEmpty,
-              delta.removedLabelIDs.isEmpty
-        else { return }
-        let newVersion = await acceleratedStore.currentMutationVersion()
+        guard let acceleratedStore = store as? any GmailStoreAcceleratedRead else {
+            try await store.apply(delta)
+            return
+        }
+        guard let transition = try await acceleratedStore.applyReturningVersionTransition(delta) else {
+            lock.withLock { cachedHeaderIndex = nil }
+            return
+        }
+        guard delta.upsertedLabels.isEmpty, delta.removedLabelIDs.isEmpty else {
+            return
+        }
         lock.withLock {
-            guard var existing = cachedHeaderIndex, existing.version == priorVersion else { return }
+            guard var existing = cachedHeaderIndex else { return }
+            // Only advance the cached index in-place when this delta committed
+            // directly on top of the version the index reflects. If a concurrent
+            // reconcile or sibling write landed first, discard the stale index
+            // so the next read rebuilds with all interleaved changes.
+            guard existing.version == transition.before else {
+                cachedHeaderIndex = nil
+                return
+            }
             let labels = labelCatalog
             let labelNameByID = Self.labelNameMap(from: labels)
             existing.applyDelta(
@@ -1554,7 +1564,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                 removedMessageIDs: delta.removedMessageIDs,
                 labels: labels,
                 labelNameByID: labelNameByID,
-                newVersion: newVersion
+                newVersion: transition.after
             )
             cachedHeaderIndex = existing
         }

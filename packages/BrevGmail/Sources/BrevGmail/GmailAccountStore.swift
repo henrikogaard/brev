@@ -206,11 +206,27 @@ public protocol GmailReadCacheStore: GmailAccountStore {
     func removeAllCachedContent(accountID: String) async throws
 }
 
+/// Atomic before/after mutation version transition captured while applying one store delta.
+public struct GmailStoreVersionTransition: Sendable, Equatable {
+    /// Store mutation version immediately before the delta committed.
+    public let before: UInt64
+    /// Store mutation version immediately after the delta committed.
+    public let after: UInt64
+
+    /// Creates a version transition snapshot.
+    public init(before: UInt64, after: UInt64) {
+        self.before = before
+        self.after = after
+    }
+}
+
 /// Optional fast-path read seam for stores that support mutation-version
 /// tracking, batched ID lookup, and newest-first search scans.
 public protocol GmailStoreAcceleratedRead: GmailAccountStore {
     /// Monotonic counter incremented on every write to the store.
     func currentMutationVersion() async -> UInt64
+    /// Atomically applies `delta` and returns its exact before/after mutation version transition.
+    func applyReturningVersionTransition(_ delta: GmailStoreDelta) async throws -> GmailStoreVersionTransition?
     /// Fetches a batch of cached messages by ID in a single query.
     func messages(accountID: String, messageIDs: [String]) async throws -> [String: GmailMessage]
     /// Fetches the newest `limit` cached messages ordered by header date descending.
@@ -229,6 +245,12 @@ public protocol GmailStoreAcceleratedRead: GmailAccountStore {
 }
 
 public extension GmailStoreAcceleratedRead {
+    /// Default fallback applies `delta` without reporting an atomic version transition.
+    func applyReturningVersionTransition(_ delta: GmailStoreDelta) async throws -> GmailStoreVersionTransition? {
+        try await apply(delta)
+        return nil
+    }
+
     /// Default fallback returns an empty set when the store does not index body IDs.
     func cachedBodyMessageIDs(accountID _: String) async throws -> Set<String> {
         []
@@ -409,10 +431,19 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
     /// Applies a delta to a copied snapshot, committing only if validation and
     /// every record update succeeds.
     public func apply(_ delta: GmailStoreDelta) async throws {
+        _ = try await applyReturningVersionTransition(delta)
+    }
+
+    /// Atomically applies `delta` inside actor isolation and returns the exact
+    /// before/after mutation version transition.
+    public func applyReturningVersionTransition(
+        _ delta: GmailStoreDelta
+    ) async throws -> GmailStoreVersionTransition? {
         try validate(accountID: delta.accountID)
         guard var current = snapshots[delta.accountID] else {
             throw GmailAccountStoreError.accountMismatch
         }
+        let versionBefore = mutationVersion
         var labels = Dictionary(uniqueKeysWithValues: current.labels.map { ($0.id, $0) })
         var messages = Dictionary(uniqueKeysWithValues: current.messages.map { ($0.id, $0) })
         for label in delta.upsertedLabels {
@@ -454,6 +485,7 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
             || !delta.removedMessageIDs.isEmpty {
             mutationVersion &+= 1
         }
+        return GmailStoreVersionTransition(before: versionBefore, after: mutationVersion)
     }
 
     /// Lists account messages.

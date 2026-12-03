@@ -183,25 +183,25 @@ echo "    OK (native title removal with macOS 14 fallback)"
 echo "==> mail root pane contract"
 require_multiline_pattern "static func folderSidebar\\(platform: MailPanePlatform\\)[[:space:]]*->[[:space:]]*MailPaneColumnWidth\\?[[:space:]]*\\{[[:space:]]*switch platform" \
   "$MAIL_PANE_SURFACE_FILE" \
-  "expected sidebar layout policy to keep a 200px compact minimum"
-require_pattern "MailPaneColumnWidth\\(minimum: 200, ideal: 240" \
+  "expected sidebar layout policy to keep a 180px compact minimum"
+require_pattern "MailPaneColumnWidth\\(minimum: 180, ideal: 220" \
   "$MAIL_PANE_SURFACE_FILE" \
-  "expected sidebar layout policy to keep a 200px compact minimum"
+  "expected sidebar layout policy to keep a 180px compact minimum"
 # Column sizing now belongs to the split-view policy. A second content frame
 # competes with AppKit's divider sizing, so check the policy and its application.
-require_pattern "MailPaneColumnWidth\\(minimum: 320, ideal: 420" \
+require_pattern "MailPaneColumnWidth\\(minimum: 260, ideal: 360" \
   "$MAIL_PANE_SURFACE_FILE" \
-  "expected message list to keep a 320px compact minimum"
+  "expected message list to keep a 260px compact minimum"
 require_pattern "\\.brevMailPaneColumnWidth\\(messageListColumnWidth\\)" \
   "$MAIL_ROOT_FILE" \
   "expected message list to apply its split-view column width policy"
 require_pattern "static func readerMinimumWidth" \
   "$MAIL_PANE_SURFACE_FILE" \
   "expected reading pane policy to define a compact minimum"
-require_multiline_pattern "case \\.macOS:[[:space:]]*420" \
+require_multiline_pattern "case \\.macOS:[[:space:]]*300" \
   "$MAIL_PANE_SURFACE_FILE" \
-  "expected reading pane detail to keep a 420px compact minimum"
-mail_required_width=$((200 + 320 + 420))
+  "expected reading pane detail to keep a 300px compact minimum"
+mail_required_width=$((180 + 260 + 300))
 require_fit "mail root panes" "$mail_required_width" "$WIDTH"
 echo "    OK (${mail_required_width}px <= ${WIDTH}px)"
 

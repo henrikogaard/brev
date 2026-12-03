@@ -128,7 +128,16 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     /// Atomically applies one history delta.
     public func apply(_ delta: GmailStoreDelta) async throws {
         try validate(accountID: delta.accountID)
-        try applySynchronously(delta)
+        _ = try applySynchronously(delta)
+    }
+
+    /// Atomically applies one history delta and returns its exact before/after
+    /// mutation version transition captured inside the SQLite write lock.
+    public func applyReturningVersionTransition(
+        _ delta: GmailStoreDelta
+    ) async throws -> GmailStoreVersionTransition? {
+        try validate(accountID: delta.accountID)
+        return try applySynchronously(delta)
     }
 
     /// Lists account-wide messages in stable Gmail-ID order.
@@ -862,8 +871,9 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         }
     }
 
-    private func applySynchronously(_ delta: GmailStoreDelta) throws {
+    private func applySynchronously(_ delta: GmailStoreDelta) throws -> GmailStoreVersionTransition {
         try lock.withLock {
+            let versionBefore = mutationVersion
             try begin()
             do {
                 guard try accountExists(accountID: delta.accountID) else {
@@ -905,6 +915,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                     || !delta.removedMessageIDs.isEmpty {
                     mutationVersion &+= 1
                 }
+                return GmailStoreVersionTransition(before: versionBefore, after: mutationVersion)
             } catch {
                 try? rollback()
                 throw normalized(error)

@@ -103,6 +103,35 @@ struct GmailAPIMutationTests {
         let repeatBodyHits = try await backend.search(SearchQuery(text: "fakturagrunnlag", execution: .cacheOnly))
         #expect(repeatBodyHits.map(\.id) == ["m2"])
         #expect(await countingStore.cachedBodiesCallCount == 1)
+
+        // An interleaved background write landing before a foreground delta commits
+        // changes the atomic version transition's `before`, so `applyStoreDelta`
+        // invalidates instead of masking the newly synchronized message.
+        let backgroundSyncedMessage = GmailMessage(
+            id: "m3",
+            threadID: "t3",
+            labelIDs: ["INBOX", "UNREAD"],
+            snippet: "Arrived via background reconcile",
+            internalDate: "1735689800000",
+            payload: GmailMessagePart(headers: [
+                GmailMessageHeader(name: "From", value: "Alice <alice@example.com>"),
+                GmailMessageHeader(name: "Subject", value: "Background arrival")
+            ])
+        )
+        await countingStore.setBeforeNextDeltaHook { [baseStore] in
+            try await baseStore.apply(GmailStoreDelta(
+                accountID: Self.account.id,
+                upsertedMessages: [backgroundSyncedMessage]
+            ))
+        }
+        try await mailBackend.setRead(false, for: ["m1"])
+        let afterInterleaved = try await backend.search(SearchQuery(
+            from: "alice@example.com",
+            isUnread: true,
+            execution: .cacheOnly
+        ))
+        #expect(Set(afterInterleaved.map(\.id)) == ["m1", "m3"])
+        #expect(await countingStore.newestCachedMessagesCallCount == 2)
     }
 
     @Test("archive and move use canonical labels without dropping unrelated labels")
@@ -464,15 +493,28 @@ private actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcce
     private let base: InMemoryGmailAccountStore
     private(set) var newestCachedMessagesCallCount = 0
     private(set) var cachedBodiesCallCount = 0
+    private var beforeNextDeltaHook: (@Sendable () async throws -> Void)?
 
     init(base: InMemoryGmailAccountStore) {
         self.base = base
+    }
+
+    func setBeforeNextDeltaHook(_ hook: (@Sendable () async throws -> Void)?) {
+        beforeNextDeltaHook = hook
     }
 
     func removeAccount(accountID: String) async throws { try await base.removeAccount(accountID: accountID) }
     func accountState(accountID: String) async throws -> GmailAccountState? { try await base.accountState(accountID: accountID) }
     func replaceSnapshot(_ snapshot: GmailAccountSnapshot) async throws { try await base.replaceSnapshot(snapshot) }
     func apply(_ delta: GmailStoreDelta) async throws { try await base.apply(delta) }
+    func applyReturningVersionTransition(_ delta: GmailStoreDelta) async throws -> GmailStoreVersionTransition? {
+        if let hook = beforeNextDeltaHook {
+            beforeNextDeltaHook = nil
+            try await hook()
+        }
+        return try await base.applyReturningVersionTransition(delta)
+    }
+
     func messages(accountID: String) async throws -> [GmailMessage] { try await base.messages(accountID: accountID) }
     func cachedSearchPage(accountID: String, afterMessageID: String?, limit: Int) async throws -> [GmailMessage] {
         try await base.cachedSearchPage(accountID: accountID, afterMessageID: afterMessageID, limit: limit)
