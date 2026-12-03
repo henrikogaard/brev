@@ -17,6 +17,7 @@ import Foundation
 struct MailboxChatScopeContext: Equatable, Sendable {
     var senderEmail: String?
     var folder: Folder?
+    var folderDisplayName: String?
     var accountLabel: String?
     var sourceID: MailSourceID?
     /// The sender's display name, when the message carries one; the sender chip
@@ -64,18 +65,29 @@ struct MailboxChatScopeContext: Equatable, Sendable {
     func chipTitle(for kind: MailboxChatScopeChipKind) -> String {
         switch kind {
         case .sender:
-            senderEmail ?? String(localized: "Sender", bundle: .module)
+            return senderEmail ?? String(localized: "Sender", bundle: .module)
         case .folder:
-            folder?.name ?? String(localized: "Folder", bundle: .module)
+            if let folderDisplayName,
+               !folderDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return folderDisplayName
+            }
+            if let folder {
+                return FolderAliasPreferencesPolicy.standardDisplayName(for: folder.role) ?? folder.name
+            }
+            return String(localized: "Folder", bundle: .module)
         case .account:
-            String(localized: "All folders", bundle: .module)
+            return String(localized: "All folders", bundle: .module)
         }
     }
 
+    private static let automatedLocalParts: Set<String> = [
+        "noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "do_not_reply",
+    ]
+
     /// Compact chip caption: full addresses get clipped mid-domain in the
-    /// narrow column, so the sender chip carries the display name (or the local
-    /// part when there is none) while the complete address stays on the
-    /// accessibility label.
+    /// narrow column, so the sender chip carries the display name (or a clean
+    /// domain/local-part fallback when there is none) while the complete address
+    /// stays on the accessibility label.
     func chipShortTitle(for kind: MailboxChatScopeChipKind) -> String {
         switch kind {
         case .sender:
@@ -83,8 +95,14 @@ struct MailboxChatScopeContext: Equatable, Sendable {
             if let name = senderName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
                 return name
             }
-            return senderEmail.split(separator: "@").first.map(String.init)
-                ?? senderEmail
+            let parts = senderEmail.split(separator: "@", maxSplits: 1)
+            let localPart = parts.first.map(String.init) ?? senderEmail
+            if Self.automatedLocalParts.contains(localPart.lowercased()),
+               parts.count == 2,
+               !parts[1].isEmpty {
+                return String(parts[1])
+            }
+            return localPart
         case .folder, .account:
             return chipTitle(for: kind)
         }

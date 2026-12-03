@@ -278,8 +278,17 @@ public final class MailNavigationState {
     public var currentFolderHeaders: [MessageHeader] {
         didSet {
             if !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
+            let nonEmpty = !currentFolderHeaders.isEmpty
+            if nonEmpty != hasCurrentFolderHeaders {
+                hasCurrentFolderHeaders = nonEmpty
+            }
         }
     }
+
+    /// Lightweight presence flag updated only when `currentFolderHeaders` transitions
+    /// between empty and non-empty, so root views can check usability without
+    /// invalidating on every scroll pagination page.
+    public private(set) var hasCurrentFolderHeaders = false
 
     /// Lazily built position of each header ID (first occurrence wins, as
     /// with `first(where:)`). The reader reads `selectedHeader` several times
@@ -426,6 +435,7 @@ public final class MailNavigationState {
         self.composeReplyMode = composeReplyMode
         self.composeSourceID = composeSourceID
         self.currentFolderHeaders = currentFolderHeaders
+        hasCurrentFolderHeaders = !currentFolderHeaders.isEmpty
         self.bulkSelection = bulkSelection
         self.reloadRequestID = reloadRequestID
     }

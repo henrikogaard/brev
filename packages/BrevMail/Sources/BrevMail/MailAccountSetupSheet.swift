@@ -58,19 +58,29 @@ public struct MailAccountSetupSheet: View {
             )
         } else if session.canUseJMAPAccountSetup, !isReauth {
             VStack(spacing: 0) {
+                #if os(macOS)
+                unifiedHeader
+                #endif
                 protocolSwitcher
                 Group {
+                    #if os(macOS)
+                    let hidesEmbeddedHeader = true
+                    #else
+                    let hidesEmbeddedHeader = false
+                    #endif
                     switch selectedProtocol {
                     case .imapSMTP:
                         IMAPAccountSetupSheet(
                             session: session,
                             initialEmailAddress: initialEmailAddress,
+                            hidesHeader: hidesEmbeddedHeader,
                             onClose: onClose
                         )
                     case .jmap:
                         JMAPAccountSetupView(
                             session: session,
                             initialEmailAddress: initialEmailAddress,
+                            hidesHeader: hidesEmbeddedHeader,
                             onClose: onClose
                         )
                     }
@@ -86,6 +96,39 @@ public struct MailAccountSetupSheet: View {
         }
     }
 
+    #if os(macOS)
+    private var unifiedHeader: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            HStack(alignment: .top, spacing: BrevSpacing.md) {
+                BrevBrandIcon(size: 32, cornerRadius: BrevRadius.sm)
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    Text("Add mail account", bundle: .module)
+                        .brevFont(.title)
+                        .foregroundStyle(theme.textPrimary.color)
+                    Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Label {
+                Text(verbatim: IMAPAccountSetupPresentation.keychainPrivacyNote)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "lock")
+                    .foregroundStyle(theme.textTertiary.color)
+            }
+        }
+        .frame(maxWidth: 520, alignment: .leading)
+        .padding(.horizontal, BrevSpacing.xl)
+        .padding(.top, BrevSpacing.xl)
+        .padding(.bottom, BrevSpacing.md)
+        .frame(maxWidth: .infinity)
+    }
+    #endif
+
     private var protocolSwitcher: some View {
         HStack {
             Picker(
@@ -99,10 +142,14 @@ public struct MailAccountSetupSheet: View {
             .labelsHidden()
             .frame(maxWidth: 280)
         }
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.top, BrevSpacing.md)
-        .padding(.bottom, BrevSpacing.xs)
-        .frame(maxWidth: .infinity)
-        .background(theme.bgPrimary.color)
+        .padding(.horizontal, BrevSpacing.xl)
+        #if os(macOS)
+            .padding(.bottom, BrevSpacing.md)
+        #else
+            .padding(.top, BrevSpacing.md)
+            .padding(.bottom, BrevSpacing.xs)
+        #endif
+            .frame(maxWidth: .infinity)
+            .background(theme.bgPrimary.color)
     }
 }

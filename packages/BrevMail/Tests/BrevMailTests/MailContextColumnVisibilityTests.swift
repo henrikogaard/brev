@@ -58,7 +58,7 @@ struct MailContextColumnVisibilityTests {
     #if os(macOS)
     @Test("AI Sidebar starts with room for sender context")
     func aiSidebarDefaultSenderContextHeight() {
-        #expect(MailContextPanelSplitPolicy.defaultSenderHeight == 240)
+        #expect(MailContextPanelSplitPolicy.defaultSenderHeight == 330)
     }
     #endif
 

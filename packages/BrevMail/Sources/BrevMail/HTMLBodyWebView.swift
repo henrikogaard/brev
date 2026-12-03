@@ -568,7 +568,7 @@ extension WebViewRepresentable {
                 // Wrapping is pure string/regex work over the whole body;
                 // keep it off the main actor so paint isn't blocked on it.
                 let document = HTMLBodyDocument.wrap(
-                    plan.bodyHTML(originalHTML: html, stripTrackingPixels: stripTrackingPixels),
+                    plan.renderedBodyHTML(originalHTML: html, stripTrackingPixels: stripTrackingPixels),
                     style: style
                 )
                 await MainActor.run {
@@ -715,6 +715,22 @@ enum HTMLBodyLoadPlan: Equatable {
         case .blockedFallback:
             return HTMLBodyDocument.remoteContentBlockedFallback()
         }
+    }
+
+    /// Document HTML handed to `WKWebView` for rendering. When remote subresources
+    /// are blocked by `WKContentRuleList`, remote `<img>` elements are also replaced
+    /// with borderless alt-text spans (or omitted if empty/tracker) so WebKit does
+    /// not draw harsh broken-image boxes in dark mode.
+    func renderedBodyHTML(originalHTML: String, stripTrackingPixels: Bool = true) -> String {
+        let baseHTML = bodyHTML(originalHTML: originalHTML, stripTrackingPixels: stripTrackingPixels)
+        guard case .original(blocksRemoteSubresources: true) = self else {
+            return baseHTML
+        }
+        let rewritten = MessageRemoteContentDetector.replacingBlockedRemoteImages(baseHTML)
+        if rewritten != baseHTML, !HTMLBodyDocument.containsHTMLMarkup(rewritten) {
+            return rewritten + "<span></span>"
+        }
+        return rewritten
     }
 }
 

@@ -329,6 +329,23 @@ struct MessageTrackerStripTests {
         #expect(blocked.bodyHTML(originalHTML: html) == html)
     }
 
+    @Test("blocked remote images become borderless alt spans while cid and data images stay intact")
+    func blockedRemoteImagesRewriteCleanly() {
+        let html = """
+        <img src="https://example.com/logo.png" alt="App Store Connect" width="120" height="40">
+        <img src="https://example.com/spacer.gif" alt="" width="1" height="1">
+        <img src="cid:inline-1" alt="Inline">
+        <img src="data:image/png;base64,AAAA" alt="Data">
+        """
+        let blocked = HTMLBodyLoadPlan.resolve(allowRemoteContent: false, blockerAvailable: true)
+        let rendered = blocked.renderedBodyHTML(originalHTML: html)
+        #expect(rendered.contains(#"<span class="brev-blocked-img">App Store Connect</span>"#))
+        #expect(!rendered.contains("example.com/logo.png"))
+        #expect(!rendered.contains("example.com/spacer.gif"))
+        #expect(rendered.contains(#"src="cid:inline-1""#))
+        #expect(rendered.contains(#"src="data:image/png;base64,AAAA""#))
+    }
+
     @Test("the reader note accurately counts blocked and unblocked trackers")
     func readerNote() {
         #expect(MessageTrackerNote.text(trackerCount: 0, strippingEnabled: true) == nil)

@@ -132,6 +132,9 @@ struct UnifiedInboxListView: View {
     @State private var followUpReminderIndex = FollowUpReminderIndex(
         settings: FollowUpSettings.load()
     )
+    /// Cached sign-in code settings refreshed on `UserDefaults` changes instead of
+    /// decoding from `UserDefaults.standard` on every list body evaluation.
+    @State private var signInCodeSettings = SignInCodeSettings.load(from: .standard)
     /// Progressive disclosure for unified search execution chips.
     @State private var isSearchOptionsExpanded = false
 
@@ -306,7 +309,22 @@ struct UnifiedInboxListView: View {
         return result
     }
 
+    private var showsRowSourceContext: Bool {
+        let distinctMailSources = Set(
+            sourceSections
+                .filter { $0.account.id != LocalMailBackend.accountID }
+                .map(\.id)
+        )
+        return distinctMailSources.count > 1
+    }
+
     private func rebuildUnifiedProactiveTriageThreadIndex() {
+        guard isUnifiedProactiveTriageActive else {
+            if unifiedTriageThreadIndex != .empty {
+                unifiedTriageThreadIndex = .empty
+            }
+            return
+        }
         unifiedTriageThreadIndex = ProactiveTriageThreadIndex.build(
             items: items,
             excludedFolderIDsByAccountID: excludedFolderIDsByAccountID()
@@ -411,9 +429,17 @@ struct UnifiedInboxListView: View {
             }
             .onChange(of: aiEnabled) { _, newValue in
                 if !newValue { triageStore?.clearAll() }
+                rebuildUnifiedProactiveTriageThreadIndex()
             }
             .onChange(of: proactiveOnDeviceTriageEnabled) { _, newValue in
                 if !newValue { triageStore?.clearAll() }
+                rebuildUnifiedProactiveTriageThreadIndex()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                let latest = SignInCodeSettings.load(from: .standard)
+                if latest != signInCodeSettings {
+                    signInCodeSettings = latest
+                }
             }
             .onChange(of: items) { _, _ in
                 rebuildUnifiedProactiveTriageThreadIndex()
@@ -535,7 +561,7 @@ struct UnifiedInboxListView: View {
                         navigation.mailboxFilter = smartView?.query ?? .none
                     }
                 } else {
-                    let signInCodeSettings = SignInCodeSettings.load(from: .standard)
+                    let signInCodeSettings = signInCodeSettings
                     let accountDotColorsByAccountID = makeAccountDotColorsByAccountID()
                     Group {
                         ScrollViewReader { proxy in
@@ -587,7 +613,9 @@ struct UnifiedInboxListView: View {
                             }
                             .listStyle(.plain)
                             .scrollContentBackground(.hidden)
-                            .environment(\.defaultMinListRowHeight, 1)
+                            // Keep a realistic row-height floor for date headers (~26 pt)
+                            // so NSTableView does not collapse row estimation to 1 pt.
+                            .environment(\.defaultMinListRowHeight, 26)
                             #if os(macOS)
                                 .scrollClipDisabled()
                             #endif
@@ -1855,7 +1883,7 @@ struct UnifiedInboxListView: View {
             textSize: mailboxTextSize,
             density: mailboxListDensity,
             showsAbsoluteArrivalTime: showAbsoluteArrivalTime,
-            sourceContext: item.sourceContext,
+            sourceContext: showsRowSourceContext ? item.sourceContext : nil,
             accountDotColor: accountDotColor,
             matchedAttachmentName: searchProgress.matchedAttachmentName(
                 for: item.header.id,
@@ -1897,8 +1925,7 @@ struct UnifiedInboxListView: View {
                 )
             }
         }
-        .help("\(item.sourceTitle)\n\(item.sourceSubtitle)")
-        .accessibilityHint(item.sourceSubtitle)
+        .accessibilityHint(showsRowSourceContext ? item.sourceSubtitle : "")
         .draggable(item.dragRepresentation)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(selectedRowID == item.id ? .hidden : rowSeparatorVisibility)

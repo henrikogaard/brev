@@ -120,7 +120,7 @@ enum MailActivityRoutingPolicy {
 
 /// Keeps Spotlight indexing/continuation and Handoff continuation cleanly isolated from `BrevMailRootView`.
 struct MailRootSystemIntegrationModifier: ViewModifier {
-    let currentFolderHeaders: [MessageHeader]
+    let navigation: MailNavigationState
     let onIndexHeaders: ([MessageHeader]) -> Void
     let onSpotlightSettingsChanged: () -> Void
     let onSpotlightActivity: (CoreSpotlightItemIdentifier) -> Void
@@ -129,8 +129,11 @@ struct MailRootSystemIntegrationModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: currentFolderHeaders) { _, headers in
-                onIndexHeaders(headers)
+            .background {
+                SpotlightHeaderIndexObserver(
+                    navigation: navigation,
+                    onIndexHeaders: onIndexHeaders
+                )
             }
             .onReceive(
                 NotificationCenter.default.publisher(for: .brevSpotlightIndexingSettingsDidChange)
@@ -150,6 +153,22 @@ struct MailRootSystemIntegrationModifier: ViewModifier {
             .onContinueUserActivity(BrevHandoffActivity.composeType) { activity in
                 guard let payload = BrevHandoffActivity.composePayload(from: activity) else { return }
                 onComposeHandoff(payload)
+            }
+    }
+}
+
+/// Observes `navigation.currentFolderHeaders` in a zero-layout leaf view so
+/// scroll pagination does not invalidate `BrevMailRootView`'s 3-pane split view.
+private struct SpotlightHeaderIndexObserver: View {
+    let navigation: MailNavigationState
+    let onIndexHeaders: ([MessageHeader]) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: navigation.currentFolderHeaders) { _, headers in
+                onIndexHeaders(headers)
             }
     }
 }

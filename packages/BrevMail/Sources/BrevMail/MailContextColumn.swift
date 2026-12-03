@@ -89,9 +89,11 @@ struct MailContextColumn: View {
                     MailboxChatPanel(
                         scope: mailboxChatScope,
                         sourceID: sourceID,
+                        senderDisplayName: resolvedSenderDisplayName,
                         aiBackend: aiBackend,
                         actionFolders: actionFolders,
                         focusedFolder: focusedFolder,
+                        focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
                         actionSourceScope: actionSourceScope,
                         executeAction: executeAction,
                         search: mailboxChatSearch,
@@ -209,6 +211,17 @@ struct MailContextColumn: View {
         .joined(separator: "|")
     }
 
+    private var resolvedSenderDisplayName: String? {
+        if case .loaded(_, let snapshot) = senderPanelState {
+            let candidate = snapshot.identity.contactDisplayName ?? snapshot.identity.displayName
+            if !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               candidate.caseInsensitiveCompare(snapshot.identity.email) != .orderedSame {
+                return candidate
+            }
+        }
+        return selectedHeader?.from.name
+    }
+
     private var mailboxChatScope: MailboxChatScope {
         MailContextColumnScopePolicy.chatScope(
             selectedHeader: selectedHeader,
@@ -236,7 +249,10 @@ struct MailContextColumn: View {
             return
         }
         guard let backend else {
-            senderPanelState = .failed(selectedHeader, "No backend is available for the current selection.")
+            senderPanelState = .failed(
+                selectedHeader,
+                String(localized: "No backend is available for the current selection.", bundle: .module)
+            )
             return
         }
 
@@ -296,7 +312,7 @@ struct MailContextColumn: View {
 
 /// Sizing rules for the vertically resizable panes in the AI Sidebar.
 enum MailContextPanelSplitPolicy {
-    static let defaultSenderHeight: CGFloat = 240
+    static let defaultSenderHeight: CGFloat = 330
     static let senderMinimumHeight: CGFloat = 180
     static let chatMinimumHeight: CGFloat = 220
     static let resizeHandleHeight: CGFloat = 10
@@ -387,7 +403,6 @@ struct MailContextColumnEdge: View {
             // The six-point hit target must own its backdrop. A transparent
             // gutter exposed AppKit's window backing as a full-height white bar.
             .background(BrevWindowSurfaceBackground(role: .sidebar))
-            .ignoresSafeArea(.container, edges: .top)
             .accessibilityHidden(true)
     }
 }
@@ -404,7 +419,9 @@ enum SenderContextPanelStatePolicy {
             }
             return .loaded(selectedHeader, snapshot)
         case .failure(let error):
-            let message = error.localizedDescription.isEmpty ? "Unknown error" : error.localizedDescription
+            let message = error.localizedDescription.isEmpty
+                ? String(localized: "Unknown error.", bundle: .module)
+                : error.localizedDescription
             return .failed(selectedHeader, message)
         }
     }
@@ -429,27 +446,6 @@ struct MailContextInspectorModifier: ViewModifier {
     var onOpenSettings: (() -> Void)?
     var contactActions: MailSenderContactActions?
 
-    // Scene-scoped so each mail window keeps its own AI Sidebar width.
-    @SceneStorage("mail.context.columnWidth")
-    private var storedColumnWidth = Double(MailPaneColumnWidthPolicy.mailContextDefaultWidth)
-    @State private var columnResize = MailContextColumnResizeState()
-    @State private var isColumnResizeHandleHovered = false
-    @State private var isColumnResizeCursorPushed = false
-    @Environment(\.brevTheme) private var theme
-
-    // Freeze-and-reveal transition state. While the window animates its
-    // width, the mail content is pinned at its pre-toggle width and the
-    // column sits fully laid out after it, so the only thing that moves on
-    // screen is the window edge sweeping across static content. Animating
-    // the content alongside the window is not an option: the SwiftUI layout
-    // clock and the AppKit window-animation clock tick out of phase, and the
-    // per-frame width mismatch makes the whole content jitter horizontally
-    // (measured at up to ±21pt with matched 0.25s ease-in-out curves).
-    @State private var isColumnMounted = false
-    @State private var frozenContentWidth: CGFloat?
-    @State private var contentWidthMeasurement = MailContextContentWidthMeasurement()
-    @State private var unfreezeTask: Task<Void, Never>?
-
     @ViewBuilder
     func body(content: Content) -> some View {
         let columnExecuteAction: MailboxChatActionExecute? = executeAction.map { executeAction in
@@ -459,189 +455,33 @@ struct MailContextInspectorModifier: ViewModifier {
         }
 
         if platform == .macOS, let width = MailPaneColumnWidthPolicy.mailContext(platform: platform) {
-            let columnWidth = MailContextColumnWidthPolicy.width(
-                preferred: columnResize.width ?? CGFloat(storedColumnWidth),
-                bounds: width
-            )
-
-            HStack(spacing: 0) {
-                content
-                    // One flexible frame for both states so the content's view
-                    // identity is stable across freeze/unfreeze. Frozen: an
-                    // exact width. Unfrozen: greedy, as before.
-                    .frame(
-                        minWidth: frozenContentWidth,
-                        idealWidth: frozenContentWidth,
-                        maxWidth: frozenContentWidth ?? .infinity,
-                        maxHeight: .infinity
+            content
+                .inspector(isPresented: $isPresented) {
+                    MailContextColumn(
+                        selectedHeader: selectedHeader,
+                        sourceID: sourceID,
+                        backend: backend,
+                        aiBackend: aiBackend,
+                        actionFolders: actionFolders,
+                        focusedFolder: focusedFolder,
+                        actionSourceScope: actionSourceScope,
+                        executeAction: columnExecuteAction,
+                        folderNameByID: folderNameByID,
+                        composeActions: composeActions,
+                        onOpenMessage: onOpenMessage,
+                        onShowAllFromSender: onShowAllFromSender,
+                        onOpenSettings: onOpenSettings,
+                        contactActions: contactActions
                     )
-                    .onGeometryChange(for: CGFloat.self) { proxy in
-                        proxy.size.width
-                    } action: { newWidth in
-                        contentWidthMeasurement.width = newWidth
-                    }
-
-                if isColumnMounted {
-                    HStack(spacing: 0) {
-                        columnResizeHandle(bounds: width, columnWidth: columnWidth)
-
-                        MailContextColumn(
-                            selectedHeader: selectedHeader,
-                            sourceID: sourceID,
-                            backend: backend,
-                            aiBackend: aiBackend,
-                            actionFolders: actionFolders,
-                            focusedFolder: focusedFolder,
-                            actionSourceScope: actionSourceScope,
-                            executeAction: columnExecuteAction,
-                            folderNameByID: folderNameByID,
-                            composeActions: composeActions,
-                            onOpenMessage: onOpenMessage,
-                            onShowAllFromSender: onShowAllFromSender,
-                            onOpenSettings: onOpenSettings,
-                            contactActions: contactActions
-                        )
-                        .frame(width: columnWidth)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .zIndex(1)
-                    // Invisible in the normal path (the removal happens while
-                    // the column is entirely beyond the window edge); a slide
-                    // when the window could not resize, so the column still
-                    // leaves gracefully instead of popping.
-                    .transition(.move(edge: .trailing))
+                    .inspectorColumnWidth(
+                        min: width.minimum,
+                        ideal: width.ideal,
+                        max: width.maximum
+                    )
                 }
-            }
-            // Leading-pinned, and while frozen the reported minimum width is
-            // zero so the overflowing (content + column) layout cannot force
-            // the window frame — the window animator alone decides how much
-            // of the column is revealed.
-            .frame(
-                minWidth: frozenContentWidth == nil ? nil : 0,
-                maxWidth: .infinity,
-                maxHeight: .infinity,
-                alignment: .leading
-            )
-            .task {
-                isColumnMounted = isPresented
-            }
-            .onChange(of: isPresented) { _, nowPresented in
-                beginTransition(opening: nowPresented)
-            }
-            .background {
-                MailContextWindowWidthAdjuster(
-                    isPresented: isPresented,
-                    columnWidth: columnWidth
-                )
-                .frame(width: 0, height: 0)
-            }
         } else {
             content
         }
     }
-
-    /// Starts the freeze-and-reveal transition for an open or close toggle.
-    ///
-    /// Opening: pin the content at its current width and mount the column
-    /// after it in the same transaction, so the finished layout exists
-    /// immediately and the animating window edge just reveals it. Closing:
-    /// pin the content and leave the column mounted so the shrinking window
-    /// conceals it, then unmount once the window has stopped moving.
-    /// Unfreezing is wrapped in an animation that is a geometric no-op when
-    /// the window resized fully, and smooths the residual reflow when it
-    /// could not (already at screen width, or the user had shrunk it).
-    private func beginTransition(opening: Bool) {
-        unfreezeTask?.cancel()
-        frozenContentWidth = contentWidthMeasurement.width
-        if opening {
-            isColumnMounted = true
-        }
-        unfreezeTask = Task { @MainActor in
-            let settle = MailContextWindowGrowthPolicy.animationDuration + 0.05
-            try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isColumnMounted = isPresented
-                frozenContentWidth = nil
-            }
-        }
-    }
-
-    /// The column's leading edge, as a drag handle.
-    ///
-    /// Same shape as the sender/chat splitter inside the column: the hairline is
-    /// what you see at rest, and a grabber appears under the pointer to answer
-    /// "can I drag this?" without competing when you are not.
-    private func columnResizeHandle(bounds: MailPaneColumnWidth, columnWidth: CGFloat) -> some View {
-        ZStack {
-            MailContextColumnEdge()
-
-            if isColumnResizeHandleHovered {
-                Capsule()
-                    .fill(theme.accent.color.opacity(0.62))
-                    .frame(width: 3, height: MailContextColumnWidthPolicy.grabberHeight)
-            }
-        }
-        .frame(maxHeight: .infinity)
-        .frame(width: MailContextColumnWidthPolicy.resizeHandleWidth)
-        .contentShape(Rectangle())
-        .onHover { isHovering in
-            isColumnResizeHandleHovered = isHovering
-            guard isColumnResizeCursorPushed != isHovering else { return }
-            isColumnResizeCursorPushed = isHovering
-            if isHovering {
-                NSCursor.resizeLeftRight.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
-        .onDisappear {
-            guard isColumnResizeCursorPushed else { return }
-            NSCursor.pop()
-            isColumnResizeCursorPushed = false
-        }
-        .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { value in
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        columnResize.update(pointerX: value.location.x, startX: value.startLocation.x,
-                                            initialWidth: columnWidth, bounds: bounds)
-                    }
-                }
-                .onEnded { value in
-                    columnResize.update(pointerX: value.location.x, startX: value.startLocation.x,
-                                        initialWidth: columnWidth, bounds: bounds)
-                    if let finalWidth = columnResize.finish() {
-                        storedColumnWidth = Double(finalWidth)
-                    }
-                }
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "Resize AI Sidebar", bundle: .module))
-        .accessibilityHint(String(localized: "Drag left or right to resize the AI Sidebar.", bundle: .module))
-        .accessibilityAdjustableAction { direction in
-            let adjustment: CGFloat = switch direction {
-            case .increment: MailContextColumnWidthPolicy.keyboardAdjustment
-            case .decrement: -MailContextColumnWidthPolicy.keyboardAdjustment
-            @unknown default: 0
-            }
-            storedColumnWidth = Double(
-                MailContextColumnWidthPolicy.width(
-                    preferred: columnWidth + adjustment,
-                    bounds: bounds
-                )
-            )
-            columnResize = MailContextColumnResizeState()
-        }
-    }
-}
-
-/// Retains the latest geometry sample without invalidating the SwiftUI tree.
-/// The value is read only when an AI Sidebar open/close transition begins.
-@MainActor
-private final class MailContextContentWidthMeasurement {
-    var width: CGFloat = 0
 }
 #endif

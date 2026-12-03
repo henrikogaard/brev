@@ -32,6 +32,9 @@ struct InitialsAvatarContrastTests {
         #expect(InitialsAvatar.initials(displayName: "  grace_hopper-dev  ", email: "g@example.test") == "GH")
         #expect(InitialsAvatar.initials(displayName: nil, email: "first.last+tag@example.test") == "FL")
         #expect(InitialsAvatar.initials(displayName: "...", email: "...") == "?")
+        #expect(InitialsAvatar.initials(displayName: "\"Porkbun Support Dept.\"", email: "support@porkbun.com") == "PS")
+        #expect(InitialsAvatar.initials(displayName: "[GitHub] Actions", email: "actions@github.com") == "GA")
+        #expect(InitialsAvatar.initials(displayName: "---", email: "alice@example.test") == "A")
         #expect(InitialsAvatar.initials(displayName: "Ada Lovelace", email: "ada@example.test") == "AL")
 
         let firstIndex = InitialsAvatar.colorIndex(email: "Ada@Example.Test", paletteCount: 8)

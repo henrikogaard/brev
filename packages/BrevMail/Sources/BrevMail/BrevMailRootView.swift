@@ -1376,6 +1376,7 @@ public struct BrevMailRootView: View {
                     aiBackend: selectedAIBackend,
                     actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
                     focusedFolder: selectedFolder,
+                    focusedFolderDisplayName: selectedFolder.flatMap { mailContextFolderNameByID[$0.id] },
                     actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
                     executeAction: { plan in
                         try await executeMailboxAction(plan: plan)
@@ -2156,7 +2157,9 @@ public struct BrevMailRootView: View {
     private func showsRelatedConversationBar(fallbackHeader: MessageHeader?) -> Bool {
         guard hasValidSelectedSourceBackend,
               navigation.selectedHeader ?? fallbackHeader != nil else { return false }
-        return !RelatedConversationBarPresentation(controller: relatedConversation).isEmpty
+        // Only show the inline bar on macOS when a lookup is actively running,
+        // failed, or partial; idle "Load related mail" lives in the reader More menu.
+        return RelatedConversationBarPresentation(controller: relatedConversation).status != nil
     }
     #endif
 
@@ -3884,6 +3887,32 @@ public struct BrevMailRootView: View {
                                         .disabled(isMessageWorkBlocked)
                                     }
                                 }
+
+                                let relatedPresentation = RelatedConversationBarPresentation(
+                                    controller: relatedConversation
+                                )
+                                if relatedPresentation.actions.contains(.loadRelatedMail) {
+                                    Button {
+                                        relatedConversation.loadRelatedMail()
+                                    } label: {
+                                        Label(
+                                            String(localized: "Load related mail", bundle: .module),
+                                            systemImage: "arrow.triangle.2.circlepath"
+                                        )
+                                    }
+                                    .disabled(isMessageWorkBlocked)
+                                }
+                                if relatedPresentation.actions.contains(.includeSpamAndTrash) {
+                                    Button {
+                                        relatedConversation.includeSpamAndTrash()
+                                    } label: {
+                                        Label(
+                                            String(localized: "Include Spam and Trash", bundle: .module),
+                                            systemImage: "tray.full"
+                                        )
+                                    }
+                                    .disabled(isMessageWorkBlocked)
+                                }
                             }
 
                             if MailRootSettingsToolbarPolicy.showsSettingsButton(
@@ -4278,7 +4307,7 @@ public struct BrevMailRootView: View {
 
     private var systemIntegrationModifier: MailRootSystemIntegrationModifier {
         MailRootSystemIntegrationModifier(
-            currentFolderHeaders: navigation.currentFolderHeaders,
+            navigation: navigation,
             onIndexHeaders: { headers in indexVisibleCachedHeaders(headers) },
             onSpotlightSettingsChanged: { handleSpotlightSettingsChanged() },
             onSpotlightActivity: { itemID in
@@ -4539,7 +4568,23 @@ public struct BrevMailRootView: View {
     }
 
     private var mailContextFolderNameByID: [String: String] {
-        Dictionary(moveFolders(for: navigation.selectedSourceID).map { ($0.id, $0.name) }) { _, latest in latest }
+        let sourceID = navigation.selectedSourceID
+        let aliasPreferences = folderAliasPreferences
+        let capabilities = selectedBackend.capabilities
+        return Dictionary(
+            moveFolders(for: sourceID).map { folder in
+                (
+                    folder.id,
+                    FolderSidebarPresentation.displayName(
+                        for: folder,
+                        sourceID: sourceID,
+                        aliasPreferences: aliasPreferences,
+                        capabilities: capabilities
+                    )
+                )
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
     }
 
     private func mailboxActionFolders(for sourceID: MailSourceID?) -> [Folder] {
@@ -4745,7 +4790,7 @@ public struct BrevMailRootView: View {
             activeRefreshRequest: activeRefreshRequest,
             activeMailboxSwitchRequest: activeMailboxSwitchRequest,
             activeCommandMutationRequest: activeCommandMutationRequest,
-            hasUsableContent: !navigation.currentFolderHeaders.isEmpty || !visibleSourceSections.isEmpty
+            hasUsableContent: navigation.hasCurrentFolderHeaders || !visibleSourceSections.isEmpty
         )
     }
 

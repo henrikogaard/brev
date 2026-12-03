@@ -429,26 +429,35 @@ public struct IMAPFolderListing: Sendable, Hashable {
     static let junkFolderNames: Set<String> = [
         "junk", "spam", "junk e-mail", "junk email", "bulk mail",
     ]
-    static let archiveFolderNames: Set<String> = ["archive", "archives"]
+    static let archiveFolderNames: Set<String> = ["archive", "archives", "arkiv"]
     static let allMailFolderNames: Set<String> = [
         "all mail", "all messages", "all",
     ]
 
     static func role(for path: String, flags: Set<String>) -> FolderRole {
         let lowercasedPath = path.lowercased()
-        let lastComponent = (lowercasedPath
+        let components = lowercasedPath
             .components(separatedBy: CharacterSet(charactersIn: "/."))
-            .last ?? lowercasedPath)
-            .trimmingCharacters(in: .whitespaces)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let lastComponent = components.last ?? lowercasedPath
+        // Name-based fallback matching should only promote top-level folders
+        // (or immediate children of `INBOX` / `[Gmail]`), never deep custom
+        // subfolders such as `Arkiv/Archive` unless the server advertised the
+        // RFC 6154 special-use flag explicitly.
+        let allowsNameFallback = components.count <= 1
+            ||
+            (components
+                .count == 2 && (components[0] == "inbox" || components[0] == "[gmail]" || components[0] == "[google mail]"))
 
         if lowercasedPath == "inbox" { return .inbox }
-        if flags.contains("sent") || sentFolderNames.contains(lastComponent) { return .sent }
-        if flags.contains("drafts") || draftsFolderNames.contains(lastComponent) { return .drafts }
-        if flags.contains("trash") || trashFolderNames.contains(lastComponent) { return .trash }
-        if flags.contains("junk") || junkFolderNames.contains(lastComponent) { return .spam }
-        if flags.contains("archive") || archiveFolderNames.contains(lastComponent) { return .archive }
-        if flags.contains("all") || allMailFolderNames.contains(lastComponent) { return .allMail }
-        if flags.contains("starred") || lastComponent == "starred" { return .starred }
+        if flags.contains("sent") || (allowsNameFallback && sentFolderNames.contains(lastComponent)) { return .sent }
+        if flags.contains("drafts") || (allowsNameFallback && draftsFolderNames.contains(lastComponent)) { return .drafts }
+        if flags.contains("trash") || (allowsNameFallback && trashFolderNames.contains(lastComponent)) { return .trash }
+        if flags.contains("junk") || (allowsNameFallback && junkFolderNames.contains(lastComponent)) { return .spam }
+        if flags.contains("archive") || (allowsNameFallback && archiveFolderNames.contains(lastComponent)) { return .archive }
+        if flags.contains("all") || (allowsNameFallback && allMailFolderNames.contains(lastComponent)) { return .allMail }
+        if flags.contains("starred") || (allowsNameFallback && lastComponent == "starred") { return .starred }
         // Gmail's \Important is a message label, not a mailbox role. Keep the
         // listing custom so the label remains available through X-GM-LABELS
         // without inventing a folder semantic that the UI cannot act on.

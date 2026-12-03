@@ -17,6 +17,7 @@ import BrevDesign
 import BrevPlugins
 import BrevSettings
 import BrevThemes
+import Observation
 import SwiftUI
 #if canImport(AppKit)
 import AppKit
@@ -250,6 +251,9 @@ public struct MessageListView: View {
     @State private var blockedSenderEmailSet = Set(
         BlockedSendersSettings.load().blockedEmails.map { $0.lowercased() }
     )
+    /// Cached sign-in code settings refreshed on `UserDefaults` changes instead of
+    /// decoding from `UserDefaults.standard` on every list body evaluation.
+    @State private var signInCodeSettings = SignInCodeSettings.load(from: .standard)
     /// Active follow-up reminders indexed by message, rebuilt on settings
     /// reload so each rendered row's reminder lookup stays O(1)-ish.
     @State private var followUpReminderIndex = FollowUpReminderIndex(
@@ -364,9 +368,17 @@ public struct MessageListView: View {
             }
             .onChange(of: aiEnabled) { _, newValue in
                 if !newValue { triageStore?.clearAll() }
+                rebuildProactiveTriageThreadIndex()
             }
             .onChange(of: proactiveOnDeviceTriageEnabled) { _, newValue in
                 if !newValue { triageStore?.clearAll() }
+                rebuildProactiveTriageThreadIndex()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                let latest = SignInCodeSettings.load(from: .standard)
+                if latest != signInCodeSettings {
+                    signInCodeSettings = latest
+                }
             }
             .task(id: proactiveTriageTaskKey) {
                 scheduleProactiveOnDeviceTriageIfEligible()
@@ -740,10 +752,12 @@ public struct MessageListView: View {
 
     private var peopleUpdatesSignalRefreshKey: String {
         guard showsPeopleUpdatesBar else { return "off" }
-        let ids = headers.map { $0.isAnswered ? "\($0.id):1" : $0.id }.joined(separator: ",")
         let src = sourceID.map { "\($0.accountID)/\($0.mailboxID)" } ?? ""
         let sentCount = allFolders.first(where: { $0.role == .sent })?.totalCount ?? -1
-        return "\(src):\(folder?.id ?? ""):\(navigation.reloadRequestID):\(sentCount):\(ids)"
+        let answeredCount = headers.reduce(into: 0) { count, header in
+            if header.isAnswered { count += 1 }
+        }
+        return "\(src):\(folder?.id ?? ""):\(navigation.reloadRequestID):\(sentCount):\(headers.count):\(answeredCount):\(headers.first?.id ?? ""):\(headers.last?.id ?? "")"
     }
 
     /// Loads cache-only `List-Unsubscribe`, bulk-precedence, and Sent-recipient
@@ -1288,7 +1302,7 @@ public struct MessageListView: View {
                 }
             }
         } else {
-            let signInCodeSettings = SignInCodeSettings.load(from: .standard)
+            let signInCodeSettings = signInCodeSettings
             Group {
                 ScrollViewReader { proxy in
                     List {
@@ -1342,10 +1356,10 @@ public struct MessageListView: View {
                     #if os(macOS)
                         .scrollClipDisabled()
                     #endif
-                        // The section headers are intentionally smaller than message rows.
-                        // Remove List's platform minimum so their own padding determines
-                        // the gap between date groups.
-                        .environment(\.defaultMinListRowHeight, 1)
+                        // The section headers are intentionally smaller than message rows
+                        // (~26 pt), while keeping a realistic floor avoids collapsing
+                        // NSTableView's unmeasured row-height estimator to 1 pt.
+                        .environment(\.defaultMinListRowHeight, 26)
                         .refreshable { await pullToRefresh() }
                         .brevIOSSoftScrollEdge()
                         .brevBottomBarScrollInset()
@@ -1478,6 +1492,12 @@ public struct MessageListView: View {
     }
 
     private func rebuildProactiveTriageThreadIndex() {
+        guard isProactiveTriageActive else {
+            if triageThreadIndex != .empty {
+                triageThreadIndex = .empty
+            }
+            return
+        }
         triageThreadIndex = ProactiveTriageThreadIndex.build(
             accountID: backend.account.id,
             headers: headers,
@@ -1681,7 +1701,10 @@ public struct MessageListView: View {
                 }
             }
             .contextMenu {
-                messageContextMenu(for: header)
+                FolderMessageRowContextMenu(
+                    header: header,
+                    buildMenu: { messageContextMenu(for: $0) }
+                )
             }
             .messageListRefreshArrival(
                 isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
@@ -1792,6 +1815,17 @@ public struct MessageListView: View {
             } label: {
                 Label(String(localized: "More", bundle: .module), systemImage: "ellipsis.circle")
             }
+        }
+    }
+
+    /// Defers context-menu presentation, UserDefaults offline-pin lookups, and
+    /// folder/label candidate sorting until the user actually opens the menu.
+    private struct FolderMessageRowContextMenu<MenuContent: View>: View {
+        let header: MessageHeader
+        let buildMenu: (MessageHeader) -> MenuContent
+
+        var body: some View {
+            buildMenu(header)
         }
     }
 
@@ -5332,7 +5366,7 @@ struct MessageListRow: View {
         #endif
     }
 
-    @State private var isHovered = false
+    @State private var hoverState = MessageListRowHoverState()
     @State private var threadToggleFrameBox = ThreadToggleFrameBox()
     /// Status glyphs (answered/forwarded) derived once per render pass;
     /// both the visible icons and the accessibility value read this instead
@@ -5519,7 +5553,15 @@ struct MessageListRow: View {
         #else
             .padding(.vertical, isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding)
         #endif
-            .background(rowBackground)
+            .background {
+                MessageListRowBackgroundView(
+                    hoverState: hoverState,
+                    isSelected: isSelected,
+                    selectionFill: selectionFill,
+                    hoverFill: theme.bgSecondary.color,
+                    chrome: Self.selectionChrome
+                )
+            }
         // Rows hid the list separator, so length alone separated them and long
         // snippets merged into one block. A hairline keeps the continuous
         // surface while giving the eye a stopping point.
@@ -5574,7 +5616,16 @@ struct MessageListRow: View {
                         }
                     }
             )
-            .onHover { isHovered = $0 }
+            .onHover { hovering in
+                #if os(macOS)
+                if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
+                    return
+                }
+                #endif
+                if hoverState.isHovered != hovering {
+                    hoverState.isHovered = hovering
+                }
+            }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(isInSelectionMode && isChecked ? .isSelected : [])
@@ -5628,18 +5679,16 @@ struct MessageListRow: View {
     @ViewBuilder
     private var accountDot: some View {
         if let accountDotColor {
-            let size = max(7, rowAvatarSize * 0.3)
-            Circle()
-                .fill(accountDotColor)
-                .frame(width: size, height: size)
-                .overlay(Circle().stroke(accountDotRingColor, lineWidth: 2))
-                .offset(x: 1, y: 1)
+            MessageListRowAccountDotView(
+                hoverState: hoverState,
+                accountDotColor: accountDotColor,
+                rowAvatarSize: rowAvatarSize,
+                isSelected: isSelected,
+                selectionFill: selectionFill,
+                hoverRingColor: theme.bgSecondary.color,
+                restingRingColor: theme.bgPrimary.color
+            )
         }
-    }
-
-    private var accountDotRingColor: Color {
-        if isSelected { return selectionFill }
-        return isHovered ? theme.bgSecondary.color : theme.bgPrimary.color
     }
 
     private static var selectionChrome: MessageListRowSelectionChrome {
@@ -5648,19 +5697,6 @@ struct MessageListRow: View {
         #else
         MessageListRowSelectionChrome.resolve(platform: .iPad)
         #endif
-    }
-
-    @ViewBuilder
-    private var rowBackground: some View {
-        if isSelected || isHovered {
-            let chrome = Self.selectionChrome
-            RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
-                .fill(isSelected ? selectionFill : theme.bgSecondary.color)
-                .padding(.horizontal, chrome.horizontalInset)
-                .padding(.vertical, chrome.verticalInset)
-        } else {
-            Color.clear
-        }
     }
 
     private var selectionPalette: MailSelectionPalette {
@@ -5783,6 +5819,18 @@ struct MessageListRow: View {
                 )
                 stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
             }
+        } else if !showsAbsoluteArrivalTime {
+            // In default relative-time mode, `primaryDate` and `compactDate`
+            // are identical; skipping the redundant third ViewThatFits branch
+            // avoids an extra measurement pass on every scrolled row.
+            ViewThatFits(in: .horizontal) {
+                senderMetadataRow(
+                    dateLabel: compactDate,
+                    spokenDateLabel: spokenDate,
+                    senderMinimumWidth: MessageListSenderPresentation.minimumWidth
+                )
+                stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
+            }
         } else {
             let primaryDate = MessageListDatePresentation.label(
                 for: header.date,
@@ -5890,30 +5938,16 @@ struct MessageListRow: View {
     #if os(macOS)
     @ViewBuilder
     private var threadControls: some View {
-        if isHovered || isSelected {
-            threadToggle
-        } else {
-            Color.clear
-                .frame(width: usesAccessibilityLayout ? 44 : 18, height: usesAccessibilityLayout ? 44 : 18)
-        }
-    }
-    #endif
-
-    #if os(macOS)
-    private var threadToggle: some View {
-        Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
-            .font(fontFamily.font(size: metadataPointSize, weight: .medium))
-            .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
-            .frame(width: usesAccessibilityLayout ? 44 : 18, height: usesAccessibilityLayout ? 44 : 18)
-            .contentShape(Rectangle())
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: MessageListThreadTogglePreference.self,
-                        value: proxy.frame(in: .named(Self.rowCoordinateSpace))
-                    )
-                }
-            }
+        MessageListRowThreadControlView(
+            hoverState: hoverState,
+            isSelected: isSelected,
+            isThreadExpanded: isThreadExpanded,
+            usesAccessibilityLayout: usesAccessibilityLayout,
+            fontFamily: fontFamily,
+            metadataPointSize: metadataPointSize,
+            foregroundColor: isSelected ? selectionPalette.detail.color : theme.textTertiary.color,
+            coordinateSpaceName: Self.rowCoordinateSpace
+        )
     }
     #endif
 
@@ -5996,7 +6030,16 @@ struct MessageListDateSectionHeader: View {
             .accessibilityHint(
                 MessageListPresentation.sectionHeaderToggleHint(isCollapsed: isCollapsed)
             )
-            .onHover { isHovered = $0 }
+            .onHover { hovering in
+                #if os(macOS)
+                if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
+                    return
+                }
+                #endif
+                if isHovered != hovering {
+                    isHovered = hovering
+                }
+            }
             .mailDenseListChromeDynamicType()
         } else {
             headerContent(presentation, showsDisclosure: false)
@@ -6197,3 +6240,132 @@ extension View {
         }
     }
 }
+
+/// Isolated per-row hover flag so pointer motion only updates tiny chrome leaves
+/// (background pill, account dot ring, thread chevron) instead of re-evaluating
+/// `MessageListRow.body`, avatars, date formatters, and preview text.
+@MainActor
+@Observable
+final class MessageListRowHoverState {
+    var isHovered = false
+}
+
+#if os(macOS)
+/// Tracks active `NSScrollView` live scrolling so rows passing under a stationary
+/// mouse cursor during trackpad/wheel scrolling do not trigger hover repaints.
+@MainActor
+final class MailLiveScrollMonitor {
+    static let shared = MailLiveScrollMonitor()
+
+    private(set) var isLiveScrolling = false
+    private var activeScrollViews: Set<ObjectIdentifier> = []
+    private var startObserver: NSObjectProtocol?
+    private var endObserver: NSObjectProtocol?
+
+    private init() {
+        startObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.willStartLiveScrollNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let scrollView = notification.object as? NSScrollView else { return }
+            let id = ObjectIdentifier(scrollView)
+            MainActor.assumeIsolated {
+                self?.activeScrollViews.insert(id)
+                self?.isLiveScrolling = true
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.didEndLiveScrollNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let scrollView = notification.object as? NSScrollView else { return }
+            let id = ObjectIdentifier(scrollView)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.activeScrollViews.remove(id)
+                self.isLiveScrolling = !self.activeScrollViews.isEmpty
+            }
+        }
+    }
+}
+#endif
+
+private struct MessageListRowBackgroundView: View {
+    let hoverState: MessageListRowHoverState
+    let isSelected: Bool
+    let selectionFill: Color
+    let hoverFill: Color
+    let chrome: MessageListRowSelectionChrome
+
+    var body: some View {
+        if isSelected || hoverState.isHovered {
+            RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
+                .fill(isSelected ? selectionFill : hoverFill)
+                .padding(.horizontal, chrome.horizontalInset)
+                .padding(.vertical, chrome.verticalInset)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+private struct MessageListRowAccountDotView: View {
+    let hoverState: MessageListRowHoverState
+    let accountDotColor: Color
+    let rowAvatarSize: CGFloat
+    let isSelected: Bool
+    let selectionFill: Color
+    let hoverRingColor: Color
+    let restingRingColor: Color
+
+    var body: some View {
+        let size = max(7, rowAvatarSize * 0.3)
+        let ringColor = if isSelected {
+            selectionFill
+        } else {
+            hoverState.isHovered ? hoverRingColor : restingRingColor
+        }
+        Circle()
+            .fill(accountDotColor)
+            .frame(width: size, height: size)
+            .overlay(Circle().stroke(ringColor, lineWidth: 2))
+            .offset(x: 1, y: 1)
+    }
+}
+
+#if os(macOS)
+private struct MessageListRowThreadControlView: View {
+    let hoverState: MessageListRowHoverState
+    let isSelected: Bool
+    let isThreadExpanded: Bool
+    let usesAccessibilityLayout: Bool
+    let fontFamily: MailboxFontFamily
+    let metadataPointSize: CGFloat
+    let foregroundColor: Color
+    let coordinateSpaceName: String
+
+    var body: some View {
+        let side: CGFloat = usesAccessibilityLayout ? 44 : 18
+        if hoverState.isHovered || isSelected {
+            Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
+                .font(fontFamily.font(size: metadataPointSize, weight: .medium))
+                .foregroundStyle(foregroundColor)
+                .frame(width: side, height: side)
+                .contentShape(Rectangle())
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: MessageListThreadTogglePreference.self,
+                            value: proxy.frame(in: .named(coordinateSpaceName))
+                        )
+                    }
+                }
+        } else {
+            Color.clear
+                .frame(width: side, height: side)
+        }
+    }
+}
+#endif

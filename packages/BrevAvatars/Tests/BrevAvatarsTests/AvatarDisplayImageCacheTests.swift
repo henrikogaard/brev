@@ -44,13 +44,18 @@ struct AvatarDisplayImageCacheTests {
         #expect(cache.image(for: .init(resolverID: 2, email: "a@b.c", preferences: .default, pixelDimension: 56)) == nil)
     }
 
-    @Test("storing nil forgets an image the sender no longer has")
-    func storingNilRemoves() throws {
+    @Test("storing nil negative-caches initials-only senders until expiry or invalidation")
+    func storingNilNegativeCachesUntilExpiry() throws {
         let cache = AvatarDisplayImageCache(countLimit: 4)
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let key = AvatarDisplayImageCache.Key(resolverID: 1, email: "a@b.c", preferences: .default, pixelDimension: 56)
-        try cache.store(Self.image(), for: key)
-        cache.store(nil, for: key)
-        #expect(cache.image(for: key) == nil)
+        try cache.store(Self.image(), for: key, expiresAt: now.addingTimeInterval(60))
+        cache.store(nil, for: key, expiresAt: now.addingTimeInterval(120))
+
+        #expect(cache.image(for: key, now: now.addingTimeInterval(30)) == nil)
+        let negativeHit = try #require(cache.entry(for: key, now: now.addingTimeInterval(30)))
+        #expect(negativeHit.image == nil)
+        #expect(cache.entry(for: key, now: now.addingTimeInterval(120)) == nil)
     }
 
     @Test("invalidate clears entries for the target resolver without affecting others")

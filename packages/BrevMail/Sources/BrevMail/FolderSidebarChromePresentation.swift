@@ -331,10 +331,18 @@ enum FolderSidebarSectionHeaderActionVisibility {
     }
 
     /// Disclosure chevron opacity for collapsible macOS section headers
-    /// (`Smart Views` and account sections): hidden at rest and revealed on
-    /// hover or keyboard focus.
-    static func accountDisclosureChevronOpacity(isHovered: Bool, isFocused: Bool = false) -> Double {
-        (isHovered || isFocused) ? 1 : 0
+    /// (`Smart Views` and account sections): subtly visible when collapsed so
+    /// a collapsed section does not look empty, and hover/focus-revealed when
+    /// already expanded.
+    static func accountDisclosureChevronOpacity(
+        isHovered: Bool,
+        isFocused: Bool = false,
+        isExpanded: Bool = true
+    ) -> Double {
+        if isHovered || isFocused {
+            return 1
+        }
+        return isExpanded ? 0 : 0.72
     }
 }
 

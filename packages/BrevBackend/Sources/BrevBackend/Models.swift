@@ -226,9 +226,53 @@ public struct Correspondent: Sendable, Hashable, Codable {
     public let name: String?
     public let email: String
 
+    private enum CodingKeys: String, CodingKey {
+        case name
+        case email
+    }
+
     public init(name: String? = nil, email: String) {
-        self.name = name
+        self.name = Self.normalizedDisplayName(name)
         self.email = email
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawName = try container.decodeIfPresent(String.self, forKey: .name)
+        name = Self.normalizedDisplayName(rawName)
+        email = try container.decode(String.self, forKey: .email)
+    }
+
+    /// Strips RFC 5322 outer display-name quotes (e.g. `"Porkbun Support Dept."`)
+    /// and unescapes quoted-pair sequences (`\"`, `\\`) so headers from IMAP,
+    /// Gmail, and pre-existing local caches render without literal quotes.
+    public static func normalizedDisplayName(_ raw: String?) -> String? {
+        guard var value = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty
+        else {
+            return nil
+        }
+        while value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") {
+            let inner = String(value.dropFirst().dropLast())
+            var unescaped = ""
+            unescaped.reserveCapacity(inner.count)
+            var escaping = false
+            for char in inner {
+                if escaping {
+                    unescaped.append(char)
+                    escaping = false
+                } else if char == "\\" {
+                    escaping = true
+                } else {
+                    unescaped.append(char)
+                }
+            }
+            if escaping {
+                unescaped.append("\\")
+            }
+            value = unescaped.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value.isEmpty ? nil : value
     }
 
     /// Human-friendly rendering. Falls back to the bare email when the

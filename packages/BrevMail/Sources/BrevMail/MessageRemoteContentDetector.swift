@@ -158,6 +158,96 @@ enum MessageRemoteContentDetector {
         options: [.caseInsensitive]
     )
 
+    private static let imageAltAttributeRegex = try? NSRegularExpression(
+        pattern: #"\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^'">\s]+))"#,
+        options: [.caseInsensitive]
+    )
+
+    private final class CachedBlockedHTML {
+        let html: String
+        init(_ html: String) { self.html = html }
+    }
+
+    private static let blockedImageCache: NSCache<NSString, CachedBlockedHTML> = {
+        let cache = NSCache<NSString, CachedBlockedHTML>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    /// Replaces blocked remote `<img>` elements (`http://` / `https://`) with
+    /// either nothing (spacers/trackers/empty alt) or a quiet inline `<span class="brev-blocked-img">`
+    /// carrying the escaped alt text. Inline `cid:` and `data:` images remain untouched.
+    /// This prevents WebKit's harsh broken-image outline boxes in dark mode while
+    /// keeping `WKContentRuleList` active as the network enforcement boundary.
+    static func replacingBlockedRemoteImages(_ html: String) -> String {
+        let key = html as NSString
+        if let cached = blockedImageCache.object(forKey: key) {
+            return cached.html
+        }
+        let rewritten = uncachedReplacingBlockedRemoteImages(html)
+        blockedImageCache.setObject(CachedBlockedHTML(rewritten), forKey: key)
+        return rewritten
+    }
+
+    private static func uncachedReplacingBlockedRemoteImages(_ html: String) -> String {
+        guard let elementRegex = elementAssetRegexes.first else {
+            return html
+        }
+        let fullRange = NSRange(html.startIndex ..< html.endIndex, in: html)
+        var replacements: [(NSRange, String)] = []
+        for match in elementRegex.matches(in: html, range: fullRange) {
+            guard match.numberOfRanges > 4,
+                  let elementRange = Range(match.range(at: 0), in: html),
+                  let tagRange = Range(match.range(at: 1), in: html),
+                  html[tagRange].lowercased() == "img" else {
+                continue
+            }
+            let elementHTML = String(html[elementRange])
+            let sourceValues = imageSourceValues(in: elementHTML)
+            var remoteAssets: [RemoteAsset] = []
+            for value in sourceValues {
+                collectAssets(fromAttributeValue: value, tagName: "img", elementHTML: elementHTML, into: &remoteAssets)
+            }
+            guard !remoteAssets.isEmpty else { continue }
+            // Preserve inline cid:/data: images even if another attribute mentions a remote URL.
+            let hasInlineSource = sourceValues.contains { value in
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return trimmed.hasPrefix("cid:") || trimmed.hasPrefix("data:")
+            }
+            guard !hasInlineSource else { continue }
+
+            let altText = imageAltValue(in: elementHTML)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if altText.isEmpty || remoteAssets.contains(where: \.isLikelyTracker) {
+                replacements.append((match.range(at: 0), ""))
+            } else {
+                let escaped = escapeHTMLText(altText)
+                replacements.append((match.range(at: 0), #"<span class="brev-blocked-img">\#(escaped)</span>"#))
+            }
+        }
+        guard !replacements.isEmpty else { return html }
+        let mutable = NSMutableString(string: html)
+        for (range, replacement) in replacements.reversed() {
+            mutable.replaceCharacters(in: range, with: replacement)
+        }
+        return mutable as String
+    }
+
+    private static func imageAltValue(in elementHTML: String) -> String? {
+        guard let regex = imageAltAttributeRegex else { return nil }
+        let range = NSRange(elementHTML.startIndex ..< elementHTML.endIndex, in: elementHTML)
+        guard let match = regex.firstMatch(in: elementHTML, range: range) else { return nil }
+        return firstCapturedString(in: match, source: elementHTML, ranges: [1, 2, 3])
+    }
+
+    private static func escapeHTMLText(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
     private static func imageSourceValues(in elementHTML: String) -> [String] {
         guard let regex = imageSourceAttributeRegex else { return [] }
         let range = NSRange(elementHTML.startIndex ..< elementHTML.endIndex, in: elementHTML)

@@ -26,7 +26,7 @@ import Observation
 @MainActor
 @Observable
 final class AvatarDisplayImageCache {
-    static let shared = AvatarDisplayImageCache(countLimit: 256)
+    static let shared = AvatarDisplayImageCache(countLimit: 1024)
 
     private(set) var invalidationGeneration = 0
 
@@ -44,18 +44,20 @@ final class AvatarDisplayImageCache {
         }
 
         fileprivate var cacheKey: NSString {
-            let flags = [preferences.useContacts, preferences.useGravatar, preferences.useBIMI, preferences.useFavicon]
-                .map { $0 ? "1" : "0" }.joined()
+            let flags = (preferences.useContacts ? 8 : 0)
+                | (preferences.useGravatar ? 4 : 0)
+                | (preferences.useBIMI ? 2 : 0)
+                | (preferences.useFavicon ? 1 : 0)
             return "\(resolverID)|\(flags)|\(pixelDimension)|\(email)" as NSString
         }
     }
 
     private final class Box {
-        let image: CGImage
+        let image: CGImage?
         let expiresAt: Date
         let generation: Int
 
-        init(_ image: CGImage, expiresAt: Date, generation: Int) {
+        init(_ image: CGImage?, expiresAt: Date, generation: Int) {
             self.image = image
             self.expiresAt = expiresAt
             self.generation = generation
@@ -80,25 +82,23 @@ final class AvatarDisplayImageCache {
         entry(for: key, now: now)?.image
     }
 
-    func entry(for key: Key, now: Date = Date()) -> (image: CGImage, expiresAt: Date)? {
-        guard let box = cache.object(forKey: key.cacheKey) else { return nil }
+    func entry(for key: Key, now: Date = Date()) -> (image: CGImage?, expiresAt: Date)? {
+        let cacheKey = key.cacheKey
+        guard let box = cache.object(forKey: cacheKey) else { return nil }
         let currentGeneration = generationByResolverID[key.resolverID, default: 0]
         guard box.generation == currentGeneration, box.expiresAt > now else {
-            cache.removeObject(forKey: key.cacheKey)
+            cache.removeObject(forKey: cacheKey)
             return nil
         }
         return (box.image, box.expiresAt)
     }
 
-    /// Stores the latest decode with its resolver expiry; `nil` forgets a photo
-    /// the sender no longer has.
+    /// Stores the latest decode (or a negative `nil` result for initials-only
+    /// senders) with its resolver expiry so scrolled rows do not re-run async
+    /// resolution on every cell reuse.
     func store(_ image: CGImage?, for key: Key, expiresAt: Date = .distantFuture) {
-        if let image {
-            let currentGeneration = generationByResolverID[key.resolverID, default: 0]
-            cache.setObject(Box(image, expiresAt: expiresAt, generation: currentGeneration), forKey: key.cacheKey)
-        } else {
-            cache.removeObject(forKey: key.cacheKey)
-        }
+        let currentGeneration = generationByResolverID[key.resolverID, default: 0]
+        cache.setObject(Box(image, expiresAt: expiresAt, generation: currentGeneration), forKey: key.cacheKey)
     }
 
     /// Invalidates all cached thumbnails for `resolverID` (e.g., on

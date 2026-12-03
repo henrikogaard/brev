@@ -117,7 +117,7 @@ public struct BrevAvatarView: View {
     private let resolver: AvatarResolver
     private let preferencesObserver = AvatarPreferencesObserver.shared
 
-    @State private var decodedEntry: (key: AvatarDisplayImageCache.Key, generation: Int, expiresAt: Date, image: CGImage)?
+    @State private var decodedEntry: (key: AvatarDisplayImageCache.Key, generation: Int, expiresAt: Date, image: CGImage?)?
 
     public init(
         email: String,
@@ -150,21 +150,22 @@ public struct BrevAvatarView: View {
         } else {
             false
         }
-        let cachedImage: CGImage? = if let decodedEntry,
-                                       decodedEntry.key == cacheKey,
-                                       decodedEntry.generation == cacheGeneration,
-                                       !isLocalEntryExpired {
-            decodedEntry.image
+        let sharedEntry: (image: CGImage?, expiresAt: Date)? = if let decodedEntry,
+                                                                  decodedEntry.key == cacheKey,
+                                                                  decodedEntry.generation == cacheGeneration,
+                                                                  !isLocalEntryExpired {
+            (decodedEntry.image, decodedEntry.expiresAt)
         } else {
-            AvatarDisplayImageCache.shared.image(for: cacheKey, now: now)
+            AvatarDisplayImageCache.shared.entry(for: cacheKey, now: now)
         }
+        let cachedImage = sharedEntry?.image
         let taskRequest = AvatarImageLoadRequest(
             email: email,
             displayName: displayName,
             preferences: preferences,
             pixelDimension: currentPixelDimension,
             cacheGeneration: cacheGeneration,
-            needsReloadAfterExpiry: isLocalEntryExpired && cachedImage == nil
+            needsReloadAfterExpiry: isLocalEntryExpired && sharedEntry == nil
         )
 
         Group {
@@ -192,20 +193,27 @@ public struct BrevAvatarView: View {
         )
         .task(id: taskRequest) {
             if let existing = AvatarDisplayImageCache.shared.entry(for: cacheKey) {
-                if decodedEntry?.key != cacheKey
-                    || decodedEntry?.generation != cacheGeneration
-                    || decodedEntry?.expiresAt != existing.expiresAt {
-                    decodedEntry = (cacheKey, cacheGeneration, existing.expiresAt, existing.image)
+                if let image = existing.image,
+                   decodedEntry?.key != cacheKey
+                   || decodedEntry?.generation != cacheGeneration
+                   || decodedEntry?.expiresAt != existing.expiresAt
+                   || decodedEntry?.image !== image {
+                    decodedEntry = (cacheKey, cacheGeneration, existing.expiresAt, image)
                 }
                 return
             }
             await preferencesObserver.syncPreferencesIfNeeded(preferences, to: resolver)
+            guard !Task.isCancelled else { return }
             let resolution = await resolver.resolveWithExpiry(email: email, displayName: displayName)
             guard !Task.isCancelled else { return }
-            let thumbnail = await AvatarImageDecoder.shared.thumbnail(
-                from: resolution.avatar.imageData,
-                maximumPixelDimension: currentPixelDimension
-            )
+            let thumbnail: CGImage? = if let imageData = resolution.avatar.imageData {
+                await AvatarImageDecoder.shared.thumbnail(
+                    from: imageData,
+                    maximumPixelDimension: currentPixelDimension
+                )
+            } else {
+                nil
+            }
             guard !Task.isCancelled else { return }
             let latestGeneration = AvatarDisplayImageCache.shared.generation(forResolverID: resolverID)
             guard latestGeneration == cacheGeneration else { return }
