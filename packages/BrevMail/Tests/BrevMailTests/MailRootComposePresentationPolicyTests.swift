@@ -305,19 +305,13 @@ struct MailRootSettingsToolbarPolicyTests {
         #expect(MailRootDetailToolbarPolicy.usesCondensedLayout(platform: .macOS))
     }
 
-    @Test("a wide macOS reader shows the reply and filing capsules in full")
-    func wideMacReaderShowsFullCapsules() {
+    @Test("macOS keeps reply and filing capsules stable across reader widths to preserve toolbar glass grouping")
+    func macOSReaderKeepsFullCapsulesStableAcrossWidths() {
         let wide = MailRootDetailToolbarPolicy.extendedActionsMinimumReaderWidth
-        #expect(MailRootDetailToolbarPolicy.showsExtendedResponseActions(platform: .macOS, readerWidth: wide))
-        #expect(MailRootDetailToolbarPolicy.showsFilingActions(platform: .macOS, readerWidth: wide))
-    }
-
-    @Test("a narrow or unmeasured reader keeps secondary actions in More")
-    func narrowReaderKeepsSecondaryActionsInMore() {
         let narrow = MailRootDetailToolbarPolicy.extendedActionsMinimumReaderWidth - 1
-        for width in [narrow, nil] as [CGFloat?] {
-            #expect(!MailRootDetailToolbarPolicy.showsExtendedResponseActions(platform: .macOS, readerWidth: width))
-            #expect(!MailRootDetailToolbarPolicy.showsFilingActions(platform: .macOS, readerWidth: width))
+        for width in [wide, narrow, 420, nil] as [CGFloat?] {
+            #expect(MailRootDetailToolbarPolicy.showsExtendedResponseActions(platform: .macOS, readerWidth: width))
+            #expect(MailRootDetailToolbarPolicy.showsFilingActions(platform: .macOS, readerWidth: width))
         }
     }
 

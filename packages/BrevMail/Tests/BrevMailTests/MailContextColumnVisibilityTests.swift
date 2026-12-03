@@ -19,8 +19,8 @@ struct MailContextColumnVisibilityTests {
     @Test("mail context width on macOS matches inspector budgets")
     func mailContextWidthOnMacOS() {
         let width = MailPaneColumnWidthPolicy.mailContext(platform: MailPanePlatform.macOS)
-        #expect(width?.minimum == 280)
-        #expect(width?.ideal == 320)
+        #expect(width?.minimum == 240)
+        #expect(width?.ideal == 300)
         #expect(width?.maximum == 420)
     }
 

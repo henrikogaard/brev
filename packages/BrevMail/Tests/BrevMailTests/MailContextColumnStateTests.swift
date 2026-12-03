@@ -103,10 +103,24 @@ struct MailContextColumnStateTests {
         #expect(await cache.value(for: secondKey, now: start) == second)
     }
 
-    @Test("sender history waits briefly so the reading pane wins selection work")
-    func senderHistoryUsesShortDebounce() {
+    @Test("sender history loads immediately on first click and debounces only rapid key-repeat")
+    func senderHistoryUsesShortDebounce() async {
         #expect(MailContextSenderLoadPolicy.debounceNanoseconds > 0)
         #expect(MailContextSenderLoadPolicy.debounceNanoseconds <= 500_000_000)
+
+        let t0 = Date(timeIntervalSince1970: 5000)
+        #expect(!MailContextSenderLoadPolicy.shouldDebounce(since: nil, now: t0))
+        #expect(MailContextSenderLoadPolicy.shouldDebounce(since: t0, now: t0.addingTimeInterval(0.04)))
+        #expect(!MailContextSenderLoadPolicy.shouldDebounce(since: t0, now: t0.addingTimeInterval(0.25)))
+
+        let cache = SenderContextSnapshotCache(capacity: 4, timeToLive: 60)
+        let key = SenderContextCacheKey(
+            sourceID: MailSourceID(accountID: "account", mailboxID: "primary"),
+            senderEmail: "sync@example.com"
+        )
+        let snap = Self.snapshot(email: "sync@example.com")
+        await cache.insert(snap, for: key, now: t0)
+        #expect(cache.cachedValueSynchronously(for: key, now: t0.addingTimeInterval(5)) == snap)
     }
 
     @Test("resizable panels preserve both minimum heights")

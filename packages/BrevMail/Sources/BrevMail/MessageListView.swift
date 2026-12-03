@@ -553,7 +553,7 @@ public struct MessageListView: View {
             // above the list (audit Q2).
             #if os(macOS)
             if !trimmedSearchText.isEmpty {
-                searchScopeBar
+                searchScopeBar(resultCount: presentation.headers.count)
             }
             if !trimmedSearchText.isEmpty, searchProgress.hasPartialResults {
                 MailSearchStatusView(
@@ -1274,8 +1274,12 @@ public struct MessageListView: View {
                 Task { await reloadVisibleMessages() }
             }
         } else if isLoading, headers.isEmpty {
-            BrevSkeletonList(rowCount: 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            BrevSkeletonList(
+                rowCount: 8,
+                avatarSize: mailboxListDensity.avatarSize,
+                rowVerticalPadding: mailboxListDensity.verticalPadding
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else if presentation.headers.isEmpty {
             VStack(spacing: BrevSpacing.md) {
                 MessageListEmptyStateView(
@@ -1454,7 +1458,7 @@ public struct MessageListView: View {
             return
         }
         let updatedIDs = Set(mutation.messageIDs)
-        updateCachedHeaders(ids: updatedIDs) { $0.isRead = mutation.isRead }
+        updateCachedHeaders(ids: updatedIDs, allowsInPlacePatch: true) { $0.isRead = mutation.isRead }
         for id in updatedIDs {
             navigation.updateHeader(id: id) { $0.isRead = mutation.isRead }
         }
@@ -2502,8 +2506,9 @@ public struct MessageListView: View {
         }
     }
 
-    private var searchScopeBar: some View {
+    private func searchScopeBar(resultCount: Int) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            searchResultsSummaryRow(resultCount: resultCount)
             MailSearchOptionsBar(
                 execution: searchExecutionSelection,
                 availableExecutions: MessageListSearchExecutionPolicy.availableExecutions(
@@ -2531,6 +2536,60 @@ public struct MessageListView: View {
                 ServerSearchSyntaxHint(description: searchSyntaxDescription)
                     .padding(.horizontal, BrevSpacing.md)
             }
+        }
+    }
+
+    private func searchResultsSummaryRow(resultCount: Int) -> some View {
+        HStack(spacing: BrevSpacing.xs) {
+            Image(systemName: "magnifyingglass")
+                .brevFont(.caption)
+                .foregroundStyle(theme.textTertiary.color)
+                .accessibilityHidden(true)
+            Text(verbatim: "“\(trimmedSearchText)”")
+                .brevFont(.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: BrevSpacing.xs)
+            if searchProgress.isSearching || isLoading {
+                ProgressView()
+                    .controlSize(.mini)
+                if resultCount > 0 {
+                    Text(Self.searchResultCountLabel(resultCount))
+                        .brevFont(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+            } else {
+                Text(Self.searchResultCountLabel(resultCount))
+                    .brevFont(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            Button {
+                navigation.searchText = ""
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Clear search", bundle: .module))
+            .help(String(localized: "Clear search", bundle: .module))
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.top, BrevSpacing.xs)
+    }
+
+    private static func searchResultCountLabel(_ count: Int) -> String {
+        switch count {
+        case 0:
+            String(localized: "No results", bundle: .module)
+        case 1:
+            String(localized: "1 result", bundle: .module)
+        default:
+            String(localized: "\(count) results", bundle: .module)
         }
     }
 
@@ -3542,7 +3601,7 @@ public struct MessageListView: View {
         // Light debounce so the user can finish typing.
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Search")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
-        guard await MessageListSearchDebouncePolicy.waitForDebounce() else {
+        guard await MessageListSearchDebouncePolicy.waitForDebounce(execution: navigation.searchExecution) else {
             finishSearch(request, progressRequest: progressRequest)
             return
         }
@@ -3567,6 +3626,7 @@ public struct MessageListView: View {
             && resolvedQuery.hasAttachments != nil
             && resolvedQuery.execution != .cacheOnly
             ? resolvedQuery : nil
+        let throttleState = SearchPartialUpdateThrottle()
         do {
             let results = try await MailSearchExecution
                 .run(backend: backend, query: resolvedQuery, sourceID: sourceID,
@@ -3578,8 +3638,10 @@ public struct MessageListView: View {
                                   source: progressSource,
                                   request: progressRequest
                               ) else { return }
-                        headers = searchProgress.headers(for: progressSource)
-                        navigation.installPartialSearchHeaders(navigationHeaders(for: headers))
+                        if update.isComplete || throttleState.shouldPublishNow() {
+                            headers = searchProgress.headers(for: progressSource)
+                            navigation.installPartialSearchHeaders(navigationHeaders(for: headers))
+                        }
                     }
                 }
             guard !Task.isCancelled, searchProgress.request == progressRequest, canApplySearchResponse(request) else {
@@ -3720,7 +3782,7 @@ public struct MessageListView: View {
         let rollback = makeMutationRollback()
         mutationErrorStatus = nil
         navigation.updateHeader(id: header.id) { $0.isRead = newValue }
-        updateCachedHeaders(ids: [header.id]) {
+        updateCachedHeaders(ids: [header.id], allowsInPlacePatch: true) {
             $0.isRead = newValue
         }
         do {
@@ -3753,7 +3815,7 @@ public struct MessageListView: View {
         let rollback = makeMutationRollback()
         mutationErrorStatus = nil
         navigation.updateHeader(id: header.id) { $0.isFlagged = newValue }
-        updateCachedHeaders(ids: [header.id]) {
+        updateCachedHeaders(ids: [header.id], allowsInPlacePatch: true) {
             $0.isFlagged = newValue
         }
         do {
@@ -3998,7 +4060,7 @@ public struct MessageListView: View {
         for id in idSet {
             navigation.updateHeader(id: id) { $0.isRead = value }
         }
-        updateCachedHeaders(ids: idSet) {
+        updateCachedHeaders(ids: idSet, allowsInPlacePatch: true) {
             $0.isRead = value
         }
         do {
@@ -4049,7 +4111,7 @@ public struct MessageListView: View {
         for id in idSet {
             navigation.updateHeader(id: id) { $0.isFlagged = value }
         }
-        updateCachedHeaders(ids: idSet) {
+        updateCachedHeaders(ids: idSet, allowsInPlacePatch: true) {
             $0.isFlagged = value
         }
         do {
@@ -4543,9 +4605,18 @@ public struct MessageListView: View {
 
     private func updateCachedHeaders(
         ids: Set<MessageHeader.ID>,
+        allowsInPlacePatch: Bool = false,
         mutate: (inout MessageHeader) -> Void
     ) {
-        headers = MessageListHeaderMutation.updating(headers, ids: ids, mutate: mutate)
+        let updatedHeaders = MessageListHeaderMutation.updating(headers, ids: ids, mutate: mutate)
+        if allowsInPlacePatch {
+            presentationSnapshotCache.patchMetadataInPlace(
+                ids: ids,
+                newHeaders: updatedHeaders,
+                mutate: mutate
+            )
+        }
+        headers = updatedHeaders
         loadedFolderHeaders = MessageListHeaderMutation.updating(
             loadedFolderHeaders,
             ids: ids,
@@ -5531,10 +5602,10 @@ struct MessageListRow: View {
                         .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
                         .lineLimit(1)
                 }
-                if contentPresentation.showsLabelChips {
-                    labelChips
-                }
                 if let triageInsight {
+                    if contentPresentation.showsLabelChips {
+                        labelChips
+                    }
                     MessageListRowTriageSnippet(
                         insight: triageInsight,
                         isSelected: isSelected,
@@ -5548,14 +5619,27 @@ struct MessageListRow: View {
                     )
                 } else if contentPresentation.previewLineCount > 0 {
                     let preview = MessageListPresentation.previewText(from: header.snippet, subject: header.subject)
-                    if !preview.isEmpty {
-                        Text(preview)
-                            .font(fontFamily.font(size: detailPointSize))
-                            .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
-                            .lineLimit(usesAccessibilityLayout ? max(2, contentPresentation.previewLineCount) :
-                                contentPresentation
-                                .previewLineCount)
+                    let hasVisibleChips = contentPresentation.showsLabelChips
+                        && !MessageLabelPresentation.rowChips(from: header.labels).visible.isEmpty
+                    if !preview.isEmpty || hasVisibleChips {
+                        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
+                            if !preview.isEmpty {
+                                Text(preview)
+                                    .font(fontFamily.font(size: detailPointSize))
+                                    .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
+                                    .lineLimit(usesAccessibilityLayout ? max(2, contentPresentation.previewLineCount) :
+                                        contentPresentation
+                                        .previewLineCount)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if hasVisibleChips {
+                                labelChips
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
                     }
+                } else if contentPresentation.showsLabelChips {
+                    labelChips
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -5812,13 +5896,13 @@ struct MessageListRow: View {
 
     private func labelChip(_ text: String) -> some View {
         Text(text)
-            .font(fontFamily.font(size: max(12, textSize.captionPointSize)))
+            .font(fontFamily.font(size: max(11, textSize.captionPointSize - 1)))
             .foregroundStyle(theme.textSecondary.color)
             .lineLimit(1)
-            .padding(.horizontal, BrevSpacing.xs)
-            .padding(.vertical, BrevSpacing.xxs)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
             .background(Capsule().fill(theme.bgSecondary.color))
-            .overlay(Capsule().stroke(theme.border.color, lineWidth: 0.5))
+            .overlay(Capsule().strokeBorder(theme.border.color, lineWidth: 0.5))
     }
 
     @ViewBuilder

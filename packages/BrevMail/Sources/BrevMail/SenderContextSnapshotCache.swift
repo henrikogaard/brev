@@ -26,7 +26,7 @@ struct SenderContextCacheKey: Hashable, Sendable {
     }
 }
 
-actor SenderContextSnapshotCache {
+final class SenderContextSnapshotCache: @unchecked Sendable {
     static let shared = SenderContextSnapshotCache()
 
     private struct Entry: Sendable {
@@ -34,6 +34,7 @@ actor SenderContextSnapshotCache {
         let insertedAt: Date
     }
 
+    private let lock = NSLock()
     private let capacity: Int
     private let timeToLive: TimeInterval
     private var entries: [SenderContextCacheKey: Entry] = [:]
@@ -44,45 +45,68 @@ actor SenderContextSnapshotCache {
         self.timeToLive = max(0, timeToLive)
     }
 
-    func value(
+    /// Synchronous read used on frame 0 so `MailContextColumn` renders cached
+    /// sender context immediately without flashing an idle or stale state.
+    func cachedValueSynchronously(
         for key: SenderContextCacheKey,
         now: Date = Date()
     ) -> SenderContextSnapshot? {
-        guard let entry = entries[key] else { return nil }
-        guard now.timeIntervalSince(entry.insertedAt) <= timeToLive else {
-            remove(key)
-            return nil
+        lock.withLock {
+            guard let entry = entries[key] else { return nil }
+            guard now.timeIntervalSince(entry.insertedAt) <= timeToLive else {
+                removeLocked(key)
+                return nil
+            }
+            touchLocked(key)
+            return entry.snapshot
         }
-        touch(key)
-        return entry.snapshot
+    }
+
+    func value(
+        for key: SenderContextCacheKey,
+        now: Date = Date()
+    ) async -> SenderContextSnapshot? {
+        cachedValueSynchronously(for: key, now: now)
     }
 
     func insert(
         _ snapshot: SenderContextSnapshot,
         for key: SenderContextCacheKey,
         now: Date = Date()
-    ) {
-        entries[key] = Entry(snapshot: snapshot, insertedAt: now)
-        touch(key)
-        while entries.count > capacity, let oldest = recency.first {
-            remove(oldest)
+    ) async {
+        lock.withLock {
+            entries[key] = Entry(snapshot: snapshot, insertedAt: now)
+            touchLocked(key)
+            while entries.count > capacity, let oldest = recency.first {
+                removeLocked(oldest)
+            }
         }
     }
 
-    private func touch(_ key: SenderContextCacheKey) {
+    private func touchLocked(_ key: SenderContextCacheKey) {
         recency.removeAll { $0 == key }
         recency.append(key)
     }
 
-    private func remove(_ key: SenderContextCacheKey) {
+    private func removeLocked(_ key: SenderContextCacheKey) {
         entries.removeValue(forKey: key)
         recency.removeAll { $0 == key }
     }
 }
 
 enum MailContextSenderLoadPolicy {
-    /// Lets the reading pane's foreground body/render work win the selection frame.
-    static let debounceNanoseconds: UInt64 = 200_000_000
+    /// Coalesces rapid key-repeat selection changes so the reading pane stays
+    /// responsive during fast J/K triage without delaying a deliberate first click.
+    static let debounceNanoseconds: UInt64 = 150_000_000
+    /// Selection changes arriving within this window after the previous change
+    /// are treated as rapid key-repeat and debounced; deliberate clicks run immediately.
+    static let rapidSelectionWindow: TimeInterval = 0.15
+
+    static func shouldDebounce(since previousSelectionAt: Date?, now: Date = Date()) -> Bool {
+        guard let previousSelectionAt else { return false }
+        let elapsed = now.timeIntervalSince(previousSelectionAt)
+        return elapsed >= 0 && elapsed < rapidSelectionWindow
+    }
 }
 
 extension SenderContextSnapshot {

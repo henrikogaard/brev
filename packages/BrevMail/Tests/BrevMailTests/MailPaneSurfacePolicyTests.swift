@@ -70,8 +70,8 @@ struct MailPaneSurfacePolicyTests {
     @Test("macOS message list gives mail identity a readable preferred width")
     func macOSMessageListColumnLeavesDesktopSplitAutomatic() throws {
         let width = try #require(MailPaneColumnWidthPolicy.messageList(platform: .macOS))
-        #expect(width.minimum == 320)
-        #expect(width.ideal == 420)
+        #expect(width.minimum == 260)
+        #expect(width.ideal == 360)
         #expect(width.maximum >= width.ideal)
     }
 
@@ -83,8 +83,8 @@ struct MailPaneSurfacePolicyTests {
         // hosted content: a content-only frame leaves AppKit resolving the
         // column against the hosting view every drag step, which lags the
         // sidebar's layout behind the divider.
-        #expect(width.minimum == 200)
-        #expect(width.ideal == 240)
+        #expect(width.minimum == 180)
+        #expect(width.ideal == 220)
         #expect(width.maximum > width.ideal)
     }
 
@@ -108,14 +108,16 @@ struct MailPaneSurfacePolicyTests {
         #expect(MailPaneColumnWidthPolicy.folderSidebar(platform: .iPhone) == nil)
     }
 
-    @Test("macOS reader keeps a floor wide enough for its toolbar cluster")
+    @Test("macOS reader keeps a floor wide enough for its toolbar cluster and fits 1024pt with inspector")
     func macOSReaderKeepsFloorWideEnoughForItsToolbarCluster() throws {
+        let sidebar = try #require(MailPaneColumnWidthPolicy.folderSidebar(platform: .macOS))
+        let list = try #require(MailPaneColumnWidthPolicy.messageList(platform: .macOS))
         let minimum = try #require(MailPaneColumnWidthPolicy.readerMinimumWidth(platform: .macOS))
+        let inspector = try #require(MailPaneColumnWidthPolicy.mailContext(platform: .macOS))
 
-        #expect(minimum == 420)
-        // The window's own minimum is the sum across columns, so the floor has
-        // to leave the 960pt default width resizable.
-        #expect(minimum < 480)
+        #expect(minimum == 300)
+        // All four columns plus split-view dividers must fit side by side inside a 1,024 pt half-screen window.
+        #expect(sidebar.minimum + list.minimum + minimum + inspector.minimum <= 1000)
     }
 
     @Test("touch platforms leave the reader floor to the split view")

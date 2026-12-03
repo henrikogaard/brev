@@ -253,7 +253,19 @@ public enum AppSessionFactory {
     ) -> AppSession {
         let registry = PersistentMockBackendRegistry()
         let makeMock: @MainActor () -> any MailBackend = {
-            MockBackend(capabilities: .full.union(.smtpOAuth), persistenceDirectory: mockPersistenceDirectory)
+            let extraCount = MockBackend.configuredExtraMessageCount
+            let seeded = MockBackend.highVolumeSeed(
+                extraCount: extraCount,
+                baseFolders: MockBackend.previewFolders,
+                baseMessages: MockBackend.previewMessages,
+                accountEmail: BrevAccount.preview.emailAddress
+            )
+            return MockBackend(
+                capabilities: .full.union(.smtpOAuth),
+                folders: seeded.folders,
+                messagesByFolder: seeded.messagesByFolder,
+                persistenceDirectory: mockPersistenceDirectory
+            )
         }
         let mock = registry.make(makeMock)
         let secrets = IsolatedMockSecretStore()

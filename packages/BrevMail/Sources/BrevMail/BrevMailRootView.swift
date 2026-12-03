@@ -2345,7 +2345,6 @@ public struct BrevMailRootView: View {
             .environment(\.mailPaneReaderHingeInsets, readerHingeInsets)
         #endif
         #else
-            .frame(minWidth: readerMinimumWidth)
             .mailToolbarScrollUnder()
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
@@ -2373,6 +2372,17 @@ public struct BrevMailRootView: View {
         #endif
             .brevDesktopSizing()
             .brevMailFallbackToolbar { toolbarDetail }
+        #if os(macOS)
+            // Declare the reader floor on the enclosing `NSSplitViewItem` rather
+            // than an inner `.frame(minWidth:)`: an inner frame sits inside the
+            // full-height inspector's trailing safe-area inset on macOS 26/27,
+            // which double-counted the inspector width into `window.minSize`
+            // (`1,341 pt`) and prevented four-column layouts at `1,024 pt`.
+            .navigationSplitViewColumnWidth(
+                min: readerMinimumWidth ?? 300,
+                ideal: 560
+            )
+        #endif
     }
 
     @ViewBuilder
@@ -4054,41 +4064,18 @@ public struct BrevMailRootView: View {
         }
 
         #if os(macOS)
-        // Search sits right before the trailing inspector toggle so the toggle
-        // anchors at the far trailing corner directly above the inspector column.
+        // Keep Search anchored at the trailing edge of the reader's own toolbar
+        // section (to the left of the inspector divider). The inspector's own
+        // `.brevMailFallbackToolbar` owns the single AI Sidebar toggle for both
+        // open and closed states so no reader action ever crosses the divider.
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
         #endif
         ToolbarItem(placement: .primaryAction) {
             searchToolbarControl
         }
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
-        #endif
-        ToolbarItem(placement: .primaryAction) {
-            mailContextToolbarToggle
-        }
         #endif
     }
-
-    #if os(macOS)
-    private var mailContextToolbarToggle: some View {
-        let title = isMailContextColumnPresented
-            ? String(localized: "Hide AI Sidebar", bundle: .module)
-            : String(localized: "AI Sidebar", bundle: .module)
-        return Button {
-            isMailContextColumnPresented.toggle()
-        } label: {
-            Label(title, systemImage: MailContextColumnVisibility.toolbarSymbolName)
-                .labelStyle(.iconOnly)
-        }
-        .accessibilityLabel(title)
-        .accessibilityValue(isMailContextColumnPresented
-            ? String(localized: "Shown", bundle: .module)
-            : String(localized: "Hidden", bundle: .module))
-        .help(title)
-    }
-    #endif
 
     #if os(iOS)
     /// The pushed reader's chrome, mirroring iOS Mail (`CompactReaderChromePolicy`):
@@ -9905,7 +9892,7 @@ public struct BrevMailRootView: View {
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
     func brevMailFallbackToolbar<Content: ToolbarContent>(
         @ToolbarContentBuilder content: () -> Content

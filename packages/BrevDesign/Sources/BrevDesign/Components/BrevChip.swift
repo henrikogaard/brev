@@ -51,7 +51,10 @@ public struct BrevChipStyle: ViewModifier {
             )
             .overlay {
                 if isSelected {
-                    Capsule().stroke(theme.accent.color.opacity(0.55), lineWidth: 1)
+                    // Use `strokeBorder` so the 1 pt outline stays inside the
+                    // capsule bounds instead of clipping against tight parents
+                    // like `ViewThatFits`.
+                    Capsule().strokeBorder(theme.accent.color.opacity(0.55), lineWidth: 1)
                 }
             }
             .modifier(ChipHitArea(scaledHeight: scaledHitHeight))

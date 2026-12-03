@@ -17,11 +17,15 @@ import SQLite3
 /// SQLite-backed canonical Gmail account store.
 public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagingStore, GmailScheduledSendStore,
     GmailMessageSummaryScanning, GmailStoreAcceleratedRead, @unchecked Sendable {
-    private static let currentSchemaVersion = 7
+    private static let currentSchemaVersion = 8
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    private static let sqlBatchSize = 200
+    private static let parallelDecodeThreshold = 64
 
     private let lock = NSLock()
+    private let readLock = NSLock()
     private let database: OpaquePointer?
+    private var readDatabase: OpaquePointer?
     private let maxStagedAttachmentBytes: Int
     private let cipher: LocalStoreCipher
     private var mutationVersion: UInt64 = 0
@@ -51,11 +55,29 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             throw GmailAccountStoreError.openFailed
         }
         database = pointer
+        readDatabase = nil
         sqlite3_busy_timeout(pointer, 3000)
 
         do {
             try configureAndMigrate()
+            // In WAL mode, a separate read-only connection allows search and
+            // sender lookups to proceed without waiting behind sync writes.
+            if databaseURL.path != ":memory:" {
+                var openedReadPointer: OpaquePointer?
+                let readFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+                if sqlite3_open_v2(databaseURL.path, &openedReadPointer, readFlags, nil) == SQLITE_OK,
+                   let openedReadPointer {
+                    sqlite3_busy_timeout(openedReadPointer, 3000)
+                    readDatabase = openedReadPointer
+                } else {
+                    sqlite3_close(openedReadPointer)
+                }
+            }
         } catch {
+            if let readDatabase {
+                sqlite3_close(readDatabase)
+                self.readDatabase = nil
+            }
             sqlite3_close(pointer)
             if error is LocalStoreCipherError {
                 throw error
@@ -65,6 +87,9 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     }
 
     deinit {
+        if let readDatabase {
+            sqlite3_close(readDatabase)
+        }
         sqlite3_close(database)
     }
 
@@ -103,7 +128,16 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     /// Atomically applies one history delta.
     public func apply(_ delta: GmailStoreDelta) async throws {
         try validate(accountID: delta.accountID)
-        try applySynchronously(delta)
+        _ = try applySynchronously(delta)
+    }
+
+    /// Atomically applies one history delta and returns its exact before/after
+    /// mutation version transition captured inside the SQLite write lock.
+    public func applyReturningVersionTransition(
+        _ delta: GmailStoreDelta
+    ) async throws -> GmailStoreVersionTransition? {
+        try validate(accountID: delta.accountID)
+        return try applySynchronously(delta)
     }
 
     /// Lists account-wide messages in stable Gmail-ID order.
@@ -122,17 +156,17 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         let uniqueIDs = Array(Set(messageIDs))
         guard !uniqueIDs.isEmpty else { return [:] }
-        let rawPairs: [(String, Data)] = try lock.withLock {
+        let rawPairs: [(String, Data)] = try withReadConnection { connection in
             var pairs: [(String, Data)] = []
             pairs.reserveCapacity(uniqueIDs.count)
             // Chunk IN-clauses to stay safely below SQLite's bind parameter limit.
-            for start in stride(from: 0, to: uniqueIDs.count, by: 200) {
-                let slice = uniqueIDs[start ..< min(start + 200, uniqueIDs.count)]
+            for start in stride(from: 0, to: uniqueIDs.count, by: Self.sqlBatchSize) {
+                let slice = uniqueIDs[start ..< min(start + Self.sqlBatchSize, uniqueIDs.count)]
                 let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
                 let statement = try prepare("""
                 SELECT message_id, message_json FROM gmail_messages
                 WHERE account_id = ? AND message_id IN (\(placeholders));
-                """)
+                """, on: connection)
                 defer { sqlite3_finalize(statement) }
                 bind(accountID, to: statement, at: 1)
                 for (offset, id) in slice.enumerated() {
@@ -151,11 +185,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             }
             return pairs
         }
-        let decoder = JSONDecoder()
+        let decodedList = try decodeMessageBlobs(rawPairs.map(\.1))
         var decoded: [String: GmailMessage] = [:]
         decoded.reserveCapacity(rawPairs.count)
-        for (id, data) in rawPairs {
-            decoded[id] = try decodeMessage(data, using: decoder)
+        for (index, message) in decodedList.enumerated() {
+            decoded[rawPairs[index].0] = message
         }
         return decoded
     }
@@ -164,11 +198,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func newestCachedMessages(accountID: String, limit: Int) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
-        let blobs: [Data] = try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT message_json FROM gmail_messages
             WHERE account_id = ? ORDER BY header_date DESC, message_id DESC LIMIT ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             sqlite3_bind_int64(statement, 2, Int64(limit))
@@ -177,15 +211,103 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return try decodeMessageBlobs(blobs)
     }
 
+    /// Reads cached messages strictly older than `(headerDate, messageID)` in newest-first order.
+    public func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage] {
+        try validate(accountID: accountID)
+        guard limit > 0 else { return [] }
+        let blobs: [Data] = try withReadConnection { connection in
+            let statement = try prepare("""
+            SELECT message_json FROM gmail_messages
+            WHERE account_id = ?
+              AND (header_date < ? OR (header_date = ? AND message_id < ?))
+            ORDER BY header_date DESC, message_id DESC
+            LIMIT ?;
+            """, on: connection)
+            defer { sqlite3_finalize(statement) }
+            let timestamp = headerDate.timeIntervalSince1970
+            bind(accountID, to: statement, at: 1)
+            sqlite3_bind_double(statement, 2, timestamp)
+            sqlite3_bind_double(statement, 3, timestamp)
+            bind(messageID, to: statement, at: 4)
+            sqlite3_bind_int64(statement, 5, Int64(limit))
+            return try collectBlobRows(from: statement)
+        }
+        return try decodeMessageBlobs(blobs)
+    }
+
+    /// Returns message IDs that currently have a cached parsed body in `gmail_bodies`.
+    public func cachedBodyMessageIDs(accountID: String) async throws -> Set<String> {
+        try validate(accountID: accountID)
+        return try withReadConnection { connection in
+            let statement = try prepare(
+                "SELECT message_id FROM gmail_bodies WHERE account_id = ?;",
+                on: connection
+            )
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            var ids = Set<String>()
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                if let id = string(statement, column: 0) {
+                    ids.insert(id)
+                }
+                step = sqlite3_step(statement)
+            }
+            guard step == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+            return ids
+        }
+    }
+
+    /// Fetches a batch of cached parsed bodies in chunked SQLite reads, decrypting in parallel outside the lock.
+    public func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody] {
+        try validate(accountID: accountID)
+        let uniqueIDs = Array(Set(messageIDs))
+        guard !uniqueIDs.isEmpty else { return [:] }
+        let rawPairs: [(String, Data)] = try withReadConnection { connection in
+            var pairs: [(String, Data)] = []
+            pairs.reserveCapacity(uniqueIDs.count)
+            for start in stride(from: 0, to: uniqueIDs.count, by: Self.sqlBatchSize) {
+                let slice = uniqueIDs[start ..< min(start + Self.sqlBatchSize, uniqueIDs.count)]
+                let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+                let statement = try prepare("""
+                SELECT message_id, body_json FROM gmail_bodies
+                WHERE account_id = ? AND message_id IN (\(placeholders));
+                """, on: connection)
+                defer { sqlite3_finalize(statement) }
+                bind(accountID, to: statement, at: 1)
+                for (offset, id) in slice.enumerated() {
+                    bind(id, to: statement, at: Int32(offset + 2))
+                }
+                var step = sqlite3_step(statement)
+                while step == SQLITE_ROW {
+                    guard let id = string(statement, column: 0),
+                          let data = blob(statement, column: 1) else {
+                        throw GmailAccountStoreError.malformedStoredMessage
+                    }
+                    pairs.append((id, data))
+                    step = sqlite3_step(statement)
+                }
+                guard step == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+            }
+            return pairs
+        }
+        return try decodeBodyPairs(rawPairs)
+    }
+
     /// Decodes only one keyset-paginated cache batch for search.
     public func cachedSearchPage(accountID: String, afterMessageID: String?, limit: Int) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
-        let blobs: [Data] = try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT message_json FROM gmail_messages
             WHERE account_id = ? AND message_id > ? ORDER BY message_id LIMIT ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(afterMessageID ?? "", to: statement, at: 2)
@@ -200,12 +322,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                                            limit: Int) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
-        let blobs: [Data] = try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT message_json FROM gmail_messages
             WHERE account_id = ? AND COALESCE(NULLIF(thread_id, ''), message_id) = ?
               AND message_id > ? ORDER BY message_id LIMIT ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(threadID, to: statement, at: 2)
@@ -220,7 +342,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
-        let blobs: [Data] = try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT m.message_json FROM gmail_messages AS m
             WHERE m.account_id = ? AND EXISTS (
@@ -229,7 +351,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             )
             ORDER BY m.internal_date DESC, m.message_id
             LIMIT ? OFFSET ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(labelID, to: statement, at: 2)
@@ -249,7 +371,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     ) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
-        let blobs: [Data] = try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let sincePredicate = since == nil ? "" : " AND m.header_date >= ?"
             let statement = try prepare("""
             SELECT m.message_json FROM gmail_messages AS m
@@ -259,7 +381,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             )
             ORDER BY m.header_date DESC, m.message_id
             LIMIT ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             var parameterIndex: Int32 = 1
             bind(accountID, to: statement, at: parameterIndex)
@@ -281,7 +403,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func allMailMessages(accountID: String, since: Date?, limit: Int) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
-        let blobs: [Data] = try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let sincePredicate = since == nil ? "" : " AND m.header_date >= ?"
             let statement = try prepare("""
             SELECT m.message_json FROM gmail_messages AS m
@@ -293,7 +415,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             )
             ORDER BY m.header_date DESC, m.message_id
             LIMIT ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             var parameterIndex: Int32 = 1
             bind(accountID, to: statement, at: parameterIndex)
@@ -324,13 +446,109 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
 
     private func decodeMessageBlobs(_ blobs: [Data]) throws -> [GmailMessage] {
         guard !blobs.isEmpty else { return [] }
-        let decoder = JSONDecoder()
-        var messages: [GmailMessage] = []
-        messages.reserveCapacity(blobs.count)
-        for data in blobs {
-            try messages.append(decodeMessage(data, using: decoder))
+        if blobs.count < Self.parallelDecodeThreshold {
+            let decoder = JSONDecoder()
+            var messages: [GmailMessage] = []
+            messages.reserveCapacity(blobs.count)
+            for data in blobs {
+                try messages.append(decodeMessage(data, using: decoder))
+            }
+            return messages
         }
-        return messages
+        let workerCount = min(max(2, ProcessInfo.processInfo.activeProcessorCount), 8)
+        let chunkSize = (blobs.count + workerCount - 1) / workerCount
+        let chunkCount = (blobs.count + chunkSize - 1) / chunkSize
+        var results = [Result<[GmailMessage], Error>?](repeating: nil, count: chunkCount)
+        results.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let slots = buffer
+            DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIndex in
+                let start = chunkIndex * chunkSize
+                let end = min(start + chunkSize, blobs.count)
+                let decoder = JSONDecoder()
+                var decoded: [GmailMessage] = []
+                decoded.reserveCapacity(end - start)
+                do {
+                    for index in start ..< end {
+                        try decoded.append(self.decodeMessage(blobs[index], using: decoder))
+                    }
+                    slots[chunkIndex] = .success(decoded)
+                } catch {
+                    slots[chunkIndex] = .failure(error)
+                }
+            }
+        }
+        var combined: [GmailMessage] = []
+        combined.reserveCapacity(blobs.count)
+        for slot in results {
+            switch slot {
+            case .success(let chunk):
+                combined.append(contentsOf: chunk)
+            case .failure(let error):
+                throw error
+            case nil:
+                throw GmailAccountStoreError.malformedStoredMessage
+            }
+        }
+        return combined
+    }
+
+    private func decodeBodyPairs(_ rawPairs: [(String, Data)]) throws -> [String: MessageBody] {
+        guard !rawPairs.isEmpty else { return [:] }
+        if rawPairs.count < Self.parallelDecodeThreshold {
+            let decoder = JSONDecoder()
+            var bodies: [String: MessageBody] = [:]
+            bodies.reserveCapacity(rawPairs.count)
+            for (id, data) in rawPairs {
+                let plaintext = try openPayload(data)
+                guard let body = try? decoder.decode(MessageBody.self, from: plaintext) else {
+                    throw GmailAccountStoreError.malformedStoredMessage
+                }
+                bodies[id] = body
+            }
+            return bodies
+        }
+        let workerCount = min(max(2, ProcessInfo.processInfo.activeProcessorCount), 8)
+        let chunkSize = (rawPairs.count + workerCount - 1) / workerCount
+        let chunkCount = (rawPairs.count + chunkSize - 1) / chunkSize
+        var results = [Result<[(String, MessageBody)], Error>?](repeating: nil, count: chunkCount)
+        results.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let slots = buffer
+            DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIndex in
+                let start = chunkIndex * chunkSize
+                let end = min(start + chunkSize, rawPairs.count)
+                let decoder = JSONDecoder()
+                var decoded: [(String, MessageBody)] = []
+                decoded.reserveCapacity(end - start)
+                do {
+                    for index in start ..< end {
+                        let (id, data) = rawPairs[index]
+                        let plaintext = try self.openPayload(data)
+                        guard let body = try? decoder.decode(MessageBody.self, from: plaintext) else {
+                            throw GmailAccountStoreError.malformedStoredMessage
+                        }
+                        decoded.append((id, body))
+                    }
+                    slots[chunkIndex] = .success(decoded)
+                } catch {
+                    slots[chunkIndex] = .failure(error)
+                }
+            }
+        }
+        var combined: [String: MessageBody] = [:]
+        combined.reserveCapacity(rawPairs.count)
+        for slot in results {
+            switch slot {
+            case .success(let chunk):
+                for (id, body) in chunk {
+                    combined[id] = body
+                }
+            case .failure(let error):
+                throw error
+            case nil:
+                throw GmailAccountStoreError.malformedStoredMessage
+            }
+        }
+        return combined
     }
 
     /// Looks up one account-wide message.
@@ -356,8 +574,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func cachedBody(accountID: String, messageID: String) async throws -> MessageBody? {
         try validate(accountID: accountID)
         try validate(messageID: messageID)
-        let rawData: Data? = try lock.withLock {
-            let statement = try prepare("SELECT body_json FROM gmail_bodies WHERE account_id = ? AND message_id = ?;")
+        let rawData: Data? = try withReadConnection { connection in
+            let statement = try prepare(
+                "SELECT body_json FROM gmail_bodies WHERE account_id = ? AND message_id = ?;",
+                on: connection
+            )
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(messageID, to: statement, at: 2)
@@ -465,13 +686,26 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         try validate(messageID: attachmentID)
         let sealed = try sealPayload(data)
+        let messageID = Self.attachmentMessageID(from: attachmentID)
         try lock.withLock {
             try execute("""
-            INSERT INTO gmail_attachments (account_id, attachment_id, data)
-            VALUES (?, ?, ?)
-            ON CONFLICT(account_id, attachment_id) DO UPDATE SET data = excluded.data;
-            """, bindings: [.text(accountID), .text(attachmentID), .blob(sealed)])
+            INSERT INTO gmail_attachments (account_id, attachment_id, message_id, data)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(account_id, attachment_id) DO UPDATE SET
+                message_id = excluded.message_id,
+                data = excluded.data;
+            """, bindings: [.text(accountID), .text(attachmentID), .optionalText(messageID), .blob(sealed)])
         }
+    }
+
+    private static func attachmentMessageID(from attachmentID: String) -> String? {
+        let prefix = "gmail-attachment:"
+        guard attachmentID.hasPrefix(prefix) else { return nil }
+        let remainder = attachmentID.dropFirst(prefix.count)
+        guard let separator = remainder.firstIndex(of: ":"), separator > remainder.startIndex else {
+            return nil
+        }
+        return String(remainder[..<separator])
     }
 
     private func configureAndMigrate() throws {
@@ -578,6 +812,35 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 .text(messageID)
             ])
         }
+
+        var attachmentColumns = Set<String>()
+        let attachmentInfo = try prepare("PRAGMA table_info(gmail_attachments);")
+        while sqlite3_step(attachmentInfo) == SQLITE_ROW {
+            if let name = string(attachmentInfo, column: 1) { attachmentColumns.insert(name) }
+        }
+        sqlite3_finalize(attachmentInfo)
+        if !attachmentColumns.contains("message_id") {
+            try execute("ALTER TABLE gmail_attachments ADD COLUMN message_id TEXT;")
+        }
+        let attachmentRows = try prepare("""
+        SELECT account_id, attachment_id FROM gmail_attachments
+        WHERE message_id IS NULL AND attachment_id LIKE 'gmail-attachment:%:%';
+        """)
+        defer { sqlite3_finalize(attachmentRows) }
+        var attachmentUpdates: [(String, String, String)] = []
+        while sqlite3_step(attachmentRows) == SQLITE_ROW {
+            guard let accountID = string(attachmentRows, column: 0),
+                  let attachmentID = string(attachmentRows, column: 1),
+                  let messageID = Self.attachmentMessageID(from: attachmentID)
+            else { continue }
+            attachmentUpdates.append((accountID, attachmentID, messageID))
+        }
+        for (accountID, attachmentID, messageID) in attachmentUpdates {
+            try execute("""
+            UPDATE gmail_attachments SET message_id = ?
+            WHERE account_id = ? AND attachment_id = ?;
+            """, bindings: [.text(messageID), .text(accountID), .text(attachmentID)])
+        }
     }
 
     private func replaceSnapshotSynchronously(_ snapshot: GmailAccountSnapshot) throws {
@@ -608,8 +871,9 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         }
     }
 
-    private func applySynchronously(_ delta: GmailStoreDelta) throws {
+    private func applySynchronously(_ delta: GmailStoreDelta) throws -> GmailStoreVersionTransition {
         try lock.withLock {
+            let versionBefore = mutationVersion
             try begin()
             do {
                 guard try accountExists(accountID: delta.accountID) else {
@@ -645,7 +909,13 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                     metadataHeadersVersion: delta.metadataHeadersVersion
                 )
                 try commit()
-                mutationVersion &+= 1
+                if !delta.upsertedLabels.isEmpty
+                    || !delta.removedLabelIDs.isEmpty
+                    || !delta.upsertedMessages.isEmpty
+                    || !delta.removedMessageIDs.isEmpty {
+                    mutationVersion &+= 1
+                }
+                return GmailStoreVersionTransition(before: versionBefore, after: mutationVersion)
             } catch {
                 try? rollback()
                 throw normalized(error)
@@ -654,11 +924,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     }
 
     private func readAccountState(accountID: String) throws -> GmailAccountState? {
-        try lock.withLock {
+        try withReadConnection { connection in
             let statement = try prepare("""
             SELECT email_address, history_id, last_full_sync_at, last_delta_sync_at, metadata_headers_version
             FROM gmail_accounts WHERE account_id = ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
@@ -674,11 +944,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     }
 
     private func readMessages(accountID: String) throws -> [GmailMessage] {
-        let blobs: [Data] = try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT message_json FROM gmail_messages
             WHERE account_id = ? ORDER BY message_id ASC;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             return try collectBlobRows(from: statement)
@@ -687,11 +957,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     }
 
     private func readMessage(accountID: String, messageID: String) throws -> GmailMessage? {
-        let data: Data? = try lock.withLock {
+        let data: Data? = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT message_json FROM gmail_messages
             WHERE account_id = ? AND message_id = ? LIMIT 1;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(messageID, to: statement, at: 2)
@@ -706,13 +976,13 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     }
 
     private func readLabels(accountID: String) throws -> [GmailLabel] {
-        try lock.withLock {
+        try withReadConnection { connection in
             let statement = try prepare("""
             SELECT label_id, name, type, label_list_visibility,
                    message_list_visibility, color_json, messages_total,
                    messages_unread, threads_total, threads_unread
             FROM gmail_labels WHERE account_id = ? ORDER BY label_id ASC;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             var result: [GmailLabel] = []
@@ -740,11 +1010,11 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     }
 
     private func readMessageLabelIDs(accountID: String, messageID: String) throws -> [String] {
-        try lock.withLock {
+        try withReadConnection { connection in
             let statement = try prepare("""
             SELECT label_id FROM gmail_message_labels
             WHERE account_id = ? AND message_id = ? ORDER BY label_id ASC;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(messageID, to: statement, at: 2)
@@ -902,29 +1172,42 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     }
 
     private func scrubContentFromMessages(accountID: String, messageIDs: Set<String>?) throws {
-        // Decode only the targeted rows; a full scrub still walks the table.
-        var bindings: [Binding] = [.text(accountID)]
-        var predicate = ""
-        if let messageIDs {
-            let placeholders = Array(repeating: "?", count: messageIDs.count).joined(separator: ", ")
-            predicate = " AND message_id IN (\(placeholders))"
-            bindings.append(contentsOf: messageIDs.sorted().map { .text($0) })
-        }
-        let statement = try prepare("""
-        SELECT message_id, message_json FROM gmail_messages
-        WHERE account_id = ?\(predicate);
-        """)
-        defer { sqlite3_finalize(statement) }
-        for (offset, binding) in bindings.enumerated() {
-            bind(binding, to: statement, at: Int32(offset + 1))
-        }
+        // Decode only the targeted rows in bounded chunks so large retention sweeps
+        // stay well below SQLite's bind/expression limits; a full scrub walks the table.
         var messages: [GmailMessage] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let data = blob(statement, column: 1) else { continue }
-            let plaintext = try openPayload(data)
-            guard let message = try? JSONDecoder().decode(GmailMessage.self, from: plaintext)
-            else { continue }
-            if messageIDs == nil || messageIDs?.contains(message.id) == true {
+        let decoder = JSONDecoder()
+        if let messageIDs {
+            let sortedIDs = messageIDs.sorted()
+            for start in stride(from: 0, to: sortedIDs.count, by: Self.sqlBatchSize) {
+                let slice = sortedIDs[start ..< min(start + Self.sqlBatchSize, sortedIDs.count)]
+                let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+                let statement = try prepare("""
+                SELECT message_id, message_json FROM gmail_messages
+                WHERE account_id = ? AND message_id IN (\(placeholders));
+                """)
+                defer { sqlite3_finalize(statement) }
+                bind(accountID, to: statement, at: 1)
+                for (offset, id) in slice.enumerated() {
+                    bind(id, to: statement, at: Int32(offset + 2))
+                }
+                while sqlite3_step(statement) == SQLITE_ROW {
+                    guard let data = blob(statement, column: 1) else { continue }
+                    let plaintext = try openPayload(data)
+                    guard let message = try? decoder.decode(GmailMessage.self, from: plaintext) else { continue }
+                    messages.append(message.withoutContent())
+                }
+            }
+        } else {
+            let statement = try prepare("""
+            SELECT message_id, message_json FROM gmail_messages
+            WHERE account_id = ?;
+            """)
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let data = blob(statement, column: 1) else { continue }
+                let plaintext = try openPayload(data)
+                guard let message = try? decoder.decode(GmailMessage.self, from: plaintext) else { continue }
                 messages.append(message.withoutContent())
             }
         }
@@ -938,67 +1221,88 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         keepingMessageIDs: Set<String>,
         keepingAttachmentIDs: Set<String>
     ) throws {
-        try deleteCacheRows(
-            table: "gmail_bodies",
-            keyColumn: "message_id",
-            accountID: accountID,
-            keeping: keepingMessageIDs
-        )
-        try deleteCacheRows(
-            table: "gmail_raw_sources",
-            keyColumn: "message_id",
-            accountID: accountID,
-            keeping: keepingMessageIDs
-        )
+        // Use temporary tables + `NOT EXISTS` rather than building dynamic OR-chains
+        // or huge `NOT IN` lists so snapshots of 1,000+ messages never hit SQLite's
+        // 1,000-level expression-tree depth limit.
+        if keepingMessageIDs.isEmpty {
+            try execute("DELETE FROM gmail_bodies WHERE account_id = ?;", bindings: [.text(accountID)])
+            try execute("DELETE FROM gmail_raw_sources WHERE account_id = ?;", bindings: [.text(accountID)])
+        } else {
+            try populateTempIDTable("_brev_keep_message_ids", ids: keepingMessageIDs)
+            try execute("""
+            DELETE FROM gmail_bodies
+            WHERE account_id = ?
+              AND NOT EXISTS (SELECT 1 FROM _brev_keep_message_ids WHERE id = gmail_bodies.message_id);
+            """, bindings: [.text(accountID)])
+            try execute("""
+            DELETE FROM gmail_raw_sources
+            WHERE account_id = ?
+              AND NOT EXISTS (SELECT 1 FROM _brev_keep_message_ids WHERE id = gmail_raw_sources.message_id);
+            """, bindings: [.text(accountID)])
+        }
         try deleteAttachmentCacheRows(
             accountID: accountID,
             keepingAttachmentIDs: keepingAttachmentIDs,
-            keepingMessageIDs: keepingMessageIDs
+            keepingMessageIDs: keepingMessageIDs,
+            keepMessageTablePopulated: !keepingMessageIDs.isEmpty
         )
+        if !keepingMessageIDs.isEmpty {
+            try execute("DELETE FROM _brev_keep_message_ids;")
+        }
     }
 
-    private func deleteCacheRows(
-        table: String,
-        keyColumn: String,
-        accountID: String,
-        keeping: Set<String>
-    ) throws {
-        guard !keeping.isEmpty else {
-            try execute("DELETE FROM \(table) WHERE account_id = ?;", bindings: [.text(accountID)])
-            return
+    private func populateTempIDTable(_ tableName: String, ids: Set<String>) throws {
+        try execute("CREATE TEMP TABLE IF NOT EXISTS \(tableName) (id TEXT PRIMARY KEY);")
+        try execute("DELETE FROM \(tableName);")
+        guard !ids.isEmpty else { return }
+        let insertStatement = try prepare("INSERT OR IGNORE INTO \(tableName) (id) VALUES (?);")
+        defer { sqlite3_finalize(insertStatement) }
+        for id in ids {
+            sqlite3_reset(insertStatement)
+            sqlite3_clear_bindings(insertStatement)
+            bind(id, to: insertStatement, at: 1)
+            guard sqlite3_step(insertStatement) == SQLITE_DONE else {
+                throw GmailAccountStoreError.databaseFailure
+            }
         }
-        let placeholders = Array(repeating: "?", count: keeping.count).joined(separator: ", ")
-        var bindings: [Binding] = [.text(accountID)]
-        bindings.append(contentsOf: keeping.sorted().map { .text($0) })
-        try execute(
-            "DELETE FROM \(table) WHERE account_id = ? AND \(keyColumn) NOT IN (\(placeholders));",
-            bindings: bindings
-        )
     }
 
     private func deleteAttachmentCacheRows(
         accountID: String,
         keepingAttachmentIDs: Set<String>,
-        keepingMessageIDs: Set<String>
+        keepingMessageIDs: Set<String>,
+        keepMessageTablePopulated: Bool
     ) throws {
-        var predicates: [String] = []
-        var bindings: [Binding] = [.text(accountID)]
-        if !keepingAttachmentIDs.isEmpty {
-            let placeholders = Array(repeating: "?", count: keepingAttachmentIDs.count).joined(separator: ", ")
-            predicates.append("attachment_id IN (\(placeholders))")
-            bindings.append(contentsOf: keepingAttachmentIDs.sorted().map { .text($0) })
-        }
-        for messageID in keepingMessageIDs.sorted() {
-            predicates.append("attachment_id LIKE ?")
-            bindings.append(.text("gmail-attachment:\(messageID):%"))
-        }
-        guard !predicates.isEmpty else {
+        if keepingAttachmentIDs.isEmpty, keepingMessageIDs.isEmpty {
             try execute("DELETE FROM gmail_attachments WHERE account_id = ?;", bindings: [.text(accountID)])
             return
         }
+        if !keepingAttachmentIDs.isEmpty {
+            try populateTempIDTable("_brev_keep_attachment_ids", ids: keepingAttachmentIDs)
+        }
+        defer {
+            if !keepingAttachmentIDs.isEmpty {
+                try? execute("DELETE FROM _brev_keep_attachment_ids;")
+            }
+        }
+        var keepClauses: [String] = []
+        if !keepingAttachmentIDs.isEmpty {
+            keepClauses.append(
+                "EXISTS (SELECT 1 FROM _brev_keep_attachment_ids WHERE id = gmail_attachments.attachment_id)"
+            )
+        }
+        if keepMessageTablePopulated {
+            keepClauses.append("""
+            (gmail_attachments.message_id IS NOT NULL
+             AND EXISTS (SELECT 1 FROM _brev_keep_message_ids WHERE id = gmail_attachments.message_id))
+            """)
+            keepClauses.append(
+                "EXISTS (SELECT 1 FROM _brev_keep_message_ids WHERE id = gmail_attachments.attachment_id)"
+            )
+        }
         try execute(
-            "DELETE FROM gmail_attachments WHERE account_id = ? AND NOT (\(predicates.joined(separator: " OR ")));",
-            bindings: bindings
+            "DELETE FROM gmail_attachments WHERE account_id = ? AND NOT (\(keepClauses.joined(separator: " OR ")));",
+            bindings: [.text(accountID)]
         )
     }
 
@@ -1006,27 +1310,39 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         try lock.withLock {
             guard !messageIDs.isEmpty else { return }
-            let placeholders = Array(repeating: "?", count: messageIDs.count).joined(separator: ", ")
-            var bindings: [Binding] = [.text(accountID)]
-            bindings.append(contentsOf: messageIDs.sorted().map { .text($0) })
-            try execute("DELETE FROM gmail_bodies WHERE account_id = ? AND message_id IN (\(placeholders));", bindings: bindings)
-            try execute(
-                "DELETE FROM gmail_raw_sources WHERE account_id = ? AND message_id IN (\(placeholders));",
-                bindings: bindings
-            )
-            let attachmentPredicates = messageIDs.sorted()
-                .map { _ in "attachment_id = ? OR attachment_id LIKE ?" }
-                .joined(separator: " OR ")
-            var attachmentBindings: [Binding] = [.text(accountID)]
-            for messageID in messageIDs.sorted() {
-                attachmentBindings.append(.text(messageID))
-                attachmentBindings.append(.text("gmail-attachment:\(messageID):%"))
+            let sortedIDs = messageIDs.sorted()
+            try begin()
+            do {
+                // Delete in bounded 200-ID batches inside one transaction so retention
+                // sweeps over 500+ messages stay constant-depth in SQLite's parser.
+                for start in stride(from: 0, to: sortedIDs.count, by: Self.sqlBatchSize) {
+                    let slice = sortedIDs[start ..< min(start + Self.sqlBatchSize, sortedIDs.count)]
+                    let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+                    var bindings: [Binding] = [.text(accountID)]
+                    bindings.append(contentsOf: slice.map { .text($0) })
+                    try execute(
+                        "DELETE FROM gmail_bodies WHERE account_id = ? AND message_id IN (\(placeholders));",
+                        bindings: bindings
+                    )
+                    try execute(
+                        "DELETE FROM gmail_raw_sources WHERE account_id = ? AND message_id IN (\(placeholders));",
+                        bindings: bindings
+                    )
+                    var attachmentBindings: [Binding] = [.text(accountID)]
+                    attachmentBindings.append(contentsOf: slice.map { .text($0) })
+                    attachmentBindings.append(contentsOf: slice.map { .text($0) })
+                    try execute("""
+                    DELETE FROM gmail_attachments
+                    WHERE account_id = ?
+                      AND (attachment_id IN (\(placeholders)) OR message_id IN (\(placeholders)));
+                    """, bindings: attachmentBindings)
+                }
+                try scrubContentFromMessages(accountID: accountID, messageIDs: messageIDs)
+                try commit()
+            } catch {
+                try? rollback()
+                throw normalized(error)
             }
-            try execute(
-                "DELETE FROM gmail_attachments WHERE account_id = ? AND (\(attachmentPredicates));",
-                bindings: attachmentBindings
-            )
-            try scrubContentFromMessages(accountID: accountID, messageIDs: messageIDs)
         }
     }
 
@@ -1075,10 +1391,26 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         }
     }
 
+    private func withReadConnection<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+        if let readDatabase {
+            return try readLock.withLock {
+                try body(readDatabase)
+            }
+        }
+        return try lock.withLock {
+            guard let database else { throw GmailAccountStoreError.databaseFailure }
+            return try body(database)
+        }
+    }
+
     private func prepare(_ sql: String) throws -> OpaquePointer {
         guard let database else { throw GmailAccountStoreError.databaseFailure }
+        return try prepare(sql, on: database)
+    }
+
+    private func prepare(_ sql: String, on connection: OpaquePointer) throws -> OpaquePointer {
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK,
               let statement
         else { throw GmailAccountStoreError.databaseFailure }
         return statement
@@ -1231,6 +1563,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     CREATE TABLE IF NOT EXISTS gmail_attachments (
         account_id TEXT NOT NULL,
         attachment_id TEXT NOT NULL,
+        message_id TEXT,
         data BLOB NOT NULL,
         PRIMARY KEY (account_id, attachment_id),
         FOREIGN KEY (account_id) REFERENCES gmail_accounts(account_id) ON DELETE CASCADE
@@ -1273,7 +1606,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     CREATE INDEX IF NOT EXISTS gmail_conversation_idx ON gmail_messages (
         account_id, COALESCE(NULLIF(thread_id, ''), message_id), message_id
     );
-    PRAGMA user_version = 7;
+    PRAGMA user_version = 8;
     """
 
     /// Indexes over the materialized columns run after migrateMaterializedColumns:
@@ -1286,6 +1619,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         ON gmail_messages(account_id, header_date DESC, message_id);
     CREATE INDEX IF NOT EXISTS gmail_message_labels_label_idx
         ON gmail_message_labels(account_id, label_id, message_id);
+    CREATE INDEX IF NOT EXISTS gmail_attachments_message_idx
+        ON gmail_attachments(account_id, message_id);
     """
 }
 

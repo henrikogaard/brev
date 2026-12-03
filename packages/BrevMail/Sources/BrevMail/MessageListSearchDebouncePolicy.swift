@@ -297,13 +297,21 @@ enum MessageListSearchFallbackPolicy {
 }
 
 enum MessageListSearchDebouncePolicy {
-    static let delayNanoseconds: UInt64 = 250_000_000
+    /// Short debounce for local/cache-first searches so cached results appear promptly.
+    static let delayNanoseconds: UInt64 = 100_000_000
+    /// Longer debounce for explicit server-only searches to avoid spamming remote queries.
+    static let serverOnlyDelayNanoseconds: UInt64 = 250_000_000
+
+    static func delayNanoseconds(for execution: SearchExecution) -> UInt64 {
+        execution == .serverOnly ? serverOnlyDelayNanoseconds : delayNanoseconds
+    }
 
     static func waitForDebounce(
+        execution: SearchExecution = .cacheThenServer,
         sleep: @Sendable (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }
     ) async -> Bool {
         do {
-            try await sleep(delayNanoseconds)
+            try await sleep(delayNanoseconds(for: execution))
             return true
         } catch {
             return false
@@ -333,5 +341,29 @@ enum MessageListSearchDebouncePolicy {
                 requestedQuery: request.query,
                 currentSearchText: currentSearchText
             )
+    }
+}
+
+/// Coalesces rapid streaming search-page updates to at most one UI publication
+/// per ~32 ms while publishing the first partial batch immediately.
+@MainActor
+final class SearchPartialUpdateThrottle {
+    private let minimumInterval: TimeInterval
+    private var lastPublishTime: Date?
+
+    init(minimumInterval: TimeInterval = 0.032) {
+        self.minimumInterval = minimumInterval
+    }
+
+    func shouldPublishNow(now: Date = Date()) -> Bool {
+        guard let lastPublishTime else {
+            self.lastPublishTime = now
+            return true
+        }
+        guard now.timeIntervalSince(lastPublishTime) >= minimumInterval else {
+            return false
+        }
+        self.lastPublishTime = now
+        return true
     }
 }

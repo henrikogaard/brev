@@ -403,29 +403,26 @@ enum MailRootDetailToolbarPolicy {
     static let extendedActionsMinimumReaderWidth: CGFloat = 580
 
     /// Whether Reply All and Forward join Reply in the macOS reply capsule.
-    /// iOS and narrow readers keep them in More.
+    ///
+    /// macOS always mounts the stable reply capsule and lets AppKit handle
+    /// ultra-narrow overflow instead of mutating `ToolbarItemGroup` children
+    /// after first layout (which breaks macOS 26/27 glass grouping and removes
+    /// actions when the AI Sidebar opens). iOS keeps them in More.
     static func showsExtendedResponseActions(
         platform: MailRootToolbarPlatform,
-        readerWidth: CGFloat? = nil
+        readerWidth _: CGFloat? = nil
     ) -> Bool {
-        showsFullMacReaderCluster(platform: platform, readerWidth: readerWidth)
+        platform == .macOS
     }
 
     /// Whether Move and Snooze join Archive and Delete in the macOS filing
-    /// capsule. iOS and narrow readers keep them in More.
+    /// capsule. Always on for macOS to keep toolbar capsules stable across
+    /// layout and inspector toggles; iOS keeps them in More.
     static func showsFilingActions(
         platform: MailRootToolbarPlatform,
-        readerWidth: CGFloat? = nil
+        readerWidth _: CGFloat? = nil
     ) -> Bool {
-        showsFullMacReaderCluster(platform: platform, readerWidth: readerWidth)
-    }
-
-    private static func showsFullMacReaderCluster(
-        platform: MailRootToolbarPlatform,
-        readerWidth: CGFloat?
-    ) -> Bool {
-        guard platform == .macOS, let readerWidth else { return false }
-        return readerWidth >= extendedActionsMinimumReaderWidth
+        platform == .macOS
     }
 
     /// Flag stays secondary on both platforms so the primary cluster keeps

@@ -206,15 +206,91 @@ public protocol GmailReadCacheStore: GmailAccountStore {
     func removeAllCachedContent(accountID: String) async throws
 }
 
+/// Atomic before/after mutation version transition captured while applying one store delta.
+public struct GmailStoreVersionTransition: Sendable, Equatable {
+    /// Store mutation version immediately before the delta committed.
+    public let before: UInt64
+    /// Store mutation version immediately after the delta committed.
+    public let after: UInt64
+
+    /// Creates a version transition snapshot.
+    public init(before: UInt64, after: UInt64) {
+        self.before = before
+        self.after = after
+    }
+}
+
 /// Optional fast-path read seam for stores that support mutation-version
 /// tracking, batched ID lookup, and newest-first search scans.
 public protocol GmailStoreAcceleratedRead: GmailAccountStore {
     /// Monotonic counter incremented on every write to the store.
     func currentMutationVersion() async -> UInt64
+    /// Atomically applies `delta` and returns its exact before/after mutation version transition.
+    func applyReturningVersionTransition(_ delta: GmailStoreDelta) async throws -> GmailStoreVersionTransition?
     /// Fetches a batch of cached messages by ID in a single query.
     func messages(accountID: String, messageIDs: [String]) async throws -> [String: GmailMessage]
     /// Fetches the newest `limit` cached messages ordered by header date descending.
     func newestCachedMessages(accountID: String, limit: Int) async throws -> [GmailMessage]
+    /// Returns message IDs that currently have a cached parsed body on disk.
+    func cachedBodyMessageIDs(accountID: String) async throws -> Set<String>
+    /// Fetches cached parsed bodies for `messageIDs` in batched queries, decrypting outside the lock.
+    func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody]
+    /// Reads cached messages strictly older than `(headerDate, messageID)` in newest-first order.
+    func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage]
+}
+
+public extension GmailStoreAcceleratedRead {
+    /// Default fallback applies `delta` without reporting an atomic version transition.
+    func applyReturningVersionTransition(_ delta: GmailStoreDelta) async throws -> GmailStoreVersionTransition? {
+        try await apply(delta)
+        return nil
+    }
+
+    /// Default fallback returns an empty set when the store does not index body IDs.
+    func cachedBodyMessageIDs(accountID _: String) async throws -> Set<String> {
+        []
+    }
+
+    /// Default fallback reads cached bodies sequentially via `GmailReadCacheStore` when available.
+    func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody] {
+        guard let readCache = self as? any GmailReadCacheStore else { return [:] }
+        var result: [String: MessageBody] = [:]
+        result.reserveCapacity(messageIDs.count)
+        for messageID in Set(messageIDs) {
+            if let body = try await readCache.cachedBody(accountID: accountID, messageID: messageID) {
+                result[messageID] = body
+            }
+        }
+        return result
+    }
+
+    /// Default fallback scans messages older than the cursor in memory.
+    func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage] {
+        guard limit > 0 else { return [] }
+        let all = try await messages(accountID: accountID)
+        let older = all.filter { candidate in
+            let date = GmailMessageDateOrdering.projectedDate(of: candidate)
+            return date < headerDate || (date == headerDate && candidate.id < messageID)
+        }
+        return Array(
+            older.sorted { lhs, rhs in
+                let left = GmailMessageDateOrdering.projectedDate(of: lhs)
+                let right = GmailMessageDateOrdering.projectedDate(of: rhs)
+                return left == right ? lhs.id > rhs.id : left > right
+            }
+            .prefix(limit)
+        )
+    }
 }
 
 /// In-memory implementation for tests and deterministic previews.
@@ -265,6 +341,54 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
         )
     }
 
+    /// Returns message IDs that currently have a cached parsed body for `accountID`.
+    public func cachedBodyMessageIDs(accountID: String) async throws -> Set<String> {
+        try validate(accountID: accountID)
+        let prefix = "\(accountID)|"
+        var ids = Set<String>()
+        for key in bodies.keys where key.hasPrefix(prefix) {
+            ids.insert(String(key.dropFirst(prefix.count)))
+        }
+        return ids
+    }
+
+    /// Fetches cached parsed bodies for `messageIDs`.
+    public func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody] {
+        try validate(accountID: accountID)
+        guard !messageIDs.isEmpty else { return [:] }
+        var result: [String: MessageBody] = [:]
+        result.reserveCapacity(messageIDs.count)
+        for messageID in Set(messageIDs) {
+            if let body = bodies["\(accountID)|\(messageID)"] {
+                result[messageID] = body
+            }
+        }
+        return result
+    }
+
+    /// Reads cached messages strictly older than `(headerDate, messageID)` in newest-first order.
+    public func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage] {
+        try validate(accountID: accountID)
+        guard limit > 0, let all = snapshots[accountID]?.messages else { return [] }
+        let older = all.filter { candidate in
+            let date = GmailMessageDateOrdering.projectedDate(of: candidate)
+            return date < headerDate || (date == headerDate && candidate.id < messageID)
+        }
+        return Array(
+            older.sorted { lhs, rhs in
+                let left = GmailMessageDateOrdering.projectedDate(of: lhs)
+                let right = GmailMessageDateOrdering.projectedDate(of: rhs)
+                return left == right ? lhs.id > rhs.id : left > right
+            }
+            .prefix(limit)
+        )
+    }
+
     /// Removes the account snapshot and every account-scoped cache entry.
     public func removeAccount(accountID: String) async throws {
         try validate(accountID: accountID)
@@ -307,10 +431,19 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
     /// Applies a delta to a copied snapshot, committing only if validation and
     /// every record update succeeds.
     public func apply(_ delta: GmailStoreDelta) async throws {
+        _ = try await applyReturningVersionTransition(delta)
+    }
+
+    /// Atomically applies `delta` inside actor isolation and returns the exact
+    /// before/after mutation version transition.
+    public func applyReturningVersionTransition(
+        _ delta: GmailStoreDelta
+    ) async throws -> GmailStoreVersionTransition? {
         try validate(accountID: delta.accountID)
         guard var current = snapshots[delta.accountID] else {
             throw GmailAccountStoreError.accountMismatch
         }
+        let versionBefore = mutationVersion
         var labels = Dictionary(uniqueKeysWithValues: current.labels.map { ($0.id, $0) })
         var messages = Dictionary(uniqueKeysWithValues: current.messages.map { ($0.id, $0) })
         for label in delta.upsertedLabels {
@@ -346,7 +479,13 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
             messages: messages.values.sorted { $0.id < $1.id }
         )
         snapshots[delta.accountID] = current
-        mutationVersion &+= 1
+        if !delta.upsertedLabels.isEmpty
+            || !delta.removedLabelIDs.isEmpty
+            || !delta.upsertedMessages.isEmpty
+            || !delta.removedMessageIDs.isEmpty {
+            mutationVersion &+= 1
+        }
+        return GmailStoreVersionTransition(before: versionBefore, after: mutationVersion)
     }
 
     /// Lists account messages.

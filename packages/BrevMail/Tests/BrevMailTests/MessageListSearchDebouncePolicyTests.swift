@@ -12,6 +12,7 @@
 
 import BrevBackend
 @testable import BrevMail
+import Foundation
 import Testing
 
 @Suite("MessageListSearchDebouncePolicy")
@@ -572,5 +573,19 @@ struct MessageListSearchDebouncePolicyTests {
             currentSearchText: "budget",
             currentFolderID: "inbox"
         ))
+    }
+
+    @Test("local/auto search uses shorter debounce than explicit server-only search and throttles partial updates")
+    @MainActor
+    func searchDebounceUsesShorterLocalDelayAndThrottlesPartials() {
+        #expect(MessageListSearchDebouncePolicy.delayNanoseconds(for: .cacheOnly) == 100_000_000)
+        #expect(MessageListSearchDebouncePolicy.delayNanoseconds(for: .cacheThenServer) == 100_000_000)
+        #expect(MessageListSearchDebouncePolicy.delayNanoseconds(for: .serverOnly) == 250_000_000)
+
+        let throttle = SearchPartialUpdateThrottle(minimumInterval: 0.032)
+        let t0 = Date(timeIntervalSince1970: 1000)
+        #expect(throttle.shouldPublishNow(now: t0))
+        #expect(!throttle.shouldPublishNow(now: t0.addingTimeInterval(0.01)))
+        #expect(throttle.shouldPublishNow(now: t0.addingTimeInterval(0.04)))
     }
 }

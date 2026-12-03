@@ -76,7 +76,7 @@ struct MessageBodyStyle: Equatable, Sendable {
     ) -> MessageBodyStyle {
         let bodyPointSize = max(1, (textSize.bodyPointSize * max(bodyScale, 0.5)).rounded())
         let textHex = cssColor(theme.textPrimary.hex)
-        let linkHex = cssColor(theme.accent.hex)
+        let linkHex = resolvedLinkColorHex(for: theme)
         let borderHex = cssColor(theme.border.hex)
         let mutedHex = cssColor(theme.textSecondary.hex)
         let metadataTextHex = cssColor(theme.textTertiary.hex)
@@ -172,10 +172,11 @@ struct MessageBodyStyle: Equatable, Sendable {
             darkOverrides = """
             html,body{background:\(baseBackground)!important;\
             color:\(bodyTextColor)!important;}\
-            body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg){\
+            :where(body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg)){\
             background-color:transparent!important;\
             color:inherit!important;}\
             a{color:\(linkColorHex)!important}\
+            body a *{color:\(linkColorHex)!important}\
             blockquote{border-left:3px solid \(borderColorCSS)!important;\
             color:\(mutedTextColorCSS)!important}\
             pre,code{background:\(codeBackgroundCSS)!important;\
@@ -225,15 +226,35 @@ struct MessageBodyStyle: Equatable, Sendable {
         :where(\(dataTableSelector)){margin:8px 0}\
         td,th{vertical-align:top}\
         :where(\(dataTableHeaderCellSelector)){border:1px solid \(borderColorCSS);padding:6px 10px;\
-        text-align:left;vertical-align:top;font-weight:600;\
+        text-align:left;vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;\
         background:\(metadataBackgroundCSS)}\
         :where(\(dataTableCellSelector)){border:1px solid \(borderColorCSS);\
-        padding:6px 10px;text-align:left;vertical-align:top}\
+        padding:6px 10px;text-align:left;vertical-align:top;font-variant-numeric:tabular-nums}\
         h1{font-size:1.5em;margin:.6em 0 .35em}\
         h2{font-size:1.3em;margin:.55em 0 .3em}\
         h3{font-size:1.15em;margin:.5em 0 .25em}\
         \(darkOverrides)
         """
+    }
+
+    /// Resolves link color for message HTML: chromatic themes use `theme.accent`,
+    /// while monochrome themes (where `accent` is near-achromatic grey matching
+    /// body text) fall back to the theme's curated `info` token so links and CTA
+    /// buttons stay clearly distinguishable from surrounding copy.
+    private static func resolvedLinkColorHex(for theme: BrevTheme) -> String {
+        let accentHex = cssColor(theme.accent.hex)
+        guard isAchromatic(accentHex) else { return accentHex }
+        return cssColor(theme.info.hex)
+    }
+
+    private static func isAchromatic(_ hex: String) -> Bool {
+        let stripped = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard stripped.count == 6, let value = UInt32(stripped, radix: 16) else { return false }
+        let red = Int((value >> 16) & 0xFF)
+        let green = Int((value >> 8) & 0xFF)
+        let blue = Int(value & 0xFF)
+        let spread = max(red, green, blue) - min(red, green, blue)
+        return spread <= 6
     }
 
     var swiftUIBodyFont: Font {

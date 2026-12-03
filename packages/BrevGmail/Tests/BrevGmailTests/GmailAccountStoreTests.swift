@@ -552,6 +552,85 @@ struct GmailAccountStoreTests {
         #expect(!joinedPlan.contains("USE TEMP B-TREE FOR ORDER BY"))
     }
 
+    @Test("SQLite snapshot prune and retention cleanup succeed above SQLite's 1000-level expression depth limit")
+    func sqlitePruneAndRetentionSucceedAtHighMessageCounts() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-depth-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("mail.sqlite")
+
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        let messages = (0 ..< 1200).map { idx in
+            GmailMessage(
+                id: String(format: "msg-%04d", idx),
+                threadID: "thread-\(idx)",
+                labelIDs: ["INBOX"],
+                internalDate: String(1_800_000_000_000 + idx * 1000)
+            )
+        }
+        try await store.replaceSnapshot(Self.snapshot(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox")],
+            messages: messages
+        ))
+
+        // Store attachments & bodies for messages that will be evicted vs retained.
+        try await store.storeBody(MessageBody(messageID: "msg-0001", plainText: "evict body"), accountID: "acct-1")
+        try await store.storeBody(MessageBody(messageID: "msg-1199", plainText: "keep body"), accountID: "acct-1")
+        try await store.storeAttachment(Data([1, 2, 3]), accountID: "acct-1", attachmentID: "gmail-attachment:msg-0001:p1")
+        try await store.storeAttachment(Data([4, 5, 6]), accountID: "acct-1", attachmentID: "gmail-attachment:msg-1199:p1")
+        try await store.storeAttachment(Data([7, 8, 9]), accountID: "acct-1", attachmentID: "gmail-attachment:orphan:p1")
+
+        // Replace snapshot with 1,200 messages — previously crashed at ~997 messages with SQLite depth limit.
+        try await store.replaceSnapshot(Self.snapshot(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox")],
+            messages: messages
+        ))
+        #expect(try await store.cachedAttachment(accountID: "acct-1", attachmentID: "gmail-attachment:orphan:p1") == nil)
+        #expect(try await store.cachedAttachment(accountID: "acct-1", attachmentID: "gmail-attachment:msg-0001:p1") == Data([
+            1,
+            2,
+            3
+        ]))
+        #expect(try await store.cachedAttachment(accountID: "acct-1", attachmentID: "gmail-attachment:msg-1199:p1") == Data([
+            4,
+            5,
+            6
+        ]))
+
+        // Verify batched body read APIs.
+        let bodyIDs = try await store.cachedBodyMessageIDs(accountID: "acct-1")
+        #expect(bodyIDs == Set(["msg-0001", "msg-1199"]))
+        let fetchedBodies = try await store.cachedBodies(accountID: "acct-1", messageIDs: ["msg-0001", "msg-1199", "missing"])
+        #expect(fetchedBodies["msg-0001"]?.plainText == "evict body")
+        #expect(fetchedBodies["msg-1199"]?.plainText == "keep body")
+        #expect(fetchedBodies["missing"] == nil)
+
+        // Evict 600 messages via removeCachedContent — previously crashed at 500 messages!
+        let evictIDs = Set((0 ..< 600).map { String(format: "msg-%04d", $0) })
+        try await store.removeCachedContent(accountID: "acct-1", messageIDs: evictIDs)
+
+        #expect(try await store.cachedBody(accountID: "acct-1", messageID: "msg-0001") == nil)
+        #expect(try await store.cachedBody(accountID: "acct-1", messageID: "msg-1199")?.plainText == "keep body")
+        #expect(try await store.cachedAttachment(accountID: "acct-1", attachmentID: "gmail-attachment:msg-0001:p1") == nil)
+        #expect(try await store.cachedAttachment(accountID: "acct-1", attachmentID: "gmail-attachment:msg-1199:p1") == Data([
+            4,
+            5,
+            6
+        ]))
+        #expect(try await store.cachedBodyMessageIDs(accountID: "acct-1") == Set(["msg-1199"]))
+
+        // State-only no-op deltas (e.g. periodic sync with zero changed messages/labels)
+        // must not bump mutationVersion and force unnecessary header index rebuilds.
+        let versionBeforeNoOp = await store.currentMutationVersion()
+        try await store.apply(GmailStoreDelta(
+            accountID: "acct-1",
+            historyID: "11",
+            lastDeltaSyncAt: Date()
+        ))
+        #expect(await store.currentMutationVersion() == versionBeforeNoOp)
+    }
+
     private static func snapshot(
         accountID: String = "acct-1",
         state: GmailAccountState? = nil,
