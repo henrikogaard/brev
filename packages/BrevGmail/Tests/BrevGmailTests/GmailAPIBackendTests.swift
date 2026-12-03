@@ -1186,6 +1186,123 @@ struct GmailAPIBackendTests {
         #expect(results.first?.folderID == "INBOX")
     }
 
+    @Test("cached sender search preserves substring matching across emails and display names")
+    func cachedSenderSearchPreservesSubstringMatching() async throws {
+        let store = InMemoryGmailAccountStore()
+        var messages: [GmailMessage] = [
+            Self.message(
+                id: "msg-exact",
+                threadID: "t-exact",
+                labels: ["INBOX"],
+                payload: GmailMessagePart(headers: [
+                    GmailMessageHeader(name: "From", value: "Ann <ann@example.com>")
+                ])
+            ),
+            Self.message(
+                id: "msg-substring-email",
+                threadID: "t-sub",
+                labels: ["INBOX"],
+                payload: GmailMessagePart(headers: [
+                    GmailMessageHeader(name: "From", value: "Joann <joann@example.com>")
+                ])
+            ),
+            Self.message(
+                id: "msg-substring-name",
+                threadID: "t-name",
+                labels: ["INBOX"],
+                payload: GmailMessagePart(headers: [
+                    GmailMessageHeader(name: "From", value: "ann@example.com via Support <noreply@help.test>")
+                ])
+            )
+        ]
+        for idx in 0 ..< 260 {
+            messages.append(Self.message(
+                id: "msg-filler-\(idx)",
+                threadID: "t-filler-\(idx)",
+                labels: ["INBOX"],
+                payload: GmailMessagePart(headers: [
+                    GmailMessageHeader(name: "From", value: "Other \(idx) <other\(idx)@example.org>")
+                ])
+            ))
+        }
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            messages: messages
+        ))
+        let backend = GmailAPIBackend(account: Self.account, transport: StubGmailTransport(), store: store)
+        let results = try await backend.search(SearchQuery(from: "ann@example.com", execution: .cacheOnly))
+        #expect(Set(results.map(\.id)) == Set(["msg-exact", "msg-substring-email", "msg-substring-name"]))
+    }
+
+    @Test("preserves inline attachment bytes without provider attachment ID when readCache strips body data")
+    func preservesInlineAttachmentBytesWithoutProviderAttachmentID() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-inline-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sqliteStore = try SQLiteGmailAccountStore(databaseURL: directory.appendingPathComponent("mail.sqlite"))
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+        let encodedPNG = pngBytes.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let encodedHTML = Data("<p><img src=\"cid:logo@brev\"></p>".utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+
+        let fullMessage = Self.message(
+            id: "msg-inline-only",
+            threadID: "t-inline",
+            labels: ["INBOX"],
+            payload: GmailMessagePart(
+                mimeType: "multipart/related",
+                headers: [
+                    GmailMessageHeader(name: "From", value: "Sender <sender@example.com>"),
+                    GmailMessageHeader(name: "Subject", value: "Inline logo")
+                ],
+                parts: [
+                    GmailMessagePart(
+                        partID: "0",
+                        mimeType: "text/html",
+                        body: GmailMessageBody(size: encodedHTML.count, data: encodedHTML)
+                    ),
+                    GmailMessagePart(
+                        partID: "1",
+                        mimeType: "image/png",
+                        headers: [GmailMessageHeader(name: "Content-ID", value: "<logo@brev>")],
+                        body: GmailMessageBody(size: pngBytes.count, data: encodedPNG)
+                    )
+                ]
+            )
+        )
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            messages: [fullMessage]
+        )
+        let backend = GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: sqliteStore,
+            readCache: sqliteStore
+        )
+        try await backend.connect()
+
+        let body = try await backend.body(for: fullMessage.id)
+        let attachment = try #require(body.attachments.first)
+        let downloaded = try await backend.downloadAttachment(attachment)
+        #expect(downloaded == pngBytes)
+        #expect(await transport.attachmentRequestCount() == 0)
+
+        // Text/HTML payload is stripped in `gmail_messages` while inline-only attachment bytes remain recoverable.
+        let storedMessage = try #require(try await sqliteStore.message(accountID: Self.account.id, messageID: fullMessage.id))
+        #expect(storedMessage.payload?.parts.first?.body?.data == nil)
+        #expect(storedMessage.payload?.parts.last?.body?.data == encodedPNG)
+    }
+
     @Test("retention evicts Gmail body, raw, and attachment caches by age and pins")
     func retentionEvictsCachedContent() async throws {
         let old = Self.message(

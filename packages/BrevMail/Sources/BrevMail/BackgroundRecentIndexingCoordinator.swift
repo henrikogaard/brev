@@ -497,7 +497,7 @@ public final class BackgroundRecentIndexingCoordinator {
                     excludedHeaders = try? await boundedProvider.cachedMessageHeaders(
                         in: folder,
                         sourceID: sourceID,
-                        limit: 500,
+                        limit: Int.max,
                         since: cutoffDate
                     )
                 } else {
@@ -520,7 +520,7 @@ public final class BackgroundRecentIndexingCoordinator {
                     headers = try? await boundedProvider.cachedMessageHeaders(
                         in: folder,
                         sourceID: sourceID,
-                        limit: 500,
+                        limit: Int.max,
                         since: cutoffDate
                     )
                 } else {

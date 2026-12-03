@@ -257,9 +257,10 @@ extension GmailMessage {
         )
     }
 
-    /// Strips inline MIME `body.data` payloads while preserving headers and
-    /// attachment structure (`filename`, `mimeType`, `attachmentID`, `size`)
-    /// so `gmail_messages` stays compact metadata when bodies live in `gmail_bodies`.
+    /// Strips inline MIME `body.data` payloads from text/HTML parts and parts
+    /// carrying a provider `attachmentID` while retaining headers, attachment
+    /// structure, and inline-only attachment/CID bytes that have no provider
+    /// `attachmentID` (and therefore cannot be re-downloaded via `getAttachment`).
     func strippingInlineBodyData() -> GmailMessage {
         guard let payload else { return self }
         return GmailMessage(
@@ -278,7 +279,12 @@ extension GmailMessage {
 
 extension GmailMessagePart {
     func strippingInlineBodyData() -> GmailMessagePart {
+        let hasProviderAttachmentID = body?.attachmentID.map { !$0.isEmpty } ?? false
+        let preservesInlineAttachmentData = resolvedAttachmentFilename != nil && !hasProviderAttachmentID
         let strippedBody: GmailMessageBody? = body.flatMap { partBody in
+            if preservesInlineAttachmentData {
+                return partBody
+            }
             if partBody.attachmentID == nil, partBody.size == nil {
                 return nil
             }

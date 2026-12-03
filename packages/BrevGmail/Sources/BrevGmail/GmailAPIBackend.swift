@@ -101,14 +101,24 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         let messageID: String
         let labelIDs: Set<String>
         let header: MessageHeader
-        let normalizedSenderEmail: String
+    }
+
+    private struct CachedSenderKey: Hashable, Sendable {
+        let normalizedEmail: String
+        let normalizedName: String
+    }
+
+    private struct CachedSenderBucket: Sendable {
+        let normalizedEmail: String
+        let normalizedName: String
+        var indices: [Int]
     }
 
     private struct CachedHeaderIndex: Sendable {
         let version: UInt64
         let isComplete: Bool
         let entries: [CachedHeaderIndexEntry]
-        let indicesBySenderEmail: [String: [Int]]
+        let senderBuckets: [CachedSenderBucket]
     }
 
     private static let maxIndexedHeaders = 5000
@@ -721,6 +731,19 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             let parsedBody = Self.body(from: fetched)
             if fetched.payload != nil, Self.hasBodyContent(parsedBody) {
                 try await readCache?.storeBody(parsedBody, accountID: account.id)
+            }
+            if let readCache, let payload = fetched.payload {
+                for attachment in parsedBody.attachments {
+                    if let resource = attachment.resource,
+                       let separator = resource.firstIndex(of: "|") {
+                        let partKey = String(resource[resource.index(after: separator)...])
+                        if let part = Self.part(in: payload, id: partKey),
+                           let encoded = part.body?.data,
+                           let data = Self.decodeBase64URL(encoded) {
+                            try await readCache.storeAttachment(data, accountID: account.id, attachmentID: attachment.id)
+                        }
+                    }
+                }
             }
             // Keep `gmail_messages` compact metadata when `gmail_bodies` owns body storage
             // so list/search header queries never decrypt multi-hundred-KB MIME payloads.
@@ -1335,28 +1358,37 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
 
         var entries: [CachedHeaderIndexEntry] = []
         entries.reserveCapacity(capped.count)
-        var bySender: [String: [Int]] = [:]
+        var bucketIndexBySender: [CachedSenderKey: Int] = [:]
+        var senderBuckets: [CachedSenderBucket] = []
         for message in capped {
             try Task.checkCancellation()
             let folderID = Self.primaryFolderID(for: message, labels: labels)
             let header = Self.header(from: message, folderID: folderID, labelNameByID: labelNameByID)
-            let normalizedSender = SearchTextNormalizer.normalized(header.from.email)
+            let normalizedEmail = SearchTextNormalizer.normalized(header.from.email)
+            let normalizedName = header.from.name.map(SearchTextNormalizer.normalized) ?? ""
             let idx = entries.count
             entries.append(CachedHeaderIndexEntry(
                 messageID: message.id,
                 labelIDs: Set(message.labelIDs),
-                header: header,
-                normalizedSenderEmail: normalizedSender
+                header: header
             ))
-            if !normalizedSender.isEmpty {
-                bySender[normalizedSender, default: []].append(idx)
+            let senderKey = CachedSenderKey(normalizedEmail: normalizedEmail, normalizedName: normalizedName)
+            if let bucketIdx = bucketIndexBySender[senderKey] {
+                senderBuckets[bucketIdx].indices.append(idx)
+            } else {
+                bucketIndexBySender[senderKey] = senderBuckets.count
+                senderBuckets.append(CachedSenderBucket(
+                    normalizedEmail: normalizedEmail,
+                    normalizedName: normalizedName,
+                    indices: [idx]
+                ))
             }
         }
         let built = CachedHeaderIndex(
             version: version,
             isComplete: isComplete,
             entries: entries,
-            indicesBySenderEmail: bySender
+            senderBuckets: senderBuckets
         )
         lock.withLock {
             if connectionGeneration == generation {
@@ -1399,12 +1431,16 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             if previewOnly || index.isComplete {
                 try checkSearch(generation)
                 let candidateIndices: [Int]
-                if index.entries.count > 250,
-                   let normalizedFrom = prepared.normalizedFrom,
-                   !normalizedFrom.isEmpty,
-                   normalizedFrom.contains("@"),
-                   let exactSenderIndices = index.indicesBySenderEmail[normalizedFrom] {
-                    candidateIndices = exactSenderIndices
+                if let normalizedFrom = prepared.normalizedFrom, !normalizedFrom.isEmpty {
+                    // Narrow across unique sender buckets while preserving substring
+                    // matching against both sender email and display name.
+                    var matched: [Int] = []
+                    for bucket in index.senderBuckets
+                        where bucket.normalizedEmail.contains(normalizedFrom)
+                        || (!bucket.normalizedName.isEmpty && bucket.normalizedName.contains(normalizedFrom)) {
+                        matched.append(contentsOf: bucket.indices)
+                    }
+                    candidateIndices = matched
                 } else if previewOnly {
                     candidateIndices = Array(0 ..< min(index.entries.count, 500))
                 } else {
