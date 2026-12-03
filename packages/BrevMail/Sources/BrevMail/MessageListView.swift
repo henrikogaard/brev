@@ -966,14 +966,10 @@ public struct MessageListView: View {
                         }
                     ) {
                         ForEach(bundle.headers) { childHeader in
-                            messageRow(
+                            parentMessageRow(
                                 for: childHeader,
                                 visibleIndex: presentation.visibleIndex(for: childHeader.id) ?? 0,
                                 visibleCount: presentation.headers.count,
-                                // Sender bundles already group related Updates messages;
-                                // keep each Updates row flat so messages are never
-                                // duplicated inline or mixed with People thread siblings.
-                                threadChildrenByID: [:],
                                 selectedRowID: selectedRowID,
                                 signInCodeSettings: signInCodeSettings,
                                 allowsInlineThreading: false
@@ -982,11 +978,10 @@ public struct MessageListView: View {
                     }
                     .messageListThemedRowBackground()
                 } else if let singleHeader = bundle.headers.first {
-                    messageRow(
+                    parentMessageRow(
                         for: singleHeader,
                         visibleIndex: presentation.visibleIndex(for: singleHeader.id) ?? 0,
                         visibleCount: presentation.headers.count,
-                        threadChildrenByID: [:],
                         selectedRowID: selectedRowID,
                         signInCodeSettings: signInCodeSettings,
                         allowsInlineThreading: false
@@ -1000,28 +995,16 @@ public struct MessageListView: View {
         ) {
             ForEach(presentation.dateSections) { section in
                 dateSectionHeaderRow(section)
-                ForEach(section.visibleHeaders) { header in
-                    messageRow(
-                        for: header,
-                        visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
-                        visibleCount: presentation.headers.count,
-                        threadChildrenByID: presentation.headersByThreadID,
-                        selectedRowID: selectedRowID,
-                        signInCodeSettings: signInCodeSettings
-                    )
-                }
-            }
-        } else {
-            ForEach(presentation.headers) { header in
-                messageRow(
-                    for: header,
-                    visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
-                    visibleCount: presentation.headers.count,
-                    threadChildrenByID: presentation.headersByThreadID,
-                    selectedRowID: selectedRowID,
+                messageRows(
+                    section.visibleHeaders, presentation: presentation, selectedRowID: selectedRowID,
                     signInCodeSettings: signInCodeSettings
                 )
             }
+        } else {
+            messageRows(
+                presentation.headers, presentation: presentation, selectedRowID: selectedRowID,
+                signInCodeSettings: signInCodeSettings
+            )
         }
         if hasMore,
            !isLoadingMore,
@@ -1322,28 +1305,16 @@ public struct MessageListView: View {
                         } else if groupByDate {
                             ForEach(presentation.dateSections) { section in
                                 dateSectionHeaderRow(section)
-                                ForEach(section.visibleHeaders) { header in
-                                    messageRow(
-                                        for: header,
-                                        visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
-                                        visibleCount: presentation.headers.count,
-                                        threadChildrenByID: presentation.headersByThreadID,
-                                        selectedRowID: selectedRowID,
-                                        signInCodeSettings: signInCodeSettings
-                                    )
-                                }
-                            }
-                        } else {
-                            ForEach(presentation.headers) { header in
-                                messageRow(
-                                    for: header,
-                                    visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
-                                    visibleCount: presentation.headers.count,
-                                    threadChildrenByID: presentation.headersByThreadID,
-                                    selectedRowID: selectedRowID,
+                                messageRows(
+                                    section.visibleHeaders, presentation: presentation, selectedRowID: selectedRowID,
                                     signInCodeSettings: signInCodeSettings
                                 )
                             }
+                        } else {
+                            messageRows(
+                                presentation.headers, presentation: presentation, selectedRowID: selectedRowID,
+                                signInCodeSettings: signInCodeSettings
+                            )
                         }
                         if isLoadingMore {
                             ProgressView()
@@ -1677,6 +1648,14 @@ public struct MessageListView: View {
             handleModifiedClick(modifier, for: header)
         }
         #endif
+        .messageListRowContent(
+            isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
+                headerID: header.id,
+                arrivalIDs: refreshArrivalIDs,
+                isSearchActive: !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ),
+            delay: refreshArrivalDelay(for: header.id)
+        )
         .draggable(draggablePayload(for: header))
         .listRowInsets(EdgeInsets())
         .listRowSeparator(selectedRowID == header.id ? .hidden : rowSeparatorVisibility)
@@ -1721,14 +1700,6 @@ public struct MessageListView: View {
                     buildMenu: { messageContextMenu(for: $0) }
                 )
             }
-            .messageListRefreshArrival(
-                isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
-                    headerID: header.id,
-                    arrivalIDs: refreshArrivalIDs,
-                    isSearchActive: !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ),
-                delay: refreshArrivalDelay(for: header.id)
-            )
             .onAppear {
                 triageViewportTracker.rowAppeared(
                     header.id,
@@ -2313,53 +2284,42 @@ public struct MessageListView: View {
         return searchProgress.matchedAttachmentName(for: messageID, source: progressSource)
     }
 
-    @ViewBuilder
-    private func messageRow(
-        for header: MessageHeader,
-        visibleIndex: Int,
-        visibleCount: Int,
-        threadChildrenByID: [String: [MessageHeader]],
+    private func messageRows(
+        _ items: [MessageHeader],
+        presentation: MessageListPresentationSnapshot,
         selectedRowID: MessageHeader.ID?,
-        signInCodeSettings: SignInCodeSettings,
-        allowsInlineThreading: Bool = true
+        signInCodeSettings: SignInCodeSettings
     ) -> some View {
-        parentMessageRow(
-            for: header,
-            visibleIndex: visibleIndex,
-            visibleCount: visibleCount,
-            selectedRowID: selectedRowID,
-            signInCodeSettings: signInCodeSettings,
-            allowsInlineThreading: allowsInlineThreading
-        )
-        if allowsInlineThreading,
-           backend.groupsMessagesIntoThreads,
-           threadCount(for: header) > 1,
-           expandedThreadIDs.contains(header.threadID) {
-            // Buckets are pre-grouped and sorted oldest → newest in the
-            // cached snapshot, so an expanded row no longer re-filters the
-            // whole folder per render.
-            let children = (threadChildrenByID[header.threadID] ?? [])
-                .filter { $0.id != header.id }
-            ForEach(children) { child in
-                ThreadInlineChildRow(
-                    header: child,
-                    isSelected: selectedRowID == child.id,
-                    isFocusedPane: listSelectionIsFocused,
-                    onSelect: {
-                        if !navigation.isInSelectionMode {
-                            selectMessage(child)
-                        } else {
-                            toggleSelection(for: child)
-                        }
-                    },
-                    fontFamily: mailboxFontFamily,
-                    textSize: mailboxTextSize,
-                    density: mailboxListDensity
-                )
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .messageListThemedRowBackground()
-            }
+        InlineThreadListRows(items: items, hasExpandedThreads: !expandedThreadIDs.isEmpty) { header in
+            guard expandedThreadIDs.contains(header.threadID), threadCount(for: header) > 1 else { return [] }
+            return presentation.headersByThreadID[header.threadID] ?? []
+        } parentRow: { header in
+            parentMessageRow(
+                for: header,
+                visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
+                visibleCount: presentation.headers.count,
+                selectedRowID: selectedRowID,
+                signInCodeSettings: signInCodeSettings
+            )
+        } childRow: { child in
+            ThreadInlineChildRow(
+                header: child,
+                isSelected: selectedRowID == child.id,
+                isFocusedPane: listSelectionIsFocused,
+                onSelect: {
+                    if !navigation.isInSelectionMode {
+                        selectMessage(child)
+                    } else {
+                        toggleSelection(for: child)
+                    }
+                },
+                fontFamily: mailboxFontFamily,
+                textSize: mailboxTextSize,
+                density: mailboxListDensity
+            )
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .messageListThemedRowBackground()
         }
     }
 
@@ -6349,13 +6309,8 @@ struct MessageListFolderStatsFooter: View {
 }
 
 extension View {
-    @ViewBuilder
     func messageListThemedRowBackground() -> some View {
-        if MessageListPresentation.listChrome.clearsSystemRowBackgrounds {
-            listRowBackground(Color.clear)
-        } else {
-            self
-        }
+        listRowBackground(MessageListPresentation.listChrome.clearsSystemRowBackgrounds ? Color.clear : nil)
     }
 }
 
