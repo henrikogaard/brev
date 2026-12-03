@@ -105,6 +105,116 @@ struct MessageListDateGroupingTests {
         #expect(oldHeader.date == calendar.date(byAdding: .day, value: -16, to: reference))
     }
 
+    @Test("precomputed boundaries handle DST transitions, month-31 edge, and 20-year-old messages")
+    func precomputedBoundariesMatchCalendarAcrossDSTAndLongHistory() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        // March 31 is 2 days after Europe/Oslo spring-forward DST and 30 days after March 1.
+        let reference = try #require(DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: 2026,
+            month: 3,
+            day: 31,
+            hour: 12
+        ).date)
+        let march1 = try #require(DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: 2026,
+            month: 3,
+            day: 1,
+            hour: 12
+        ).date)
+        let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: reference))
+        let twentyYearsAgo = try #require(calendar.date(byAdding: .year, value: -20, to: reference))
+
+        #expect(MessageListDateGrouping.sectionTitle(for: tomorrow, referenceDate: reference, calendar: calendar) == "Future")
+        #expect(MessageListDateGrouping
+            .sectionTitle(for: march1, referenceDate: reference, calendar: calendar) == "Earlier this month")
+        #expect(MessageListDateGrouping
+            .sectionTitle(for: twentyYearsAgo, referenceDate: reference, calendar: calendar) == "20 years ago")
+    }
+
+    @Test("in-place metadata patch updates read/flag state without rebuilding cached snapshot")
+    func inPlaceMetadataPatchSkipsFullRebuild() {
+        let reference = Self.date(year: 2026, month: 5, day: 29, hour: 12)
+        let calendar = Calendar(identifier: .gregorian)
+        let header = MessageHeader(
+            id: "m1",
+            threadID: "t1",
+            folderID: "inbox",
+            from: Correspondent(name: "Ada", email: "ada@example.org"),
+            subject: "Budget",
+            snippet: "Details",
+            date: reference,
+            isRead: false,
+            isFlagged: false
+        )
+        let cache = MessageListPresentationSnapshotCache()
+        let key = MessageListPresentationSnapshotCache.Key(
+            groupByThread: true,
+            pinnedMessageIDs: [],
+            mailboxFilter: .none,
+            workflowSourceID: MailSourceID(accountID: "acct", mailboxID: "acct"),
+            workflowVisibilityMode: .active,
+            workflowState: LocalMessageWorkflowState(),
+            sourceID: nil,
+            activeInboxCategory: .all,
+            inboxClassificationModeRaw: "",
+            inboxCategoryOverrideRevision: 0,
+            mailboxSortOrder: .newestFirst,
+            groupByDate: true,
+            collapsedDateSectionIDs: [],
+            temporalInvalidationKey: MailboxListTemporalInvalidationKey(
+                expiredSnoozeCount: 0,
+                lastWeekIncludedCount: 0
+            ),
+            calendarDay: calendar.startOfDay(for: reference),
+            calendarIdentifier: calendar.identifier,
+            calendarTimeZoneIdentifier: calendar.timeZone.identifier,
+            localeIdentifier: "en_US",
+            supportsThreadGrouping: true
+        )
+        var buildCount = 0
+        let first = cache.snapshot(for: key, headers: [header]) {
+            buildCount += 1
+            return MessageListPresentationSnapshot(
+                headers: [header],
+                pinnedMessageIDs: [],
+                groupByDate: true,
+                collapsedDateSectionIDs: [],
+                referenceDate: reference,
+                calendar: calendar,
+                groupsThreads: true
+            )
+        }
+        #expect(buildCount == 1)
+        #expect(first.unreadHeaderCount == 1)
+
+        var updated = header
+        updated.isRead = true
+        let newHeaders = [updated]
+        cache.patchMetadataInPlace(ids: ["m1"], newHeaders: newHeaders) { $0.isRead = true }
+
+        let second = cache.snapshot(for: key, headers: newHeaders) {
+            buildCount += 1
+            return MessageListPresentationSnapshot(
+                headers: newHeaders,
+                pinnedMessageIDs: [],
+                groupByDate: true,
+                collapsedDateSectionIDs: [],
+                referenceDate: reference,
+                calendar: calendar,
+                groupsThreads: true
+            )
+        }
+        #expect(buildCount == 1)
+        #expect(second.unreadHeaderCount == 0)
+        #expect(second.headers.first?.isRead == true)
+        #expect(second.dateSections.first?.visibleHeaders.first?.isRead == true)
+    }
+
     private static func makeHeader(
         id: String,
         daysBefore: Int,

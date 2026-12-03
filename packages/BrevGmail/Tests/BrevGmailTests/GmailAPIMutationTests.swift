@@ -31,6 +31,80 @@ struct GmailAPIMutationTests {
         #expect(Set(labels) == ["INBOX", "IMPORTANT", "UNREAD", "STARRED"])
     }
 
+    @Test("cached header index updates incrementally on mark-as-read without rebuilding and batches body search")
+    func cachedHeaderIndexUpdatesIncrementallyAndBatchesBodySearch() async throws {
+        let messages: [GmailMessage] = [
+            GmailMessage(
+                id: "m1",
+                threadID: "t1",
+                labelIDs: ["INBOX", "UNREAD"],
+                snippet: "Quarterly review",
+                payload: GmailMessagePart(headers: [
+                    GmailMessageHeader(name: "From", value: "Alice <alice@example.com>"),
+                    GmailMessageHeader(name: "Subject", value: "Quarterly review")
+                ])
+            ),
+            GmailMessage(
+                id: "m2",
+                threadID: "t2",
+                labelIDs: ["INBOX"],
+                snippet: "Unrelated",
+                payload: GmailMessagePart(headers: [
+                    GmailMessageHeader(name: "From", value: "Bob <bob@example.com>"),
+                    GmailMessageHeader(name: "Subject", value: "Unrelated subject")
+                ])
+            )
+        ]
+        let client = MutationClient(messages: messages)
+        let baseStore = InMemoryGmailAccountStore()
+        let countingStore = CountingAcceleratedGmailStore(base: baseStore)
+        try await countingStore.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: client.labelCatalog + [GmailLabel(id: "UNREAD", name: "Unread", type: "system")],
+            messages: messages
+        ))
+        try await countingStore.storeBody(
+            MessageBody(messageID: "m2", plainText: "Contains secret fakturagrunnlag keyword"),
+            accountID: Self.account.id
+        )
+        let backend = GmailAPIBackend(
+            account: Self.account,
+            transport: client,
+            store: countingStore,
+            client: client,
+            grantedScopes: ["https://mail.google.com/"]
+        )
+        try await backend.connect()
+
+        // First search warms the index once.
+        let initialUnread = try await backend.search(SearchQuery(
+            from: "alice@example.com",
+            isUnread: true,
+            execution: .cacheOnly
+        ))
+        #expect(initialUnread.map(\.id) == ["m1"])
+        #expect(await countingStore.newestCachedMessagesCallCount == 1)
+
+        // Marking m1 read updates the index in-place with zero full rebuilds.
+        let mailBackend: any MailBackend = backend
+        try await mailBackend.setRead(true, for: ["m1"])
+        let afterRead = try await backend.search(SearchQuery(from: "alice@example.com", isUnread: true, execution: .cacheOnly))
+        #expect(afterRead.isEmpty)
+        let afterReadAll = try await backend.search(SearchQuery(from: "alice@example.com", execution: .cacheOnly))
+        #expect(afterReadAll.map(\.id) == ["m1"])
+        #expect(afterReadAll.first?.isRead == true)
+        #expect(await countingStore.newestCachedMessagesCallCount == 1)
+
+        // Body search uses batched body lookup once and serves repeat queries from in-memory normalized cache.
+        let bodyHits = try await backend.search(SearchQuery(text: "fakturagrunnlag", execution: .cacheOnly))
+        #expect(bodyHits.map(\.id) == ["m2"])
+        #expect(await countingStore.cachedBodiesCallCount == 1)
+        let repeatBodyHits = try await backend.search(SearchQuery(text: "fakturagrunnlag", execution: .cacheOnly))
+        #expect(repeatBodyHits.map(\.id) == ["m2"])
+        #expect(await countingStore.cachedBodiesCallCount == 1)
+    }
+
     @Test("archive and move use canonical labels without dropping unrelated labels")
     func archivesAndMoves() async throws {
         let client = MutationClient(messages: [Self.message(labels: ["INBOX", "ALL_MAIL", "IMPORTANT", "label-work"])])
@@ -384,4 +458,130 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     func trashCount() -> Int { trashOperations }
     func deleteCount() -> Int { permanentDeletes }
     func createdLabelNames() -> [String] { createdNames }
+}
+
+private actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedRead {
+    private let base: InMemoryGmailAccountStore
+    private(set) var newestCachedMessagesCallCount = 0
+    private(set) var cachedBodiesCallCount = 0
+
+    init(base: InMemoryGmailAccountStore) {
+        self.base = base
+    }
+
+    func removeAccount(accountID: String) async throws { try await base.removeAccount(accountID: accountID) }
+    func accountState(accountID: String) async throws -> GmailAccountState? { try await base.accountState(accountID: accountID) }
+    func replaceSnapshot(_ snapshot: GmailAccountSnapshot) async throws { try await base.replaceSnapshot(snapshot) }
+    func apply(_ delta: GmailStoreDelta) async throws { try await base.apply(delta) }
+    func messages(accountID: String) async throws -> [GmailMessage] { try await base.messages(accountID: accountID) }
+    func cachedSearchPage(accountID: String, afterMessageID: String?, limit: Int) async throws -> [GmailMessage] {
+        try await base.cachedSearchPage(accountID: accountID, afterMessageID: afterMessageID, limit: limit)
+    }
+
+    func cachedConversationMessages(accountID: String, threadID: String, afterMessageID: String?,
+                                    limit: Int) async throws -> [GmailMessage] {
+        try await base.cachedConversationMessages(
+            accountID: accountID,
+            threadID: threadID,
+            afterMessageID: afterMessageID,
+            limit: limit
+        )
+    }
+
+    func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
+        try await base.messages(accountID: accountID, labelID: labelID, offset: offset, limit: limit)
+    }
+
+    func boundedMessages(accountID: String, labelID: String, since: Date?, limit: Int) async throws -> [GmailMessage] {
+        try await base.boundedMessages(accountID: accountID, labelID: labelID, since: since, limit: limit)
+    }
+
+    func allMailMessages(accountID: String, since: Date?, limit: Int) async throws -> [GmailMessage] {
+        try await base.allMailMessages(accountID: accountID, since: since, limit: limit)
+    }
+
+    func message(accountID: String, messageID: String) async throws -> GmailMessage? {
+        try await base.message(accountID: accountID, messageID: messageID)
+    }
+
+    func labels(accountID: String) async throws -> [GmailLabel] { try await base.labels(accountID: accountID) }
+    func messageLabelIDs(accountID: String, messageID: String) async throws -> [String] {
+        try await base.messageLabelIDs(accountID: accountID, messageID: messageID)
+    }
+
+    func cachedBody(accountID: String, messageID: String) async throws -> MessageBody? {
+        try await base.cachedBody(accountID: accountID, messageID: messageID)
+    }
+
+    func storeBody(_ body: MessageBody, accountID: String) async throws {
+        try await base.storeBody(body, accountID: accountID)
+    }
+
+    func cachedRawSource(accountID: String, messageID: String) async throws -> String? {
+        try await base.cachedRawSource(accountID: accountID, messageID: messageID)
+    }
+
+    func storeRawSource(_ source: String, accountID: String, messageID: String) async throws {
+        try await base.storeRawSource(source, accountID: accountID, messageID: messageID)
+    }
+
+    func cachedRawMessageData(accountID: String, messageID: String) async throws -> Data? {
+        try await base.cachedRawMessageData(accountID: accountID, messageID: messageID)
+    }
+
+    func storeRawMessageData(_ data: Data, accountID: String, messageID: String) async throws {
+        try await base.storeRawMessageData(data, accountID: accountID, messageID: messageID)
+    }
+
+    func cachedAttachment(accountID: String, attachmentID: String) async throws -> Data? {
+        try await base.cachedAttachment(accountID: accountID, attachmentID: attachmentID)
+    }
+
+    func storeAttachment(_ data: Data, accountID: String, attachmentID: String) async throws {
+        try await base.storeAttachment(data, accountID: accountID, attachmentID: attachmentID)
+    }
+
+    func removeCachedContent(accountID: String, messageIDs: Set<String>) async throws {
+        try await base.removeCachedContent(accountID: accountID, messageIDs: messageIDs)
+    }
+
+    func removeAllCachedContent(accountID: String) async throws {
+        try await base.removeAllCachedContent(accountID: accountID)
+    }
+
+    func currentMutationVersion() async -> UInt64 {
+        await base.currentMutationVersion()
+    }
+
+    func messages(accountID: String, messageIDs: [String]) async throws -> [String: GmailMessage] {
+        try await base.messages(accountID: accountID, messageIDs: messageIDs)
+    }
+
+    func newestCachedMessages(accountID: String, limit: Int) async throws -> [GmailMessage] {
+        newestCachedMessagesCallCount += 1
+        return try await base.newestCachedMessages(accountID: accountID, limit: limit)
+    }
+
+    func cachedBodyMessageIDs(accountID: String) async throws -> Set<String> {
+        try await base.cachedBodyMessageIDs(accountID: accountID)
+    }
+
+    func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody] {
+        cachedBodiesCallCount += 1
+        return try await base.cachedBodies(accountID: accountID, messageIDs: messageIDs)
+    }
+
+    func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage] {
+        try await base.cachedMessagesOlderThan(
+            accountID: accountID,
+            headerDate: headerDate,
+            messageID: messageID,
+            limit: limit
+        )
+    }
 }

@@ -50,6 +50,8 @@ struct SenderContextPanel: View {
     /// Shared contact-cache actions for the sender (#10); nil hides
     /// the contact section.
     var contactActions: MailSenderContactActions?
+    /// Whether the Mailbox Chat pane is active below this panel.
+    var showsMailboxChat = true
 
     @State private var hoveredRecentItemID: SenderContextRecentItem.ID?
     @State private var hoveredActionID: String?
@@ -111,6 +113,7 @@ struct SenderContextPanel: View {
             }
             .padding(BrevSpacing.md)
         }
+        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(item: $contactSheet) { sheet in
             contactSheetContent(sheet)
@@ -183,22 +186,33 @@ struct SenderContextPanel: View {
             Label(MailContextColumnVisibility.idleTitle, systemImage: "mail.stack")
                 .foregroundStyle(theme.textPrimary.color)
         } description: {
-            Text("Select a message to see sender details. Mailbox chat below works without one.", bundle: .module)
-                .foregroundStyle(theme.textSecondary.color)
+            if showsMailboxChat {
+                Text("Select a message to see sender details. Mailbox chat below works without one.", bundle: .module)
+                    .foregroundStyle(theme.textSecondary.color)
+            } else {
+                Text("Select a message to see sender details.", bundle: .module)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
         }
         .frame(maxWidth: .infinity, minHeight: 220)
     }
 
     private var loadingState: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             Text("Loading local sender history…", bundle: .module)
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
 
-            ForEach(0 ..< 4, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(theme.bgSecondary.color)
-                    .frame(height: 42)
+            // Use `bgTertiary` + subtle border so placeholders remain visible
+            // against the inspector's `bgSecondary` sidebar surface.
+            ForEach(0 ..< 3, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(theme.bgTertiary.color)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(theme.border.color.opacity(0.45), lineWidth: 0.5)
+                    }
+                    .frame(height: 32)
             }
         }
     }

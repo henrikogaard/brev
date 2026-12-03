@@ -45,14 +45,14 @@ public extension BrevTheme {
         separator: BrevColor("#E8E8E8"),
         selection: BrevColor("#E6E6E6"),
         avatarPalette: [
-            BrevColor("#2B2B2B"),
-            BrevColor("#3D3D3D"),
-            BrevColor("#4F4F4F"),
-            BrevColor("#616161"),
-            BrevColor("#737373"),
-            BrevColor("#555555"),
-            BrevColor("#454545"),
-            BrevColor("#676767")
+            BrevColor("#D8D8D8"),
+            BrevColor("#CECECE"),
+            BrevColor("#E0E0E0"),
+            BrevColor("#C8C8C8"),
+            BrevColor("#D4D4D4"),
+            BrevColor("#CCCCCC"),
+            BrevColor("#DCDCDC"),
+            BrevColor("#C6C6C6")
         ]
     )
 

@@ -46,20 +46,35 @@ public struct BrevSkeletonBlock: View {
 /// Placeholder rows shaped like the desktop message list.
 public struct BrevSkeletonList: View {
     private let rowCount: Int
+    private let avatarSize: CGFloat
+    private let rowVerticalPadding: CGFloat
 
-    public init(rowCount: Int = 6) {
+    /// Creates a top-aligned message-list skeleton placeholder.
+    /// - Parameters:
+    ///   - rowCount: Number of placeholder rows to render (minimum 1).
+    ///   - avatarSize: Circular avatar diameter matching the list's density setting.
+    ///   - rowVerticalPadding: Vertical padding per row matching the list's density setting.
+    public init(
+        rowCount: Int = 6,
+        avatarSize: CGFloat = 32,
+        rowVerticalPadding: CGFloat = BrevSpacing.md
+    ) {
         self.rowCount = max(1, rowCount)
+        self.avatarSize = max(16, avatarSize)
+        self.rowVerticalPadding = max(4, rowVerticalPadding)
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(0 ..< rowCount, id: \.self) { index in
-                BrevSkeletonRow(index: index)
-                if index < rowCount - 1 {
-                    BrevDivider()
-                }
+                BrevSkeletonRow(
+                    index: index,
+                    avatarSize: avatarSize,
+                    rowVerticalPadding: rowVerticalPadding
+                )
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Loading messages", bundle: .module))
     }
@@ -113,27 +128,29 @@ public struct BrevSkeletonText: View {
 
 private struct BrevSkeletonRow: View {
     fileprivate let index: Int
+    fileprivate let avatarSize: CGFloat
+    fileprivate let rowVerticalPadding: CGFloat
 
     var body: some View {
         HStack(alignment: .top, spacing: BrevSpacing.md) {
             BrevSkeletonBlock(
-                width: 36,
-                height: 36,
+                width: avatarSize,
+                height: avatarSize,
                 cornerRadius: BrevRadius.pill
             )
 
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 HStack {
-                    BrevSkeletonBlock(width: subjectWidth, height: 12, cornerRadius: BrevRadius.pill)
+                    BrevSkeletonBlock(width: senderWidth, height: 12, cornerRadius: BrevRadius.pill)
                     Spacer(minLength: BrevSpacing.lg)
-                    BrevSkeletonBlock(width: 44, height: 10, cornerRadius: BrevRadius.pill)
+                    BrevSkeletonBlock(width: 40, height: 10, cornerRadius: BrevRadius.pill)
                 }
-                BrevSkeletonBlock(width: senderWidth, height: 10, cornerRadius: BrevRadius.pill)
+                BrevSkeletonBlock(width: subjectWidth, height: 11, cornerRadius: BrevRadius.pill)
                 BrevSkeletonBlock(height: 10, cornerRadius: BrevRadius.pill)
             }
         }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
+        .padding(.vertical, rowVerticalPadding)
     }
 
     private var subjectWidth: CGFloat {

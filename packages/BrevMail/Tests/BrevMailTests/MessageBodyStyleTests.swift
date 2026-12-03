@@ -90,17 +90,25 @@ struct MessageBodyStyleTests {
             #expect(css.contains(#":not([border~="0"]):not([border^="0" i]):not([border="none" i]):not([border="false" i])"#))
             #expect(css.contains(":has(>tbody>tr>th):has(>tbody>tr>td)"))
             #expect(css.contains(":where("))
+            #expect(css.contains("font-variant-numeric:tabular-nums"))
             #expect(!css.contains("table:has(th)"))
             #expect(!css.contains("table:has(thead)"))
         }
+
+        // Monochrome themes use their curated `info` token for HTML links so
+        // links and buttons stay visually distinct from monochrome body text.
+        #expect(darkStyle.linkColorHex == normalizedHex(BrevTheme.brevMonoDark.info.hex))
+        #expect(lightStyle.linkColorHex == normalizedHex(BrevTheme.brevMonoLight.info.hex))
 
         // Dark mode must not force border-color onto every DOM node (`body *`) or
         // bare layout `<th>` elements, while keeping theme border-color on real
         // semantic/data elements.
         let darkCSS = darkStyle.documentCSS
         #expect(darkCSS.contains(
-            "body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg){background-color:transparent!important;color:inherit!important;}"
+            ":where(body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg)){background-color:transparent!important;color:inherit!important;}"
         ))
+        #expect(darkCSS.contains("a{color:\(darkStyle.linkColorHex)!important}"))
+        #expect(darkCSS.contains("body a *{color:\(darkStyle.linkColorHex)!important}"))
         #expect(!darkCSS.contains("color:inherit!important;border-color:"))
         #expect(!darkCSS.contains("pre,hr,th,"))
         #expect(darkCSS.contains("pre,hr,table:not([role=\"presentation\" i])"))

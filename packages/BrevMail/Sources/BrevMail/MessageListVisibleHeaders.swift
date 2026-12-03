@@ -83,6 +83,50 @@ final class MessageListPresentationSnapshotCache {
         self.value = value
         return value
     }
+
+    /// Patches read/flag metadata in place without re-sorting, re-grouping
+    /// threads, or recomputing date sections when active filters and sort
+    /// order do not depend on read or flag state.
+    func patchMetadataInPlace(
+        ids: Set<MessageHeader.ID>,
+        newHeaders: [MessageHeader],
+        mutate: (inout MessageHeader) -> Void
+    ) {
+        guard !ids.isEmpty,
+              let key,
+              let currentHeaders = headers,
+              let currentValue = value,
+              currentHeaders.count == newHeaders.count,
+              !key.mailboxFilter.activeFilters.contains(.unread),
+              !key.mailboxFilter.activeFilters.contains(.flagged),
+              key.mailboxSortOrder != .unreadFirst,
+              key.mailboxSortOrder != .flaggedFirst
+        else { return }
+
+        var unreadDelta = 0
+        var updatedByID: [MessageHeader.ID: MessageHeader] = [:]
+        updatedByID.reserveCapacity(ids.count)
+        for header in currentHeaders where ids.contains(header.id) {
+            var copy = header
+            mutate(&copy)
+            // Only patch in place when structural grouping/sorting keys are unchanged.
+            guard copy.date == header.date,
+                  copy.threadID == header.threadID,
+                  copy.folderID == header.folderID
+            else { return }
+            if header.isRead != copy.isRead {
+                unreadDelta += copy.isRead ? -1 : 1
+            }
+            updatedByID[header.id] = copy
+        }
+        guard !updatedByID.isEmpty else { return }
+
+        headers = newHeaders
+        value = currentValue.updatingMetadataInPlace(
+            updatedByID: updatedByID,
+            unreadDelta: unreadDelta
+        )
+    }
 }
 
 /// Fully derived data needed to render one folder's list.
@@ -182,6 +226,84 @@ struct MessageListPresentationSnapshot {
             let index = visibleIndex(for: rowID) else { return nil }
         let row = headers[index]
         return row.id == messageID ? row : headersByThreadID[row.threadID]?.first { $0.id == messageID }
+    }
+
+    /// Returns a copy with matching headers patched in-place, preserving all
+    /// existing ordering, thread buckets, date sections, and selection projections.
+    func updatingMetadataInPlace(
+        updatedByID: [MessageHeader.ID: MessageHeader],
+        unreadDelta: Int
+    ) -> MessageListPresentationSnapshot {
+        func patch(_ array: [MessageHeader]) -> [MessageHeader] {
+            var copy = array
+            for idx in copy.indices {
+                if let replacement = updatedByID[copy[idx].id] {
+                    copy[idx] = replacement
+                }
+            }
+            return copy
+        }
+
+        let patchedHeaders = patch(headers)
+        let patchedFiltered = patch(filteredUngroupedHeaders)
+        let patchedNavigation = patch(navigationHeaders)
+        let patchedSections = dateSections.map { section -> MessageListVisibleDateSection in
+            guard section.visibleHeaders.contains(where: { updatedByID[$0.id] != nil }) else {
+                return section
+            }
+            return MessageListVisibleDateSection(
+                title: section.title,
+                totalCount: section.totalCount,
+                isCollapsed: section.isCollapsed,
+                visibleHeaders: patch(section.visibleHeaders)
+            )
+        }
+        var patchedThreads = headersByThreadID
+        var touchedThreads = Set<String>()
+        for header in updatedByID.values where touchedThreads.insert(header.threadID).inserted {
+            if let bucket = patchedThreads[header.threadID] {
+                patchedThreads[header.threadID] = patch(bucket)
+            }
+        }
+        return MessageListPresentationSnapshot(
+            headers: patchedHeaders,
+            filteredUngroupedHeaders: patchedFiltered,
+            ungroupedDateOverrides: ungroupedDateOverrides,
+            navigationHeaders: patchedNavigation,
+            dateSections: patchedSections,
+            unreadHeaderCount: max(0, unreadHeaderCount + unreadDelta),
+            pinnedHeaderCount: pinnedHeaderCount,
+            headersByThreadID: patchedThreads,
+            visibleIndexesByHeaderID: visibleIndexesByHeaderID,
+            selectionProjection: selectionProjection,
+            sourceID: sourceID
+        )
+    }
+
+    private init(
+        headers: [MessageHeader],
+        filteredUngroupedHeaders: [MessageHeader],
+        ungroupedDateOverrides: [MessageHeader.ID: Date],
+        navigationHeaders: [MessageHeader],
+        dateSections: [MessageListVisibleDateSection],
+        unreadHeaderCount: Int,
+        pinnedHeaderCount: Int,
+        headersByThreadID: [String: [MessageHeader]],
+        visibleIndexesByHeaderID: [MessageHeader.ID: Int],
+        selectionProjection: MessageListSelectionProjection<MessageHeader.ID>,
+        sourceID: MailSourceID?
+    ) {
+        self.headers = headers
+        self.filteredUngroupedHeaders = filteredUngroupedHeaders
+        self.ungroupedDateOverrides = ungroupedDateOverrides
+        self.navigationHeaders = navigationHeaders
+        self.dateSections = dateSections
+        self.unreadHeaderCount = unreadHeaderCount
+        self.pinnedHeaderCount = pinnedHeaderCount
+        self.headersByThreadID = headersByThreadID
+        self.visibleIndexesByHeaderID = visibleIndexesByHeaderID
+        self.selectionProjection = selectionProjection
+        self.sourceID = sourceID
     }
 }
 

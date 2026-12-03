@@ -215,6 +215,60 @@ public protocol GmailStoreAcceleratedRead: GmailAccountStore {
     func messages(accountID: String, messageIDs: [String]) async throws -> [String: GmailMessage]
     /// Fetches the newest `limit` cached messages ordered by header date descending.
     func newestCachedMessages(accountID: String, limit: Int) async throws -> [GmailMessage]
+    /// Returns message IDs that currently have a cached parsed body on disk.
+    func cachedBodyMessageIDs(accountID: String) async throws -> Set<String>
+    /// Fetches cached parsed bodies for `messageIDs` in batched queries, decrypting outside the lock.
+    func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody]
+    /// Reads cached messages strictly older than `(headerDate, messageID)` in newest-first order.
+    func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage]
+}
+
+public extension GmailStoreAcceleratedRead {
+    /// Default fallback returns an empty set when the store does not index body IDs.
+    func cachedBodyMessageIDs(accountID _: String) async throws -> Set<String> {
+        []
+    }
+
+    /// Default fallback reads cached bodies sequentially via `GmailReadCacheStore` when available.
+    func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody] {
+        guard let readCache = self as? any GmailReadCacheStore else { return [:] }
+        var result: [String: MessageBody] = [:]
+        result.reserveCapacity(messageIDs.count)
+        for messageID in Set(messageIDs) {
+            if let body = try await readCache.cachedBody(accountID: accountID, messageID: messageID) {
+                result[messageID] = body
+            }
+        }
+        return result
+    }
+
+    /// Default fallback scans messages older than the cursor in memory.
+    func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage] {
+        guard limit > 0 else { return [] }
+        let all = try await messages(accountID: accountID)
+        let older = all.filter { candidate in
+            let date = GmailMessageDateOrdering.projectedDate(of: candidate)
+            return date < headerDate || (date == headerDate && candidate.id < messageID)
+        }
+        return Array(
+            older.sorted { lhs, rhs in
+                let left = GmailMessageDateOrdering.projectedDate(of: lhs)
+                let right = GmailMessageDateOrdering.projectedDate(of: rhs)
+                return left == right ? lhs.id > rhs.id : left > right
+            }
+            .prefix(limit)
+        )
+    }
 }
 
 /// In-memory implementation for tests and deterministic previews.
@@ -257,6 +311,54 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
         guard limit > 0, let all = snapshots[accountID]?.messages else { return [] }
         return Array(
             all.sorted { lhs, rhs in
+                let left = GmailMessageDateOrdering.projectedDate(of: lhs)
+                let right = GmailMessageDateOrdering.projectedDate(of: rhs)
+                return left == right ? lhs.id > rhs.id : left > right
+            }
+            .prefix(limit)
+        )
+    }
+
+    /// Returns message IDs that currently have a cached parsed body for `accountID`.
+    public func cachedBodyMessageIDs(accountID: String) async throws -> Set<String> {
+        try validate(accountID: accountID)
+        let prefix = "\(accountID)|"
+        var ids = Set<String>()
+        for key in bodies.keys where key.hasPrefix(prefix) {
+            ids.insert(String(key.dropFirst(prefix.count)))
+        }
+        return ids
+    }
+
+    /// Fetches cached parsed bodies for `messageIDs`.
+    public func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody] {
+        try validate(accountID: accountID)
+        guard !messageIDs.isEmpty else { return [:] }
+        var result: [String: MessageBody] = [:]
+        result.reserveCapacity(messageIDs.count)
+        for messageID in Set(messageIDs) {
+            if let body = bodies["\(accountID)|\(messageID)"] {
+                result[messageID] = body
+            }
+        }
+        return result
+    }
+
+    /// Reads cached messages strictly older than `(headerDate, messageID)` in newest-first order.
+    public func cachedMessagesOlderThan(
+        accountID: String,
+        headerDate: Date,
+        messageID: String,
+        limit: Int
+    ) async throws -> [GmailMessage] {
+        try validate(accountID: accountID)
+        guard limit > 0, let all = snapshots[accountID]?.messages else { return [] }
+        let older = all.filter { candidate in
+            let date = GmailMessageDateOrdering.projectedDate(of: candidate)
+            return date < headerDate || (date == headerDate && candidate.id < messageID)
+        }
+        return Array(
+            older.sorted { lhs, rhs in
                 let left = GmailMessageDateOrdering.projectedDate(of: lhs)
                 let right = GmailMessageDateOrdering.projectedDate(of: rhs)
                 return left == right ? lhs.id > rhs.id : left > right
@@ -346,7 +448,12 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
             messages: messages.values.sorted { $0.id < $1.id }
         )
         snapshots[delta.accountID] = current
-        mutationVersion &+= 1
+        if !delta.upsertedLabels.isEmpty
+            || !delta.removedLabelIDs.isEmpty
+            || !delta.upsertedMessages.isEmpty
+            || !delta.removedMessageIDs.isEmpty {
+            mutationVersion &+= 1
+        }
     }
 
     /// Lists account messages.

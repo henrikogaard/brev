@@ -47,6 +47,7 @@ struct MailContextColumn: View {
 
     @State private var senderPanelState: SenderContextPanelState = .idle
     @State private var senderLoadGeneration = 0
+    @State private var lastSenderSelectionChangeAt: Date?
     // Scene-scoped so each mail window retains its own AI Sidebar split.
     @SceneStorage("mail.context.senderPanelHeight")
     private var senderPanelHeight = Double(MailContextPanelSplitPolicy.defaultSenderHeight)
@@ -76,12 +77,13 @@ struct MailContextColumn: View {
 
                     VStack(spacing: 0) {
                         SenderContextPanel(
-                            state: senderPanelState,
+                            state: effectiveSenderPanelState,
                             sourceID: sourceID,
                             composeActions: composeActions,
                             onOpenMessage: onOpenMessage,
                             onShowAllFromSender: onShowAllFromSender,
-                            contactActions: contactActions
+                            contactActions: contactActions,
+                            showsMailboxChat: true
                         )
                         .frame(height: effectiveSenderPanelHeight)
 
@@ -111,12 +113,13 @@ struct MailContextColumn: View {
                 // recent history use the column naturally instead of giving
                 // 65% of the inspector to an empty disabled chat shell.
                 SenderContextPanel(
-                    state: senderPanelState,
+                    state: effectiveSenderPanelState,
                     sourceID: sourceID,
                     composeActions: composeActions,
                     onOpenMessage: onOpenMessage,
                     onShowAllFromSender: onShowAllFromSender,
-                    contactActions: contactActions
+                    contactActions: contactActions,
+                    showsMailboxChat: false
                 )
                 .frame(maxHeight: .infinity)
 
@@ -125,14 +128,10 @@ struct MailContextColumn: View {
                 unconfiguredChatFooter
             }
         }
-        // Keep the inspector below the unified macOS 26/27 toolbar so its
-        // split divider terminates at the toolbar bottom instead of slicing
-        // through the glass action pills, and paint a calm sidebar surface
-        // without bleeding behind the titlebar.
-        .background(theme.bgSecondary.color)
-        .background {
-            MailContextInspectorTitlebarProbe()
-        }
+        // Keep SwiftUI's native full-height inspector layout so AppKit gives
+        // the inspector its own toolbar section instead of letting reader
+        // message actions cross the inspector's leading divider.
+        .background(theme.bgSecondary.color.ignoresSafeArea())
         .accessibilityLabel(MailContextColumnVisibility.toolbarLabel)
         .task(id: senderLoadTaskID) {
             await loadSenderContext()
@@ -262,8 +261,32 @@ struct MailContextColumn: View {
         .joined(separator: "|")
     }
 
+    private var effectiveSenderPanelState: SenderContextPanelState {
+        guard let selectedHeader else { return .idle }
+        if senderPanelState.header?.id == selectedHeader.id {
+            return senderPanelState
+        }
+        if let cacheKey = senderCacheKey(for: selectedHeader),
+           let cached = senderContextCache.cachedValueSynchronously(for: cacheKey) {
+            return .loaded(selectedHeader, cached.replacingSelectedIdentity(selectedHeader))
+        }
+        return .loading(selectedHeader)
+    }
+
+    private func senderCacheKey(for header: MessageHeader) -> SenderContextCacheKey? {
+        guard let backend else { return nil }
+        let cacheSourceID = sourceID ?? MailSourceID(
+            accountID: backend.account.id,
+            mailboxID: backend.account.id
+        )
+        return SenderContextCacheKey(
+            sourceID: cacheSourceID,
+            senderEmail: header.from.email
+        )
+    }
+
     private var resolvedSenderDisplayName: String? {
-        if case .loaded(_, let snapshot) = senderPanelState {
+        if case .loaded(_, let snapshot) = effectiveSenderPanelState {
             let candidate = snapshot.identity.contactDisplayName ?? snapshot.identity.displayName
             if !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                candidate.caseInsensitiveCompare(snapshot.identity.email) != .orderedSame {
@@ -323,15 +346,24 @@ struct MailContextColumn: View {
             return
         }
 
+        let now = Date()
+        let shouldDebounce = MailContextSenderLoadPolicy.shouldDebounce(
+            since: lastSenderSelectionChangeAt,
+            now: now
+        )
+        lastSenderSelectionChangeAt = now
+
         senderLoadGeneration += 1
         let generation = senderLoadGeneration
         senderPanelState = .loading(selectedHeader)
 
-        do {
-            try await Task.sleep(nanoseconds: MailContextSenderLoadPolicy.debounceNanoseconds)
-            try Task.checkCancellation()
-        } catch {
-            return
+        if shouldDebounce {
+            do {
+                try await Task.sleep(nanoseconds: MailContextSenderLoadPolicy.debounceNanoseconds)
+                try Task.checkCancellation()
+            } catch {
+                return
+            }
         }
 
         let loader = SenderContextLoader(folderNameByID: folderNameByID)
@@ -529,75 +561,32 @@ struct MailContextInspectorModifier: ViewModifier {
                         ideal: width.ideal,
                         max: width.maximum
                     )
+                    .brevMailFallbackToolbar {
+                        #if compiler(>=6.2)
+                        if #available(macOS 26.0, *) {
+                            ToolbarSpacer(.flexible, placement: .primaryAction)
+                        }
+                        #endif
+                        ToolbarItem(placement: .primaryAction) {
+                            let title = isPresented
+                                ? String(localized: "Hide AI Sidebar", bundle: .module)
+                                : String(localized: "AI Sidebar", bundle: .module)
+                            Button {
+                                isPresented.toggle()
+                            } label: {
+                                Label(title, systemImage: MailContextColumnVisibility.toolbarSymbolName)
+                                    .labelStyle(.iconOnly)
+                            }
+                            .accessibilityLabel(title)
+                            .accessibilityValue(isPresented
+                                ? String(localized: "Shown", bundle: .module)
+                                : String(localized: "Hidden", bundle: .module))
+                            .help(title)
+                        }
+                    }
                 }
         } else {
             content
-        }
-    }
-}
-
-/// Anchors the enclosing `.inspector` `NSSplitViewItem` below the unified macOS
-/// titlebar (`allowsFullHeightLayout = false`) so the inspector's leading split
-/// divider ends cleanly at the toolbar bottom edge instead of slicing through
-/// macOS 26/27 glass toolbar pills.
-private struct MailContextInspectorTitlebarProbe: NSViewRepresentable {
-    func makeNSView(context: Context) -> InspectorTitlebarAnchorView {
-        InspectorTitlebarAnchorView()
-    }
-
-    func updateNSView(_ nsView: InspectorTitlebarAnchorView, context: Context) {
-        nsView.configureInspectorSplitItemIfNeeded()
-    }
-
-    final class InspectorTitlebarAnchorView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            configureInspectorSplitItemIfNeeded()
-            DispatchQueue.main.async { [weak self] in
-                self?.configureInspectorSplitItemIfNeeded()
-            }
-        }
-
-        override func viewDidMoveToSuperview() {
-            super.viewDidMoveToSuperview()
-            configureInspectorSplitItemIfNeeded()
-        }
-
-        func configureInspectorSplitItemIfNeeded() {
-            var responder: NSResponder? = nextResponder
-            while let current = responder {
-                if let splitController = current as? NSSplitViewController,
-                   configureInspectorItem(in: splitController) {
-                    return
-                }
-                responder = current.nextResponder
-            }
-            if let root = window?.contentViewController {
-                _ = configureInspectorItemRecursively(in: root)
-            }
-        }
-
-        private func configureInspectorItemRecursively(in controller: NSViewController) -> Bool {
-            if let splitController = controller as? NSSplitViewController,
-               configureInspectorItem(in: splitController) {
-                return true
-            }
-            for child in controller.children {
-                if configureInspectorItemRecursively(in: child) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        private func configureInspectorItem(in splitController: NSSplitViewController) -> Bool {
-            for item in splitController.splitViewItems where isDescendant(of: item.viewController.view) {
-                if item.allowsFullHeightLayout {
-                    item.allowsFullHeightLayout = false
-                }
-                return true
-            }
-            return false
         }
     }
 }

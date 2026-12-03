@@ -28,9 +28,33 @@ enum MessageLabelPresentation {
     /// Default number of chips a list row shows before collapsing to "+N".
     static let rowChipLimit = 2
 
-    /// True for provider system labels, which are backslash-prefixed.
+    /// Raw provider system label identifiers that should never surface as user
+    /// chips even if a backend or fixture supplies unnormalized Gmail IDs.
+    private static let rawSystemLabelIDs: Set<String> = [
+        "INBOX",
+        "IMPORTANT",
+        "SENT",
+        "DRAFT",
+        "DRAFTS",
+        "TRASH",
+        "SPAM",
+        "STARRED",
+        "UNREAD",
+        "CHAT",
+        "ALL_MAIL",
+        "SNOOZED",
+        "SCHEDULED",
+    ]
+
+    /// True for provider system labels (backslash-prefixed normalized labels
+    /// such as `\Inbox` as well as raw Gmail system IDs like `INBOX` and
+    /// `CATEGORY_*`).
     static func isSystemLabel(_ label: String) -> Bool {
-        label.hasPrefix("\\")
+        if label.hasPrefix("\\") {
+            return true
+        }
+        let upper = label.uppercased()
+        return rawSystemLabelIDs.contains(upper) || upper.hasPrefix("CATEGORY_")
     }
 
     /// User labels in server order.

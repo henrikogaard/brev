@@ -19,7 +19,10 @@ struct MessageLabelPresentationTests {
     @Test("display labels drop system labels and keep server order")
     func displayLabelsDropSystemLabels() {
         let labels = MessageLabelPresentation.displayLabels(
-            from: ["\\Inbox", "Work", "\\Important", "Receipts/2026", "\\Starred"]
+            from: [
+                "\\Inbox", "INBOX", "IMPORTANT", "CATEGORY_PROMOTIONS", "UNREAD", "SENT",
+                "Work", "\\Important", "Receipts/2026", "\\Starred", "ALL_MAIL"
+            ]
         )
         #expect(labels == ["Work", "Receipts/2026"])
     }

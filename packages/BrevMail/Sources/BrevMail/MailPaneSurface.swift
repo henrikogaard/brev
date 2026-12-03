@@ -102,9 +102,9 @@ enum MailPaneColumnWidthPolicy {
         case .iPhone:
             nil
         case .macOS:
-            // A wide preferred list gives subjects room without increasing the
-            // compact minimum; the reader's own floor still protects divider drags.
-            MailPaneColumnWidth(minimum: 320, ideal: 420, maximum: 720)
+            // Sized so sidebar + list + reader + inspector fit cleanly inside a
+            // 1,024 pt half-screen window while keeping a generous preferred width.
+            MailPaneColumnWidth(minimum: 260, ideal: 360, maximum: 720)
         }
     }
 
@@ -118,7 +118,7 @@ enum MailPaneColumnWidthPolicy {
     static func folderSidebar(platform: MailPanePlatform) -> MailPaneColumnWidth? {
         switch platform {
         case .macOS:
-            MailPaneColumnWidth(minimum: 200, ideal: 240, maximum: 420)
+            MailPaneColumnWidth(minimum: 180, ideal: 220, maximum: 420)
         case .iPad:
             MailPaneColumnWidth(minimum: 220, ideal: 250, maximum: 360)
         case .iPhone:
@@ -128,13 +128,13 @@ enum MailPaneColumnWidthPolicy {
 
     /// Narrowest the macOS reader may become.
     ///
-    /// The reader still needs enough room for message content and its primary
-    /// actions when search is expanded. This floor sits far enough under the
-    /// 960pt default window width that the window can still resize down.
+    /// Sized so all four columns (180 + 260 + 300 + 240 = 980 pt) plus split
+    /// dividers fit cleanly inside a 1,024 pt half-screen window without
+    /// triggering an AppKit constraint loop.
     static func readerMinimumWidth(platform: MailPanePlatform) -> CGFloat? {
         switch platform {
         case .macOS:
-            420
+            300
         case .iPad, .iPhone:
             nil
         }
@@ -142,12 +142,12 @@ enum MailPaneColumnWidthPolicy {
 
     /// Width budget for the macOS Mail Context inspector column.
     /// Width the AI Sidebar opens at before the user has resized it.
-    static let mailContextDefaultWidth: CGFloat = 320
+    static let mailContextDefaultWidth: CGFloat = 300
 
     static func mailContext(platform: MailPanePlatform) -> MailPaneColumnWidth? {
         switch platform {
         case .macOS:
-            MailPaneColumnWidth(minimum: 280, ideal: mailContextDefaultWidth, maximum: 420)
+            MailPaneColumnWidth(minimum: 240, ideal: mailContextDefaultWidth, maximum: 420)
         case .iPad, .iPhone:
             nil
         }

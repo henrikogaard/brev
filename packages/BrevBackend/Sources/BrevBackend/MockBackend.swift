@@ -593,14 +593,12 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
 
     public func search(_ query: SearchQuery) async throws -> [MessageHeader] {
         guard query.hasSearchCriteria else { return [] }
-        let all = await store.allMessages
-        return all.filter { query.matches($0) }
+        return await store.search(query.prepared())
     }
 
     public func search(_ query: SearchQuery, sourceID: MailSourceID) async throws -> [MessageHeader] {
         guard query.hasSearchCriteria else { return [] }
-        let all = try await store.allMessages(in: mailboxID(for: sourceID))
-        return all.filter { query.matches($0) }
+        return try await store.search(query.prepared(), mailboxID: mailboxID(for: sourceID))
     }
 
     public func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
@@ -1847,7 +1845,13 @@ private final class MockBackendEventHub: @unchecked Sendable {
 private actor Store {
     var mailboxes: [Mailbox]
     var activeMailboxID: Mailbox.ID
-    var dataByMailboxID: [Mailbox.ID: MockMailboxData]
+    var dataByMailboxID: [Mailbox.ID: MockMailboxData] {
+        didSet {
+            searchIndexByMailboxID.removeAll(keepingCapacity: true)
+        }
+    }
+
+    private var searchIndexByMailboxID: [Mailbox.ID: [NormalizedMockSearchEntry]] = [:]
     private(set) var blockedSenders: Set<String> = []
     nonisolated let eventHub = MockBackendEventHub()
     private let accountID: BrevAccount.ID
@@ -2508,6 +2512,96 @@ private actor Store {
         mailboxes.contains { $0.id == id }
     }
 
+    private struct NormalizedMockSearchEntry: Sendable {
+        let header: MessageHeader
+        let normalizedSubject: String
+        let normalizedFromEmail: String
+        let normalizedFromName: String
+        let normalizedRecipients: String
+        let normalizedAllText: String
+
+        init(header: MessageHeader) {
+            self.header = header
+            let subject = SearchTextNormalizer.normalized(header.subject)
+            let snippet = SearchTextNormalizer.normalized(header.snippet)
+            let fromEmail = SearchTextNormalizer.normalized(header.from.email)
+            let fromName = header.from.name.map(SearchTextNormalizer.normalized) ?? ""
+            var recipients: [String] = []
+            let count = header.to.count + header.cc.count + header.bcc.count
+            if count > 0 {
+                recipients.reserveCapacity(count * 2)
+                for correspondent in header.to {
+                    recipients.append(SearchTextNormalizer.normalized(correspondent.email))
+                    if let name = correspondent.name, !name.isEmpty {
+                        recipients.append(SearchTextNormalizer.normalized(name))
+                    }
+                }
+                for correspondent in header.cc {
+                    recipients.append(SearchTextNormalizer.normalized(correspondent.email))
+                    if let name = correspondent.name, !name.isEmpty {
+                        recipients.append(SearchTextNormalizer.normalized(name))
+                    }
+                }
+                for correspondent in header.bcc {
+                    recipients.append(SearchTextNormalizer.normalized(correspondent.email))
+                    if let name = correspondent.name, !name.isEmpty {
+                        recipients.append(SearchTextNormalizer.normalized(name))
+                    }
+                }
+            }
+            let recipientsJoined = recipients.joined(separator: "\u{1F}")
+            normalizedSubject = subject
+            normalizedFromEmail = fromEmail
+            normalizedFromName = fromName
+            normalizedRecipients = recipientsJoined
+            normalizedAllText = [subject, snippet, fromEmail, fromName, recipientsJoined].joined(separator: "\u{1F}")
+        }
+
+        func matches(_ prepared: PreparedSearchQuery) -> Bool {
+            if let isUnread = prepared.query.isUnread, header.isRead == isUnread { return false }
+            if let isFlagged = prepared.query.isFlagged, header.isFlagged != isFlagged { return false }
+            if let hasAttachments = prepared.query.hasAttachments, header.hasAttachments != hasAttachments {
+                return false
+            }
+            if let folderScope = prepared.query.folderScope, !folderScope.contains(header.folderID) {
+                return false
+            }
+            if let dateRange = prepared.query.dateRange, !dateRange.contains(header.date) { return false }
+            if let normalizedFrom = prepared.normalizedFrom, !normalizedFrom.isEmpty {
+                let matchFrom = SearchTextNormalizer.containsNormalized(normalizedFromEmail, needle: normalizedFrom)
+                    || (!normalizedFromName.isEmpty
+                        && SearchTextNormalizer.containsNormalized(normalizedFromName, needle: normalizedFrom))
+                if !matchFrom { return false }
+            }
+            if let normalizedTo = prepared.normalizedTo, !normalizedTo.isEmpty {
+                if !SearchTextNormalizer.containsNormalized(normalizedRecipients, needle: normalizedTo) { return false }
+            }
+            if let normalizedSubject = prepared.normalizedSubject, !normalizedSubject.isEmpty {
+                if !SearchTextNormalizer.containsNormalized(self.normalizedSubject, needle: normalizedSubject) {
+                    return false
+                }
+            }
+            guard !prepared.normalizedText.isEmpty else { return true }
+            return SearchTextNormalizer.containsNormalized(normalizedAllText, needle: prepared.normalizedText)
+        }
+    }
+
+    func search(_ prepared: PreparedSearchQuery) -> [MessageHeader] {
+        (try? search(prepared, mailboxID: activeMailboxID)) ?? []
+    }
+
+    func search(_ prepared: PreparedSearchQuery, mailboxID: Mailbox.ID) throws -> [MessageHeader] {
+        let entries: [NormalizedMockSearchEntry]
+        if let cached = searchIndexByMailboxID[mailboxID] {
+            entries = cached
+        } else {
+            let built = try allMessages(in: mailboxID).map(NormalizedMockSearchEntry.init)
+            searchIndexByMailboxID[mailboxID] = built
+            entries = built
+        }
+        return entries.compactMap { $0.matches(prepared) ? $0.header : nil }
+    }
+
     func allMessages(in mailboxID: Mailbox.ID) throws -> [MessageHeader] {
         try data(mailboxID: mailboxID).messagesByFolder.values.flatMap(\.self)
     }
@@ -2793,7 +2887,10 @@ private actor Store {
     }
 
     private static func previewBodyFallback(for messageID: String) -> MessageBody {
-        MessageBody(
+        if let stressBody = MockBackend.stressBody(for: messageID) {
+            return stressBody
+        }
+        return MessageBody(
             messageID: messageID,
             html: "<p>Hi team,</p><p>Thanks for the update. The plan looks good from my side.</p><p>I will share any final changes before our next check-in.</p><p>Best regards</p>",
             plainText: "Hi team,\n\nThanks for the update. The plan looks good from my side.\n\nI will share any final changes before our next check-in.\n\nBest regards",

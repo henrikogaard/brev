@@ -44,8 +44,11 @@ struct MailboxChatNoticeTests {
 
             #expect(notice.tone == .info)
             #expect(notice.action == .showConsent)
-            #expect(notice.actionTitle == String(localized: "enableAiWriter.menu", bundle: .module))
+            #expect(notice.actionTitle == "Enable AI Features")
+            #expect(!notice.message.contains("AI Writer"))
         }
+        #expect(!MailboxChatComposerPolicy.placeholder(subject: "all folders", disabledReason: .notEnabled)
+            .contains("AI Writer"))
     }
 
     @Test("the notice never repeats the reason it already shows")

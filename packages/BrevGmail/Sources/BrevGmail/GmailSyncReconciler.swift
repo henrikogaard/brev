@@ -217,12 +217,14 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         let details = try await fetchDetails(for: changedIDs)
         let currentLabels = try await store.labels(accountID: accountID)
         let labels = try await api { try await client.listLabels() }
+        let currentLabelByID = Dictionary(uniqueKeysWithValues: currentLabels.map { ($0.id, $0) })
+        let changedLabels = labels.filter { currentLabelByID[$0.id] != $0 }
         let currentLabelIDs = Set(currentLabels.map(\.id))
         let nextLabelIDs = Set(labels.map(\.id))
         let finalHistoryID = pages.reversed().compactMap(\.historyID).first ?? historyID
         let delta = GmailStoreDelta(
             accountID: accountID,
-            upsertedLabels: labels,
+            upsertedLabels: changedLabels,
             removedLabelIDs: labels.isEmpty ? [] : currentLabelIDs.subtracting(nextLabelIDs).sorted(),
             upsertedMessages: details.messages,
             // A changed message whose detail fetch returns 404 no longer exists

@@ -31,9 +31,9 @@ enum MailboxChatDisabledReason: Equatable, Sendable {
         case .missingBackend:
             String(localized: "Mailbox chat needs an AI provider for this account.", bundle: .module)
         case .notEnabled:
-            String(localized: "AI Writer is turned off.", bundle: .module)
+            String(localized: "AI features are turned off.", bundle: .module)
         case .consentRequired:
-            String(localized: "AI Writer needs consent before sending message text.", bundle: .module)
+            String(localized: "AI features need consent before sending message text.", bundle: .module)
         }
     }
 }
@@ -114,7 +114,7 @@ struct MailboxChatNotice: Equatable, Sendable {
     var actionTitle: String {
         switch action {
         case .openSettings: String(localized: "Set Up Provider…", bundle: .module)
-        case .showConsent: String(localized: "enableAiWriter.menu", bundle: .module)
+        case .showConsent: String(localized: "Enable AI Features", bundle: .module)
         }
     }
 
@@ -171,7 +171,7 @@ enum MailboxChatComposerPolicy {
         case .missingBackend:
             return String(localized: "Set up an AI provider to ask", bundle: .module)
         case .notEnabled:
-            return String(localized: "AI Writer is off", bundle: .module)
+            return String(localized: "AI features are off", bundle: .module)
         case .consentRequired:
             return String(localized: "Consent required to ask", bundle: .module)
         }
@@ -338,7 +338,8 @@ struct MailboxChatPanel: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
                 Spacer(minLength: BrevSpacing.sm)
-                if let accountLabel = scopeContext.accountLabel {
+                if let accountLabel = scopeContext.accountLabel,
+                   accountLabel != String(localized: "Account", bundle: .module) {
                     Text(accountLabel)
                         .foregroundStyle(theme.textTertiary.color)
                         .lineLimit(1)
@@ -349,6 +350,7 @@ struct MailboxChatPanel: View {
             .foregroundStyle(theme.textSecondary.color)
 
             scopeChipRow
+                .padding(.vertical, 1)
         }
     }
 

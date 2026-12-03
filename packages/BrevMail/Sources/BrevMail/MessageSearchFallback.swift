@@ -41,7 +41,8 @@ enum MessageSearchFallback {
         in headers: [MessageHeader],
         searchQuery: SearchQuery
     ) -> [MessageHeader] {
-        headers.filter { searchQuery.matches($0) }
+        let prepared = searchQuery.prepared()
+        return headers.filter { prepared.matches($0) }
     }
 
     private static func matches(_ correspondent: Correspondent, needle: String) -> Bool {
