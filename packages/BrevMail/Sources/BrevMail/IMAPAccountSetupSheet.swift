@@ -56,16 +56,20 @@ public struct IMAPAccountSetupSheet: View {
     private let oauthConfiguration: OAuthClientConfiguration
     /// When non-empty, this sheet is updating credentials for an existing account.
     private let isReauthentication: Bool
+    /// True when embedded inside `MailAccountSetupSheet`, which draws the shared header.
+    private let hidesHeader: Bool
 
     public init(
         session: AppSession,
         initialEmailAddress: String = "",
         oauthConfiguration: OAuthClientConfiguration = .shared,
+        hidesHeader: Bool = false,
         onClose: @escaping () -> Void
     ) {
         self.session = session
         _emailAddress = State(initialValue: initialEmailAddress)
         self.oauthConfiguration = oauthConfiguration
+        self.hidesHeader = hidesHeader
         self.onClose = onClose
         isReauthentication = !initialEmailAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -106,7 +110,9 @@ public struct IMAPAccountSetupSheet: View {
 
     private var scrollableContent: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            header
+            if !hidesHeader {
+                header
+            }
             accountFields
             advancedSetupSection
             if didStartDiscoveryProbe || setupPath != .undiscovered {
@@ -177,19 +183,40 @@ public struct IMAPAccountSetupSheet: View {
             }
         }
         #else
-        VStack(spacing: BrevSpacing.lg) {
-            ScrollView {
-                scrollableContent
+        let isExpanded = showsAccountDetails || isAdvancedSetupExpanded
+        VStack(spacing: 0) {
+            Group {
+                if isExpanded {
+                    ScrollView {
+                        scrollableContent
+                            .padding(.horizontal, BrevSpacing.xl)
+                            .padding(.top, hidesHeader ? BrevSpacing.xs : BrevSpacing.xl)
+                            .padding(.bottom, BrevSpacing.lg)
+                    }
+                } else {
+                    scrollableContent
+                        .padding(.horizontal, BrevSpacing.xl)
+                        .padding(.top, hidesHeader ? BrevSpacing.xs : BrevSpacing.xl)
+                        .padding(.bottom, BrevSpacing.lg)
+                }
             }
 
-            pinnedActionStatus
+            if actionStatus != nil {
+                pinnedActionStatus
+                    .padding(.horizontal, BrevSpacing.xl)
+                    .padding(.bottom, BrevSpacing.md)
+            }
+
+            Rectangle()
+                .fill(theme.separator.color)
+                .frame(height: 0.5)
 
             actions
                 .frame(maxWidth: setupContentMaxWidth)
+                .padding(.horizontal, BrevSpacing.xl)
+                .padding(.vertical, BrevSpacing.md)
         }
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.xl)
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 420)
+        .frame(minWidth: 520, idealWidth: 560, minHeight: isExpanded ? 420 : nil)
         #endif
     }
 
@@ -236,23 +263,20 @@ public struct IMAPAccountSetupSheet: View {
     private var accountFields: some View {
         setupSection {
             setupField(String(localized: "Email address", bundle: .module)) {
-                TextField(String("name@example.org"), text: $emailAddress)
-                    .focused($focusedField, equals: .email)
-                    // Return is Find settings until the details appear, so it
-                    // never moves focus to a field that is not on screen.
-                    .submitLabel(showsAccountDetails ? .next : .go)
-                #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                    .textContentType(.username)
-                    .autocorrectionDisabled()
+                #if os(macOS)
+                HStack(alignment: .center, spacing: BrevSpacing.sm) {
+                    emailAddressField
+                    findSettingsButton
+                }
+                #else
+                emailAddressField
                 #endif
-                    .disabled(isReauthentication)
-                    .onSubmit(submitEmail)
             }
 
+            #if os(iOS)
             findSettingsButton
                 .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
 
             if showsAccountDetails {
                 setupField(String(localized: "Display name (optional)", bundle: .module)) {
@@ -693,6 +717,22 @@ public struct IMAPAccountSetupSheet: View {
         .imapSetupTouchTarget()
     }
 
+    private var emailAddressField: some View {
+        TextField(String("name@example.org"), text: $emailAddress)
+            .focused($focusedField, equals: .email)
+            // Return is Find settings until the details appear, so it
+            // never moves focus to a field that is not on screen.
+            .submitLabel(showsAccountDetails ? .next : .go)
+        #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .keyboardType(.emailAddress)
+            .textContentType(.username)
+            .autocorrectionDisabled()
+        #endif
+            .disabled(isReauthentication)
+            .onSubmit(submitEmail)
+    }
+
     #if os(macOS)
     private var actions: some View {
         ViewThatFits(in: .horizontal) {
@@ -719,6 +759,7 @@ public struct IMAPAccountSetupSheet: View {
             cancelOAuthSignIn()
             onClose()
         }
+        .keyboardShortcut(.cancelAction)
         .imapSetupTouchTarget()
     }
 
@@ -730,6 +771,7 @@ public struct IMAPAccountSetupSheet: View {
         ) {
             addAccount()
         }
+        .keyboardShortcut(.defaultAction)
         .disabled(!canAddAccount || session.isSigningIn || isTestingConnection)
         .imapSetupTouchTarget()
     }
@@ -961,7 +1003,7 @@ public struct IMAPAccountSetupSheet: View {
         #if os(iOS)
         560
         #else
-        580
+        520
         #endif
     }
 
@@ -1424,11 +1466,13 @@ private extension View {
     func setupSectionSurface(theme: BrevTheme) -> some View {
         padding(BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.bgSecondary.color)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
+            .background(
+                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                    .fill(theme.bgSecondary.color)
+            )
             .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .stroke(theme.border.color, lineWidth: 1)
+                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                    .strokeBorder(theme.border.color, lineWidth: 1)
             }
     }
 }

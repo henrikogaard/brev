@@ -70,5 +70,26 @@ struct IMAPFolderRoleTests {
     func customFolder() {
         #expect(IMAPFolderListing.role(for: "Receipts", flags: []) == .custom)
         #expect(IMAPFolderListing.role(for: "Work/Clients", flags: []) == .custom)
+        #expect(IMAPFolderListing.role(for: "Arkiv/Archive", flags: []) == .custom)
+        #expect(IMAPFolderListing.role(for: "Arkiv/Archive/Bolig", flags: []) == .custom)
+    }
+
+    @Test("Correspondent unquotes RFC 5322 display names on init and Codable decode")
+    func correspondentUnquotesRFC5322DisplayNames() throws {
+        let porkbun = Correspondent(name: "\"Porkbun Support Dept.\"", email: "support@porkbun.com")
+        #expect(porkbun.name == "Porkbun Support Dept.")
+        #expect(porkbun.displayName == "Porkbun Support Dept.")
+
+        let escaped = Correspondent(name: "\"O\\\"Connor, Pat\"", email: "pat@example.org")
+        #expect(escaped.name == "O\"Connor, Pat")
+
+        let emptyQuoted = Correspondent(name: "\"   \"", email: "nobody@example.org")
+        #expect(emptyQuoted.name == nil)
+        #expect(emptyQuoted.displayName == "nobody@example.org")
+
+        let cachedJSON = Data(#"{"name":"\"Porkbun Support Dept.\"","email":"support@porkbun.com"}"#.utf8)
+        let decoded = try JSONDecoder().decode(Correspondent.self, from: cachedJSON)
+        #expect(decoded.name == "Porkbun Support Dept.")
+        #expect(decoded.displayName == "Porkbun Support Dept.")
     }
 }

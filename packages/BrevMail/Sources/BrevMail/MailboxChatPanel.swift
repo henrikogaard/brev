@@ -191,6 +191,7 @@ struct MailboxChatPanel: View {
     let aiBackend: (any AIBackend)?
     let actionFolders: [Folder]
     let focusedFolder: Folder?
+    let focusedFolderDisplayName: String?
     let actionSourceScope: MailboxActionAgentSourceScope
     let actionProviderLabel: String
     let executeAction: MailboxChatActionExecute?
@@ -213,6 +214,7 @@ struct MailboxChatPanel: View {
         aiBackend: (any AIBackend)?,
         actionFolders: [Folder] = [],
         focusedFolder: Folder? = nil,
+        focusedFolderDisplayName: String? = nil,
         actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox,
         actionProviderLabel: String = MailboxChatController.localActionProviderLabel,
         executeAction: MailboxChatActionExecute? = nil,
@@ -225,6 +227,7 @@ struct MailboxChatPanel: View {
             mailboxChatScope: scope,
             sourceID: sourceID,
             focusedFolder: focusedFolder,
+            folderDisplayName: focusedFolderDisplayName,
             actionSourceScope: actionSourceScope,
             senderName: senderDisplayName
         )
@@ -237,6 +240,7 @@ struct MailboxChatPanel: View {
         self.aiBackend = aiBackend
         self.actionFolders = actionFolders
         self.focusedFolder = focusedFolder
+        self.focusedFolderDisplayName = focusedFolderDisplayName
         self.actionSourceScope = actionSourceScope
         self.actionProviderLabel = actionProviderLabel
         self.executeAction = executeAction
@@ -331,10 +335,14 @@ struct MailboxChatPanel: View {
 
             HStack(spacing: BrevSpacing.sm) {
                 Text("Search scope", bundle: .module)
-                Spacer(minLength: 0)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+                Spacer(minLength: BrevSpacing.sm)
                 if let accountLabel = scopeContext.accountLabel {
                     Text(accountLabel)
+                        .foregroundStyle(theme.textTertiary.color)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
             .brevFont(.caption)
@@ -345,22 +353,42 @@ struct MailboxChatPanel: View {
     }
 
     private var scopeChipRow: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            ForEach(MailboxChatScopeChipPolicy.chips(
-                context: scopeContext,
-                selected: selectedChipKind
-            )) { chip in
-                if chip.isEnabled {
-                    Button {
-                        selectedChipKind = chip.kind
-                    } label: {
-                        scopeChip(chip)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    scopeChip(chip)
+        let chips = MailboxChatScopeChipPolicy.chips(
+            context: scopeContext,
+            selected: selectedChipKind
+        )
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: BrevSpacing.xs) {
+                ForEach(chips) { chip in
+                    scopeChipControl(chip)
                 }
             }
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                if let first = chips.first {
+                    scopeChipControl(first)
+                }
+                if chips.count > 1 {
+                    HStack(spacing: BrevSpacing.xs) {
+                        ForEach(chips.dropFirst()) { chip in
+                            scopeChipControl(chip)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scopeChipControl(_ chip: MailboxChatScopeChip) -> some View {
+        if chip.isEnabled {
+            Button {
+                selectedChipKind = chip.kind
+            } label: {
+                scopeChip(chip)
+            }
+            .buttonStyle(.plain)
+        } else {
+            scopeChip(chip)
         }
     }
 
@@ -368,6 +396,7 @@ struct MailboxChatPanel: View {
         Text(chip.title)
             .brevFont(.caption)
             .lineLimit(1)
+            .truncationMode(.tail)
             .brevChip(selected: chip.isSelected)
         #if os(iOS)
             .frame(minHeight: 44)
@@ -615,16 +644,20 @@ struct MailboxChatPanel: View {
                             onOpenCitation(citation)
                         } label: {
                             HStack(alignment: .top, spacing: BrevSpacing.md) {
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                                     Text(citation.subject)
                                         .brevFont(.subheadline)
                                         .foregroundStyle(theme.textPrimary.color)
+                                        .multilineTextAlignment(.leading)
                                         .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     Text(citation.date.formatted(date: .abbreviated, time: .omitted))
                                         .brevFont(.caption)
                                         .foregroundStyle(theme.textSecondary.color)
                                         .lineLimit(1)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .layoutPriority(1)
                                 Spacer(minLength: 0)
                                 Image(systemName: "arrow.up.right.square")
                                     .brevFont(.caption)
@@ -830,6 +863,7 @@ struct MailboxChatPanel: View {
             mailboxChatScope: scope,
             sourceID: sourceID,
             focusedFolder: focusedFolder,
+            folderDisplayName: focusedFolderDisplayName,
             actionSourceScope: actionSourceScope,
             senderName: senderDisplayName
         )
@@ -838,7 +872,8 @@ struct MailboxChatPanel: View {
     private var scopeContextIdentity: String {
         [
             Self.senderEmail(from: scope) ?? "no-sender",
-            focusedFolder.map { "\($0.id):\($0.name)" } ?? "no-folder",
+            senderDisplayName ?? "no-sender-name",
+            focusedFolder.map { "\($0.id):\(focusedFolderDisplayName ?? $0.name)" } ?? "no-folder",
             actionSourceScope.accountName ?? "no-account",
             sourceID?.accountID ?? "no-account",
             sourceID?.mailboxID ?? "no-mailbox",
@@ -856,7 +891,15 @@ struct MailboxChatPanel: View {
         case .sender(let email):
             return email
         case .folder:
-            return focusedFolder?.name ?? String(localized: "Current folder", bundle: .module)
+            if let focusedFolderDisplayName,
+               !focusedFolderDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return focusedFolderDisplayName
+            }
+            if let focusedFolder {
+                return FolderAliasPreferencesPolicy.standardDisplayName(for: focusedFolder.role)
+                    ?? focusedFolder.name
+            }
+            return String(localized: "Current folder", bundle: .module)
         case .account:
             return actionSourceScope.accountName
                 ?? String(localized: "Current account", bundle: .module)

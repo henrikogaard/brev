@@ -846,14 +846,18 @@ enum FolderSidebarPresentation {
             visibility: visibility
         )
 
+        var uniqueVisibleFolders: [Folder] = []
+        uniqueVisibleFolders.reserveCapacity(visibleFolders.count)
         var foldersByID: [Folder.ID: Folder] = [:]
         for folder in visibleFolders where foldersByID[folder.id] == nil {
             foldersByID[folder.id] = folder
+            uniqueVisibleFolders.append(folder)
         }
 
         var childrenByParentID: [Folder.ID: [Folder]] = [:]
-        for folder in visibleFolders {
+        for folder in uniqueVisibleFolders {
             guard let parentID = folder.parentID,
+                  parentID != folder.id,
                   foldersByID[parentID] != nil
             else {
                 continue
@@ -881,6 +885,28 @@ enum FolderSidebarPresentation {
             }
         }
 
+        func normalizedFolder(_ folder: Folder, depth: Int) -> Folder {
+            guard depth > 0,
+                  folder.role == .custom,
+                  let parentID = folder.parentID,
+                  let parent = foldersByID[parentID]
+            else {
+                return folder
+            }
+            let prefix = parent.name + "/"
+            guard folder.name.hasPrefix(prefix), folder.name.count > prefix.count else {
+                return folder
+            }
+            return Folder(
+                id: folder.id,
+                name: String(folder.name.dropFirst(prefix.count)),
+                role: folder.role,
+                parentID: folder.parentID,
+                unreadCount: folder.unreadCount,
+                totalCount: folder.totalCount
+            )
+        }
+
         func appendRows(
             from folder: Folder,
             depth: Int,
@@ -892,11 +918,15 @@ enum FolderSidebarPresentation {
                 return
             }
 
-            let children = childrenByParentID[folder.id] ?? []
+            var nextAncestors = ancestors
+            nextAncestors.insert(folder.id)
+            let appendableChildren = (childrenByParentID[folder.id] ?? []).filter { child in
+                !processedFolderIDs.contains(child.id) && !nextAncestors.contains(child.id)
+            }
             rows.append(FolderSidebarRow(
-                folder: folder,
+                folder: normalizedFolder(folder, depth: depth),
                 depth: depth,
-                hasChildren: !children.isEmpty
+                hasChildren: !appendableChildren.isEmpty
             ))
             processedFolderIDs.insert(folder.id)
 
@@ -905,14 +935,12 @@ enum FolderSidebarPresentation {
                 return
             }
 
-            var nextAncestors = ancestors
-            nextAncestors.insert(folder.id)
-            for child in children {
+            for child in appendableChildren {
                 appendRows(from: child, depth: depth + 1, ancestors: nextAncestors)
             }
         }
 
-        let roots = visibleFolders.filter { folder in
+        let roots = uniqueVisibleFolders.filter { folder in
             guard let parentID = folder.parentID else { return true }
             return foldersByID[parentID] == nil
         }
@@ -921,7 +949,7 @@ enum FolderSidebarPresentation {
             appendRows(from: root, depth: 0, ancestors: [])
         }
 
-        for folder in visibleFolders where !processedFolderIDs.contains(folder.id) {
+        for folder in uniqueVisibleFolders where !processedFolderIDs.contains(folder.id) {
             appendRows(from: folder, depth: 0, ancestors: [])
         }
 

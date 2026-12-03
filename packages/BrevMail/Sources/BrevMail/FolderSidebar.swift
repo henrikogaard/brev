@@ -643,7 +643,9 @@ public struct FolderSidebar: View {
         List {
             if !sourceSections.isEmpty {
                 favoritesListSection
-                if showsSmartViews, smartViewSettings.showInSidebar {
+                if showsSmartViews,
+                   smartViewSettings.showInSidebar,
+                   smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
                     smartViewsListSection
                 }
             }
@@ -1126,10 +1128,12 @@ public struct FolderSidebar: View {
                 .listRowSeparator(.hidden)
         } else {
             let collapsedIDs = collapsedFolderIDs(for: sourceID)
-            let hasCollapsibleFolders = !FolderDisclosureState.collapsibleFolderIDs(in: folders).isEmpty
+            let visibility = effectiveFolderVisibility(for: sourceID)
+            let visible = FolderSidebarPresentation.visibleFolders(folders, visibility: visibility)
+            let hasCollapsibleFolders = !FolderDisclosureState.collapsibleFolderIDs(in: visible).isEmpty
             let rows = FolderSidebarPresentation.visibleRows(
                 folders: folders,
-                visibility: effectiveFolderVisibility(for: sourceID),
+                visibility: visibility,
                 collapsedFolderIDs: collapsedIDs
             )
             if let sourceID {
@@ -1200,7 +1204,9 @@ public struct FolderSidebar: View {
         if !sourceSections.isEmpty {
             desktopFavoritesSection(activeFavoriteID: activeFavoriteID)
         }
-        if showsSmartViews, smartViewSettings.showInSidebar {
+        if showsSmartViews,
+           smartViewSettings.showInSidebar,
+           smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
             VStack(alignment: .leading, spacing: 0) {
                 smartViewsSection
             }
@@ -1499,10 +1505,11 @@ public struct FolderSidebar: View {
                             .opacity(
                                 FolderSidebarSectionHeaderActionVisibility.accountDisclosureChevronOpacity(
                                     isHovered: isHovered,
-                                    isFocused: isHeaderFocused
+                                    isFocused: isHeaderFocused,
+                                    isExpanded: isExpanded
                                 )
                             )
-                            .animation(.easeOut(duration: 0.14), value: isHovered || isHeaderFocused)
+                            .animation(.easeOut(duration: 0.14), value: isHovered || isHeaderFocused || !isExpanded)
                             .accessibilityHidden(true)
                         Spacer(minLength: BrevSpacing.xs)
                         if section.loadError != nil {
@@ -1668,10 +1675,11 @@ public struct FolderSidebar: View {
                             .opacity(
                                 FolderSidebarSectionHeaderActionVisibility.accountDisclosureChevronOpacity(
                                     isHovered: isHovered,
-                                    isFocused: isHeaderFocused
+                                    isFocused: isHeaderFocused,
+                                    isExpanded: isExpanded
                                 )
                             )
-                            .animation(.easeOut(duration: 0.14), value: isHovered || isHeaderFocused)
+                            .animation(.easeOut(duration: 0.14), value: isHovered || isHeaderFocused || !isExpanded)
                             .accessibilityHidden(true)
                     }
                     .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
@@ -2193,10 +2201,12 @@ public struct FolderSidebar: View {
             sidebarStatus(status)
         } else {
             let collapsedIDs = collapsedFolderIDs(for: sourceID)
-            let hasCollapsibleFolders = !FolderDisclosureState.collapsibleFolderIDs(in: folders).isEmpty
+            let visibility = effectiveFolderVisibility(for: sourceID)
+            let visible = FolderSidebarPresentation.visibleFolders(folders, visibility: visibility)
+            let hasCollapsibleFolders = !FolderDisclosureState.collapsibleFolderIDs(in: visible).isEmpty
             let rows = FolderSidebarPresentation.visibleRows(
                 folders: folders,
-                visibility: effectiveFolderVisibility(for: sourceID),
+                visibility: visibility,
                 collapsedFolderIDs: collapsedIDs
             )
             if let sourceID {

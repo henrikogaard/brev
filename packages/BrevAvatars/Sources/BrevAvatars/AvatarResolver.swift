@@ -30,6 +30,8 @@ struct NoContactPhotoProvider: AvatarContactPhotoProviding {
 #if canImport(Contacts)
 final class SystemContactPhotoProvider: AvatarContactPhotoProviding, @unchecked Sendable {
     private let storeFactory: @Sendable () -> CNContactStore
+    private let storeLock = NSLock()
+    private var cachedStore: CNContactStore?
 
     init(storeFactory: @escaping @Sendable () -> CNContactStore = { CNContactStore() }) {
         self.storeFactory = storeFactory
@@ -37,8 +39,8 @@ final class SystemContactPhotoProvider: AvatarContactPhotoProviding, @unchecked 
 
     func photoData(for email: String) async -> Data? {
         guard AvatarPermissionPolicy.allowsSystemContactsAccess else { return nil }
-        let store = storeFactory()
-        guard await canReadContacts(store: store) else { return nil }
+        guard await canReadContacts() else { return nil }
+        let store = sharedStore()
 
         let keys: [CNKeyDescriptor] = [
             CNContactImageDataKey as CNKeyDescriptor,
@@ -59,7 +61,18 @@ final class SystemContactPhotoProvider: AvatarContactPhotoProviding, @unchecked 
         }
     }
 
-    private func canReadContacts(store: CNContactStore) async -> Bool {
+    private func sharedStore() -> CNContactStore {
+        storeLock.lock()
+        defer { storeLock.unlock() }
+        if let cachedStore {
+            return cachedStore
+        }
+        let created = storeFactory()
+        cachedStore = created
+        return created
+    }
+
+    private func canReadContacts() async -> Bool {
         guard AvatarPermissionPolicy.allowsSystemContactsAccess else { return false }
         switch CNContactStore.authorizationStatus(for: .contacts) {
         case .authorized:
@@ -109,7 +122,7 @@ public actor AvatarResolver {
     private var preferences: AvatarPreferences
     private var preferenceVersion = 0
     private var cache: [String: CacheEntry] = [:]
-    private var inFlight: [String: Task<ResolvedAvatar, Never>] = [:]
+    private var inFlight: [String: Task<(avatar: ResolvedAvatar, fromPersistentCache: Bool), Never>] = [:]
     private let urlSession: URLSession
     private let contactPhotoProvider: any AvatarContactPhotoProviding
     private let bimiRecordResolver: any AvatarBIMIRecordResolving
@@ -122,8 +135,13 @@ public actor AvatarResolver {
     // bypass the limiter entirely.
     private let maxConcurrentResolutions: Int
     private let maxInMemoryCacheEntries: Int
+    private struct ResolutionWaiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
     private var activeResolutions = 0
-    private var resolutionWaiters: [CheckedContinuation<Void, Never>] = []
+    private var resolutionWaiters: [ResolutionWaiter] = []
 
     public init(
         preferences: AvatarPreferences = .default,
@@ -186,14 +204,19 @@ public actor AvatarResolver {
             return (entry.avatar, entry.expiresAt)
         }
         if let pending = inFlight[key] {
-            let avatar = await pending.value
+            let avatar = await pending.value.avatar
             let expiresAt = cache[key]?.expiresAt ?? Date().addingTimeInterval(Self.cacheTTL(for: avatar.source))
             return (avatar, expiresAt)
         }
         // Concurrency limiter: wait for a slot before starting new work.
         // Cached results and in-flight dedup bypass this, so the limit
         // only applies to unique emails doing actual cascade work.
-        await acquireResolutionSlot()
+        guard await acquireResolutionSlot() else {
+            return (
+                ResolvedAvatar(email: key, source: .initials, imageData: nil),
+                Date()
+            )
+        }
 
         // Re-check after the acquire suspension point. Another caller may
         // have finished (or registered inFlight) while we waited for a slot.
@@ -211,7 +234,7 @@ public actor AvatarResolver {
         }
         if let pending = inFlight[key] {
             releaseResolutionSlot()
-            let avatar = await pending.value
+            let avatar = await pending.value.avatar
             let expiresAt = cache[key]?.expiresAt ?? Date().addingTimeInterval(Self.cacheTTL(for: avatar.source))
             return (avatar, expiresAt)
         }
@@ -225,20 +248,21 @@ public actor AvatarResolver {
         let taskBIMIRecordResolver = bimiRecordResolver
         let taskDMARCPolicyResolver = dmarcPolicyResolver
         let taskAvatarCache = avatarCache
-        let task = Task<ResolvedAvatar, Never> {
-            // 1. Contacts.
-            if AvatarPermissionPolicy.allowsSystemContactsAccess,
-               prefs.useContacts,
-               let data = await taskContactPhotoProvider.photoData(for: key) {
-                return ResolvedAvatar(email: key, source: .contacts, imageData: data)
-            }
-            // 2. Local SQLite cache.
+        let task = Task<(avatar: ResolvedAvatar, fromPersistentCache: Bool), Never> {
+            // 1. Local SQLite cache (keyed by email + active preferences) avoids
+            // repeating Contacts XPC and network probes across launches and fast scrolls.
             if let cachedAvatar = await taskAvatarCache.cachedAvatar(
                 for: key,
                 preferences: prefs,
                 now: Date()
             ) {
-                return cachedAvatar
+                return (cachedAvatar, true)
+            }
+            // 2. Contacts.
+            if AvatarPermissionPolicy.allowsSystemContactsAccess,
+               prefs.useContacts,
+               let data = await taskContactPhotoProvider.photoData(for: key) {
+                return (ResolvedAvatar(email: key, source: .contacts, imageData: data), false)
             }
             // 3. BIMI.
             if prefs.useBIMI,
@@ -249,7 +273,7 @@ public actor AvatarResolver {
                    recordResolver: taskBIMIRecordResolver,
                    dmarcPolicyResolver: taskDMARCPolicyResolver
                ) {
-                return ResolvedAvatar(email: key, source: .bimi, imageData: data)
+                return (ResolvedAvatar(email: key, source: .bimi, imageData: data), false)
             }
             // 4. Gravatar.
             if prefs.useGravatar,
@@ -257,7 +281,7 @@ public actor AvatarResolver {
                    email: key,
                    urlSession: taskURLSession
                ) {
-                return ResolvedAvatar(email: key, source: .gravatar, imageData: data)
+                return (ResolvedAvatar(email: key, source: .gravatar, imageData: data), false)
             }
             // 5. Favicon.
             if prefs.useFavicon,
@@ -266,13 +290,14 @@ public actor AvatarResolver {
                    domain: domain,
                    urlSession: taskURLSession
                ) {
-                return ResolvedAvatar(email: key, source: .favicon, imageData: data)
+                return (ResolvedAvatar(email: key, source: .favicon, imageData: data), false)
             }
             // 6. Initials. Always available.
-            return ResolvedAvatar(email: key, source: .initials, imageData: nil)
+            return (ResolvedAvatar(email: key, source: .initials, imageData: nil), false)
         }
         inFlight[key] = task
-        let avatar = await task.value
+        let outcome = await task.value
+        let avatar = outcome.avatar
         let ttl = Self.cacheTTL(for: avatar.source)
         let expiresAt = Date().addingTimeInterval(ttl)
         if preferenceVersion == version {
@@ -287,36 +312,65 @@ public actor AvatarResolver {
                 expiresAt: expiresAt,
                 lastAccessedAt: cachedAt
             )
-            await avatarCache.store(
-                avatar,
-                preferences: prefs,
-                expiresAt: expiresAt,
-                now: Date()
-            )
+            if !outcome.fromPersistentCache {
+                await avatarCache.store(
+                    avatar,
+                    preferences: prefs,
+                    expiresAt: expiresAt,
+                    now: cachedAt
+                )
+            }
         }
         return (avatar, expiresAt)
     }
 
     /// Acquires a concurrency slot, suspending if the limit is reached.
-    /// The slot is transferred from a releaser to a resumed waiter — no
-    /// counter change on resume.
-    private func acquireResolutionSlot() async {
+    /// Returns `false` if the caller's task was cancelled before receiving a slot
+    /// so scrolled-off rows drop out of the queue ahead of visible rows.
+    private func acquireResolutionSlot() async -> Bool {
+        if Task.isCancelled {
+            return false
+        }
         if activeResolutions < maxConcurrentResolutions {
             activeResolutions += 1
+            return true
+        }
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                    return
+                }
+                if activeResolutions < maxConcurrentResolutions {
+                    activeResolutions += 1
+                    continuation.resume(returning: true)
+                    return
+                }
+                resolutionWaiters.append(
+                    ResolutionWaiter(id: waiterID, continuation: continuation)
+                )
+            }
+        } onCancel: {
+            Task { await self.cancelResolutionWaiter(id: waiterID) }
+        }
+    }
+
+    private func cancelResolutionWaiter(id: UUID) {
+        guard let index = resolutionWaiters.firstIndex(where: { $0.id == id }) else {
             return
         }
-        await withCheckedContinuation { continuation in
-            resolutionWaiters.append(continuation)
-        }
+        let waiter = resolutionWaiters.remove(at: index)
+        waiter.continuation.resume(returning: false)
     }
 
     /// Releases a concurrency slot, resuming the next waiter if one is
     /// queued (slot transfers, no counter change). Otherwise decrements
     /// the active count.
     private func releaseResolutionSlot() {
-        if let next = resolutionWaiters.first {
-            resolutionWaiters.removeFirst()
-            next.resume()
+        if !resolutionWaiters.isEmpty {
+            let next = resolutionWaiters.removeFirst()
+            next.continuation.resume(returning: true)
         } else {
             activeResolutions -= 1
         }

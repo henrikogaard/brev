@@ -44,6 +44,7 @@ public struct BrevButton: View {
 
     private let title: Title
     private let style: BrevButtonStyle
+    private let expands: Bool
     private let action: () -> Void
 
     /// Creates a button whose static title participates in String Catalog
@@ -56,10 +57,12 @@ public struct BrevButton: View {
         _ title: LocalizedStringKey,
         style: BrevButtonStyle = .primary,
         bundle: Bundle? = nil,
+        expands: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = .localized(title, bundle: bundle)
         self.style = style
+        self.expands = expands
         self.action = action
     }
 
@@ -68,10 +71,12 @@ public struct BrevButton: View {
     public init(
         verbatim title: String,
         style: BrevButtonStyle = .primary,
+        expands: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = .verbatim(title)
         self.style = style
+        self.expands = expands
         self.action = action
     }
 
@@ -82,9 +87,10 @@ public struct BrevButton: View {
     public init(
         _ title: String,
         style: BrevButtonStyle = .primary,
+        expands: Bool = false,
         action: @escaping () -> Void
     ) {
-        self.init(verbatim: title, style: style, action: action)
+        self.init(verbatim: title, style: style, expands: expands, action: action)
     }
 
     public var body: some View {
@@ -103,7 +109,7 @@ public struct BrevButton: View {
             .padding(.vertical, BrevSpacing.sm)
             // iOS keeps the 44 pt touch-target floor and grows with Dynamic Type;
             // macOS stays compact.
-            .frame(minHeight: minimumHeight)
+            .frame(maxWidth: expands ? .infinity : nil, minHeight: minimumHeight)
             .background(background)
             .foregroundStyle(foreground)
             .overlay(border)

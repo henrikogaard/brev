@@ -28,7 +28,7 @@ enum MailContextColumnVisibility {
     /// Names the missing state rather than repeating `toolbarLabel`: the column
     /// already carries that title at its top, so the idle panel below printed
     /// "AI Sidebar" a second time and said nothing about why it was empty.
-    static let idleTitle = "No message selected"
+    static var idleTitle: String { String(localized: "No message selected", bundle: .module) }
 
     /// Trailing-sidebar glyph, as in Apple's inspector toggles: the button
     /// reads as "show or hide the right column", not as an AI action.

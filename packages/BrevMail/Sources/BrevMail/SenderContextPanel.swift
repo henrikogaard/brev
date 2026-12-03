@@ -69,7 +69,7 @@ struct SenderContextPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 switch state {
                 case .idle:
                     idleState
@@ -108,7 +108,7 @@ struct SenderContextPanel: View {
                     actionsSection(for: header)
                 }
             }
-            .padding(BrevSpacing.lg)
+            .padding(BrevSpacing.md)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(item: $contactSheet) { sheet in
@@ -270,18 +270,17 @@ struct SenderContextPanel: View {
     /// values line up and the eye can run down them.
     private func relationshipSection(_ snapshot: SenderContextSnapshot) -> some View {
         let rows = relationshipRows(for: snapshot)
-        return VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+        return Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: BrevSpacing.md, verticalSpacing: BrevSpacing.xs) {
             ForEach(rows, id: \.label) { row in
-                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                GridRow {
                     Text(row.label)
                         .foregroundStyle(theme.textSecondary.color)
-                        .frame(
-                            width: Self.relationshipLabelWidth,
-                            alignment: .leading
-                        )
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Text(row.value)
                         .foregroundStyle(theme.textPrimary.color)
-                    Spacer(minLength: 0)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .brevFont(.caption)
                 .accessibilityElement(children: .combine)
@@ -300,7 +299,7 @@ struct SenderContextPanel: View {
     /// the row already does.
     private func recentSection(_ recent: [SenderContextRecentItem]) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            MailContextSectionHeader(title: "Recent mail")
+            MailContextSectionHeader(title: String(localized: "Recent mail", bundle: .module))
                 .padding(.bottom, BrevSpacing.xxs)
 
             ForEach(recent) { item in
@@ -308,12 +307,14 @@ struct SenderContextPanel: View {
                 Button {
                     onOpenMessage(item)
                 } label: {
-                    HStack(alignment: .top, spacing: BrevSpacing.md) {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .top, spacing: BrevSpacing.sm) {
+                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             Text(item.subject)
                                 .brevFont(.subheadline)
                                 .foregroundStyle(theme.textPrimary.color)
+                                .multilineTextAlignment(.leading)
                                 .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: BrevSpacing.xs) {
                                 Text(formattedDate(item.date))
                                 if let folderName = item.folderName {
@@ -325,13 +326,15 @@ struct SenderContextPanel: View {
                             .foregroundStyle(theme.textSecondary.color)
                             .lineLimit(1)
                         }
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+
                         Image(systemName: "arrow.up.right.square")
                             .brevFont(.caption)
                             .foregroundStyle(theme.textTertiary.color)
                             .opacity(isHovered ? 1 : 0)
                     }
-                    .padding(.vertical, BrevSpacing.sm)
+                    .padding(.vertical, BrevSpacing.xs)
                     .padding(.horizontal, BrevSpacing.sm)
                     .background(
                         RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
@@ -356,7 +359,7 @@ struct SenderContextPanel: View {
 
     private func actionsSection(for header: MessageHeader) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            MailContextSectionHeader(title: "Actions")
+            MailContextSectionHeader(title: String(localized: "Actions", bundle: .module))
 
             HStack(spacing: BrevSpacing.sm) {
                 Button(String(localized: "Reply", bundle: .module)) {
@@ -416,17 +419,27 @@ struct SenderContextPanel: View {
         var rows: [RelationshipRow] = []
 
         if let messageCount = snapshot.messageCount {
-            let noun = messageCount == 1 ? "message" : "messages"
-            rows.append(RelationshipRow(label: "Cached", value: "\(messageCount) \(noun)"))
+            rows.append(
+                RelationshipRow(
+                    label: String(localized: "Cached", bundle: .module),
+                    value: String(localized: "\(messageCount) messages", bundle: .module)
+                )
+            )
         }
         if let firstSeen = snapshot.firstSeen {
             rows.append(
-                RelationshipRow(label: "First seen", value: formattedDate(firstSeen))
+                RelationshipRow(
+                    label: String(localized: "First seen", bundle: .module),
+                    value: formattedDate(firstSeen)
+                )
             )
         }
         if let lastSeen = snapshot.lastSeen {
             rows.append(
-                RelationshipRow(label: "Last seen", value: formattedDate(lastSeen))
+                RelationshipRow(
+                    label: String(localized: "Last seen", bundle: .module),
+                    value: formattedDate(lastSeen)
+                )
             )
         }
 
@@ -438,10 +451,6 @@ struct SenderContextPanel: View {
         let label: String
         let value: String
     }
-
-    /// Wide enough for the longest label ("First seen") at caption size, so the
-    /// values share a leading edge without measuring text at render time.
-    private static let relationshipLabelWidth: CGFloat = 72
 
     private func formattedDate(_ date: Date) -> String {
         Self.mediumDateFormatter(locale: locale).string(from: date)

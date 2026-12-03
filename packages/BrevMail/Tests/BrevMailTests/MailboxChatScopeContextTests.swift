@@ -154,4 +154,30 @@ struct MailboxChatScopeContextTests {
             #expect(!context.chipDisabledHelp(for: kind).isEmpty)
         }
     }
+
+    @Test("folder chip normalizes raw INBOX and sender chip avoids raw no_reply local-part")
+    func normalizedFolderAndAutomatedSenderChipFallbacks() {
+        let rawInbox = Folder(id: "INBOX", name: "INBOX", role: .inbox)
+        let context = MailboxChatScopeContext(
+            senderEmail: "no_reply@email.apple.com",
+            folder: rawInbox,
+            accountLabel: "henrik@ogard.no",
+            sourceID: sourceID
+        )
+        let chips = MailboxChatScopeChipPolicy.chips(context: context, selected: .sender)
+        #expect(chips[0].title == "email.apple.com")
+        #expect(chips[1].title != "INBOX")
+
+        let customDisplay = MailboxChatScopeContext(
+            senderEmail: "no_reply@email.apple.com",
+            folder: rawInbox,
+            folderDisplayName: "Innboks",
+            accountLabel: "henrik@ogard.no",
+            sourceID: sourceID,
+            senderName: "App Store Connect"
+        )
+        let namedChips = MailboxChatScopeChipPolicy.chips(context: customDisplay, selected: .sender)
+        #expect(namedChips[0].title == "App Store Connect")
+        #expect(namedChips[1].title == "Innboks")
+    }
 }

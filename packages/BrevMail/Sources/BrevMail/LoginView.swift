@@ -49,9 +49,9 @@ public struct LoginView: View {
                         }
                     }
                     .frame(maxWidth: 920)
-                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, layout == .wide ? BrevSpacing.xxl : BrevSpacing.xl)
                     .padding(.vertical, BrevSpacing.xxl)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
                 }
                 .scrollIndicators(.hidden)
             }
@@ -101,18 +101,26 @@ public struct LoginView: View {
     // MARK: - Responsive composition
 
     private var wideContent: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxl) {
-            wordmark(iconSize: 52)
-
-            HStack(alignment: .top, spacing: BrevSpacing.xxl) {
+        HStack(alignment: .center, spacing: BrevSpacing.xxl) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xl) {
+                wordmark(iconSize: 52)
                 welcomeCopy
-                    .frame(maxWidth: 300, alignment: .leading)
-
-                accountConnectionSection
-                    .frame(maxWidth: 360, alignment: .leading)
             }
+            .frame(maxWidth: 320, alignment: .leading)
+
+            accountConnectionSection
+                .padding(BrevSpacing.xl)
+                .frame(maxWidth: 380, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                        .fill(theme.bgSecondary.color)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                        .strokeBorder(theme.border.color.opacity(0.6), lineWidth: 1)
+                )
         }
-        .frame(maxWidth: 760, minHeight: 460, alignment: .center)
+        .frame(maxWidth: 780, alignment: .center)
     }
 
     private var compactContent: some View {
@@ -146,7 +154,7 @@ public struct LoginView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(
-                "Gmail, Google Workspace, and standard IMAP accounts in one place.",
+                "Gmail, Google Workspace, Microsoft 365, JMAP, and standard IMAP accounts in one place.",
                 bundle: .module
             )
             .brevFont(.body)
@@ -156,7 +164,7 @@ public struct LoginView: View {
     }
 
     private var accountConnectionSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xl) {
+        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
             restoreFailureStatus
 
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -173,7 +181,12 @@ public struct LoginView: View {
             }
 
             accountSetupSection
-            secondaryActions
+            if session.canUseDemoAccount {
+                Rectangle()
+                    .fill(theme.border.color.opacity(0.6))
+                    .frame(height: 0.5)
+                secondaryActions
+            }
             privacyNote
         }
     }
@@ -207,10 +220,10 @@ public struct LoginView: View {
     }
 
     private var accountSetupControls: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xl) {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
             if session.canStartGoogleSignIn {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    BrevButton("Continue with Google", bundle: .module) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    BrevButton("Continue with Google", bundle: .module, expands: true) {
                         startAuthentication {
                             await session.signInWithIMAPOAuthProvider(.google)
                         }
@@ -226,11 +239,12 @@ public struct LoginView: View {
                 }
 
                 if session.canUseIMAPAccountSetup || session.canUseInteractiveSignIn {
-                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                         BrevButton(
                             "Use another mail account",
                             style: .secondary,
                             bundle: .module,
+                            expands: true,
                             action: startAccountSetup
                         )
                         .disabled(isAuthenticationActionBlocked)
@@ -258,26 +272,29 @@ public struct LoginView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
 
-                BrevButton("Add mail account", bundle: .module, action: startAccountSetup)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isAuthenticationActionBlocked)
-                    .loginTouchTarget()
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    BrevButton("Add mail account", bundle: .module, expands: true, action: startAccountSetup)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(isAuthenticationActionBlocked)
+                        .loginTouchTarget()
 
-                Text(
-                    "Brev finds IMAP and SMTP settings from your email, or lets you enter them yourself.",
-                    bundle: .module
-                )
-                .brevFont(supportingFont)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "Brev finds IMAP and SMTP settings from your email, or lets you enter them yourself.",
+                        bundle: .module
+                    )
+                    .brevFont(supportingFont)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             if session.canStartNativeMicrosoftSignIn {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     BrevButton(
                         "Continue with Microsoft 365",
                         style: .secondary,
-                        bundle: .module
+                        bundle: .module,
+                        expands: true
                     ) {
                         startAuthentication {
                             await session.signInWithIMAPOAuthProvider(.microsoft)
@@ -294,11 +311,12 @@ public struct LoginView: View {
             }
 
             if session.canUseJMAPAccountSetup {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     BrevButton(
                         "Connect with JMAP",
                         style: .secondary,
-                        bundle: .module
+                        bundle: .module,
+                        expands: true
                     ) {
                         isShowingJMAPSetup = true
                     }
@@ -508,7 +526,7 @@ public struct LoginView: View {
     @ViewBuilder
     private var secondaryActions: some View {
         if session.canUseDemoAccount {
-            BrevButton("Preview Brev with sample mail", style: .tertiary, bundle: .module) {
+            BrevButton("Preview Brev with sample mail", style: .tertiary, bundle: .module, expands: true) {
                 Task { await session.signInWithDemo() }
             }
             .disabled(isAuthenticationActionBlocked)
@@ -526,11 +544,11 @@ public struct LoginView: View {
                 bundle: .module
             )
             .brevFont(supportingFont)
-            .foregroundStyle(theme.textSecondary.color)
+            .foregroundStyle(theme.textTertiary.color)
             .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: "lock.fill")
-                .foregroundStyle(theme.textSecondary.color)
+                .foregroundStyle(theme.textTertiary.color)
         }
         .accessibilityElement(children: .combine)
     }

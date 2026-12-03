@@ -13757,7 +13757,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Søkefelt"
+            "value": "Søkeområde"
           }
         }
       }
@@ -18616,6 +18616,94 @@
           "stringUnit": {
             "state": "translated",
             "value": "leverandøren din"
+          }
+        }
+      }
+    },
+    "Cached": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bufret"
+          }
+        }
+      }
+    },
+    "First seen": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Først sett"
+          }
+        }
+      }
+    },
+    "Last seen": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sist sett"
+          }
+        }
+      }
+    },
+    "Recent mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nylig e-post"
+          }
+        }
+      }
+    },
+    "Actions": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handlinger"
+          }
+        }
+      }
+    },
+    "No backend is available for the current selection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen e-posttjener er tilgjengelig for gjeldende valg."
+          }
+        }
+      }
+    },
+    "Always allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat alltid"
+          }
+        }
+      }
+    },
+    "Gmail, Google Workspace, Microsoft 365, JMAP, and standard IMAP accounts in one place.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail, Google Workspace, Microsoft 365, JMAP og vanlige IMAP-kontoer samlet på ett sted."
           }
         }
       }

@@ -38,7 +38,7 @@ public enum InitialsAvatar {
     private nonisolated(unsafe) static var initialsCache: [InitialsCacheKey: String] = [:]
     private nonisolated(unsafe) static var colorIndexCache: [ColorIndexCacheKey: Int] = [:]
     private nonisolated(unsafe) static var foregroundStyleCache: [String: ForegroundStyle] = [:]
-    private static let maxSenderCacheEntries = 512
+    private static let maxSenderCacheEntries = 2048
     private static let maxForegroundCacheEntries = 128
 
     /// Extract one-or-two-letter initials. Tries the display name
@@ -50,7 +50,13 @@ public enum InitialsAvatar {
         }
         let computed: String
         if let displayName, !displayName.trimmingCharacters(in: .whitespaces).isEmpty {
-            computed = initials(from: displayName)
+            let fromName = initials(from: displayName)
+            if fromName != "?" {
+                computed = fromName
+            } else {
+                let local = email.split(separator: "@").first.map(String.init) ?? email
+                computed = initials(from: local)
+            }
         } else {
             let local = email.split(separator: "@").first.map(String.init) ?? email
             computed = initials(from: local)
@@ -126,13 +132,18 @@ public enum InitialsAvatar {
         let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(separator: " ", omittingEmptySubsequences: true)
         var result = ""
-        for part in parts.prefix(2) {
-            if let first = part.first {
+        for part in parts {
+            // Skip leading quotes/brackets/punctuation (e.g. RFC 5322 `"Porkbun Support Dept."`)
+            // and ignore punctuation-only tokens so initials always start with a letter or digit.
+            if let first = part.first(where: { $0.isLetter || $0.isNumber }) {
                 result.append(first)
+                if result.count == 2 {
+                    break
+                }
             }
         }
         if result.isEmpty {
-            return trimmed.first.map { String($0).uppercased() } ?? "?"
+            return trimmed.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "?"
         }
         return result.uppercased()
     }

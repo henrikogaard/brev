@@ -21,6 +21,92 @@ struct MessageListDateSection: Identifiable, Equatable {
 }
 
 enum MessageListDateGrouping {
+    /// Precomputed reference boundaries hoisted once per grouping pass so
+    /// classifying hundreds of headers avoids repeated Calendar boundary lookups.
+    private struct ReferenceContext {
+        let referenceDate: Date
+        let startOfReferenceDay: Date
+        let startOfYesterday: Date?
+        let startOfReferenceMonth: Date
+        let calendar: Calendar
+        let todayTitle: String
+        let yesterdayTitle: String
+        let futureTitle: String
+        let thisWeekTitle: String
+        let lastWeekTitle: String
+        let twoWeeksAgoTitle: String
+        let earlierThisMonthTitle: String
+        let oneMonthAgoTitle: String
+        let oneYearAgoTitle: String
+
+        init(referenceDate: Date, calendar: Calendar) {
+            self.referenceDate = referenceDate
+            self.calendar = calendar
+            let todayStart = calendar.startOfDay(for: referenceDate)
+            startOfReferenceDay = todayStart
+            startOfYesterday = calendar.date(byAdding: .day, value: -1, to: todayStart)
+            startOfReferenceMonth = MessageListDateGrouping.monthStart(for: referenceDate, calendar: calendar)
+            todayTitle = String(localized: "Today", bundle: .module)
+            yesterdayTitle = String(localized: "Yesterday", bundle: .module)
+            futureTitle = String(localized: "Future", bundle: .module)
+            thisWeekTitle = String(localized: "This week", bundle: .module)
+            lastWeekTitle = String(localized: "Last week", bundle: .module)
+            twoWeeksAgoTitle = String(localized: "Two weeks ago", bundle: .module)
+            earlierThisMonthTitle = String(localized: "Earlier this month", bundle: .module)
+            oneMonthAgoTitle = String(localized: "One month ago", bundle: .module)
+            oneYearAgoTitle = String(localized: "One year ago", bundle: .module)
+        }
+
+        func sectionTitle(for date: Date) -> String {
+            if calendar.isDate(date, inSameDayAs: referenceDate) {
+                return todayTitle
+            }
+            if let startOfYesterday,
+               calendar.isDate(date, inSameDayAs: startOfYesterday) {
+                return yesterdayTitle
+            }
+
+            let startOfMessageDay = calendar.startOfDay(for: date)
+            let dayDelta = calendar.dateComponents([.day], from: startOfMessageDay, to: startOfReferenceDay).day ?? 0
+
+            switch dayDelta {
+            case ..<0:
+                return futureTitle
+            case 2 ... 6:
+                return thisWeekTitle
+            case 7 ... 13:
+                return lastWeekTitle
+            case 14 ... 29:
+                return twoWeeksAgoTitle
+            default:
+                return monthTitle(for: date)
+            }
+        }
+
+        private func monthTitle(for date: Date) -> String {
+            let startOfMessageMonth = MessageListDateGrouping.monthStart(for: date, calendar: calendar)
+            let monthDelta = calendar.dateComponents([.month], from: startOfMessageMonth, to: startOfReferenceMonth).month ?? 0
+
+            switch monthDelta {
+            case ..<0:
+                return futureTitle
+            case 0:
+                return earlierThisMonthTitle
+            case 1:
+                return oneMonthAgoTitle
+            case 2 ... 11:
+                return String(localized: "\(monthDelta) months ago", bundle: .module)
+            default:
+                // Past a year, group by years rather than showing absurd month
+                // counts like "164 months ago".
+                let years = monthDelta / 12
+                return years == 1
+                    ? oneYearAgoTitle
+                    : String(localized: "\(years) years ago", bundle: .module)
+            }
+        }
+    }
+
     static func sections(
         for headers: [MessageHeader],
         pinnedIDs: Set<MessageHeader.ID> = [],
@@ -37,14 +123,11 @@ enum MessageListDateGrouping {
             ))
         }
 
+        let context = ReferenceContext(referenceDate: referenceDate, calendar: calendar)
         var currentTitle: String?
         var currentHeaders: [MessageHeader] = []
         for header in headers where !pinnedIDs.contains(header.id) {
-            let title = sectionTitle(
-                for: dateOverrides[header.id] ?? header.date,
-                referenceDate: referenceDate,
-                calendar: calendar
-            )
+            let title = context.sectionTitle(for: dateOverrides[header.id] ?? header.date)
             if currentTitle == title {
                 currentHeaders.append(header)
             } else {
@@ -71,58 +154,8 @@ enum MessageListDateGrouping {
         referenceDate: Date,
         calendar: Calendar
     ) -> String {
-        if calendar.isDate(date, inSameDayAs: referenceDate) {
-            return String(localized: "Today", bundle: .module)
-        }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: referenceDate),
-           calendar.isDate(date, inSameDayAs: yesterday) {
-            return String(localized: "Yesterday", bundle: .module)
-        }
-
-        let startOfReferenceDay = calendar.startOfDay(for: referenceDate)
-        let startOfMessageDay = calendar.startOfDay(for: date)
-        let dayDelta = calendar.dateComponents([.day], from: startOfMessageDay, to: startOfReferenceDay).day ?? 0
-
-        switch dayDelta {
-        case ..<0:
-            return String(localized: "Future", bundle: .module)
-        case 2 ... 6:
-            return String(localized: "This week", bundle: .module)
-        case 7 ... 13:
-            return String(localized: "Last week", bundle: .module)
-        case 14 ... 29:
-            return String(localized: "Two weeks ago", bundle: .module)
-        default:
-            return monthTitle(for: date, referenceDate: referenceDate, calendar: calendar)
-        }
-    }
-
-    private static func monthTitle(
-        for date: Date,
-        referenceDate: Date,
-        calendar: Calendar
-    ) -> String {
-        let startOfReferenceMonth = monthStart(for: referenceDate, calendar: calendar)
-        let startOfMessageMonth = monthStart(for: date, calendar: calendar)
-        let monthDelta = calendar.dateComponents([.month], from: startOfMessageMonth, to: startOfReferenceMonth).month ?? 0
-
-        switch monthDelta {
-        case ..<0:
-            return String(localized: "Future", bundle: .module)
-        case 0:
-            return String(localized: "Earlier this month", bundle: .module)
-        case 1:
-            return String(localized: "One month ago", bundle: .module)
-        case 2 ... 11:
-            return String(localized: "\(monthDelta) months ago", bundle: .module)
-        default:
-            // Past a year, group by years rather than showing absurd month
-            // counts like "164 months ago".
-            let years = monthDelta / 12
-            return years == 1
-                ? String(localized: "One year ago", bundle: .module)
-                : String(localized: "\(years) years ago", bundle: .module)
-        }
+        ReferenceContext(referenceDate: referenceDate, calendar: calendar)
+            .sectionTitle(for: date)
     }
 
     private static func monthStart(for date: Date, calendar: Calendar) -> Date {

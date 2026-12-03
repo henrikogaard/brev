@@ -310,6 +310,8 @@ struct FolderSidebarChromePresentationTests {
             .accountDisclosureChevronOpacity(isHovered: true, isFocused: false) == 1)
         #expect(FolderSidebarSectionHeaderActionVisibility
             .accountDisclosureChevronOpacity(isHovered: false, isFocused: true) == 1)
+        #expect(FolderSidebarSectionHeaderActionVisibility
+            .accountDisclosureChevronOpacity(isHovered: false, isFocused: false, isExpanded: false) > 0)
     }
 
     @Test("account header Account Settings action prefers dedicated Accounts-pane callback and falls back cleanly")

@@ -30,6 +30,7 @@ public struct JMAPAccountSetupView: View {
 
     private let onClose: () -> Void
     private let isReauthentication: Bool
+    private let hidesHeader: Bool
 
     /// Creates a JMAP account setup view.
     ///
@@ -38,12 +39,14 @@ public struct JMAPAccountSetupView: View {
     ///   - initialPreset: Default provider preset (`.fastmail` by default).
     ///   - initialEmailAddress: Optional email prefill (non-empty enters token-update mode).
     ///   - initialSessionURL: Optional custom session URL override.
+    ///   - hidesHeader: Hides the top brand header when hosted inside `MailAccountSetupSheet`.
     ///   - onClose: Invoked when the user cancels or completes setup.
     public init(
         session: AppSession,
         initialPreset: JMAPServerPreset = .fastmail,
         initialEmailAddress: String = "",
         initialSessionURL: String? = nil,
+        hidesHeader: Bool = false,
         onClose: @escaping () -> Void
     ) {
         self.session = session
@@ -54,6 +57,7 @@ public struct JMAPAccountSetupView: View {
         _emailAddress = State(initialValue: initialEmailAddress)
         _displayName = State(initialValue: "")
         _bearerToken = State(initialValue: "")
+        self.hidesHeader = hidesHeader
         self.onClose = onClose
         isReauthentication = !initialEmailAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -116,28 +120,39 @@ public struct JMAPAccountSetupView: View {
             }
         }
         #else
-        VStack(spacing: BrevSpacing.lg) {
+        VStack(spacing: 0) {
             ScrollView {
                 scrollableContent
+                    .padding(.horizontal, BrevSpacing.xl)
+                    .padding(.top, hidesHeader ? BrevSpacing.xs : BrevSpacing.xl)
+                    .padding(.bottom, BrevSpacing.lg)
             }
 
             if let errorMessage = activeErrorMessage {
                 BrevInlineStatus(message: errorMessage, tone: .danger, lineLimit: nil)
                     .frame(maxWidth: setupContentMaxWidth, alignment: .leading)
+                    .padding(.horizontal, BrevSpacing.xl)
+                    .padding(.bottom, BrevSpacing.md)
             }
+
+            Rectangle()
+                .fill(theme.separator.color)
+                .frame(height: 0.5)
 
             macActions
                 .frame(maxWidth: setupContentMaxWidth)
+                .padding(.horizontal, BrevSpacing.xl)
+                .padding(.vertical, BrevSpacing.md)
         }
-        .padding(.horizontal, BrevSpacing.lg)
-        .padding(.vertical, BrevSpacing.xl)
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 440)
+        .frame(minWidth: 520, idealWidth: 560, minHeight: 420)
         #endif
     }
 
     private var scrollableContent: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            header
+            if !hidesHeader {
+                header
+            }
             presetSelectorCard
             credentialsCard
         }

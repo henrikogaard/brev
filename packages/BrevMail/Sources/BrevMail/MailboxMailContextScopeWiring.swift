@@ -32,12 +32,14 @@ enum MailboxMailContextScopeWiring {
         mailboxChatScope: MailboxChatScope,
         sourceID: MailSourceID?,
         focusedFolder: Folder?,
+        folderDisplayName: String? = nil,
         actionSourceScope: MailboxActionAgentSourceScope,
         senderName: String? = nil
     ) -> MailboxChatScopeContext {
         MailboxChatScopeContext(
             senderEmail: senderEmail(from: mailboxChatScope),
             folder: focusedFolder,
+            folderDisplayName: folderDisplayName,
             accountLabel: accountChipLabel(
                 sourceID: sourceID,
                 actionSourceScope: actionSourceScope
@@ -68,6 +70,6 @@ enum MailboxMailContextScopeWiring {
         if let mailboxAddress = actionSourceScope.mailboxAddress {
             return mailboxAddress
         }
-        return "Account"
+        return String(localized: "Account", bundle: .module)
     }
 }

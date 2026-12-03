@@ -4152,23 +4152,30 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     private static func folders(from listings: [IMAPFolderListing]) -> [Folder] {
-        let knownPaths = Set(listings.map(\.path))
+        let selectableListings = listings.filter(isSelectableMailbox)
+        let selectablePaths = Set(selectableListings.map(\.path))
+        let selectableByLowercased = Dictionary(
+            selectableListings.map { ($0.path.lowercased(), $0.path) },
+            uniquingKeysWith: { first, _ in first }
+        )
         // IMAP \Noselect parents (notably Gmail's "[Gmail]" container) cannot be
-        // SELECT-ed. Keep them out of the selectable folder set so all-folder
-        // server search and other SELECT-based operations do not fail on them.
-        // Parent IDs still resolve via knownPaths from the full LIST response.
-        return listings
-            .filter(isSelectableMailbox)
-            .map { listing in
-                Folder(
-                    id: listing.path,
-                    name: listing.displayName,
-                    role: listing.role,
-                    parentID: parentID(for: listing, knownPaths: knownPaths),
-                    unreadCount: listing.unreadCount,
-                    totalCount: listing.totalCount
-                )
-            }
+        // SELECT-ed. Keep them out of the selectable folder set and resolve each
+        // child's parent to its nearest selectable ancestor so skipping a
+        // \Noselect container does not orphan grandchildren to depth 0.
+        return selectableListings.map { listing in
+            Folder(
+                id: listing.path,
+                name: listing.displayName,
+                role: listing.role,
+                parentID: parentID(
+                    for: listing,
+                    selectablePaths: selectablePaths,
+                    selectableByLowercased: selectableByLowercased
+                ),
+                unreadCount: listing.unreadCount,
+                totalCount: listing.totalCount
+            )
+        }
     }
 
     private static func isSelectableMailbox(_ listing: IMAPFolderListing) -> Bool {
@@ -4188,18 +4195,23 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     private static func parentID(
         for listing: IMAPFolderListing,
-        knownPaths: Set<String>
+        selectablePaths: Set<String>,
+        selectableByLowercased: [String: String]
     ) -> Folder.ID? {
-        guard !listing.delimiter.isEmpty,
-              let range = listing.path.range(
-                  of: listing.delimiter,
-                  options: .backwards
-              )
-        else {
-            return nil
+        guard !listing.delimiter.isEmpty else { return nil }
+        var candidate = listing.path
+        while let range = candidate.range(of: listing.delimiter, options: .backwards) {
+            let parentPath = String(candidate[..<range.lowerBound])
+            if selectablePaths.contains(parentPath) {
+                return parentPath
+            }
+            if parentPath.caseInsensitiveCompare("INBOX") == .orderedSame,
+               let canonicalInbox = selectableByLowercased["inbox"] {
+                return canonicalInbox
+            }
+            candidate = parentPath
         }
-        let parentPath = String(listing.path[..<range.lowerBound])
-        return knownPaths.contains(parentPath) ? parentPath : nil
+        return nil
     }
 
     private func folderID(name: String, parentID: Folder.ID?) async -> Folder.ID {

@@ -179,6 +179,8 @@ struct MessageBodyStyle: Equatable, Sendable {
         line-height:\(lineHeight);-webkit-text-size-adjust:100%;}\
         body{box-sizing:border-box;padding:\(inset)px;}\
         .brev-plain-text{max-width:72ch;overflow-wrap:anywhere;}\
+        .brev-blocked-img{display:inline-block;color:\(mutedTextColorCSS);\
+        font-size:.85em;font-weight:500;letter-spacing:.01em;vertical-align:baseline}\
         img,video{max-width:100%;height:auto}\
         p{margin:0 0 .85em}p:last-child{margin-bottom:0}\
         blockquote{border-left:3px solid \(borderColorCSS);\

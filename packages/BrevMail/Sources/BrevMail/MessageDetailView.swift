@@ -773,9 +773,26 @@ public struct MessageDetailView: View {
                                 }
                             }
                             Spacer()
-                            Text(dateLabel)
-                                .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
-                                .foregroundStyle(theme.textTertiary.color)
+                            HStack(spacing: BrevSpacing.sm) {
+                                Text(dateLabel)
+                                    .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                                    .foregroundStyle(theme.textTertiary.color)
+                                if showsHTMLRenderingToggle(for: header) {
+                                    let mode = htmlRenderingMode(for: header)
+                                    Button {
+                                        toggleHTMLRenderingMode(for: header)
+                                    } label: {
+                                        Image(systemName: mode == .dark ? "sun.max" : "moon.stars")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(theme.textTertiary.color)
+                                            .frame(width: 24, height: 24)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(mode.toggleAccessibilityLabel)
+                                    .accessibilityLabel(mode.toggleAccessibilityLabel)
+                                }
+                            }
                         }
                         if isRecipientsExpanded {
                             recipientDetail(header: header)
@@ -2228,7 +2245,6 @@ public struct MessageDetailView: View {
         )
     }
 
-    #if os(iOS)
     /// The original/dark rendering switch only applies to the rich HTML body,
     /// the one place the old inline toggle appeared.
     private func showsHTMLRenderingToggle(for header: MessageHeader) -> Bool {
@@ -2236,6 +2252,7 @@ public struct MessageDetailView: View {
         return false
     }
 
+    #if os(iOS)
     /// Overflow-menu entry for the rendering-mode switch: same action and
     /// labels as the thread card's "Message display" menu.
     @ViewBuilder
@@ -2388,17 +2405,6 @@ public struct MessageDetailView: View {
         let senderEmail = header.from.email
         let remoteContentState = messageRemoteContentState(for: html, header: header)
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            #if os(macOS)
-            HStack {
-                Spacer(minLength: BrevSpacing.sm)
-                HTMLBodyRenderingModeToggleButton(
-                    mode: htmlRenderingMode(for: header)
-                ) {
-                    toggleHTMLRenderingMode(for: header)
-                }
-            }
-            #endif
-
             if remoteContentState.isBlocked {
                 remoteContentControls(
                     senderEmail: senderEmail,
@@ -2543,29 +2549,19 @@ public struct MessageDetailView: View {
         state: MessageRemoteContentRenderState
     ) -> some View {
         let presentation = MessageRemoteContentPrivacyPresentation.resolve(state)
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-                Image(systemName: "eye.slash")
-                Text(presentation.title)
-                    .brevFont(.headline)
-                Spacer()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: BrevSpacing.sm) {
+                remoteContentLabel(presentation: presentation)
+                Spacer(minLength: BrevSpacing.sm)
+                remoteContentActionButtons(
+                    primaryActionTitle: presentation.primaryActionTitle,
+                    senderEmail: senderEmail,
+                    senderDomain: state.senderDomain
+                )
             }
-            .foregroundStyle(theme.textPrimary.color)
-
-            Text(presentation.explanation)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                remoteContentLabel(presentation: presentation)
                 HStack(spacing: BrevSpacing.xs) {
-                    remoteContentActionButtons(
-                        primaryActionTitle: presentation.primaryActionTitle,
-                        senderEmail: senderEmail,
-                        senderDomain: state.senderDomain
-                    )
-                }
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     remoteContentActionButtons(
                         primaryActionTitle: presentation.primaryActionTitle,
                         senderEmail: senderEmail,
@@ -2574,12 +2570,31 @@ public struct MessageDetailView: View {
                 }
             }
         }
-        .padding(.horizontal, BrevSpacing.sm)
+        .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
         .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(theme.bgSecondary.color)
+            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                .fill(theme.bgSecondary.color.opacity(0.6))
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                .strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
+        )
+        .help(presentation.explanation)
+    }
+
+    private func remoteContentLabel(
+        presentation: MessageRemoteContentPrivacyCopy
+    ) -> some View {
+        HStack(alignment: .center, spacing: BrevSpacing.xs) {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 12))
+                .foregroundStyle(theme.textTertiary.color)
+            Text(presentation.title)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+                .lineLimit(1)
+        }
     }
 
     @ViewBuilder
@@ -2588,20 +2603,30 @@ public struct MessageDetailView: View {
         senderEmail: String,
         senderDomain: String?
     ) -> some View {
-        BrevButton(primaryActionTitle, style: .primary) {
+        Button(primaryActionTitle) {
             loadRemoteContentOnce()
         }
-        BrevButton("Always allow sender", style: .secondary, bundle: .module) {
-            allowRemoteContentSender(senderEmail)
-        }
-        if let senderDomain {
-            BrevButton("Always allow \(senderDomain)", style: .tertiary, bundle: .module) {
-                allowRemoteContentDomain(senderDomain)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(theme.textPrimary.color)
+
+        Menu {
+            Button(String(localized: "Always allow sender", bundle: .module)) {
+                allowRemoteContentSender(senderEmail)
             }
+            if let senderDomain {
+                Button(String(localized: "Always allow \(senderDomain)", bundle: .module)) {
+                    allowRemoteContentDomain(senderDomain)
+                }
+            }
+        } label: {
+            Text("Always allow", bundle: .module)
         }
-        BrevButton("Keep blocked", style: .tertiary, bundle: .module) {
-            showRemoteContent = false
-        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        #endif
+        .controlSize(.small)
+        .fixedSize()
     }
 
     private func loadRemoteContentOnce() {

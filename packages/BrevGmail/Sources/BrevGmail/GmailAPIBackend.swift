@@ -2611,12 +2611,29 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     private static func folders(from labels: [GmailLabel]) -> [Folder] {
-        labels.filter { !isHiddenStateLabel($0.id) }.map { label in
-            Folder(
+        let visibleLabels = labels.filter { !isHiddenStateLabel($0.id) }
+        let labelIDByName = Dictionary(
+            visibleLabels.map { ($0.name, $0.id) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return visibleLabels.map { label in
+            let parentMatch = parentMatch(for: label, labelIDByName: labelIDByName)
+            let displayName: String
+            if let matchedPrefix = parentMatch?.name {
+                let prefixWithSlash = matchedPrefix + "/"
+                if label.name.hasPrefix(prefixWithSlash), label.name.count > prefixWithSlash.count {
+                    displayName = String(label.name.dropFirst(prefixWithSlash.count))
+                } else {
+                    displayName = label.name
+                }
+            } else {
+                displayName = label.name
+            }
+            return Folder(
                 id: label.id,
-                name: label.name,
+                name: displayName,
                 role: role(for: label),
-                parentID: parentID(for: label, among: labels),
+                parentID: parentMatch?.id,
                 unreadCount: label.messagesUnread ?? 0,
                 totalCount: label.messagesTotal ?? 0
             )
@@ -2739,10 +2756,19 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         }
     }
 
-    private static func parentID(for label: GmailLabel, among labels: [GmailLabel]) -> String? {
-        guard let slash = label.name.lastIndex(of: "/") else { return nil }
-        let parentName = String(label.name[..<slash])
-        return labels.first { $0.name == parentName }?.id
+    private static func parentMatch(
+        for label: GmailLabel,
+        labelIDByName: [String: String]
+    ) -> (id: String, name: String)? {
+        var candidate = label.name
+        while let slash = candidate.lastIndex(of: "/") {
+            let parentName = String(candidate[..<slash])
+            if let parentID = labelIDByName[parentName], parentID != label.id {
+                return (parentID, parentName)
+            }
+            candidate = parentName
+        }
+        return nil
     }
 
     // Gmail label order is not folder provenance. Keep a selected membership when
@@ -2920,16 +2946,50 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     static func correspondents(_ value: String) -> [Correspondent] {
-        value.split(separator: ",").compactMap { token in
+        splitAddressList(value).compactMap { token in
             let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             if let start = trimmed.lastIndex(of: "<"), let end = trimmed.lastIndex(of: ">"), start < end {
                 let email = String(trimmed[trimmed.index(after: start) ..< end]).trimmingCharacters(in: .whitespaces)
-                let name = String(trimmed[..<start]).trimmingCharacters(in: .whitespacesAndNewlines)
-                return Correspondent(name: name.isEmpty ? nil : name, email: email)
+                let rawName = String(trimmed[..<start]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return Correspondent(name: rawName.isEmpty ? nil : rawName, email: email)
             }
             return Correspondent(email: trimmed)
         }
+    }
+
+    private static func splitAddressList(_ value: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        var inQuotes = false
+        var escaping = false
+        for char in value {
+            if escaping {
+                current.append(char)
+                escaping = false
+                continue
+            }
+            if char == "\\", inQuotes {
+                current.append(char)
+                escaping = true
+                continue
+            }
+            if char == "\"" {
+                inQuotes.toggle()
+                current.append(char)
+                continue
+            }
+            if char == ",", !inQuotes {
+                parts.append(current)
+                current = ""
+            } else {
+                current.append(char)
+            }
+        }
+        if !current.isEmpty {
+            parts.append(current)
+        }
+        return parts
     }
 
     private static func parseDate(_ value: String?, internalDate: String?) -> Date {

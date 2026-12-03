@@ -116,7 +116,7 @@ enum MessageListDatePresentation {
             #endif
             return cached
         }
-        if spokenRelativeLabelCache.count >= 512 {
+        if spokenRelativeLabelCache.count >= 2048 {
             spokenRelativeLabelCache.removeAll(keepingCapacity: true)
             #if DEBUG
             spokenRelativeLabelCacheHitCountsForTesting.removeAll(keepingCapacity: true)
@@ -196,7 +196,7 @@ enum MessageListDatePresentation {
             #endif
             return cached
         }
-        if compactRelativeLabelCache.count >= 512 {
+        if compactRelativeLabelCache.count >= 2048 {
             compactRelativeLabelCache.removeAll(keepingCapacity: true)
             #if DEBUG
             compactRelativeLabelCacheHitCountsForTesting.removeAll(keepingCapacity: true)
