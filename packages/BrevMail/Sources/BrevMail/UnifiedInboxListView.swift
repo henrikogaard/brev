@@ -1056,7 +1056,8 @@ struct UnifiedInboxListView: View {
         let threadedSourceIDs = Set(sourceSections.compactMap { section in
             backend(for: section.id)?.groupsMessagesIntoThreads == true ? section.id : nil
         })
-        let dateOverrides = snoozeWakePromotionEligible
+        let promotesSnoozes = snoozeWakePromotionEligible && !localMessageWorkflowState.snoozes.isEmpty
+        let dateOverrides = promotesSnoozes
             ? MessageListSnoozeWakePolicy.effectiveDateOverrides(
                 for: items.map { item in
                     MessageListSnoozeWakeEntry(
@@ -1095,7 +1096,7 @@ struct UnifiedInboxListView: View {
         // wake dates (matching the uncached `groupThreads: false` path). Only
         // re-sort when snooze wake promotion is active in a grouped inbox.
         let ungroupedItems: [UnifiedInboxItem]
-        if snoozeWakePromotionEligible, !localMessageWorkflowState.snoozes.isEmpty {
+        if promotesSnoozes {
             let ungroupedDateOverrides = MessageListSnoozeWakePolicy.effectiveDateOverrides(
                 for: items.map { item in
                     MessageListSnoozeWakeEntry(
@@ -3080,15 +3081,9 @@ struct UnifiedInboxListView: View {
     }
 
     private func recordRecentRecipients(_ headers: [MessageHeader], account: BrevAccount) {
-        let observations = RecentRecipientObservationBuilder.observations(
-            from: headers,
-            accountID: account.id,
-            excludingEmails: [account.emailAddress]
-                + Array(accountOwnedMailboxEmailsByAccountID[account.id] ?? [])
-        )
-        guard !observations.isEmpty else { return }
+        let excluded = [account.emailAddress] + Array(accountOwnedMailboxEmailsByAccountID[account.id] ?? [])
         Task(priority: .utility) {
-            await RecentRecipientRecorder.shared.record(observations)
+            await RecentRecipientRecorder.shared.record(headers: headers, accountID: account.id, excludingEmails: excluded)
         }
     }
 

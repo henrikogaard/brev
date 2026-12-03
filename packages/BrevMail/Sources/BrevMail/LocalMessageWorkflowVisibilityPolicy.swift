@@ -341,10 +341,13 @@ enum LocalMessageWorkflowVisibilityPolicy {
         mode: LocalMessageWorkflowVisibilityMode,
         state: LocalMessageWorkflowState,
         now: Date = Date(),
-        projection: LocalMessageWorkflowConversationProjection? = nil
+        projection: @autoclosure () -> LocalMessageWorkflowConversationProjection? = nil
     ) -> [MessageHeader] {
+        if mode == .search || (mode == .active && state.doneMessages.isEmpty && state.snoozes.isEmpty) {
+            return headers
+        }
         let lookup = LocalMessageWorkflowLookup(state: state)
-        let workflowProjection = projection ?? LocalMessageWorkflowConversationProjection(
+        let workflowProjection = projection() ?? LocalMessageWorkflowConversationProjection(
             candidates: (candidates ?? headers).map { .init(sourceID: sourceID, header: $0) },
             state: state,
             now: now
@@ -367,10 +370,13 @@ enum LocalMessageWorkflowVisibilityPolicy {
         mode: LocalMessageWorkflowVisibilityMode,
         state: LocalMessageWorkflowState,
         now: Date = Date(),
-        projection: LocalMessageWorkflowConversationProjection? = nil
+        projection: @autoclosure () -> LocalMessageWorkflowConversationProjection? = nil
     ) -> [UnifiedInboxItem] {
+        if mode == .search || (mode == .active && state.doneMessages.isEmpty && state.snoozes.isEmpty) {
+            return items
+        }
         let lookup = LocalMessageWorkflowLookup(state: state)
-        let workflowProjection = projection ?? LocalMessageWorkflowConversationProjection(
+        let workflowProjection = projection() ?? LocalMessageWorkflowConversationProjection(
             candidates: (candidates ?? items).map { .init(sourceID: $0.sourceID, header: $0.header) },
             state: state,
             now: now

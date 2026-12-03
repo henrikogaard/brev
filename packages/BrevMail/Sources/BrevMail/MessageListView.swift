@@ -2653,7 +2653,7 @@ public struct MessageListView: View {
         for headers: [MessageHeader],
         now: Date
     ) -> [MessageHeader.ID: Date] {
-        guard snoozeWakePromotionEligible else { return [:] }
+        guard snoozeWakePromotionEligible, !localMessageWorkflowState.snoozes.isEmpty else { return [:] }
         let sourceScopedOverrides = MessageListSnoozeWakePolicy.effectiveDateOverrides(
             for: headers.map {
                 MessageListSnoozeWakeEntry(
@@ -3083,14 +3083,10 @@ public struct MessageListView: View {
     }
 
     private func recordRecentRecipients(from headers: [MessageHeader]) {
-        let observations = RecentRecipientObservationBuilder.observations(
-            from: headers,
-            accountID: backend.account.id,
-            excludingEmails: [backend.account.emailAddress] + Array(accountOwnedMailboxEmails)
-        )
-        guard !observations.isEmpty else { return }
+        let account = backend.account
+        let excluded = [account.emailAddress] + Array(accountOwnedMailboxEmails)
         Task(priority: .utility) {
-            await RecentRecipientRecorder.shared.record(observations)
+            await RecentRecipientRecorder.shared.record(headers: headers, accountID: account.id, excludingEmails: excluded)
         }
     }
 
