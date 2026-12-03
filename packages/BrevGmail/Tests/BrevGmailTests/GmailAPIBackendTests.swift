@@ -1286,8 +1286,7 @@ struct GmailAPIBackendTests {
         let backend = GmailAPIBackend(
             account: Self.account,
             transport: transport,
-            store: sqliteStore,
-            readCache: sqliteStore
+            store: sqliteStore
         )
         try await backend.connect()
 
