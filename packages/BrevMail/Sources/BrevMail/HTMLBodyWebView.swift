@@ -220,7 +220,7 @@ enum HTMLBodyWidthChangePolicy {
     static func shouldRemeasure(previousWidth: CGFloat, newWidth: CGFloat) -> Bool {
         previousWidth > 0
             && newWidth > 0
-            && abs(previousWidth - newWidth) > .ulpOfOne
+            && abs(previousWidth - newWidth) >= 1
     }
 }
 
@@ -522,7 +522,8 @@ extension WebViewRepresentable {
         var lastStripTrackingPixels: Bool?
         var lastStyle: MessageBodyStyle?
         private var loadGeneration = 0
-        private var pendingRemeasure = false
+        private var pendingRemeasureWorkItem: DispatchWorkItem?
+        private var installedBlockerActive: Bool?
 
         init(parent: WebViewRepresentable) {
             self.parent = parent
@@ -547,8 +548,6 @@ extension WebViewRepresentable {
             lastAllowRemote = allowRemoteContent
             lastStripTrackingPixels = stripTrackingPixels
             lastStyle = style
-            let controller = webView.configuration.userContentController
-            controller.removeAllContentRuleLists()
             Task { [weak self, weak webView] in
                 let blocker: WKContentRuleList?
                 if !allowRemoteContent,
@@ -575,10 +574,14 @@ extension WebViewRepresentable {
                     guard let self, self.loadGeneration == generation,
                           let webView
                     else { return }
-                    let controller = webView.configuration.userContentController
-                    controller.removeAllContentRuleLists()
-                    if let blocker {
-                        controller.add(blocker)
+                    let wantsBlocker = blocker != nil
+                    if self.installedBlockerActive != wantsBlocker {
+                        let controller = webView.configuration.userContentController
+                        controller.removeAllContentRuleLists()
+                        if let blocker {
+                            controller.add(blocker)
+                        }
+                        self.installedBlockerActive = wantsBlocker
                     }
                     _ = webView.loadHTMLString(document, baseURL: nil)
                 }
@@ -630,14 +633,15 @@ extension WebViewRepresentable {
         }
 
         func scheduleRemeasure(_ webView: WKWebView?) {
-            guard let webView, hasLoadedContent, !pendingRemeasure else { return }
-            pendingRemeasure = true
-            DispatchQueue.main.async { [weak self, weak webView] in
-                guard let self else { return }
-                pendingRemeasure = false
-                guard let webView, hasLoadedContent else { return }
+            guard let webView, hasLoadedContent else { return }
+            pendingRemeasureWorkItem?.cancel()
+            let workItem = DispatchWorkItem { [weak self, weak webView] in
+                guard let self, let webView, hasLoadedContent else { return }
+                pendingRemeasureWorkItem = nil
                 remeasure(webView)
             }
+            pendingRemeasureWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: workItem)
         }
 
         func remeasure(_ webView: WKWebView) {
@@ -796,10 +800,29 @@ enum HTMLBodyDocument {
         return wrap(inner, style: style)
     }
 
+    private static let hrTagRegex = try? NSRegularExpression(
+        pattern: #"<\s*hr\b[^>]*>"#,
+        options: [.caseInsensitive]
+    )
+    private static let brTagRegex = try? NSRegularExpression(
+        pattern: #"<\s*br\s*/?\s*>"#,
+        options: [.caseInsensitive]
+    )
+    private static let stripTagsRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
+    private static let knownHTMLTagRegex = try? NSRegularExpression(
+        pattern: #"<\s*/?\s*(?:a|b|blockquote|br|code|del|div|em|font|h[1-6]|head|html|hr|i|img|li|meta|ol|p|pre|s|span|strong|style|table|tbody|td|th|thead|title|tr|u|ul|body)\b[^>]*>"#,
+        options: [.caseInsensitive]
+    )
+
     private static func normalizedBodyHTML(_ inner: String) -> String {
-        let normalized = inner
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        let normalized: String
+        if inner.contains("\r") {
+            normalized = inner
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+        } else {
+            normalized = inner
+        }
         guard !containsHTMLMarkup(normalized) else {
             return cleanQuotedMetadataHTML(normalized)
         }
@@ -808,10 +831,11 @@ enum HTMLBodyDocument {
     }
 
     private static func cleanQuotedMetadataHTML(_ html: String) -> String {
-        guard let hrRange = html.range(
-            of: #"<\s*hr\b[^>]*>"#,
-            options: [.caseInsensitive, .regularExpression]
-        ) else {
+        guard html.range(of: "hr", options: .caseInsensitive) != nil,
+              let hrTagRegex,
+              let hrMatch = hrTagRegex.firstMatch(in: html, range: NSRange(html.startIndex ..< html.endIndex, in: html)),
+              let hrRange = Range(hrMatch.range, in: html)
+        else {
             return html
         }
 
@@ -824,11 +848,10 @@ enum HTMLBodyDocument {
         var cursor = metadataStart
         var metadataEnd = cursor
         var metadataLineCount = 0
+        guard let brTagRegex else { return html }
         while cursor < html.endIndex,
-              let breakRange = html[cursor...].range(
-                  of: #"<\s*br\s*/?\s*>"#,
-                  options: [.caseInsensitive, .regularExpression]
-              ) {
+              let brMatch = brTagRegex.firstMatch(in: html, range: NSRange(cursor ..< html.endIndex, in: html)),
+              let breakRange = Range(brMatch.range, in: html) {
             let lineHTML = String(html[cursor ..< breakRange.lowerBound])
             let lineText = stripTags(lineHTML).trimmingCharacters(in: .whitespacesAndNewlines)
             guard isQuotedMetadataLine(lineText) else { break }
@@ -853,16 +876,20 @@ enum HTMLBodyDocument {
     }
 
     private static func stripTags(_ value: String) -> String {
-        value.replacingOccurrences(
-            of: #"<[^>]+>"#,
-            with: "",
-            options: .regularExpression
+        guard value.contains("<"), let stripTagsRegex else { return value }
+        return stripTagsRegex.stringByReplacingMatches(
+            in: value,
+            range: NSRange(value.startIndex ..< value.endIndex, in: value),
+            withTemplate: ""
         )
     }
 
     fileprivate static func containsHTMLMarkup(_ value: String) -> Bool {
-        let knownHTMLTagPattern = #"<\s*/?\s*(?:a|b|blockquote|br|code|del|div|em|font|h[1-6]|head|html|hr|i|img|li|meta|ol|p|pre|s|span|strong|style|table|tbody|td|th|thead|title|tr|u|ul|body)\b[^>]*>"#
-        return value.range(of: knownHTMLTagPattern, options: [.caseInsensitive, .regularExpression]) != nil
+        guard value.contains("<"), let knownHTMLTagRegex else { return false }
+        return knownHTMLTagRegex.firstMatch(
+            in: value,
+            range: NSRange(value.startIndex ..< value.endIndex, in: value)
+        ) != nil
     }
 
     private static func escapeHTML(_ value: String) -> String {

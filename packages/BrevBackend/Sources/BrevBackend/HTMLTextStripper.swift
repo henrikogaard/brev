@@ -20,8 +20,23 @@ public enum HTMLTextStripper {
         scanAndReplaceTags(in: text, preserveBlockLineBreaks: false)
     }
 
+    private static let hexEntityRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"&#x([0-9A-Fa-f]{1,6});"#
+    )
+    private static let decEntityRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"&#([0-9]{1,7});"#
+    )
+    private static let charsetRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"charset\s*=\s*"?([A-Za-z0-9._-]+)"#,
+        options: .caseInsensitive
+    )
+    private static let whitespaceRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\s+"#
+    )
+
     /// Replaces the common named entities plus numeric character references.
     static func unescapingEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
         var result = text
             .replacingOccurrences(of: "&nbsp;", with: " ")
             .replacingOccurrences(of: "&amp;", with: "&")
@@ -30,8 +45,10 @@ public enum HTMLTextStripper {
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'")
-        result = replaceNumericEntities(in: result, pattern: #"&#x([0-9A-Fa-f]{1,6});"#, radix: 16)
-        result = replaceNumericEntities(in: result, pattern: #"&#([0-9]{1,7});"#, radix: 10)
+        if result.contains("&#") {
+            result = replaceNumericEntities(in: result, regex: hexEntityRegex, radix: 16)
+            result = replaceNumericEntities(in: result, regex: decEntityRegex, radix: 10)
+        }
         return result
     }
 
@@ -262,9 +279,15 @@ public enum HTMLTextStripper {
         try checkDeadline(deadline)
         let unescaped = unescapingEntities(stripped)
         try checkDeadline(deadline)
-        return unescaped
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let whitespaceRegex {
+            let collapsed = whitespaceRegex.stringByReplacingMatches(
+                in: unescaped,
+                range: NSRange(unescaped.startIndex..., in: unescaped),
+                withTemplate: " "
+            )
+            return collapsed.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return unescaped.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func checkDeadline(_ deadline: ContinuousClock.Instant?) throws {
@@ -291,12 +314,9 @@ public enum HTMLTextStripper {
             ?? text.index(text.startIndex, offsetBy: min(text.count, 8192), limitedBy: text.endIndex)
             ?? text.endIndex
         let head = String(text[text.startIndex ..< headEnd])
-        guard let regex = try? NSRegularExpression(
-            pattern: #"charset\s*=\s*"?([A-Za-z0-9._-]+)"#,
-            options: .caseInsensitive
-        ),
-            let match = regex.firstMatch(in: head, range: NSRange(head.startIndex..., in: head)),
-            let nameRange = Range(match.range(at: 1), in: head) else { return nil }
+        guard let regex = charsetRegex,
+              let match = regex.firstMatch(in: head, range: NSRange(head.startIndex..., in: head)),
+              let nameRange = Range(match.range(at: 1), in: head) else { return nil }
         switch head[nameRange].lowercased() {
         case "utf-8", "utf8": return .utf8
         case "iso-8859-1", "latin1", "latin-1": return .isoLatin1
@@ -308,8 +328,12 @@ public enum HTMLTextStripper {
         }
     }
 
-    private static func replaceNumericEntities(in text: String, pattern: String, radix: Int) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+    private static func replaceNumericEntities(
+        in text: String,
+        regex: NSRegularExpression?,
+        radix: Int
+    ) -> String {
+        guard let regex else { return text }
         var result = ""
         var cursor = text.startIndex
         for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {

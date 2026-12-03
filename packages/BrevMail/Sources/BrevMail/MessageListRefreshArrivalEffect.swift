@@ -59,7 +59,12 @@ private struct MessageListRefreshArrivalEffect: ViewModifier {
 }
 
 extension View {
+    @ViewBuilder
     func messageListRefreshArrival(isArrival: Bool, delay: TimeInterval) -> some View {
-        modifier(MessageListRefreshArrivalEffect(isArrival: isArrival, delay: delay))
+        if isArrival {
+            modifier(MessageListRefreshArrivalEffect(isArrival: true, delay: delay))
+        } else {
+            self
+        }
     }
 }

@@ -123,15 +123,18 @@ private struct MailToolbarScrollUnderModifier: ViewModifier {
             .padding(.top, -toolbarHeight)
             .overlay(alignment: .top) {
                 if toolbarHeight > 0 {
-                    Group {
-                        if reduceTransparency {
-                            theme.bgPrimary.color
-                        } else {
-                            // Blur only: a theme wash here paints the band a
-                            // different colour from the translucent pane below.
-                            MailWindowScrollEdgeBlur(fadesAtBottom: false)
-                        }
-                    }
+                    // Lightweight theme-colored scrim avoids a live `.withinWindow`
+                    // CABackdropLayer sampling the scrolling NSTableView/WKWebView
+                    // offscreen on every scroll frame.
+                    LinearGradient(
+                        stops: [
+                            .init(color: theme.bgPrimary.color, location: 0.0),
+                            .init(color: theme.bgPrimary.color.opacity(reduceTransparency ? 1.0 : 0.92), location: 0.72),
+                            .init(color: theme.bgPrimary.color.opacity(reduceTransparency ? 1.0 : 0.0), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                     .frame(height: toolbarHeight)
                     .offset(y: -toolbarHeight)
                     .allowsHitTesting(false)
@@ -156,12 +159,8 @@ private struct MailListHeaderModifier<Header: View>: ViewModifier {
                 header
                     .frame(maxWidth: .infinity)
                     .background {
-                        if reduceTransparency {
-                            theme.bgPrimary.color
-                        } else {
-                            MailWindowScrollEdgeBlur(fadesAtBottom: false)
-                                .allowsHitTesting(false)
-                        }
+                        theme.bgPrimary.color.opacity(reduceTransparency ? 1.0 : 0.94)
+                            .allowsHitTesting(false)
                     }
             }
             .mailToolbarScrollUnder()

@@ -486,12 +486,24 @@ public final class BackgroundRecentIndexingCoordinator {
                 continue
             }
 
+            let boundedProvider = backend.extensionService(BoundedCachedHeaderProviding.self)
             // Collect message IDs residing in Trash or Spam so multi-label accounts
             // (e.g. Gmail messages carrying both a custom label and TRASH/SPAM) are excluded.
             var excludedMessageIDs = Set<MessageHeader.ID>()
             for folder in folders where !Self.isEligibleFolder(folder) {
                 guard isStillEligible(generation: generation) else { return .stopped }
-                if let excludedHeaders = try? await backend.cachedMessageHeaders(in: folder, sourceID: sourceID) {
+                let excludedHeaders: [MessageHeader]?
+                if let boundedProvider {
+                    excludedHeaders = try? await boundedProvider.cachedMessageHeaders(
+                        in: folder,
+                        sourceID: sourceID,
+                        limit: 500,
+                        since: cutoffDate
+                    )
+                } else {
+                    excludedHeaders = try? await backend.cachedMessageHeaders(in: folder, sourceID: sourceID)
+                }
+                if let excludedHeaders {
                     for header in excludedHeaders {
                         excludedMessageIDs.insert(header.id)
                     }
@@ -503,7 +515,18 @@ public final class BackgroundRecentIndexingCoordinator {
 
             for folder in folders where Self.isEligibleFolder(folder) {
                 guard isStillEligible(generation: generation) else { return .stopped }
-                guard let headers = try? await backend.cachedMessageHeaders(in: folder, sourceID: sourceID) else {
+                let headers: [MessageHeader]?
+                if let boundedProvider {
+                    headers = try? await boundedProvider.cachedMessageHeaders(
+                        in: folder,
+                        sourceID: sourceID,
+                        limit: 500,
+                        since: cutoffDate
+                    )
+                } else {
+                    headers = try? await backend.cachedMessageHeaders(in: folder, sourceID: sourceID)
+                }
+                guard let headers else {
                     continue
                 }
                 for header in headers {

@@ -112,9 +112,9 @@ public struct BrevButton: View {
             .frame(maxWidth: expands ? .infinity : nil, minHeight: minimumHeight)
             .background(background)
             .foregroundStyle(foreground)
+            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
             .overlay(border)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
+            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1.0 : 0.5)
@@ -155,8 +155,8 @@ public struct BrevButton: View {
     private var border: some View {
         switch style {
         case .secondary:
-            RoundedRectangle(cornerRadius: BrevRadius.md)
-                .stroke(theme.controlBorder.color, lineWidth: 1)
+            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                .strokeBorder(theme.controlBorder.color, lineWidth: 1)
         case .primary, .destructive, .tertiary:
             EmptyView()
         }

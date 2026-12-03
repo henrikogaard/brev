@@ -1322,26 +1322,6 @@ public struct BrevMailRootView: View {
             .background {
                 nativeToolbarBridge
             }
-            .modifier(MailContextInspectorModifier(
-                isPresented: $isMailContextColumnPresented,
-                platform: mailPanePlatform,
-                selectedHeader: navigation.selectedHeader,
-                sourceID: navigation.selectedSourceID,
-                backend: selectedBackend,
-                aiBackend: selectedAIBackend,
-                actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
-                focusedFolder: selectedFolder,
-                actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
-                executeAction: { plan in
-                    try await executeMailboxAction(plan: plan)
-                },
-                folderNameByID: mailContextFolderNameByID,
-                composeActions: composePresentationActions,
-                onOpenMessage: openMailContextMessage,
-                onShowAllFromSender: showAllMailFromSender,
-                onOpenSettings: onOpenSettings,
-                contactActions: senderContactActions
-            ))
         #else
         Group {
             if let triageSession {
@@ -1957,7 +1937,31 @@ public struct BrevMailRootView: View {
             if let triageSession {
                 triageWorkspace(triageSession)
             } else {
+                #if os(macOS)
                 mailSplitView
+                    .modifier(MailContextInspectorModifier(
+                        isPresented: $isMailContextColumnPresented,
+                        platform: mailPanePlatform,
+                        selectedHeader: navigation.selectedHeader,
+                        sourceID: navigation.selectedSourceID,
+                        backend: selectedBackend,
+                        aiBackend: selectedAIBackend,
+                        actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
+                        focusedFolder: selectedFolder,
+                        actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
+                        executeAction: { plan in
+                            try await executeMailboxAction(plan: plan)
+                        },
+                        folderNameByID: mailContextFolderNameByID,
+                        composeActions: composePresentationActions,
+                        onOpenMessage: openMailContextMessage,
+                        onShowAllFromSender: showAllMailFromSender,
+                        onOpenSettings: onOpenSettings,
+                        contactActions: senderContactActions
+                    ))
+                #else
+                mailSplitView
+                #endif
             }
         }
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
@@ -3599,26 +3603,11 @@ public struct BrevMailRootView: View {
                 ToolbarSpacer(.flexible, placement: .primaryAction)
             }
             #endif
-            // The first item can start before the column boundary. Keep the
-            // macOS 26 bordered control clear of the split-view divider.
-            #if os(macOS) && compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarSpacer(.fixed, placement: .primaryAction)
-            }
-            #endif
             if toolbarPlatform != .macOS {
                 ToolbarItem(placement: .primaryAction) {
                     refreshToolbarButton
                 }
             }
-            // macOS 26 draws adjacent items inside one shared bordered
-            // container, so without this the mailbox actions and the message
-            // actions read as a single undifferentiated chunk of chrome.
-            #if os(macOS) && compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarSpacer(.fixed, placement: .primaryAction)
-            }
-            #endif
             ToolbarItem(placement: .primaryAction) {
                 composeToolbarButton
             }
@@ -4065,20 +4054,19 @@ public struct BrevMailRootView: View {
         }
 
         #if os(macOS)
-        // The AI Sidebar toggle gets its own capsule, and search takes the
-        // far right (#306). The column still takes reader width instead of
-        // growing the window.
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
-        #endif
-        ToolbarItem(placement: .primaryAction) {
-            mailContextToolbarToggle
-        }
+        // Search sits right before the trailing inspector toggle so the toggle
+        // anchors at the far trailing corner directly above the inspector column.
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
         #endif
         ToolbarItem(placement: .primaryAction) {
             searchToolbarControl
+        }
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+        #endif
+        ToolbarItem(placement: .primaryAction) {
+            mailContextToolbarToggle
         }
         #endif
     }

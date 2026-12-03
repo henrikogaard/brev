@@ -137,16 +137,36 @@ struct MessageBodyStyle: Equatable, Sendable {
             bodyTextColor = textColorHex
         }
         // Scope table borders and cell padding strictly to semantic data tables
-        // (direct `<thead>`, direct header `<th>` rows, or explicit non-zero
-        // `border` attributes) so HTML layout `<table>` wrappers stay clean —
-        // even when a layout table wraps an inner data table.
+        // while excluding presentation/layout wrappers (`role="presentation"/"none"`,
+        // zero-width border attributes, nested layout tables, and single-column or
+        // `<th>`-only Foundation/Microsoft responsive stacks). Wrapping default
+        // borders in `:where(...)` keeps specificity at (0,0,0) so email resets
+        // (`td,th{border:0}`) always win while bare semantic tables stay bordered.
+        let layoutExclusions =
+            #":not([role="presentation" i]):not([role="none" i])"#
+                + #":not([border~="0"]):not([border^="0" i]):not([border="none" i]):not([border="false" i])"#
+                + ":not(:has(>thead>tr>:is(th,td) table))"
+                + ":not(:has(>tbody>tr>:is(th,td) table))"
+                + ":not(:has(>tr>:is(th,td) table))"
+        let theadDataTable = "table\(layoutExclusions):has(>thead)"
+        let tbodyHeaderDataTable =
+            "table\(layoutExclusions):has(>tbody>tr>th):has(>tbody>tr>td)"
+                + ":has(>tbody>tr>:is(th,td)+:is(th,td))"
+        let directHeaderDataTable =
+            "table\(layoutExclusions):has(>tr>th):has(>tr>td)"
+                + ":has(>tr>:is(th,td)+:is(th,td))"
+        let explicitBorderDataTable = #"table\#(layoutExclusions)[border]:not([border=""])"#
         let dataTableSelector =
-            "table:has(>thead),table:has(>tbody>tr>th),table:has(>tr>th),table[border]:not([border=\"0\"])"
+            "\(theadDataTable),\(tbodyHeaderDataTable),\(directHeaderDataTable),\(explicitBorderDataTable)"
+        let dataTableHeaderCellSelector =
+            "\(theadDataTable)>thead>tr>th,\(theadDataTable)>tbody>tr>th,\(theadDataTable)>tr>th,"
+                + "\(tbodyHeaderDataTable)>tbody>tr>th,\(directHeaderDataTable)>tr>th,"
+                + "\(explicitBorderDataTable)>thead>tr>th,\(explicitBorderDataTable)>tbody>tr>th,"
+                + "\(explicitBorderDataTable)>tr>th"
         let dataTableCellSelector =
-            "table:has(>thead)>tbody>tr>td,table:has(>thead)>tr>td,table:has(>thead)>tfoot>tr>td,"
-                + "table:has(>tbody>tr>th)>tbody>tr>td,table:has(>tr>th)>tr>td,"
-                + "table[border]:not([border=\"0\"])>tbody>tr>td,"
-                + "table[border]:not([border=\"0\"])>tr>td"
+            "\(theadDataTable)>tbody>tr>td,\(theadDataTable)>tr>td,\(theadDataTable)>tfoot>tr>td,"
+                + "\(tbodyHeaderDataTable)>tbody>tr>td,\(directHeaderDataTable)>tr>td,"
+                + "\(explicitBorderDataTable)>tbody>tr>td,\(explicitBorderDataTable)>tr>td"
         let darkOverrides: String
         if renderingMode == .dark {
             darkOverrides = """
@@ -160,7 +180,7 @@ struct MessageBodyStyle: Equatable, Sendable {
             color:\(mutedTextColorCSS)!important}\
             pre,code{background:\(codeBackgroundCSS)!important;\
             color:inherit!important}\
-            pre,hr,th,\(dataTableSelector),\(dataTableCellSelector){\
+            pre,hr,\(dataTableSelector),\(dataTableHeaderCellSelector),\(dataTableCellSelector){\
             border-color:\(borderColorCSS)!important}\
             .brev-mail-metadata{background:\(metadataBackgroundCSS)!important;\
             color:\(metadataTextColorCSS)!important;\
@@ -202,12 +222,12 @@ struct MessageBodyStyle: Equatable, Sendable {
         code{padding:1px 4px;border-radius:4px}\
         pre code{padding:0;background:transparent;border:0}\
         table{border-collapse:collapse;max-width:100%}\
-        \(dataTableSelector){margin:8px 0}\
-        td{vertical-align:top}\
-        th{border:1px solid \(borderColorCSS);padding:6px 10px;\
+        :where(\(dataTableSelector)){margin:8px 0}\
+        td,th{vertical-align:top}\
+        :where(\(dataTableHeaderCellSelector)){border:1px solid \(borderColorCSS);padding:6px 10px;\
         text-align:left;vertical-align:top;font-weight:600;\
         background:\(metadataBackgroundCSS)}\
-        \(dataTableCellSelector){border:1px solid \(borderColorCSS);\
+        :where(\(dataTableCellSelector)){border:1px solid \(borderColorCSS);\
         padding:6px 10px;text-align:left;vertical-align:top}\
         h1{font-size:1.5em;margin:.6em 0 .35em}\
         h2{font-size:1.3em;margin:.55em 0 .3em}\

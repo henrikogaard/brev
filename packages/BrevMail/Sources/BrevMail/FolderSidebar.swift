@@ -1204,13 +1204,6 @@ public struct FolderSidebar: View {
         if !sourceSections.isEmpty {
             desktopFavoritesSection(activeFavoriteID: activeFavoriteID)
         }
-        if showsSmartViews,
-           smartViewSettings.showInSidebar,
-           smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
-            VStack(alignment: .leading, spacing: 0) {
-                smartViewsSection
-            }
-        }
         outboxButton
 
         if sourceSections.isEmpty {
@@ -1247,6 +1240,16 @@ public struct FolderSidebar: View {
                         activeFavoriteID: activeFavoriteID
                     )
                 }
+            }
+        }
+        // Keep Smart Views below the user's real accounts (matching Apple Mail's
+        // Smart Mailboxes placement) so Favorites flows directly into accounts
+        // without a stranded collapsed header sitting in between.
+        if showsSmartViews,
+           smartViewSettings.showInSidebar,
+           smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
+            VStack(alignment: .leading, spacing: 0) {
+                smartViewsSection
             }
         }
         // Plugin-contributed sidebar panels live at the bottom, after the user's
@@ -2283,11 +2286,16 @@ public struct FolderSidebar: View {
         let action: () -> Void
 
         var body: some View {
+            let targetSide = max(24, hitSize)
             Button(action: action) {
                 Image(systemName: "gearshape")
                     .brevFont(.footnote)
                     .foregroundStyle(isHovered ? theme.textPrimary.color : theme.textTertiary.color)
-                    .frame(minWidth: hitSize, minHeight: hitSize)
+                    .frame(width: targetSide, height: targetSide)
+                    .background(
+                        RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous)
+                            .fill(theme.textPrimary.color.opacity(isHovered ? 0.08 : 0))
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -1581,6 +1581,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         guard query.hasSearchCriteria, limit > 0 else { return [] }
         return lock.withLock {
             let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let prepared = query.prepared()
             let ftsQueries = Self.ftsQueries(for: text)
             let folderScope = Self.folderScope(for: query)
             let chunkSize = Self.searchCandidateChunkSize(limit: limit)
@@ -1589,6 +1590,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 return searchFTSHeaders(
                     ftsQueries: ftsQueries,
                     query: query,
+                    prepared: prepared,
                     accountID: accountID,
                     folderScope: folderScope,
                     limit: limit,
@@ -1607,6 +1609,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 accountID: accountID,
                 folderScope: folderScope,
                 dateRange: query.dateRange,
+                hasAttachments: query.hasAttachments,
                 includeBody: !text.isEmpty
             )
             defer { sqlite3_finalize(stream.stmt) }
@@ -1615,7 +1618,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             while !stream.exhausted {
                 for (header, bodyText) in nextCandidateChunk(&stream, count: chunkSize) {
                     guard seen.insert(header.id).inserted,
-                          Self.searchQuery(query, matches: header, bodyText: bodyText)
+                          Self.searchQuery(prepared, matches: header, bodyText: bodyText)
                     else { continue }
                     results.append(header)
                     if results.count == limit { return results }
@@ -1633,6 +1636,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     private func searchFTSHeaders(
         ftsQueries: [String],
         query: SearchQuery,
+        prepared: PreparedSearchQuery,
         accountID: String,
         folderScope: Set<String>?,
         limit: Int,
@@ -1672,7 +1676,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 for (header, bodyText) in nextCandidateChunk(&streams[index], count: chunkSize) {
                     progressed = true
                     guard seen.insert(header.id).inserted else { continue }
-                    if Self.searchQuery(query, matches: header, bodyText: bodyText) {
+                    if Self.searchQuery(prepared, matches: header, bodyText: bodyText) {
                         passing.append((header, bodyText))
                     }
                 }
@@ -1708,7 +1712,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         }
         for header in headerByID.values {
             guard Self.searchQuery(
-                query,
+                prepared,
                 matches: header,
                 bodyText: nil,
                 attachmentMatched: true
@@ -3121,7 +3125,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     /// work when callers ask for an effectively unbounded page.
     private static func searchCandidateChunkSize(limit: Int) -> Int {
         let quadrupled = limit > Int.max / 4 ? Int.max : 4 * limit
-        return min(max(quadrupled, 500), 4000)
+        return min(max(quadrupled, 100), 4000)
     }
 
     /// Steps the stream up to `count` rows and returns the decoded
@@ -3195,17 +3199,19 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         accountID: String,
         folderScope: Set<String>?,
         dateRange: ClosedRange<Date>?,
+        hasAttachments: Bool?,
         includeBody: Bool
     ) -> CandidateStream {
         var stmt: OpaquePointer?
-        // Push the column-backed predicates (folder, date range) into SQL to
-        // shrink the candidate set; non-column predicates are filtered in
+        // Push the column-backed predicates (folder, date range, attachment flag)
+        // into SQL to shrink the candidate set; non-column predicates are filtered in
         // Swift. `includeBody` adds the message_search LEFT JOIN — only the
         // tokenless non-empty-text path reads the body column.
         var predicates = ["h.account_id = ?"]
         let folderPredicate = Self.folderPredicate(column: "h.folder_id", scope: folderScope)
         if !folderPredicate.sql.isEmpty { predicates.append(folderPredicate.sql) }
         if dateRange != nil { predicates.append("h.date_ts BETWEEN ? AND ?") }
+        if hasAttachments != nil { predicates.append("h.has_attachments = ?") }
         let bodyColumn = includeBody ? ", message_search.body" : ""
         let joinClause = includeBody
             ? """
@@ -3238,6 +3244,10 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             sqlite3_bind_int64(stmt, index, Int64(dateRange.lowerBound.timeIntervalSince1970))
             index += 1
             sqlite3_bind_int64(stmt, index, Int64(dateRange.upperBound.timeIntervalSince1970))
+            index += 1
+        }
+        if let hasAttachments {
+            sqlite3_bind_int64(stmt, index, hasAttachments ? 1 : 0)
             index += 1
         }
         return CandidateStream(stmt: stmt)
@@ -3300,26 +3310,23 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     private static func searchQuery(
-        _ query: SearchQuery,
+        _ prepared: PreparedSearchQuery,
         matches header: MessageHeader,
         bodyText: String?,
         attachmentMatched: Bool = false
     ) -> Bool {
-        var metadataQuery = query
-        metadataQuery.text = ""
-        guard metadataQuery.matches(header) else { return false }
+        guard prepared.matchesMetadata(header) else { return false }
 
         // Attachment content hits satisfy the text clause the same way a
         // body hit does; metadata predicates still apply.
         if attachmentMatched { return true }
 
-        let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = prepared.query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return true }
-        if query.matches(header) { return true }
+        if prepared.matches(header) { return true }
         let searchableText = searchableText(for: header, bodyText: bodyText)
         let normalizedHaystack = normalizedSearchText(searchableText)
-        let normalizedText = normalizedSearchText(text)
-        if !text.contains("\""), normalizedHaystack.contains(normalizedText) {
+        if !text.contains("\""), normalizedHaystack.contains(prepared.normalizedText) {
             return true
         }
         let terms = searchTerms(for: text)
@@ -3335,7 +3342,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         [ftsQuery(for: text, normalize: false), ftsQuery(for: text, normalize: true)]
             .compactMap(\.self)
             .reduce(into: []) { queries, query in
-                guard !queries.contains(query) else { return }
+                // FTS5 unicode61 is case-insensitive, so queries that only differ
+                // by letter casing execute identical index scans.
+                guard !queries.contains(where: { $0.lowercased() == query.lowercased() }) else { return }
                 queries.append(query)
             }
     }

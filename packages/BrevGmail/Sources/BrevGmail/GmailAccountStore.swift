@@ -206,10 +206,22 @@ public protocol GmailReadCacheStore: GmailAccountStore {
     func removeAllCachedContent(accountID: String) async throws
 }
 
+/// Optional fast-path read seam for stores that support mutation-version
+/// tracking, batched ID lookup, and newest-first search scans.
+public protocol GmailStoreAcceleratedRead: GmailAccountStore {
+    /// Monotonic counter incremented on every write to the store.
+    func currentMutationVersion() async -> UInt64
+    /// Fetches a batch of cached messages by ID in a single query.
+    func messages(accountID: String, messageIDs: [String]) async throws -> [String: GmailMessage]
+    /// Fetches the newest `limit` cached messages ordered by header date descending.
+    func newestCachedMessages(accountID: String, limit: Int) async throws -> [GmailMessage]
+}
+
 /// In-memory implementation for tests and deterministic previews.
-public actor InMemoryGmailAccountStore: GmailAccountStore {
+public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAcceleratedRead {
     private var snapshots: [String: GmailAccountSnapshot] = [:]
     private var bodies: [String: MessageBody] = [:]
+    private var mutationVersion: UInt64 = 0
     private enum CachedSource: Sendable {
         case legacyText(String)
         case bytes(Data)
@@ -221,9 +233,42 @@ public actor InMemoryGmailAccountStore: GmailAccountStore {
     /// Creates an empty in-memory store.
     public init() {}
 
+    /// Current monotonic mutation version for cache coherence.
+    public func currentMutationVersion() async -> UInt64 {
+        mutationVersion
+    }
+
+    /// Fetches a batch of cached messages by ID.
+    public func messages(accountID: String, messageIDs: [String]) async throws -> [String: GmailMessage] {
+        try validate(accountID: accountID)
+        guard !messageIDs.isEmpty, let all = snapshots[accountID]?.messages else { return [:] }
+        let wanted = Set(messageIDs)
+        var result: [String: GmailMessage] = [:]
+        result.reserveCapacity(min(wanted.count, all.count))
+        for message in all where wanted.contains(message.id) {
+            result[message.id] = message
+        }
+        return result
+    }
+
+    /// Fetches the newest `limit` cached messages ordered by header date descending.
+    public func newestCachedMessages(accountID: String, limit: Int) async throws -> [GmailMessage] {
+        try validate(accountID: accountID)
+        guard limit > 0, let all = snapshots[accountID]?.messages else { return [] }
+        return Array(
+            all.sorted { lhs, rhs in
+                let left = GmailMessageDateOrdering.projectedDate(of: lhs)
+                let right = GmailMessageDateOrdering.projectedDate(of: rhs)
+                return left == right ? lhs.id > rhs.id : left > right
+            }
+            .prefix(limit)
+        )
+    }
+
     /// Removes the account snapshot and every account-scoped cache entry.
     public func removeAccount(accountID: String) async throws {
         try validate(accountID: accountID)
+        mutationVersion &+= 1
         snapshots[accountID] = nil
         let prefix = "\(accountID)|"
         bodies = bodies.filter { !$0.key.hasPrefix(prefix) }
@@ -240,6 +285,7 @@ public actor InMemoryGmailAccountStore: GmailAccountStore {
     /// Atomically replaces one account snapshot.
     public func replaceSnapshot(_ snapshot: GmailAccountSnapshot) async throws {
         try validate(snapshot: snapshot)
+        mutationVersion &+= 1
         snapshots[snapshot.accountID] = snapshot
         let prefix = "\(snapshot.accountID)|"
         let messageIDs = Set(snapshot.messages.map(\.id))
@@ -300,6 +346,7 @@ public actor InMemoryGmailAccountStore: GmailAccountStore {
             messages: messages.values.sorted { $0.id < $1.id }
         )
         snapshots[delta.accountID] = current
+        mutationVersion &+= 1
     }
 
     /// Lists account messages.
@@ -560,6 +607,9 @@ enum GmailMessageDateOrdering {
     /// `.distantPast`.
     static func parseDate(_ headerDateValue: String?, internalDate: String?) -> Date {
         if let headerDateValue {
+            if let fast = parseRFC2822Fast(headerDateValue) {
+                return fast
+            }
             let parsed = formatterLock.withLock {
                 rfc2822DateFormatter.date(from: headerDateValue)
             }
@@ -569,6 +619,97 @@ enum GmailMessageDateOrdering {
             return Date(timeIntervalSince1970: milliseconds / 1000)
         }
         return .distantPast
+    }
+
+    /// Lock-free parser for standard RFC 2822 timestamps (`"Tue, 02 Dec 2026 09:28:14 +0000"`).
+    /// Returns `nil` for non-standard formats so callers fall back to `DateFormatter`.
+    private static func parseRFC2822Fast(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = Array(trimmed.utf8)
+        guard bytes.count >= 25 else { return nil }
+        var index = 0
+        // Optional weekday prefix ("Mon, ")
+        if let comma = bytes.firstIndex(of: 44) {
+            guard comma == 3 else { return nil }
+            index = comma + 1
+            while index < bytes.count, bytes[index] == 32 {
+                index += 1
+            }
+        }
+        func parseInt(_ maxDigits: Int) -> Int? {
+            var value = 0
+            var count = 0
+            while index < bytes.count, count < maxDigits {
+                let b = bytes[index]
+                guard b >= 48, b <= 57 else { break }
+                value = value * 10 + Int(b - 48)
+                index += 1
+                count += 1
+            }
+            return count > 0 ? value : nil
+        }
+        func skipSpaces() {
+            while index < bytes.count, bytes[index] == 32 {
+                index += 1
+            }
+        }
+        guard let day = parseInt(2), (1 ... 31).contains(day) else { return nil }
+        skipSpaces()
+        guard index + 3 <= bytes.count else { return nil }
+        let m0 = bytes[index] | 32
+        let m1 = bytes[index + 1] | 32
+        let m2 = bytes[index + 2] | 32
+        let monthKey = (UInt32(m0) << 16) | (UInt32(m1) << 8) | UInt32(m2)
+        let month: Int
+        switch monthKey {
+        case 0x6A616E: month = 1 // jan
+        case 0x666562: month = 2 // feb
+        case 0x6D6172: month = 3 // mar
+        case 0x617072: month = 4 // apr
+        case 0x6D6179: month = 5 // may
+        case 0x6A756E: month = 6 // jun
+        case 0x6A756C: month = 7 // jul
+        case 0x617567: month = 8 // aug
+        case 0x736570: month = 9 // sep
+        case 0x6F6374: month = 10 // oct
+        case 0x6E6F76: month = 11 // nov
+        case 0x646563: month = 12 // dec
+        default: return nil
+        }
+        index += 3
+        skipSpaces()
+        guard let year = parseInt(4), year >= 1970, year <= 2999 else { return nil }
+        skipSpaces()
+        guard let hour = parseInt(2), (0 ... 23).contains(hour),
+              index < bytes.count, bytes[index] == 58 else { return nil }
+        index += 1
+        guard let minute = parseInt(2), (0 ... 59).contains(minute),
+              index < bytes.count, bytes[index] == 58 else { return nil }
+        index += 1
+        guard let second = parseInt(2), (0 ... 60).contains(second) else { return nil }
+        skipSpaces()
+        guard index < bytes.count else { return nil }
+        let tzSign: Int
+        if bytes[index] == 43 { tzSign = 1 }
+        else if bytes[index] == 45 { tzSign = -1 }
+        else { return nil }
+        index += 1
+        guard index + 4 <= bytes.count,
+              let tzHours = parseInt(2), (0 ... 23).contains(tzHours),
+              let tzMinutes = parseInt(2), (0 ... 59).contains(tzMinutes) else { return nil }
+        // Reject unexpected trailing non-whitespace tokens (e.g. parenthesized comments fall back cleanly).
+        skipSpaces()
+        if index < bytes.count { return nil }
+        // Howard Hinnant civil-from-days algorithm (pure integer, UTC, zero allocations).
+        let y = year - (month <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let daysSinceEpoch = era * 146_097 + doe - 719_468
+        let tzOffsetSeconds = tzSign * (tzHours * 3600 + tzMinutes * 60)
+        let epochSeconds = Int64(daysSinceEpoch) * 86400 + Int64(hour * 3600 + minute * 60 + second - tzOffsetSeconds)
+        return Date(timeIntervalSince1970: TimeInterval(epochSeconds))
     }
 
     /// Returns the projected `MessageHeader.date` for `message` using the exact same rules as

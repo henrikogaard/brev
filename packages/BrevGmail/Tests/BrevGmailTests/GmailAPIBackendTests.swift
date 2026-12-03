@@ -1153,6 +1153,37 @@ struct GmailAPIBackendTests {
         #expect(results.map(\.id) == [first.id, second.id])
         #expect(await transport.lastQuery() == "in:inbox")
         #expect(await transport.lastIncludeSpamTrash() == false)
+        // Server search fetches lightweight metadata headers rather than full MIME payloads.
+        #expect(await transport.fullMessageRequestCount() == 0)
+        #expect(await transport.metadataMessageRequestCount() == 2)
+    }
+
+    @Test("cached search prefers INBOX over IMPORTANT state label for folder provenance")
+    func cachedSearchPrefersInboxOverImportantLabel() async throws {
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: [
+                GmailLabel(id: "IMPORTANT", name: "Important", type: "system"),
+                GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
+                GmailLabel(id: "UNREAD", name: "Unread", type: "system")
+            ],
+            messages: [
+                Self.message(
+                    id: "msg-important-inbox",
+                    threadID: "t-1",
+                    labels: ["IMPORTANT", "INBOX", "UNREAD"],
+                    payload: GmailMessagePart(headers: [
+                        GmailMessageHeader(name: "From", value: "Alice <alice@example.com>")
+                    ])
+                )
+            ]
+        ))
+        let backend = GmailAPIBackend(account: Self.account, transport: StubGmailTransport(), store: store)
+        let results = try await backend.search(SearchQuery(from: "alice@example.com", execution: .cacheOnly))
+        #expect(results.map(\.id) == ["msg-important-inbox"])
+        #expect(results.first?.folderID == "INBOX")
     }
 
     @Test("retention evicts Gmail body, raw, and attachment caches by age and pins")

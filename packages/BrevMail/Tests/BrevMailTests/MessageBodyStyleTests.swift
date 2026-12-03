@@ -74,34 +74,36 @@ struct MessageBodyStyleTests {
 
         for style in [darkStyle, lightStyle] {
             let css = style.documentCSS
-            // Generic layout tables/cells must never receive forced borders, padding, or margin.
+            // Generic layout tables/cells (including responsive `<th>` layout cells)
+            // must never receive forced borders, padding, or margin.
             #expect(css.contains("table{border-collapse:collapse;max-width:100%}"))
-            #expect(css.contains("td{vertical-align:top}"))
+            #expect(css.contains("td,th{vertical-align:top}"))
             #expect(!css.contains("table{border-collapse:collapse;margin:8px 0"))
             #expect(!css.contains("th,td{border:1px solid"))
+            #expect(!css.contains("th{border:1px solid"))
 
-            // Direct-child `:has(>...)` data-table selectors keep outer layout tables
-            // borderless even when they wrap an inner data table, while styling
-            // compose tables (`<thead>`/`<th>`) and explicit `border="1"` tables.
-            #expect(css.contains("th{border:1px solid \(style.borderColorCSS);padding:6px 10px;"))
-            #expect(css.contains("table:has(>thead)>tbody>tr>td"))
-            #expect(css.contains("table:has(>tbody>tr>th)>tbody>tr>td"))
-            #expect(css.contains("table:has(>tr>th)>tr>td"))
-            #expect(css.contains(#"table[border]:not([border="0"])>tbody>tr>td"#))
-            #expect(css.contains(#"table[border]:not([border="0"])>tr>td"#))
+            // Scoped `:where(...)` data-table selectors exclude presentation/nested/
+            // zero-border layout tables and `<th>`-only responsive wrappers while
+            // keeping compose (`<thead>`), multi-column `<th>`+`<td>`, and explicit
+            // non-zero `border` data tables cleanly bordered.
+            #expect(css.contains(#":not([role="presentation" i]):not([role="none" i])"#))
+            #expect(css.contains(#":not([border~="0"]):not([border^="0" i]):not([border="none" i]):not([border="false" i])"#))
+            #expect(css.contains(":has(>tbody>tr>th):has(>tbody>tr>td)"))
+            #expect(css.contains(":where("))
             #expect(!css.contains("table:has(th)"))
             #expect(!css.contains("table:has(thead)"))
         }
 
-        // Dark mode must not force border-color onto every DOM node (`body *`),
-        // which would turn invisible/transparent layout borders gray, while keeping
-        // theme border-color on semantic/data elements.
+        // Dark mode must not force border-color onto every DOM node (`body *`) or
+        // bare layout `<th>` elements, while keeping theme border-color on real
+        // semantic/data elements.
         let darkCSS = darkStyle.documentCSS
         #expect(darkCSS.contains(
             "body *:not(img):not(video):not(canvas):not(iframe):not(object):not(embed):not(svg){background-color:transparent!important;color:inherit!important;}"
         ))
         #expect(!darkCSS.contains("color:inherit!important;border-color:"))
-        #expect(darkCSS.contains("pre,hr,th,table:has(>thead)"))
+        #expect(!darkCSS.contains("pre,hr,th,"))
+        #expect(darkCSS.contains("pre,hr,table:not([role=\"presentation\" i])"))
     }
 
     @Test("original light paper inset applies only when a dark theme forces an original light canvas")

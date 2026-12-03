@@ -1057,15 +1057,106 @@ public struct SearchQuery: Sendable, Hashable, Codable {
         return Self.normalizedContains(value, needle)
     }
 
+    /// Returns a pre-normalized matcher that evaluates this query across many
+    /// headers without re-trimming or re-folding the query needles per row.
+    public func prepared() -> PreparedSearchQuery {
+        PreparedSearchQuery(query: self)
+    }
+
     /// `normalizedNeedle` must already be folded via `normalizedSearchString`;
     /// an empty needle matches every value.
-    private static func normalizedContains(_ value: String, _ normalizedNeedle: String) -> Bool {
+    fileprivate static func normalizedContains(_ value: String, _ normalizedNeedle: String) -> Bool {
         guard !normalizedNeedle.isEmpty else { return true }
         return normalizedSearchString(value).contains(normalizedNeedle)
     }
 
-    private static func normalizedSearchString(_ value: String) -> String {
+    fileprivate static func normalizedSearchString(_ value: String) -> String {
         SearchTextNormalizer.normalized(value)
+    }
+}
+
+/// Pre-normalized `SearchQuery` matcher for hot local-search loops.
+public struct PreparedSearchQuery: Sendable {
+    public let query: SearchQuery
+    public let normalizedText: String
+    public let normalizedFrom: String?
+    public let normalizedTo: String?
+    public let normalizedSubject: String?
+
+    public init(query: SearchQuery) {
+        self.query = query
+        let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        normalizedText = trimmedText.isEmpty ? "" : SearchTextNormalizer.normalized(trimmedText)
+        normalizedFrom = query.from.map {
+            SearchTextNormalizer.normalized($0.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        normalizedTo = query.to.map {
+            SearchTextNormalizer.normalized($0.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        normalizedSubject = query.subject.map {
+            SearchTextNormalizer.normalized($0.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    /// Returns `true` if `header` satisfies all structured metadata predicates.
+    public func matchesMetadata(_ header: MessageHeader) -> Bool {
+        if let isUnread = query.isUnread, header.isRead == isUnread { return false }
+        if let isFlagged = query.isFlagged, header.isFlagged != isFlagged { return false }
+        if let hasAttachments = query.hasAttachments, header.hasAttachments != hasAttachments { return false }
+        if let folderScope = query.folderScope, !folderScope.contains(header.folderID) { return false }
+        if let dateRange = query.dateRange, !dateRange.contains(header.date) { return false }
+        if let normalizedFrom, !normalizedFrom.isEmpty {
+            let matchFrom = SearchTextNormalizer.normalized(header.from.email).contains(normalizedFrom)
+                || (header.from.name.map { SearchTextNormalizer.normalized($0).contains(normalizedFrom) } ?? false)
+            if !matchFrom { return false }
+        }
+        if let normalizedTo, !normalizedTo.isEmpty {
+            let matchTo = header.to.contains {
+                SearchTextNormalizer.normalized($0.email).contains(normalizedTo)
+                    || ($0.name.map { SearchTextNormalizer.normalized($0).contains(normalizedTo) } ?? false)
+            }
+                || header.cc.contains {
+                    SearchTextNormalizer.normalized($0.email).contains(normalizedTo)
+                        || ($0.name.map { SearchTextNormalizer.normalized($0).contains(normalizedTo) } ?? false)
+                }
+                || header.bcc.contains {
+                    SearchTextNormalizer.normalized($0.email).contains(normalizedTo)
+                        || ($0.name.map { SearchTextNormalizer.normalized($0).contains(normalizedTo) } ?? false)
+                }
+            if !matchTo { return false }
+        }
+        if let normalizedSubject, !normalizedSubject.isEmpty {
+            if !SearchTextNormalizer.normalized(header.subject).contains(normalizedSubject) { return false }
+        }
+        return true
+    }
+
+    /// Returns `true` if `header` satisfies all structured and free-text predicates.
+    public func matches(_ header: MessageHeader) -> Bool {
+        guard matchesMetadata(header) else { return false }
+        guard !normalizedText.isEmpty else { return true }
+        return SearchTextNormalizer.normalized(header.subject).contains(normalizedText)
+            || SearchTextNormalizer.normalized(header.snippet).contains(normalizedText)
+            || SearchTextNormalizer.normalized(header.from.email).contains(normalizedText)
+            || (header.from.name.map { SearchTextNormalizer.normalized($0).contains(normalizedText) } ?? false)
+            || header.to.contains {
+                SearchTextNormalizer.normalized($0.email).contains(normalizedText)
+                    || ($0.name.map { SearchTextNormalizer.normalized($0).contains(normalizedText) } ?? false)
+            }
+            || header.cc.contains {
+                SearchTextNormalizer.normalized($0.email).contains(normalizedText)
+                    || ($0.name.map { SearchTextNormalizer.normalized($0).contains(normalizedText) } ?? false)
+            }
+            || header.bcc.contains {
+                SearchTextNormalizer.normalized($0.email).contains(normalizedText)
+                    || ($0.name.map { SearchTextNormalizer.normalized($0).contains(normalizedText) } ?? false)
+            }
+    }
+
+    /// Returns `true` when `value` contains the pre-normalized free-text query.
+    public func matchesText(_ value: String) -> Bool {
+        guard !normalizedText.isEmpty else { return true }
+        return SearchTextNormalizer.normalized(value).contains(normalizedText)
     }
 }
 

@@ -113,8 +113,12 @@ public final class MailNavigationState {
     public var searchText: String {
         get { MailSearchTokens.composedText(freeText: searchFreeText, tokens: searchTokens) }
         set {
-            searchTokens = []
-            searchFreeText = newValue
+            if !searchTokens.isEmpty {
+                searchTokens = []
+            }
+            if searchFreeText != newValue {
+                searchFreeText = newValue
+            }
         }
     }
 

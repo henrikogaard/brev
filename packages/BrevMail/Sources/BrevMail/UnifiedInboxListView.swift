@@ -3146,7 +3146,11 @@ struct UnifiedInboxListView: View {
         }
         guard !isWorkBlocked, !isMutating, !Task.isCancelled else { return }
         let contentKey = "search:\(reloadKey):\(query):\(navigation.searchExecution):\(effectiveSearchScope.rawValue)"
-        if loadedContentKey != contentKey { items = [] }
+        // Keep existing search results visible while refining the query so typing
+        // does not flash an empty skeleton on every keystroke.
+        if loadedContentKey != contentKey, loadedContentKey?.hasPrefix("search:") != true {
+            items = []
+        }
         loadedContentKey = contentKey
         let sourceIDs = sourceSections.map(\.id)
         let request = UnifiedInboxSearchRequest(

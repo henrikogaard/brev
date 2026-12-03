@@ -63,60 +63,111 @@ struct MailContextColumn: View {
         // it also takes the rule that had to sit under it, and gives the sender
         // block the top of the column.
         VStack(spacing: 0) {
-            GeometryReader { geometry in
-                let availablePanelHeight = max(
-                    0,
-                    geometry.size.height - MailContextPanelSplitPolicy.resizeHandleHeight
-                )
-                let effectiveSenderPanelHeight = MailContextPanelSplitPolicy.senderHeight(
-                    preferred: liveSenderPanelHeight ?? CGFloat(senderPanelHeight),
-                    available: availablePanelHeight
-                )
-
-                VStack(spacing: 0) {
-                    SenderContextPanel(
-                        state: senderPanelState,
-                        sourceID: sourceID,
-                        composeActions: composeActions,
-                        onOpenMessage: onOpenMessage,
-                        onShowAllFromSender: onShowAllFromSender,
-                        contactActions: contactActions
+            if aiBackend != nil {
+                GeometryReader { geometry in
+                    let availablePanelHeight = max(
+                        0,
+                        geometry.size.height - MailContextPanelSplitPolicy.resizeHandleHeight
                     )
-                    .frame(height: effectiveSenderPanelHeight)
-
-                    panelResizeHandle(availablePanelHeight: availablePanelHeight)
-
-                    MailboxChatPanel(
-                        scope: mailboxChatScope,
-                        sourceID: sourceID,
-                        senderDisplayName: resolvedSenderDisplayName,
-                        aiBackend: aiBackend,
-                        actionFolders: actionFolders,
-                        focusedFolder: focusedFolder,
-                        focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
-                        actionSourceScope: actionSourceScope,
-                        executeAction: executeAction,
-                        search: mailboxChatSearch,
-                        onOpenCitation: { citation in
-                            onOpenMessage(citation.recentItem)
-                        },
-                        onOpenSettings: onOpenSettings
+                    let effectiveSenderPanelHeight = MailContextPanelSplitPolicy.senderHeight(
+                        preferred: liveSenderPanelHeight ?? CGFloat(senderPanelHeight),
+                        available: availablePanelHeight
                     )
-                    .frame(maxHeight: .infinity)
+
+                    VStack(spacing: 0) {
+                        SenderContextPanel(
+                            state: senderPanelState,
+                            sourceID: sourceID,
+                            composeActions: composeActions,
+                            onOpenMessage: onOpenMessage,
+                            onShowAllFromSender: onShowAllFromSender,
+                            contactActions: contactActions
+                        )
+                        .frame(height: effectiveSenderPanelHeight)
+
+                        panelResizeHandle(availablePanelHeight: availablePanelHeight)
+
+                        MailboxChatPanel(
+                            scope: mailboxChatScope,
+                            sourceID: sourceID,
+                            senderDisplayName: resolvedSenderDisplayName,
+                            aiBackend: aiBackend,
+                            actionFolders: actionFolders,
+                            focusedFolder: focusedFolder,
+                            focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
+                            actionSourceScope: actionSourceScope,
+                            executeAction: executeAction,
+                            search: mailboxChatSearch,
+                            onOpenCitation: { citation in
+                                onOpenMessage(citation.recentItem)
+                            },
+                            onOpenSettings: onOpenSettings
+                        )
+                        .frame(maxHeight: .infinity)
+                    }
                 }
+            } else {
+                // When no AI provider is configured, let sender details and
+                // recent history use the column naturally instead of giving
+                // 65% of the inspector to an empty disabled chat shell.
+                SenderContextPanel(
+                    state: senderPanelState,
+                    sourceID: sourceID,
+                    composeActions: composeActions,
+                    onOpenMessage: onOpenMessage,
+                    onShowAllFromSender: onShowAllFromSender,
+                    contactActions: contactActions
+                )
+                .frame(maxHeight: .infinity)
+
+                MailContextDivider()
+
+                unconfiguredChatFooter
             }
         }
-        // The sidebar material, not the content material the reader beside it
-        // uses. Sharing the reader's surface left a hairline as the only thing
-        // separating them, so the column read as part of the reader rather than
-        // as a sidebar. This also pairs it with the folder sidebar on the
-        // leading edge: both edges of the window are now sidebar, the middle is
-        // content, which is how macOS inspectors read.
-        .brevMailPaneSurface(.sidebar)
+        // Keep the inspector below the unified macOS 26/27 toolbar so its
+        // split divider terminates at the toolbar bottom instead of slicing
+        // through the glass action pills, and paint a calm sidebar surface
+        // without bleeding behind the titlebar.
+        .background(theme.bgSecondary.color)
+        .background {
+            MailContextInspectorTitlebarProbe()
+        }
         .accessibilityLabel(MailContextColumnVisibility.toolbarLabel)
         .task(id: senderLoadTaskID) {
             await loadSenderContext()
         }
+    }
+
+    private var unconfiguredChatFooter: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "sparkles")
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+                    .accessibilityHidden(true)
+                Text("Mailbox chat", bundle: .module)
+                    .brevFont(.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(theme.textPrimary.color)
+                Spacer(minLength: BrevSpacing.xs)
+                if let onOpenSettings {
+                    Button(String(localized: "Set Up Provider…", bundle: .module)) {
+                        onOpenSettings()
+                    }
+                    .buttonStyle(.borderless)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.accent.color)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            Text("Mailbox chat needs an AI provider for this account.", bundle: .module)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
     }
 
     /// The split between the sender panel and the chat panel.
@@ -481,6 +532,72 @@ struct MailContextInspectorModifier: ViewModifier {
                 }
         } else {
             content
+        }
+    }
+}
+
+/// Anchors the enclosing `.inspector` `NSSplitViewItem` below the unified macOS
+/// titlebar (`allowsFullHeightLayout = false`) so the inspector's leading split
+/// divider ends cleanly at the toolbar bottom edge instead of slicing through
+/// macOS 26/27 glass toolbar pills.
+private struct MailContextInspectorTitlebarProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> InspectorTitlebarAnchorView {
+        InspectorTitlebarAnchorView()
+    }
+
+    func updateNSView(_ nsView: InspectorTitlebarAnchorView, context: Context) {
+        nsView.configureInspectorSplitItemIfNeeded()
+    }
+
+    final class InspectorTitlebarAnchorView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            configureInspectorSplitItemIfNeeded()
+            DispatchQueue.main.async { [weak self] in
+                self?.configureInspectorSplitItemIfNeeded()
+            }
+        }
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            configureInspectorSplitItemIfNeeded()
+        }
+
+        func configureInspectorSplitItemIfNeeded() {
+            var responder: NSResponder? = nextResponder
+            while let current = responder {
+                if let splitController = current as? NSSplitViewController,
+                   configureInspectorItem(in: splitController) {
+                    return
+                }
+                responder = current.nextResponder
+            }
+            if let root = window?.contentViewController {
+                _ = configureInspectorItemRecursively(in: root)
+            }
+        }
+
+        private func configureInspectorItemRecursively(in controller: NSViewController) -> Bool {
+            if let splitController = controller as? NSSplitViewController,
+               configureInspectorItem(in: splitController) {
+                return true
+            }
+            for child in controller.children {
+                if configureInspectorItemRecursively(in: child) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func configureInspectorItem(in splitController: NSSplitViewController) -> Bool {
+            for item in splitController.splitViewItems where isDescendant(of: item.viewController.view) {
+                if item.allowsFullHeightLayout {
+                    item.allowsFullHeightLayout = false
+                }
+                return true
+            }
+            return false
         }
     }
 }

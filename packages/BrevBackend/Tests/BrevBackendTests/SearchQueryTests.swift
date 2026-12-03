@@ -216,6 +216,33 @@ struct SearchQueryMatchesTests {
         #expect(query.matches(Self.makeHeader(from: sender)))
     }
 
+    @Test("PreparedSearchQuery matches ASCII and Norwegian queries identically to SearchQuery")
+    func preparedSearchQueryMatchesIdentically() {
+        let asciiHeader = Self.makeHeader(
+            subject: "View your Microsoft 365 Business Basic invoice",
+            from: Correspondent(name: "Microsoft", email: "microsoft-noreply@microsoft.com"),
+            snippet: "Your invoice is ready."
+        )
+        let norwegianHeader = Self.makeHeader(
+            subject: "Faktura for båt og ære",
+            from: Correspondent(name: "Søren Ås", email: "soren@example.no"),
+            snippet: "Søkeområde oppdatert"
+        )
+        let asciiQuery = SearchQuery(text: "INVOICE", from: "MICROSOFT")
+        let norwegianQuery = SearchQuery(text: "sokeomrade", from: "soren", subject: "bat")
+
+        let preparedASCII = asciiQuery.prepared()
+        let preparedNorwegian = norwegianQuery.prepared()
+
+        #expect(preparedASCII.matches(asciiHeader) == asciiQuery.matches(asciiHeader))
+        #expect(preparedASCII.matches(asciiHeader))
+        #expect(!preparedASCII.matches(norwegianHeader))
+
+        #expect(preparedNorwegian.matches(norwegianHeader) == norwegianQuery.matches(norwegianHeader))
+        #expect(preparedNorwegian.matches(norwegianHeader))
+        #expect(!preparedNorwegian.matches(asciiHeader))
+    }
+
     @Test("to filter matches recipient by partial email")
     func toFilterMatchesRecipientByPartialEmail() {
         let bob = Correspondent(name: "Bob", email: "bob@example.com")
