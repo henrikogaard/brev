@@ -39,3 +39,12 @@ enum RecentRecipientObservationBuilder {
         email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 }
+
+extension RecentRecipientRecorder {
+    /// Extract correspondents on the recorder's executor, away from the mailbox transition.
+    func record(headers: [MessageHeader], accountID: String, excludingEmails: [String]) {
+        record(RecentRecipientObservationBuilder.observations(
+            from: headers, accountID: accountID, excludingEmails: excludingEmails
+        ))
+    }
+}

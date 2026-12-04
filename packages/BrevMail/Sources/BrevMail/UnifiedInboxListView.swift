@@ -571,34 +571,18 @@ struct UnifiedInboxListView: View {
                                 if groupByDate {
                                     ForEach(presentation.dateSections) { section in
                                         dateSectionHeaderRow(section)
-                                        ForEach(section.visibleItems) { item in
-                                            messageRow(
-                                                for: item,
-                                                visibleIndex: presentation.visibleIndex(for: item.id) ?? -1,
-                                                visibleCount: presentation.visibleItems.count,
-                                                pinnedMessageIDs: presentation.pinnedMessageIDs,
-                                                threadCounts: presentation.threadCounts,
-                                                itemsByThreadKey: presentation.itemsByThreadKey,
-                                                selectedRowID: selectedRowID,
-                                                accountDotColor: accountDotColorsBySourceID[item.sourceID],
-                                                signInCodeSettings: signInCodeSettings
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    ForEach(presentation.visibleItems) { item in
-                                        messageRow(
-                                            for: item,
-                                            visibleIndex: presentation.visibleIndex(for: item.id) ?? -1,
-                                            visibleCount: presentation.visibleItems.count,
-                                            pinnedMessageIDs: presentation.pinnedMessageIDs,
-                                            threadCounts: presentation.threadCounts,
-                                            itemsByThreadKey: presentation.itemsByThreadKey,
-                                            selectedRowID: selectedRowID,
-                                            accountDotColor: accountDotColorsBySourceID[item.sourceID],
+                                        messageRows(
+                                            section.visibleItems, presentation: presentation, selectedRowID: selectedRowID,
+                                            accountDotColorsBySourceID: accountDotColorsBySourceID,
                                             signInCodeSettings: signInCodeSettings
                                         )
                                     }
+                                } else {
+                                    messageRows(
+                                        presentation.visibleItems, presentation: presentation, selectedRowID: selectedRowID,
+                                        accountDotColorsBySourceID: accountDotColorsBySourceID,
+                                        signInCodeSettings: signInCodeSettings
+                                    )
                                 }
                                 if isLoadingMore {
                                     ProgressView()
@@ -1074,7 +1058,8 @@ struct UnifiedInboxListView: View {
         let threadedSourceIDs = Set(sourceSections.compactMap { section in
             backend(for: section.id)?.groupsMessagesIntoThreads == true ? section.id : nil
         })
-        let dateOverrides = snoozeWakePromotionEligible
+        let promotesSnoozes = snoozeWakePromotionEligible && !localMessageWorkflowState.snoozes.isEmpty
+        let dateOverrides = promotesSnoozes
             ? MessageListSnoozeWakePolicy.effectiveDateOverrides(
                 for: items.map { item in
                     MessageListSnoozeWakeEntry(
@@ -1113,7 +1098,7 @@ struct UnifiedInboxListView: View {
         // wake dates (matching the uncached `groupThreads: false` path). Only
         // re-sort when snooze wake promotion is active in a grouped inbox.
         let ungroupedItems: [UnifiedInboxItem]
-        if snoozeWakePromotionEligible, !localMessageWorkflowState.snoozes.isEmpty {
+        if promotesSnoozes {
             let ungroupedDateOverrides = MessageListSnoozeWakePolicy.effectiveDateOverrides(
                 for: items.map { item in
                     MessageListSnoozeWakeEntry(
@@ -1794,57 +1779,49 @@ struct UnifiedInboxListView: View {
     }
     #endif
 
-    @ViewBuilder
-    private func messageRow(
-        for item: UnifiedInboxItem,
-        visibleIndex: Int,
-        visibleCount: Int,
-        pinnedMessageIDs: Set<MessageHeader.ID>,
-        threadCounts: [String: Int],
-        itemsByThreadKey: [String: [UnifiedInboxItem]],
+    private func messageRows(
+        _ items: [UnifiedInboxItem],
+        presentation: UnifiedInboxPresentationSnapshot,
         selectedRowID: UnifiedInboxItem.ID?,
-        accountDotColor: Color?,
+        accountDotColorsBySourceID: [MailSourceID: Color],
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
-        let threadKey = UnifiedInboxThreadGrouping.key(for: item)
-        let threadCount = threadCounts[threadKey] ?? 1
-        parentMessageRow(
-            for: item,
-            visibleIndex: visibleIndex,
-            visibleCount: visibleCount,
-            pinnedMessageIDs: pinnedMessageIDs,
-            threadKey: threadKey,
-            threadCount: threadCount,
-            selectedRowID: selectedRowID,
-            accountDotColor: accountDotColor,
-            signInCodeSettings: signInCodeSettings
-        )
-        if threadCount > 1, expandedThreadKeys.contains(threadKey) {
-            // Buckets are pre-grouped and sorted oldest → newest in the
-            // cached snapshot, so an expanded row no longer re-filters the
-            // whole unified list per render.
-            let children = (itemsByThreadKey[threadKey] ?? [])
-                .filter { $0.id != item.id }
-            ForEach(children) { child in
-                ThreadInlineChildRow(
-                    header: child.header,
-                    isSelected: selectedRowID == child.id,
-                    isFocusedPane: listSelectionIsFocused,
-                    onSelect: {
-                        if !isInSelectionMode {
-                            selectMessage(child)
-                        } else {
-                            toggleSelection(for: child)
-                        }
-                    },
-                    fontFamily: mailboxFontFamily,
-                    textSize: mailboxTextSize,
-                    density: mailboxListDensity
-                )
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .messageListThemedRowBackground()
-            }
+        InlineThreadListRows(items: items, hasExpandedThreads: !expandedThreadKeys.isEmpty) { item in
+            let key = UnifiedInboxThreadGrouping.key(for: item)
+            guard expandedThreadKeys.contains(key), (presentation.threadCounts[key] ?? 1) > 1 else { return [] }
+            return presentation.itemsByThreadKey[key] ?? []
+        } parentRow: { item in
+            let key = UnifiedInboxThreadGrouping.key(for: item)
+            parentMessageRow(
+                for: item,
+                visibleIndex: presentation.visibleIndex(for: item.id) ?? -1,
+                visibleCount: presentation.visibleItems.count,
+                pinnedMessageIDs: presentation.pinnedMessageIDs,
+                threadKey: key,
+                threadCount: presentation.threadCounts[key] ?? 1,
+                selectedRowID: selectedRowID,
+                accountDotColor: accountDotColorsBySourceID[item.sourceID],
+                signInCodeSettings: signInCodeSettings
+            )
+        } childRow: { child in
+            ThreadInlineChildRow(
+                header: child.header,
+                isSelected: selectedRowID == child.id,
+                isFocusedPane: listSelectionIsFocused,
+                onSelect: {
+                    if !isInSelectionMode {
+                        selectMessage(child)
+                    } else {
+                        toggleSelection(for: child)
+                    }
+                },
+                fontFamily: mailboxFontFamily,
+                textSize: mailboxTextSize,
+                density: mailboxListDensity
+            )
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .messageListThemedRowBackground()
         }
     }
 
@@ -1928,6 +1905,7 @@ struct UnifiedInboxListView: View {
             }
         }
         .accessibilityHint(showsRowSourceContext ? item.sourceSubtitle : "")
+        .messageListRowContent()
         .draggable(item.dragRepresentation)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(selectedRowID == item.id ? .hidden : rowSeparatorVisibility)
@@ -3105,15 +3083,9 @@ struct UnifiedInboxListView: View {
     }
 
     private func recordRecentRecipients(_ headers: [MessageHeader], account: BrevAccount) {
-        let observations = RecentRecipientObservationBuilder.observations(
-            from: headers,
-            accountID: account.id,
-            excludingEmails: [account.emailAddress]
-                + Array(accountOwnedMailboxEmailsByAccountID[account.id] ?? [])
-        )
-        guard !observations.isEmpty else { return }
+        let excluded = [account.emailAddress] + Array(accountOwnedMailboxEmailsByAccountID[account.id] ?? [])
         Task(priority: .utility) {
-            await RecentRecipientRecorder.shared.record(observations)
+            await RecentRecipientRecorder.shared.record(headers: headers, accountID: account.id, excludingEmails: excluded)
         }
     }
 

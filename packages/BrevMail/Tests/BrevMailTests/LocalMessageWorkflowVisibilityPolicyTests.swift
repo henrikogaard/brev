@@ -20,6 +20,27 @@ struct LocalMessageWorkflowVisibilityPolicyTests {
     private let source = MailSourceID(accountID: "acct-1", mailboxID: "personal")
     private let otherSource = MailSourceID(accountID: "acct-1", mailboxID: "work")
 
+    @Test("Unfiltered folder and unified lists reuse their input without resolving conversations")
+    func unfilteredListsReuseInput() {
+        let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let items = [Self.item(sourceID: source, folder: folder, messageID: "first")]
+        let headers = items.map(\.header)
+        func unexpectedProjection() -> LocalMessageWorkflowConversationProjection? {
+            Issue.record("Conversation lookup requested for an unfiltered list")
+            return nil
+        }
+        for mode in [LocalMessageWorkflowVisibilityMode.active, .search] {
+            let visibleHeaders = LocalMessageWorkflowVisibilityPolicy.headers(
+                headers, sourceID: source, mode: mode, state: .defaults, projection: unexpectedProjection()
+            )
+            let visibleItems = LocalMessageWorkflowVisibilityPolicy.items(
+                items, mode: mode, state: .defaults, projection: unexpectedProjection()
+            )
+            #expect(visibleHeaders.sharesRetainedBuffer(with: headers))
+            #expect(visibleItems.sharesRetainedBuffer(with: items))
+        }
+    }
+
     @Test("active folder lists hide locally snoozed and done messages")
     func activeFolderListsHideLocallySnoozedAndDoneMessages() {
         let now = Date(timeIntervalSince1970: 1000)

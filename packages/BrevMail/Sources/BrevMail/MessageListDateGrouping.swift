@@ -25,7 +25,7 @@ enum MessageListDateGrouping {
     /// classifying thousands of headers compares `TimeInterval` thresholds
     /// instead of calling `Calendar` boundary APIs and `String(localized:)`
     /// per row.
-    private final class ReferenceContext {
+    final class ReferenceContext {
         let startOfReferenceMonth: Date
         let calendar: Calendar
         let startOfTomorrowTime: TimeInterval
