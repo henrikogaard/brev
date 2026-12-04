@@ -6603,17 +6603,6 @@
         }
       }
     },
-    "Drag up or down to resize sender context and mailbox chat.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dra opp eller ned for å endre høyden på avsender­kontekst og postkasse­chat."
-          }
-        }
-      }
-    },
     "Due": {
       "extractionState": "manual",
       "localizations": {
@@ -12931,17 +12920,6 @@
         }
       }
     },
-    "Resize AI Sidebar panels": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Endre størrelse på AI-sidepanel­felter"
-          }
-        }
-      }
-    },
     "Responded": {
       "extractionState": "manual",
       "localizations": {
@@ -13929,17 +13907,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg en melding for å søke på avsenderen."
-          }
-        }
-      }
-    },
-    "Select a message to see sender details. Mailbox chat below works without one.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg en melding for å se avsender­detaljer. Postkasse­chatten under fungerer uten."
           }
         }
       }
@@ -18622,17 +18589,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "leverandøren din"
-          }
-        }
-      }
-    },
-    "Cached": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bufret"
           }
         }
       }

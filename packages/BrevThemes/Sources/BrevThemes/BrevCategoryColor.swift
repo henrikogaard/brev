@@ -65,12 +65,13 @@ public enum BrevCategoryColor: Int, CaseIterable, Sendable, Hashable {
 }
 
 public extension BrevTheme {
-    /// The category hue for icons and dots: at least 3:1 against `bgPrimary`
-    /// and `bgSecondary` (WCAG 1.4.11 for graphical objects).
+    /// The category hue for icons and dots: at least 3:1 against `bgPrimary`,
+    /// `bgSecondary` and `selection`, since a selected sidebar row keeps its
+    /// icon colour (WCAG 1.4.11 for graphical objects).
     func categoryColor(_ category: BrevCategoryColor) -> BrevColor {
         CategoryColorCache.shared.color(for: category, role: .icon, in: self) {
             let tone = mode == .dark ? category.darkTone : category.lightTone
-            return tone.adjustedToward(categoryContrastTarget, reaching: 3.0, on: [bgPrimary, bgSecondary])
+            return tone.adjustedToward(categoryContrastTarget, reaching: 3.0, on: [bgPrimary, bgSecondary, selection])
         }
     }
 
@@ -138,6 +139,7 @@ private final class CategoryColorCache: @unchecked Sendable {
         let mode: BrevThemeMode
         let bgPrimary: String
         let bgSecondary: String
+        let selection: String
     }
 
     static let shared = CategoryColorCache()
@@ -156,7 +158,8 @@ private final class CategoryColorCache: @unchecked Sendable {
             role: role,
             mode: theme.mode,
             bgPrimary: theme.bgPrimary.hex,
-            bgSecondary: theme.bgSecondary.hex
+            bgSecondary: theme.bgSecondary.hex,
+            selection: theme.selection.hex
         )
         lock.lock()
         if let cached = colors[key] {

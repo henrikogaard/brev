@@ -68,9 +68,10 @@ enum MailIdentityColorPolicy {
 
 /// The account cards at the top of the macOS sidebar (#405).
 enum SidebarAccountCardPresentation {
-    /// One account needs no switcher.
+    /// One account needs no switcher, and past four the cards would push the
+    /// mailboxes down a short window; the account headers stay either way.
     static func showsCards(accountCount: Int) -> Bool {
-        accountCount > 1
+        (2 ... 4).contains(accountCount)
     }
 
     /// The card's short name: the qualifier in "Name (work)" when there is

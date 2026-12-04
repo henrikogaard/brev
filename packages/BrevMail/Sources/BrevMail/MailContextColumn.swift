@@ -84,43 +84,57 @@ struct MailContextColumn: View {
         }
     }
 
-    @ViewBuilder
+    /// Both tabs stay mounted and the inactive one is hidden, so switching to
+    /// Sender keeps the chat's conversation, draft and pending confirmations
+    /// (its controller lives in the panel's state).
     private var selectedTabContent: some View {
-        switch selectedTab {
-        case .sender:
-            SenderContextPanel(
-                state: effectiveSenderPanelState,
-                sourceID: sourceID,
-                composeActions: composeActions,
-                onOpenMessage: onOpenMessage,
-                onShowAllFromSender: onShowAllFromSender,
-                contactActions: contactActions,
-                showsMailboxChat: false
-            )
-            .frame(maxHeight: .infinity)
-        case .chat:
-            if aiBackend != nil {
-                MailboxChatPanel(
-                    scope: mailboxChatScope,
+        ZStack {
+            tabPane(.sender) {
+                SenderContextPanel(
+                    state: effectiveSenderPanelState,
                     sourceID: sourceID,
-                    senderDisplayName: resolvedSenderDisplayName,
-                    aiBackend: aiBackend,
-                    actionFolders: actionFolders,
-                    focusedFolder: focusedFolder,
-                    focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
-                    actionSourceScope: actionSourceScope,
-                    executeAction: executeAction,
-                    search: mailboxChatSearch,
-                    onOpenCitation: { citation in
-                        onOpenMessage(citation.recentItem)
-                    },
-                    onOpenSettings: onOpenSettings
+                    composeActions: composeActions,
+                    onOpenMessage: onOpenMessage,
+                    onShowAllFromSender: onShowAllFromSender,
+                    contactActions: contactActions
                 )
-                .frame(maxHeight: .infinity)
-            } else {
-                unconfiguredChatState
+            }
+            tabPane(.chat) {
+                if aiBackend != nil {
+                    MailboxChatPanel(
+                        scope: mailboxChatScope,
+                        sourceID: sourceID,
+                        senderDisplayName: resolvedSenderDisplayName,
+                        aiBackend: aiBackend,
+                        actionFolders: actionFolders,
+                        focusedFolder: focusedFolder,
+                        focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
+                        actionSourceScope: actionSourceScope,
+                        executeAction: executeAction,
+                        search: mailboxChatSearch,
+                        onOpenCitation: { citation in
+                            onOpenMessage(citation.recentItem)
+                        },
+                        onOpenSettings: onOpenSettings
+                    )
+                } else {
+                    unconfiguredChatState
+                }
             }
         }
+    }
+
+    private func tabPane<Content: View>(
+        _ tab: MailContextColumnTab,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let isSelected = selectedTab == tab
+        return content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(isSelected ? 1 : 0)
+            .allowsHitTesting(isSelected)
+            .disabled(!isSelected)
+            .accessibilityHidden(!isSelected)
     }
 
     /// The Mailbox chat tab before an AI provider is set up: a centred empty

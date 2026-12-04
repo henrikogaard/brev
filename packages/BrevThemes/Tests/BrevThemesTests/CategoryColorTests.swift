@@ -33,12 +33,12 @@ struct CategoryColorTests {
         #expect(dark.relativeLuminance > light.relativeLuminance)
     }
 
-    @Test("category icons reach 3:1 on the sidebar and list surfaces of every built-in theme")
+    @Test("category icons reach 3:1 on the sidebar, list and selected-row surfaces of every built-in theme")
     func iconContrast() {
         for theme in BrevTheme.brevBuiltIns {
             for category in BrevCategoryColor.allCases {
                 let color = theme.categoryColor(category)
-                for surface in [theme.bgPrimary, theme.bgSecondary] {
+                for surface in [theme.bgPrimary, theme.bgSecondary, theme.selection] {
                     #expect(
                         color.contrastRatio(against: surface) >= 3,
                         "\(theme.id) \(category) \(color.hex) on \(surface.hex)"

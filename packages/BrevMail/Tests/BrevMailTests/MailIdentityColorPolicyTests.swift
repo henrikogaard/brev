@@ -78,9 +78,11 @@ struct MailIdentityColorPolicyTests {
         #expect(SidebarAccountCardPresentation.shortLabel(title: "  ", email: "ada@example.org") == "ada@example.org")
     }
 
-    @Test("account cards appear only when there is more than one account")
-    func accountCardsNeedTwoAccounts() {
+    @Test("account cards appear for two to four accounts")
+    func accountCardsNeedTwoToFourAccounts() {
         #expect(!SidebarAccountCardPresentation.showsCards(accountCount: 1))
         #expect(SidebarAccountCardPresentation.showsCards(accountCount: 2))
+        #expect(SidebarAccountCardPresentation.showsCards(accountCount: 4))
+        #expect(!SidebarAccountCardPresentation.showsCards(accountCount: 5))
     }
 }

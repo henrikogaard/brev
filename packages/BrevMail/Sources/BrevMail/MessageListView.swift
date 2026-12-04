@@ -5195,9 +5195,11 @@ enum MessageListRowContentPolicy {
     /// as its sidebar card, so the row keeps three lines; the name moves to
     /// the avatar's accessibility label. Without an avatar or a dot, and on
     /// iOS, the line stays.
-    static func accountDotReplacesSourceLine(hasAccountDot: Bool, showsAvatar: Bool) -> Bool {
+    static func accountDotReplacesSourceLine(hasAccountDot: Bool, showsAvatar: Bool, isCompactWidth: Bool) -> Bool {
         #if os(macOS)
-        hasAccountDot && showsAvatar
+        // Compact rows already hide the line and speak the account in their
+        // status value, so the avatar must not announce it a second time.
+        hasAccountDot && showsAvatar && !isCompactWidth
         #else
         false
         #endif
@@ -5914,9 +5916,18 @@ struct MessageListRow: View {
     /// every row. The "+2" overflow chip stays neutral.
     private func labelChip(_ text: String, isOverflow: Bool = false) -> some View {
         let category = MailIdentityColorPolicy.labelCategory(for: text)
+        // iOS takes the colour only; weight and the dropped outline are the
+        // macOS chip (#405), leaving the #398 phone row otherwise as it was.
+        #if os(macOS)
+        let weight: Font.Weight = isOverflow ? .regular : .medium
+        let outlineOpacity: Double = isOverflow ? 1 : 0
+        #else
+        let weight: Font.Weight = .regular
+        let outlineOpacity: Double = 1
+        #endif
         return Text(text)
             .font(fontFamily.font(size: max(11, textSize.captionPointSize - 1)))
-            .fontWeight(isOverflow ? .regular : .medium)
+            .fontWeight(weight)
             .foregroundStyle(isOverflow
                 ? theme.textSecondary.color
                 : theme.readableCategoryColor(category).color)
@@ -5926,14 +5937,15 @@ struct MessageListRow: View {
             .background(Capsule().fill(isOverflow
                     ? theme.bgSecondary.color
                     : theme.categoryChipFill(category).color))
-            .overlay(Capsule().strokeBorder(theme.border.color.opacity(isOverflow ? 1 : 0), lineWidth: 0.5))
+            .overlay(Capsule().strokeBorder(theme.border.color.opacity(outlineOpacity), lineWidth: 0.5))
     }
 
     /// Whether the avatar's account dot stands in for the account-name line.
     private var replacesSourceLine: Bool {
         MessageListRowContentPolicy.accountDotReplacesSourceLine(
             hasAccountDot: accountDotColor != nil,
-            showsAvatar: showAvatar && !usesAccessibilityLayout
+            showsAvatar: showAvatar && !usesAccessibilityLayout,
+            isCompactWidth: isCompactWidth
         )
     }
 

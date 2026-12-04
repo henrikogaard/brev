@@ -50,8 +50,6 @@ struct SenderContextPanel: View {
     /// Shared contact-cache actions for the sender (#10); nil hides
     /// the contact section.
     var contactActions: MailSenderContactActions?
-    /// Whether the Mailbox Chat pane is active below this panel.
-    var showsMailboxChat = true
 
     @State private var hoveredRecentItemID: SenderContextRecentItem.ID?
     @State private var hoveredActionID: String?
@@ -165,13 +163,8 @@ struct SenderContextPanel: View {
             Label(MailContextColumnVisibility.idleTitle, systemImage: "mail.stack")
                 .foregroundStyle(theme.textPrimary.color)
         } description: {
-            if showsMailboxChat {
-                Text("Select a message to see sender details. Mailbox chat below works without one.", bundle: .module)
-                    .foregroundStyle(theme.textSecondary.color)
-            } else {
-                Text("Select a message to see sender details.", bundle: .module)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
+            Text("Select a message to see sender details.", bundle: .module)
+                .foregroundStyle(theme.textSecondary.color)
         }
         .frame(maxWidth: .infinity, minHeight: 220)
     }

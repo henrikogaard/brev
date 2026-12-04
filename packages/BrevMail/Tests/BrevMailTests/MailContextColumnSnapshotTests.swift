@@ -69,7 +69,7 @@ struct MailContextColumnSnapshotTests {
         )
     }
 
-    @Test("AI Sidebar resize handle renders in dark theme")
+    @Test("AI Sidebar tabs render in dark theme")
     func resizablePanelsDarkTheme() {
         let theme = BrevTheme.brevSlate
         let view = MailContextColumn()

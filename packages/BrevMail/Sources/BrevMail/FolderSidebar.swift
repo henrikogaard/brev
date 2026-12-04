@@ -1491,9 +1491,6 @@ public struct FolderSidebar: View {
     }
 
     #if os(macOS)
-    /// Calm Apple-Mail-style collapsible account section header: renders each
-    /// account directly as a quiet muted footnote header without an outer
-    /// "Accounts" wrapper, revealing chevron and Add-account controls on hover.
     /// The colour an account carries in the sidebar and as the message-list
     /// dot (#405); nil with a single account.
     private func accountCategory(for section: MailSourceSection) -> BrevCategoryColor? {
@@ -1571,6 +1568,10 @@ public struct FolderSidebar: View {
         .accessibilityHint(String(localized: "Shows only this account’s mailboxes", bundle: .module))
     }
 
+    /// Calm collapsible account section header: renders each account directly
+    /// as a quiet muted footnote header without an outer "Accounts" wrapper,
+    /// revealing chevron and Add-account controls on hover. The dot before the
+    /// name is the account's colour (#405).
     private func accountSectionHeader(_ section: MailSourceSection, isFirstAccount: Bool) -> some View {
         let isExpanded = expandedSourceIDs.contains(section.id)
         let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
