@@ -26,6 +26,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 96, height: 96)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
 
         assertSnapshot(
@@ -52,6 +53,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 393, height: 852)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
 
         assertSnapshot(
@@ -75,6 +77,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 393, height: 700)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 700)
 
         assertSnapshot(
@@ -101,6 +104,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 956, height: 638)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 956, height: 638)
 
         assertSnapshot(
@@ -127,6 +131,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 956, height: 638)
             .brevTheme(BrevTheme.brevMonoDark)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .darkAqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 956, height: 638)
 
         assertSnapshot(
@@ -151,6 +156,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 956, height: 638)
             .brevTheme(BrevTheme.brevMonoDark)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .darkAqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 956, height: 638)
 
         assertSnapshot(
@@ -176,6 +182,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 460, height: 638)
             .brevTheme(BrevTheme.brevMonoDark)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .darkAqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 460, height: 638)
 
         assertSnapshot(
@@ -200,6 +207,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 393, height: 700)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 700)
 
         assertSnapshot(
@@ -227,6 +235,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 560, height: 680)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 680)
 
         assertSnapshot(
@@ -252,6 +261,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 393, height: 700)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 700)
 
         assertSnapshot(
@@ -278,6 +288,7 @@ struct LoginViewSnapshotTests {
             .frame(width: 560, height: 680)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 680)
 
         assertSnapshot(
