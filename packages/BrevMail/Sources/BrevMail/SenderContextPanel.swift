@@ -77,38 +77,17 @@ struct SenderContextPanel: View {
                 case .idle:
                     idleState
                 case .loading(let header):
-                    identitySection(
-                        displayName: header.from.displayName,
-                        contactDisplayName: nil,
-                        email: header.from.email
-                    )
+                    senderCard(for: header, snapshot: nil)
                     loadingState
-                    actionsSection(for: header)
                 case .empty(let header):
-                    identitySection(
-                        displayName: header.from.displayName,
-                        contactDisplayName: nil,
-                        email: header.from.email
-                    )
+                    senderCard(for: header, snapshot: nil)
                     emptyState
-                    actionsSection(for: header)
                 case .loaded(let header, let snapshot):
-                    identitySection(
-                        displayName: snapshot.identity.displayName,
-                        contactDisplayName: snapshot.identity.contactDisplayName,
-                        email: snapshot.identity.email
-                    )
-                    relationshipSection(snapshot)
+                    senderCard(for: header, snapshot: snapshot)
                     recentSection(snapshot.recent)
-                    actionsSection(for: header)
                 case .failed(let header, let message):
-                    identitySection(
-                        displayName: header.from.displayName,
-                        contactDisplayName: nil,
-                        email: header.from.email
-                    )
+                    senderCard(for: header, snapshot: nil)
                     errorState(message)
-                    actionsSection(for: header)
                 }
             }
             .padding(BrevSpacing.md)
@@ -276,31 +255,35 @@ struct SenderContextPanel: View {
         }
     }
 
-    /// What Brev knows about this sender, as aligned label/value rows.
-    ///
-    /// These were three grey sentences ("5 cached messages", "First seen …"),
-    /// which scanned as a paragraph of status text rather than as facts. Get
-    /// Info and Xcode's inspectors both put the label in secondary text on a
-    /// shared leading edge and the value in primary text beside it, so the
-    /// values line up and the eye can run down them.
-    private func relationshipSection(_ snapshot: SenderContextSnapshot) -> some View {
-        let rows = relationshipRows(for: snapshot)
-        return Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: BrevSpacing.md, verticalSpacing: BrevSpacing.xs) {
-            ForEach(rows, id: \.label) { row in
-                GridRow {
-                    Text(row.label)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Text(row.value)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .brevFont(.caption)
-                .accessibilityElement(children: .combine)
+    /// The sender as one card (#405): who they are, when you first and last
+    /// heard from them, and what you can do next. The cached-message count is
+    /// gone: it counted what this Mac happens to hold, which read as a fact
+    /// about the sender.
+    private func senderCard(for header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            identitySection(
+                displayName: snapshot?.identity.displayName ?? header.from.displayName,
+                contactDisplayName: snapshot?.identity.contactDisplayName,
+                email: snapshot?.identity.email ?? header.from.email
+            )
+            if let snapshot, let summary = relationshipSummary(for: snapshot) {
+                Text(verbatim: summary)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            actionsSection(for: header)
         }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                .fill(theme.bgTertiary.color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                .strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
+        )
     }
 
     /// Recent mail from this sender.
@@ -460,41 +443,16 @@ struct SenderContextPanel: View {
         }
     }
 
-    private func relationshipRows(for snapshot: SenderContextSnapshot) -> [RelationshipRow] {
-        var rows: [RelationshipRow] = []
-
-        if let messageCount = snapshot.messageCount {
-            rows.append(
-                RelationshipRow(
-                    label: String(localized: "Cached", bundle: .module),
-                    value: String(localized: "\(messageCount) messages", bundle: .module)
-                )
-            )
-        }
+    /// "First seen 29 Nov 2026 · Last seen 3 Dec 2026"; nil when neither is known.
+    private func relationshipSummary(for snapshot: SenderContextSnapshot) -> String? {
+        var parts: [String] = []
         if let firstSeen = snapshot.firstSeen {
-            rows.append(
-                RelationshipRow(
-                    label: String(localized: "First seen", bundle: .module),
-                    value: formattedDate(firstSeen)
-                )
-            )
+            parts.append(String(localized: "First seen \(formattedDate(firstSeen))", bundle: .module))
         }
         if let lastSeen = snapshot.lastSeen {
-            rows.append(
-                RelationshipRow(
-                    label: String(localized: "Last seen", bundle: .module),
-                    value: formattedDate(lastSeen)
-                )
-            )
+            parts.append(String(localized: "Last seen \(formattedDate(lastSeen))", bundle: .module))
         }
-
-        return rows
-    }
-
-    /// One labelled fact about the sender.
-    private struct RelationshipRow {
-        let label: String
-        let value: String
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func formattedDate(_ date: Date) -> String {
