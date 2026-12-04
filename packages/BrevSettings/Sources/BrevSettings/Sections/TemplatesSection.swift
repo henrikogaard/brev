@@ -74,32 +74,34 @@ struct TemplatesSection: View {
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(templateSettings.templates) { template in
-                            TemplateRow(
-                                template: template,
-                                scopeTitle: scopeTitle(for: template.accountID),
-                                onPin: { togglePin(template.id) },
-                                onMoveUp: { moveTemplate(template.id, direction: .up) },
-                                onMoveDown: { moveTemplate(template.id, direction: .down) },
-                                canMoveUp: templateSettings.canMoveTemplate(id: template.id, direction: .up),
-                                canMoveDown: templateSettings.canMoveTemplate(id: template.id, direction: .down),
-                                onEdit: { startEditing(template) },
-                                onDelete: { pendingDeleteID = template.id }
-                            )
-                        }
+                    SettingsList(templateSettings.templates) { template in
+                        TemplateRow(
+                            template: template,
+                            scopeTitle: scopeTitle(for: template.accountID),
+                            onPin: { togglePin(template.id) },
+                            onMoveUp: { moveTemplate(template.id, direction: .up) },
+                            onMoveDown: { moveTemplate(template.id, direction: .down) },
+                            canMoveUp: templateSettings.canMoveTemplate(id: template.id, direction: .up),
+                            canMoveDown: templateSettings.canMoveTemplate(id: template.id, direction: .down),
+                            onEdit: { startEditing(template) },
+                            onDelete: { pendingDeleteID = template.id }
+                        )
                     }
                 }
 
                 SettingsButtonRow {
-                    SettingsButton(String(localized: "New template", bundle: .module), style: .secondary) { startNewTemplate() }
+                    SettingsButton(
+                        String(localized: "New template", bundle: .module),
+                        systemImage: SettingsButton.addSymbol,
+                        style: .secondary
+                    ) { startNewTemplate() }
                         .disabled(isEditing)
                 }
 
                 SettingsInfoCallout(
                     symbolName: "info.circle",
                     message: String(
-                        localized: "Templates are local to this device. Provider-native templates are a future roadmap item.",
+                        localized: "Templates are saved on this device, and in iCloud if you sync preferences.",
                         bundle: .module
                     ),
                     tone: .info
@@ -169,10 +171,14 @@ struct TemplatesSection: View {
                 ))
                 .font(.system(.body, design: .monospaced))
                 .frame(minHeight: 100)
-                .overlay(
-                    RoundedRectangle(cornerRadius: BrevRadius.sm)
-                        .stroke(theme.border.color, lineWidth: 1)
-                )
+                #if os(iOS)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: BrevRadius.sm)
+                            .stroke(theme.border.color, lineWidth: 1)
+                    )
+                #else
+                    .settingsEditorSurface()
+                #endif
 
                 SettingsButtonRow {
                     SettingsButton(String(localized: "Save", bundle: .module), style: .primary) { saveTemplate() }
@@ -320,35 +326,48 @@ struct TemplateRow: View {
                 pinControl
                 details
                 Spacer(minLength: BrevSpacing.sm)
-                BrevIconButton(
+                SettingsIconButton(
                     systemName: "chevron.up",
-                    accessibilityLabel: "Move Template Up",
-                    bundle: .module
+                    label: String(localized: "Move Template Up", bundle: .module)
                 ) {
                     onMoveUp()
                 }
                 .disabled(!canMoveUp)
 
-                BrevIconButton(
+                SettingsIconButton(
                     systemName: "chevron.down",
-                    accessibilityLabel: "Move Template Down",
-                    bundle: .module
+                    label: String(localized: "Move Template Down", bundle: .module)
                 ) {
                     onMoveDown()
                 }
                 .disabled(!canMoveDown)
 
                 SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-                SettingsButton(String(localized: "Delete", bundle: .module), style: .tertiary) { onDelete() }
+                SettingsDeleteButton(
+                    label: String(localized: "Delete template \(template.name)", bundle: .module),
+                    action: onDelete
+                )
             }
             #endif
         }
+        #if os(iOS)
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
-        .settingsInlineSurface(cornerRadius: BrevRadius.sm)
+        #endif
     }
 
+    @ViewBuilder
     private var pinControl: some View {
+        #if os(macOS)
+        SettingsIconButton(
+            systemName: template.isPinned ? "pin.fill" : "pin",
+            label: template.isPinned
+                ? String(localized: "Unpin template", bundle: .module)
+                : String(localized: "Pin template", bundle: .module),
+            action: onPin
+        )
+        .accessibilityAddTraits(template.isPinned ? .isSelected : [])
+        #else
         Button(action: onPin) {
             Image(systemName: template.isPinned ? "pin.fill" : "pin")
                 .foregroundStyle(template.isPinned ? theme.accent.color : theme.textTertiary.color)
@@ -370,23 +389,24 @@ struct TemplateRow: View {
                 ? String(localized: "Unpin template", bundle: .module)
                 : String(localized: "Pin template", bundle: .module)
         )
+        #endif
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(template.name)
-                .brevFont(.subheadline)
+                .settingsListTitle()
                 .foregroundStyle(theme.textPrimary.color)
             Text(scopeTitle)
-                .brevFont(.caption)
+                .settingsListDetail()
                 .foregroundStyle(theme.textTertiary.color)
             if let subject = template.subject {
                 Text("Subject: \(subject)", bundle: .module)
-                    .brevFont(.caption)
+                    .settingsListDetail()
                     .foregroundStyle(theme.textSecondary.color)
             }
             Text(template.body.prefix(60).description + (template.body.count > 60 ? "…" : ""))
-                .brevFont(.caption)
+                .settingsListDetail()
                 .foregroundStyle(theme.textTertiary.color)
                 .lineLimit(1)
         }

@@ -96,6 +96,48 @@ struct MessageListDatePresentationTests {
         #expect(absoluteLabel == "Unknown date")
     }
 
+    @Test("calendar labels show the time today, Yesterday, the weekday this week, then a date (#405)")
+    func calendarLabelsReadLikeAClock() {
+        // Monday 8 June 2026, noon UTC.
+        let now = Self.date(year: 2026, month: 6, day: 8, hour: 12, minute: 0)
+        func label(_ date: Date, locale: Locale = Self.locale) -> String {
+            MessageListDatePresentation.label(
+                for: date,
+                showsAbsoluteArrivalTime: false,
+                relativeStyle: .calendar,
+                referenceDate: now,
+                calendar: Self.calendar,
+                locale: locale,
+                timeZone: Self.timeZone
+            )
+        }
+
+        #expect(label(Self.date(year: 2026, month: 6, day: 8, hour: 9, minute: 5)) == "9:05 AM")
+        #expect(label(Self.date(year: 2026, month: 6, day: 7, hour: 23, minute: 0)) == "Yesterday")
+        #expect(label(Self.date(year: 2026, month: 6, day: 4, hour: 8, minute: 0)) == "Thu")
+        #expect(label(Self.date(year: 2026, month: 5, day: 20, hour: 8, minute: 0)) == "May 20")
+        #expect(label(Self.date(year: 2025, month: 12, day: 3, hour: 8, minute: 0)) == "12/3/25")
+        #expect(!label(
+            Self.date(year: 2026, month: 6, day: 8, hour: 9, minute: 5),
+            locale: Locale(identifier: "nb_NO")
+        ).contains("t"))
+    }
+
+    @Test("calendar labels are spoken as the full arrival time (#405)")
+    func calendarLabelsSpeakTheArrivalTime() {
+        let now = Self.date(year: 2026, month: 6, day: 8, hour: 12, minute: 0)
+        let spoken = MessageListDatePresentation.accessibilityLabel(
+            for: Self.date(year: 2026, month: 6, day: 4, hour: 8, minute: 0),
+            showsAbsoluteArrivalTime: false,
+            relativeStyle: .calendar,
+            referenceDate: now,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone
+        )
+        #expect(spoken == "Jun 4, 8:00 AM")
+    }
+
     @Test("compact relative labels preserve sender space in narrow rows")
     func compactRelativeLabelsPreserveSenderSpaceInNarrowRows() {
         let referenceDate = Self.date(year: 2026, month: 6, day: 8, hour: 12, minute: 0)

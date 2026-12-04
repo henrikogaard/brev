@@ -19,10 +19,17 @@ struct NotificationDeliveryExpectationTests {
     func settingsCopyDistinguishesDeliveryModes() {
         let copy = NotificationDeliveryExpectation.settingsCalloutMessage
 
-        #expect(copy.contains("While Brev is running"))
-        #expect(copy.contains("best-effort background refresh"))
-        #expect(copy.contains("does not operate a push relay"))
-        #expect(copy.contains("does not promise closed-app delivery"))
+        #expect(copy.contains("while it is running"))
+        #expect(copy.contains("If you quit Brev, alerts may arrive late or not at all"))
+    }
+
+    @Test("settings copy names no protocol or delivery mechanism")
+    func settingsCopyAvoidsJargon() {
+        let copy = NotificationDeliveryExpectation.settingsCalloutMessage.lowercased()
+
+        for term in ["idle", "polling", "provider history", "push relay", "best-effort"] {
+            #expect(!copy.contains(term), "\(term) means nothing to the reader")
+        }
     }
 
     @Test("quiet-hours copy describes local notification suppression")

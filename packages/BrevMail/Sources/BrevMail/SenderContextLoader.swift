@@ -15,7 +15,7 @@ import Foundation
 
 struct SenderContextLoader: Sendable {
     var folderNameByID: [String: String] = [:]
-    var recentLimit = 8
+    var recentLimit = SenderContextRecentPolicy.storedLimit
 
     func load(
         selected: MessageHeader,

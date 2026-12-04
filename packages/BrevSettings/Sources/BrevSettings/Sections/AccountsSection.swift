@@ -23,7 +23,14 @@ enum FetchSchedulePresentation {
     static func intervalSubtitle(_ interval: FetchInterval) -> String {
         switch interval {
         case .manual:
+            #if os(macOS)
+            return String(
+                localized: "No scheduled checks. New mail can still arrive when the server announces it.",
+                bundle: .module
+            )
+            #else
             return String(localized: "Only check when you pull to refresh or press Get Mail.", bundle: .module)
+            #endif
         default:
             return interval.subtitle
         }
@@ -380,8 +387,11 @@ struct AccountsSection: View {
                         }
                     }
                     #else
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
+                    SettingsRowStack(spacing: BrevSpacing.sm) {
                         ForEach(accounts) { account in
+                            if account.id != accounts.first?.id {
+                                BrevDivider()
+                            }
                             AccountRow(
                                 account: account,
                                 isCurrent: account.id == currentAccountID,
@@ -422,7 +432,7 @@ struct AccountsSection: View {
                     .foregroundStyle((addAccountPresentation.isDisabled ? theme.textSecondary : theme.accent).color)
                     .disabled(addAccountPresentation.isDisabled)
                     #else
-                    SettingsButton(addAccountPresentation.title, style: .secondary) {
+                    SettingsButton(addAccountPresentation.title, systemImage: SettingsButton.addSymbol) {
                         startAddAccount()
                     }
                     .disabled(addAccountPresentation.isDisabled)
@@ -482,10 +492,10 @@ struct AccountsSection: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
             Spacer()
-            Button(String(localized: "Sign in", bundle: .module)) {
+            SettingsButton(String(localized: "Sign in", bundle: .module)) {
                 onSignInRestoredAccount(entry)
             }
-            Button(String(localized: "Remove", bundle: .module), role: .destructive) {
+            SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
                 pendingRestoredStore.remove(accountID: entry.account.id)
                 reloadPendingRestoredAccounts()
             }
@@ -1061,6 +1071,7 @@ struct AccountsSection: View {
 
 private struct AccountRow: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.settingsAccountSources) private var orderedSourceIDs
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -1099,25 +1110,17 @@ private struct AccountRow: View {
             if let conflictButtonTitle = ConflictReviewPresentation.reviewButtonTitle(
                 conflictCount: replayConflictCount
             ) {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 1)
-
                 conflictBanner(title: conflictButtonTitle)
             }
 
             if shouldShowMailboxControls {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 1)
-
                 mailboxControls
+                    .padding(.leading, Self.badgeDiameter + BrevSpacing.md)
             }
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
-        .settingsInlineSurface()
     }
+
+    private static let badgeDiameter: CGFloat = 32
 
     private func conflictBanner(title: String) -> some View {
         HStack(spacing: BrevSpacing.sm) {
@@ -1129,10 +1132,9 @@ private struct AccountRow: View {
                 .brevFont(.caption)
                 .foregroundStyle(theme.warning.color)
             Spacer(minLength: BrevSpacing.sm)
-            SettingsButton(title, style: .tertiary) {
+            SettingsButton(String(localized: "Review…", bundle: .module)) {
                 onReviewConflicts()
             }
-            .controlSize(.small)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "\(title). Tap to review.", bundle: .module))
@@ -1186,21 +1188,14 @@ private struct AccountRow: View {
     }
 
     private var avatar: some View {
-        Circle()
-            .fill(theme.accent.color.opacity(0.15))
-            .frame(width: 36, height: 36)
-            .overlay {
-                Text(String(account.displayName.prefix(1)))
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.accent.color)
-            }
+        SettingsAccountBadge(account: account, diameter: Self.badgeDiameter)
     }
 
     private func accountIdentity(emailLineLimit: Int) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             HStack(spacing: BrevSpacing.xs) {
                 Text(account.displayName)
-                    .brevFont(.subheadline)
+                    .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1222,22 +1217,17 @@ private struct AccountRow: View {
             .brevFont(.caption)
             .foregroundStyle(theme.textSecondary.color)
             .lineLimit(1)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xs)
-            .background(theme.bgSecondary.color.opacity(0.45))
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-            .accessibilityLabel(String(localized: "Backend: \(account.backendDisplayName)", bundle: .module))
+            .accessibilityLabel(String(localized: "Account type: \(account.backendDisplayName)", bundle: .module))
     }
 
     private var defaultBadge: some View {
         Text("Default account", bundle: .module)
-            .brevFont(.footnote)
-            .foregroundStyle(theme.accent.color)
+            .brevFont(.caption)
+            .foregroundStyle(theme.textSecondary.color)
             .lineLimit(1)
             .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.xs)
-            .background(theme.accentMuted.color.opacity(0.35))
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+            .padding(.vertical, BrevSpacing.xxs)
+            .background(Capsule().fill(theme.bgTertiary.color))
     }
 
     private var compactActionsMenu: some View {
@@ -1259,14 +1249,20 @@ private struct AccountRow: View {
         } label: {
             Image(systemName: "ellipsis.circle")
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.accent.color)
             #if os(iOS)
+                .foregroundStyle(theme.accent.color)
                 .frame(minWidth: 44, minHeight: 44)
             #else
-                .frame(width: 32, height: 32)
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(width: 24, height: 24)
             #endif
                 .contentShape(Rectangle())
         }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #endif
         .accessibilityLabel(String(localized: "Account actions for \(account.emailAddress)", bundle: .module))
     }
 
@@ -1341,23 +1337,36 @@ private struct AccountRow: View {
                     mailboxToggle(presentation: presentation, mailbox: mailbox)
 
                     mailboxDefaultControl(presentation: presentation, mailbox: mailbox)
-                        .frame(width: 122, height: 28, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 122, minHeight: 28, alignment: .leading)
                 }
             }
         }
     }
 
     private func mailboxIdentity(_ mailbox: Mailbox) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            Text(mailbox.displayName)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(1)
-            Text(mailbox.email)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(1)
-                .truncationMode(.middle)
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            // The sidebar lists each of these mailboxes as its own account.
+            if let category = MailIdentityColorPolicy.sourceCategory(
+                sourceID: MailSourceID(accountID: account.id, mailboxID: mailbox.id),
+                orderedSourceIDs: orderedSourceIDs
+            ) {
+                Circle()
+                    .fill(theme.categoryColor(category).color)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(mailbox.displayName)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                Text(mailbox.email)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
         }
     }
 
@@ -1365,36 +1374,44 @@ private struct AccountRow: View {
         presentation: AccountMailboxRowPresentation,
         mailbox: Mailbox
     ) -> some View {
-        Toggle(isOn: Binding(
-            get: { presentation.isEnabled },
-            set: { onToggleMailbox(mailbox, $0) }
-        )) {
-            EmptyView()
-        }
-        .labelsHidden()
-        .toggleStyle(.switch)
-        .tint(theme.accent.color)
+        SettingsSwitch(
+            label: String(localized: "Enable mailbox \(mailbox.email)", bundle: .module),
+            isOn: Binding(
+                get: { presentation.isEnabled },
+                set: { onToggleMailbox(mailbox, $0) }
+            )
+        )
         .disabled(!presentation.canToggle)
-        .opacity(presentation.canToggle ? 1 : 0.65)
-        .accessibilityLabel(String(localized: "Enable mailbox \(mailbox.email)", bundle: .module))
     }
 
     private func mailboxDefaultControl(
         presentation: AccountMailboxRowPresentation,
         mailbox: Mailbox
     ) -> some View {
-        Group {
-            if presentation.isDefault {
-                Label(String(localized: "Default mailbox", bundle: .module), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(theme.textSecondary.color)
-            } else {
-                Button(String(localized: "Make default", bundle: .module)) { onSetDefaultMailbox(mailbox) }
-                    .buttonStyle(.borderless)
-                    .disabled(presentation.isDefaultActionDisabled)
-                    .accessibilityLabel(String(localized: "Make default mailbox \(mailbox.email)", bundle: .module))
+        // Every row lays out both and shows one, so the column is as wide as
+        // the wider of the two in any language and the switches line up.
+        ZStack(alignment: .leading) {
+            Label(String(localized: "Default mailbox", bundle: .module), systemImage: "checkmark.circle.fill")
+                .foregroundStyle(theme.textSecondary.color)
+                .shown(presentation.isDefault)
+            SettingsButton(String(localized: "Make default", bundle: .module), style: .tertiary) {
+                onSetDefaultMailbox(mailbox)
             }
+            .disabled(presentation.isDefaultActionDisabled)
+            .accessibilityLabel(String(localized: "Make default mailbox \(mailbox.email)", bundle: .module))
+            .shown(!presentation.isDefault)
         }
         .brevFont(.footnote)
+    }
+}
+
+private extension View {
+    /// Keeps the view's size in the layout but draws it, and lets it be used,
+    /// only when `isShown`.
+    func shown(_ isShown: Bool) -> some View {
+        opacity(isShown ? 1 : 0)
+            .allowsHitTesting(isShown)
+            .accessibilityHidden(!isShown)
     }
 }
 

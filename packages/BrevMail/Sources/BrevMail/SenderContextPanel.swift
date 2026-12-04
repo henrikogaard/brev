@@ -50,8 +50,6 @@ struct SenderContextPanel: View {
     /// Shared contact-cache actions for the sender (#10); nil hides
     /// the contact section.
     var contactActions: MailSenderContactActions?
-    /// Whether the Mailbox Chat pane is active below this panel.
-    var showsMailboxChat = true
 
     @State private var hoveredRecentItemID: SenderContextRecentItem.ID?
     @State private var hoveredActionID: String?
@@ -77,38 +75,20 @@ struct SenderContextPanel: View {
                 case .idle:
                     idleState
                 case .loading(let header):
-                    identitySection(
-                        displayName: header.from.displayName,
-                        contactDisplayName: nil,
-                        email: header.from.email
-                    )
+                    senderCard(for: header, snapshot: nil)
                     loadingState
-                    actionsSection(for: header)
                 case .empty(let header):
-                    identitySection(
-                        displayName: header.from.displayName,
-                        contactDisplayName: nil,
-                        email: header.from.email
-                    )
+                    senderCard(for: header, snapshot: nil)
                     emptyState
-                    actionsSection(for: header)
                 case .loaded(let header, let snapshot):
-                    identitySection(
-                        displayName: snapshot.identity.displayName,
-                        contactDisplayName: snapshot.identity.contactDisplayName,
-                        email: snapshot.identity.email
-                    )
-                    relationshipSection(snapshot)
-                    recentSection(snapshot.recent)
-                    actionsSection(for: header)
+                    senderCard(for: header, snapshot: snapshot)
+                    let recent = SenderContextRecentPolicy.visible(snapshot.recent, openMessageID: header.id)
+                    if !recent.isEmpty {
+                        recentSection(recent)
+                    }
                 case .failed(let header, let message):
-                    identitySection(
-                        displayName: header.from.displayName,
-                        contactDisplayName: nil,
-                        email: header.from.email
-                    )
+                    senderCard(for: header, snapshot: nil)
                     errorState(message)
-                    actionsSection(for: header)
                 }
             }
             .padding(BrevSpacing.md)
@@ -186,13 +166,8 @@ struct SenderContextPanel: View {
             Label(MailContextColumnVisibility.idleTitle, systemImage: "mail.stack")
                 .foregroundStyle(theme.textPrimary.color)
         } description: {
-            if showsMailboxChat {
-                Text("Select a message to see sender details. Mailbox chat below works without one.", bundle: .module)
-                    .foregroundStyle(theme.textSecondary.color)
-            } else {
-                Text("Select a message to see sender details.", bundle: .module)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
+            Text("Select a message to see sender details.", bundle: .module)
+                .foregroundStyle(theme.textSecondary.color)
         }
         .frame(maxWidth: .infinity, minHeight: 220)
     }
@@ -260,47 +235,66 @@ struct SenderContextPanel: View {
                 if let contactDisplayName,
                    contactDisplayName != displayName {
                     Text(displayName)
-                        .brevFont(.caption)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
 
+                // Middle truncation keeps the domain, which is what tells
+                // senders apart; the tooltip has the whole address (#405).
                 Text(email)
-                    .brevFont(.caption)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .textSelection(.enabled)
+                    .help(email)
             }
 
             Spacer(minLength: 0)
         }
     }
 
-    /// What Brev knows about this sender, as aligned label/value rows.
-    ///
-    /// These were three grey sentences ("5 cached messages", "First seen …"),
-    /// which scanned as a paragraph of status text rather than as facts. Get
-    /// Info and Xcode's inspectors both put the label in secondary text on a
-    /// shared leading edge and the value in primary text beside it, so the
-    /// values line up and the eye can run down them.
-    private func relationshipSection(_ snapshot: SenderContextSnapshot) -> some View {
-        let rows = relationshipRows(for: snapshot)
-        return Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: BrevSpacing.md, verticalSpacing: BrevSpacing.xs) {
-            ForEach(rows, id: \.label) { row in
-                GridRow {
-                    Text(row.label)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Text(row.value)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+    /// The sender as one card (#405): who they are, when you first and last
+    /// heard from them, and what you can do next. The cached-message count is
+    /// gone: it counted what this Mac happens to hold, which read as a fact
+    /// about the sender.
+    private func senderCard(for header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            identitySection(
+                displayName: snapshot?.identity.displayName ?? header.from.displayName,
+                contactDisplayName: snapshot?.identity.contactDisplayName,
+                email: snapshot?.identity.email ?? header.from.email
+            )
+            if let snapshot {
+                // One fact per line: joined on one line, the narrow column
+                // broke the second date in the middle ("4." / "des. 2026").
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    ForEach(relationshipLines(for: snapshot), id: \.self) { line in
+                        Text(verbatim: line)
+                    }
                 }
-                .brevFont(.caption)
+                .brevFont(.callout)
+                .foregroundStyle(theme.textSecondary.color)
+                .lineLimit(1)
                 .accessibilityElement(children: .combine)
             }
+            // Actions are the card's footer, set off by a rule and in the
+            // accent, so they read as controls rather than one more line of
+            // facts (Canary's "Show Emails" row).
+            MailContextDivider()
+            actionsSection(for: header)
         }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                .fill(theme.bgTertiary.color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                .strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
+        )
     }
 
     /// Recent mail from this sender.
@@ -325,7 +319,7 @@ struct SenderContextPanel: View {
                     HStack(alignment: .top, spacing: BrevSpacing.sm) {
                         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             Text(item.subject)
-                                .brevFont(.subheadline)
+                                .brevFont(.body)
                                 .foregroundStyle(theme.textPrimary.color)
                                 .multilineTextAlignment(.leading)
                                 .lineLimit(2)
@@ -337,7 +331,7 @@ struct SenderContextPanel: View {
                                     Text(folderName)
                                 }
                             }
-                            .brevFont(.caption)
+                            .brevFont(.callout)
                             .foregroundStyle(theme.textSecondary.color)
                             .lineLimit(1)
                         }
@@ -400,15 +394,16 @@ struct SenderContextPanel: View {
         return Button(action: action) {
             HStack(spacing: BrevSpacing.sm) {
                 Image(systemName: systemImage)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: 16, alignment: .center)
+                    .brevFont(.body)
+                    .frame(width: 18, alignment: .center)
                 Text(title)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textPrimary.color)
+                    .brevFont(.body)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
+            // The accent is for things you can act on (see MailContextChrome);
+            // monochrome themes take their semantic info accent instead (#398).
+            .foregroundStyle(MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color)
             .padding(.vertical, BrevSpacing.xs)
             .padding(.horizontal, BrevSpacing.sm)
             .background(
@@ -460,41 +455,16 @@ struct SenderContextPanel: View {
         }
     }
 
-    private func relationshipRows(for snapshot: SenderContextSnapshot) -> [RelationshipRow] {
-        var rows: [RelationshipRow] = []
-
-        if let messageCount = snapshot.messageCount {
-            rows.append(
-                RelationshipRow(
-                    label: String(localized: "Cached", bundle: .module),
-                    value: String(localized: "\(messageCount) messages", bundle: .module)
-                )
-            )
-        }
+    /// "First seen 29 Nov 2026" and "Last seen 3 Dec 2026", each when known.
+    private func relationshipLines(for snapshot: SenderContextSnapshot) -> [String] {
+        var lines: [String] = []
         if let firstSeen = snapshot.firstSeen {
-            rows.append(
-                RelationshipRow(
-                    label: String(localized: "First seen", bundle: .module),
-                    value: formattedDate(firstSeen)
-                )
-            )
+            lines.append(String(localized: "First seen \(formattedDate(firstSeen))", bundle: .module))
         }
         if let lastSeen = snapshot.lastSeen {
-            rows.append(
-                RelationshipRow(
-                    label: String(localized: "Last seen", bundle: .module),
-                    value: formattedDate(lastSeen)
-                )
-            )
+            lines.append(String(localized: "Last seen \(formattedDate(lastSeen))", bundle: .module))
         }
-
-        return rows
-    }
-
-    /// One labelled fact about the sender.
-    private struct RelationshipRow {
-        let label: String
-        let value: String
+        return lines
     }
 
     private func formattedDate(_ date: Date) -> String {

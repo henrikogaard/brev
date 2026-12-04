@@ -158,9 +158,10 @@ struct AgentAccessSection: View {
                             symbolName: "envelope",
                             title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
                             subtitle: account.emailAddress,
-                            isOn: accountBinding(for: account.id)
+                            isOn: accountBinding(for: account.id),
+                            isEnabled: settings.isEnabled,
+                            account: account
                         )
-                        .disabled(!settings.isEnabled)
                     }
                 }
             }
@@ -190,19 +191,31 @@ struct AgentAccessSection: View {
                         Spacer(minLength: BrevSpacing.sm)
                         Text(tool.permission.badgeTitle)
                             .brevFont(.caption)
-                            .foregroundStyle(
-                                tool.permission == .approvalRequired
-                                    ? theme.accent.color
-                                    : theme.textSecondary.color
-                            )
+                            .foregroundStyle(badgeColor(for: tool.permission))
+                        #if os(macOS)
+                            .padding(.horizontal, BrevSpacing.sm)
+                            .padding(.vertical, BrevSpacing.xxs)
+                            .background(Capsule().fill(theme.bgTertiary.color))
+                        #else
                             .padding(.horizontal, BrevSpacing.xs)
                             .padding(.vertical, 3)
                             .background(theme.bgSecondary.color)
                             .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                        #endif
                     }
                 }
             }
         }
+    }
+
+    /// The accent is too faint on the macOS capsule in several themes.
+    private func badgeColor(for permission: AgentAccessToolPermission) -> Color {
+        guard permission == .approvalRequired else { return theme.textSecondary.color }
+        #if os(macOS)
+        return theme.textPrimary.color
+        #else
+        return theme.accent.color
+        #endif
     }
 
     private var clientSnippetGroup: some View {
@@ -220,6 +233,14 @@ struct AgentAccessSection: View {
                 socketPath: socketPath
             )
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                #if os(macOS)
+                SettingsChipPicker(
+                    label: String(localized: "Client format", bundle: .module),
+                    options: AgentAccessClientFormat.allCases,
+                    title: \.title,
+                    selection: $selectedClientFormat
+                )
+                #else
                 Picker(String(localized: "Client format", bundle: .module), selection: $selectedClientFormat) {
                     ForEach(AgentAccessClientFormat.allCases) { format in
                         Text(format.title).tag(format)
@@ -227,9 +248,7 @@ struct AgentAccessSection: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .onChange(of: selectedClientFormat) { _, _ in
-                    copiedConfig = false
-                }
+                #endif
 
                 Text(snippet)
                     .font(.system(.caption, design: .monospaced))
@@ -249,6 +268,9 @@ struct AgentAccessSection: View {
                     copySnippet(snippet)
                 }
             }
+            .onChange(of: selectedClientFormat) { _, _ in
+                copiedConfig = false
+            }
         }
     }
 
@@ -263,6 +285,14 @@ struct AgentAccessSection: View {
         ) {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
                 HStack(spacing: BrevSpacing.sm) {
+                    #if os(macOS)
+                    SettingsChipPicker(
+                        label: String(localized: "Filter", bundle: .module),
+                        options: AuditFilter.allCases,
+                        title: \.title,
+                        selection: $selectedFilter
+                    )
+                    #else
                     Picker(String(localized: "Filter", bundle: .module), selection: $selectedFilter) {
                         ForEach(AuditFilter.allCases) { filter in
                             Text(filter.title).tag(filter)
@@ -270,9 +300,7 @@ struct AgentAccessSection: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .onChange(of: selectedFilter) { _, _ in
-                        visibleAuditLimit = 25
-                    }
+                    #endif
 
                     Spacer(minLength: BrevSpacing.sm)
 
@@ -282,6 +310,9 @@ struct AgentAccessSection: View {
                         visibleAuditLimit = 25
                     }
                     .disabled(auditEntries.isEmpty)
+                }
+                .onChange(of: selectedFilter) { _, _ in
+                    visibleAuditLimit = 25
                 }
 
                 let filtered = auditEntries.filter { selectedFilter.matches($0.outcome) }

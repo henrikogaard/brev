@@ -72,9 +72,7 @@ struct MessageListRefreshSnapshotTests {
         let theme = try #require(Self.theme(named: themeName))
         let accounts = ["work", "personal"]
         func dot(_ account: String) -> Color? {
-            MessageListAccountDot.paletteIndex(
-                accountID: account, orderedAccountIDs: accounts, paletteCount: theme.avatarPalette.count
-            ).map { theme.avatarPalette[$0].color }
+            accounts.firstIndex(of: account).map { theme.avatarPalette[$0 % theme.avatarPalette.count].color }
         }
         let rows = [
             Self.row(Self.header("1", "Maya Okafor", "Q4 roadmap: final review", isRead: false, attachments: true),

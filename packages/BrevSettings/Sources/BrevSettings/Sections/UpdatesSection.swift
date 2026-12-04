@@ -74,13 +74,13 @@ struct UpdatesSection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Updates", bundle: .module),
-            subtitle: String(localized: "Manage direct-download macOS update checks.", bundle: .module)
+            subtitle: updateActions.isManualCheckAvailable
+                ? String(localized: "Choose how Brev keeps itself up to date.", bundle: .module)
+                : nil
         ) {
             SettingsGroupStack {
-                cadenceGroup
-                releaseRingGroup
-                githubReleaseGroup
-                manualCheckGroup
+                automaticUpdatesGroup
+                versionTypeGroup
             }
         }
         .task {
@@ -89,57 +89,117 @@ struct UpdatesSection: View {
         }
     }
 
-    private var cadenceGroup: some View {
+    private var automaticUpdatesGroup: some View {
         SettingsGroup(
-            title: String(localized: "Check cadence", bundle: .module),
-            subtitle: String(localized: "Choose when Brev checks the signed Sparkle appcast.", bundle: .module),
+            title: String(localized: "Automatic updates", bundle: .module),
+            subtitle: updateActions.isManualCheckAvailable
+                ? String(localized: "Choose when Brev looks for a new version.", bundle: .module)
+                : String(localized: "This copy of Brev can't update itself.", bundle: .module),
             symbolName: "clock.arrow.circlepath"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                SettingsPickerRow(
-                    symbolName: "timer",
-                    title: String(localized: "Update checks", bundle: .module),
-                    subtitle: settings.cadence.subtitle,
-                    selection: binding(for: \.cadence)
-                ) {
-                    ForEach(UpdateCheckCadence.allCases) { cadence in
-                        Text(cadence.title).tag(cadence)
-                    }
+                if updateActions.isManualCheckAvailable {
+                    scheduledCheckRows
+                } else {
+                    githubCheckRows
                 }
-
-                SettingsInfoCallout(
-                    symbolName: "network",
-                    message: String(
-                        localized: "Update checks contact the GitHub Pages appcast feed (henrikogaard.github.io) only for direct-download macOS builds.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
             }
         }
     }
 
-    private var releaseRingGroup: some View {
+    @ViewBuilder
+    private var scheduledCheckRows: some View {
+        SettingsPickerRow(
+            symbolName: "timer",
+            title: String(localized: "Update checks", bundle: .module),
+            subtitle: settings.cadence.subtitle,
+            selection: binding(for: \.cadence)
+        ) {
+            ForEach(UpdateCheckCadence.allCases) { cadence in
+                Text(cadence.title).tag(cadence)
+            }
+        }
+
+        SettingsInfoCallout(
+            symbolName: "network",
+            message: String(
+                localized: "Update checks contact henrikogaard.github.io.",
+                bundle: .module
+            ),
+            tone: .info
+        )
+
+        SettingsButtonRow {
+            SettingsButton(
+                String(localized: "Check for Updates", bundle: .module),
+                systemImage: "arrow.triangle.2.circlepath"
+            ) {
+                updateActions.performManualCheckIfAvailable()
+            }
+        }
+        .settingsStackedControl()
+    }
+
+    /// The fallback check for a copy that cannot update itself: the GitHub
+    /// release feed, run only when the user chooses it.
+    @ViewBuilder
+    private var githubCheckRows: some View {
+        SettingsRowLabel(
+            symbolName: "arrow.down.circle.dotted",
+            title: String(localized: "Latest release", bundle: .module),
+            subtitle: String(
+                localized: "See whether a newer version is listed on GitHub. Nothing is installed.",
+                bundle: .module
+            )
+        )
+        // Where a search for "Update checks" lands in a copy without a schedule.
+        .id(String(localized: "Update checks", bundle: .module))
+
+        githubUpdateStateView
+            .settingsStackedControl()
+
+        SettingsButtonRow {
+            SettingsButton(
+                githubUpdateState == .checking ? String(localized: "Checking…", bundle: .module) : String(
+                    localized: "Check now",
+                    bundle: .module
+                ),
+                systemImage: "arrow.triangle.2.circlepath"
+            ) {
+                Task { await runGitHubCheck(forced: true) }
+            }
+            .disabled(githubUpdateState == .checking)
+        }
+        .settingsStackedControl()
+
+        SettingsInfoCallout(
+            symbolName: "network",
+            message: String(
+                localized: "Checks api.github.com for the latest Brev release. Only runs when you choose Check now.",
+                bundle: .module
+            ),
+            tone: .info
+        )
+    }
+
+    private var versionTypeGroup: some View {
         SettingsGroup(
-            title: String(localized: "Release ring", bundle: .module),
-            subtitle: String(localized: "The ring is fixed per build; Stable and Nightly are separate apps.", bundle: .module),
+            title: String(localized: "Version type", bundle: .module),
+            subtitle: String(
+                localized: "Stable and Nightly are separate apps. Download the other one to switch.",
+                bundle: .module
+            ),
             symbolName: "shippingbox"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(ring.title)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textPrimary.color)
-                    Text(ring.subtitle)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textSecondary.color)
-                }
+                SettingsRowLabel(symbolName: "shippingbox", title: ring.title, subtitle: ring.subtitle)
 
                 Link(destination: ring.otherRingDownloadURL) {
                     Label(otherRingLinkTitle, systemImage: "arrow.down.circle")
                         .brevFont(.body)
-                        .foregroundStyle(theme.accent.color)
+                        .foregroundStyle(theme.semanticAccent.color)
                 }
+                .settingsStackedControl()
             }
         }
     }
@@ -150,44 +210,6 @@ struct UpdatesSection: View {
             return String(localized: "Get Brev Nightly", bundle: .module)
         case .nightly:
             return String(localized: "Get Brev Stable", bundle: .module)
-        }
-    }
-
-    private var githubReleaseGroup: some View {
-        SettingsGroup(
-            title: String(localized: "GitHub releases", bundle: .module),
-            subtitle: String(localized: "Check the public GitHub release feed for the latest version.", bundle: .module),
-            symbolName: "arrow.down.circle.dotted"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                githubUpdateStateView
-
-                HStack(spacing: BrevSpacing.sm) {
-                    Button {
-                        Task { await runGitHubCheck(forced: true) }
-                    } label: {
-                        Label(
-                            githubUpdateState == .checking ? String(localized: "Checking…", bundle: .module) : String(
-                                localized: "Check now",
-                                bundle: .module
-                            ),
-                            systemImage: "arrow.triangle.2.circlepath"
-                        )
-                    }
-                    .settingsButtonStyle()
-                    .disabled(githubUpdateState == .checking)
-                    Spacer(minLength: 0)
-                }
-
-                SettingsInfoCallout(
-                    symbolName: "network",
-                    message: String(
-                        localized: "Checks api.github.com for the latest Brev release. Only runs when you choose Check now.",
-                        bundle: .module
-                    ),
-                    tone: .info
-                )
-            }
         }
     }
 
@@ -211,47 +233,17 @@ struct UpdatesSection: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 Label(String(localized: "Brev \(latest) is available.", bundle: .module), systemImage: "arrow.down.circle.fill")
                     .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
+                    .foregroundStyle(theme.semanticAccent.color)
                 if let url {
                     Link(String(localized: "View release notes →", bundle: .module), destination: url)
                         .brevFont(.body)
-                        .foregroundStyle(theme.accent.color)
+                        .foregroundStyle(theme.semanticAccent.color)
                 }
             }
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle")
                 .brevFont(.caption)
                 .foregroundStyle(theme.textSecondary.color)
-        }
-    }
-
-    private var manualCheckGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Sparkle", bundle: .module),
-            subtitle: String(localized: "Ask Sparkle to check the update feed now.", bundle: .module),
-            symbolName: "arrow.down.circle"
-        ) {
-            SettingsRowStack(spacing: BrevSpacing.md) {
-                Button {
-                    updateActions.performManualCheckIfAvailable()
-                } label: {
-                    Label(String(localized: "Check for Updates", bundle: .module), systemImage: "arrow.triangle.2.circlepath")
-                }
-                .settingsButtonStyle(prominent: true)
-                .tint(theme.accent.color)
-                .disabled(!updateActions.isManualCheckAvailable)
-
-                if !updateActions.isManualCheckAvailable {
-                    SettingsInfoCallout(
-                        symbolName: "lock",
-                        message: String(
-                            localized: "This build is missing direct-download Sparkle configuration, so update checks are disabled.",
-                            bundle: .module
-                        ),
-                        tone: .warning
-                    )
-                }
-            }
         }
     }
 

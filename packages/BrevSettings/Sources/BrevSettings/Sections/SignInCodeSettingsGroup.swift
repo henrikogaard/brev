@@ -77,7 +77,24 @@ struct SignInCodeSettingsGroup: View {
         }
     }
 
+    @ViewBuilder
     private func accountCard(_ account: BrevAccount) -> some View {
+        #if os(macOS)
+        // Plain rows on the group's grid: the account's badge row, then its
+        // options indented to the row text edge.
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            SettingsRowLabel(
+                symbolName: "envelope",
+                title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
+                subtitle: account.emailAddress,
+                account: account
+            )
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                accountOptions(account)
+            }
+            .settingsStackedControl()
+        }
+        #else
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.displayName.isEmpty ? account.emailAddress : account.displayName)
@@ -87,43 +104,49 @@ struct SignInCodeSettingsGroup: View {
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
             }
-            if isAvailable(account.id) {
-                SettingsToggleRow(
-                    symbolName: "number",
-                    title: String(localized: "Show one-time codes", bundle: .module),
-                    subtitle: String(localized: "Copy a sign-in code without opening the message.", bundle: .module),
-                    isOn: binding(account.id, codes: true)
-                )
-                SettingsToggleRow(
-                    symbolName: "link",
-                    title: String(localized: "Show sign-in links", bundle: .module),
-                    subtitle: String(localized: "Open a sign-in link after seeing its real destination.", bundle: .module),
-                    isOn: binding(account.id, codes: false)
-                )
-                let current = settings.accountOverride(for: account.id)
-                if showsVerificationGuidance || current.codesEnabled || current.linksEnabled {
-                    SettingsInfoCallout(
-                        symbolName: "checkmark.shield",
-                        message: String(
-                            localized: "Brev checks trusted sender authentication headers (DMARC alignment) before reading a message body and skips messages that fail or lack verification.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                }
-            } else {
+            accountOptions(account)
+        }
+        .padding(BrevSpacing.md)
+        .settingsInlineSurface()
+        #endif
+    }
+
+    @ViewBuilder
+    private func accountOptions(_ account: BrevAccount) -> some View {
+        if isAvailable(account.id) {
+            SettingsToggleRow(
+                symbolName: "number",
+                title: String(localized: "Show one-time codes", bundle: .module),
+                subtitle: String(localized: "Copy a sign-in code without opening the message.", bundle: .module),
+                isOn: binding(account.id, codes: true)
+            )
+            SettingsToggleRow(
+                symbolName: "link",
+                title: String(localized: "Show sign-in links", bundle: .module),
+                subtitle: String(localized: "Open a sign-in link after seeing its real destination.", bundle: .module),
+                isOn: binding(account.id, codes: false)
+            )
+            let current = settings.accountOverride(for: account.id)
+            if showsVerificationGuidance || current.codesEnabled || current.linksEnabled {
                 SettingsInfoCallout(
-                    symbolName: "lock.shield",
+                    symbolName: "checkmark.shield",
                     message: String(
-                        localized: "Not available for this account yet. Brev only enables this where the provider's sender checks have been verified.",
+                        localized: "Brev checks trusted sender authentication headers (DMARC alignment) before reading a message body and skips messages that fail or lack verification.",
                         bundle: .module
                     ),
                     tone: .info
                 )
             }
+        } else {
+            SettingsInfoCallout(
+                symbolName: "lock.shield",
+                message: String(
+                    localized: "Not available for this account yet. Brev only enables this where the provider's sender checks have been verified.",
+                    bundle: .module
+                ),
+                tone: .info
+            )
         }
-        .padding(BrevSpacing.md)
-        .settingsInlineSurface()
     }
 
     private func binding(_ accountID: BrevAccount.ID, codes: Bool) -> Binding<Bool> {

@@ -86,6 +86,9 @@ struct LocalModelsSettingsGroup: View {
                 storageSummaryRow
 
                 ForEach(catalog) { model in
+                    #if os(macOS)
+                    BrevDivider()
+                    #endif
                     modelRow(for: model)
                 }
 
@@ -116,8 +119,12 @@ struct LocalModelsSettingsGroup: View {
 
     private var storageSummaryRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            #if os(iOS)
             Image(systemName: "internaldrive")
                 .foregroundStyle(theme.textSecondary.color)
+            #else
+            SettingsSymbol(symbolName: "internaldrive")
+            #endif
             Text(
                 String(
                     localized: "Local model storage: \(Self.formatBytes(totalInstalledBytes)) · Excluded from backups",
@@ -143,7 +150,11 @@ struct LocalModelsSettingsGroup: View {
             HStack(alignment: .top, spacing: BrevSpacing.sm) {
                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                     Text(verbatim: model.displayName)
+                    #if os(macOS)
+                        .brevFont(.body)
+                    #else
                         .brevFont(.headline)
+                    #endif
                         .foregroundStyle(theme.textPrimary.color)
                     Text(verbatim: Self.specsLine(for: model))
                         .brevFont(.caption)
@@ -169,8 +180,9 @@ struct LocalModelsSettingsGroup: View {
 
             modelStateFooter(for: model, state: state, isActive: isActive)
         }
+        #if os(iOS)
         .padding(BrevSpacing.md)
-        .settingsInlineSurface()
+        #endif
     }
 
     @ViewBuilder
@@ -215,9 +227,8 @@ struct LocalModelsSettingsGroup: View {
                     }
                     .disabled(!actions.canUseModel)
                 }
-                SettingsButton(
-                    String(localized: "Delete", bundle: .module),
-                    style: .destructive,
+                SettingsDeleteButton(
+                    label: String(localized: "Delete model \(model.displayName)", bundle: .module),
                     confirmationTitle: String(localized: "Delete downloaded model weights?", bundle: .module)
                 ) {
                     deleteWeights(for: model)

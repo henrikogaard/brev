@@ -58,7 +58,7 @@ struct SignatureSection: View {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 if settings.signatures.isEmpty {
                     SettingsInfoCallout(
-                        symbolName: "plus.circle",
+                        symbolName: "signature",
                         message: String(
                             localized: "Add your first signature to make it available in the composer.",
                             bundle: .module
@@ -67,16 +67,13 @@ struct SignatureSection: View {
                     )
                 }
 
-                ForEach(settings.signatures) { signature in
+                SettingsList(settings.signatures) { signature in
                     signatureCard(signature)
                 }
 
-                Button {
+                SettingsButton(String(localized: "Add Signature", bundle: .module), systemImage: "plus") {
                     addSignature()
-                } label: {
-                    Label(String(localized: "Add Signature", bundle: .module), systemImage: "plus")
                 }
-                .settingsButtonStyle()
             }
         }
     }
@@ -116,29 +113,25 @@ struct SignatureSection: View {
                 HStack(alignment: .center, spacing: BrevSpacing.md) {
                     signatureNameField(signature)
                     signatureEnabledToggle(signature)
-                    BrevIconButton(
+                    SettingsIconButton(
                         systemName: "chevron.up",
-                        accessibilityLabel: "Move Signature Up",
-                        bundle: .module
+                        label: String(localized: "Move Signature Up", bundle: .module)
                     ) {
                         moveSignature(signature.id, direction: .up)
                     }
                     .disabled(!settings.canMoveSignature(id: signature.id, direction: .up))
 
-                    BrevIconButton(
+                    SettingsIconButton(
                         systemName: "chevron.down",
-                        accessibilityLabel: "Move Signature Down",
-                        bundle: .module
+                        label: String(localized: "Move Signature Down", bundle: .module)
                     ) {
                         moveSignature(signature.id, direction: .down)
                     }
                     .disabled(!settings.canMoveSignature(id: signature.id, direction: .down))
 
-                    BrevIconButton(
-                        systemName: "trash",
-                        accessibilityLabel: "Delete Signature",
-                        bundle: .module,
-                        isDestructive: true
+                    SettingsDeleteButton(
+                        label: String(localized: "Delete Signature", bundle: .module),
+                        confirmationTitle: String(localized: "Delete \"\(signature.name)\"?", bundle: .module)
                     ) {
                         removeSignature(signature.id)
                     }
@@ -149,10 +142,14 @@ struct SignatureSection: View {
             TextEditor(text: bodyBinding(for: signature.id))
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
+            #if os(macOS)
+                .frame(minHeight: 120)
+                .settingsEditorSurface()
+            #else
                 .scrollContentBackground(.hidden)
                 .padding(BrevSpacing.sm)
                 .frame(minHeight: 120)
-                .settingsInlineSurface()
+            #endif
 
             if !signature.isEnabled {
                 SettingsInfoCallout(
@@ -165,8 +162,9 @@ struct SignatureSection: View {
                 )
             }
         }
+        #if os(iOS)
         .padding(BrevSpacing.md)
-        .settingsInlineSurface()
+        #endif
     }
 
     private func signatureNameField(_ signature: SignatureSettings.Signature) -> some View {
@@ -182,8 +180,7 @@ struct SignatureSection: View {
 
     private func signatureEnabledToggle(_ signature: SignatureSettings.Signature) -> some View {
         Toggle(String(localized: "Enabled", bundle: .module), isOn: enabledBinding(for: signature.id))
-            .toggleStyle(.switch)
-            .tint(theme.accent.color)
+            .settingsSwitchStyle()
     }
 
     private var accountDefaultsGroup: some View {
@@ -205,7 +202,8 @@ struct SignatureSection: View {
                             symbolName: "envelope",
                             title: account.displayName,
                             subtitle: account.emailAddress,
-                            selection: defaultSignatureBinding(for: account.id)
+                            selection: defaultSignatureBinding(for: account.id),
+                            account: account
                         ) {
                             Text("No signature", bundle: .module).tag(String?.none)
                             ForEach(enabledSignatures) { signature in

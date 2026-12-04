@@ -61,11 +61,9 @@ struct VIPAndRemindersSection: View {
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(vipSettings.senders) { sender in
-                            VIPSenderRow(sender: sender) {
-                                removeVIP(email: sender.email)
-                            }
+                    SettingsList(vipSettings.senders) { sender in
+                        VIPSenderRow(sender: sender) {
+                            removeVIP(email: sender.email)
                         }
                     }
                 }
@@ -82,7 +80,11 @@ struct VIPAndRemindersSection: View {
                             vipErrorMessage = nil
                         }
                     } else {
-                        SettingsButton(String(localized: "Add VIP sender", bundle: .module), style: .secondary) {
+                        SettingsButton(
+                            String(localized: "Add VIP sender", bundle: .module),
+                            systemImage: SettingsButton.addSymbol,
+                            style: .secondary
+                        ) {
                             isAddingVIP = true
                         }
                         Spacer(minLength: 0)
@@ -98,7 +100,7 @@ struct VIPAndRemindersSection: View {
                 SettingsInfoCallout(
                     symbolName: "info.circle",
                     message: String(
-                        localized: "VIP status is local to this device. You can also mark a sender as VIP from the message header.",
+                        localized: "VIP senders are saved on this device, and in iCloud if you sync preferences. You can also mark a sender as VIP from the message header.",
                         bundle: .module
                     ),
                     tone: .info
@@ -125,11 +127,9 @@ struct VIPAndRemindersSection: View {
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(blockedSendersSettings.blockedEmails, id: \.self) { email in
-                            BlockedSenderRow(email: email) {
-                                unblockSender(email: email)
-                            }
+                    SettingsList(blockedSendersSettings.blockedEmails, id: \.self) { email in
+                        BlockedSenderRow(email: email) {
+                            unblockSender(email: email)
                         }
                     }
                 }
@@ -137,7 +137,7 @@ struct VIPAndRemindersSection: View {
                 SettingsInfoCallout(
                     symbolName: "info.circle",
                     message: String(
-                        localized: "Block a sender from the message header. Blocking is local to this device.",
+                        localized: "Block a sender from the message header. The list is saved on this device, and in iCloud if you sync preferences.",
                         bundle: .module
                     ),
                     tone: .info
@@ -161,13 +161,11 @@ struct VIPAndRemindersSection: View {
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(active) { reminder in
-                            FollowUpReminderRow(reminder: reminder) {
-                                completeReminder(id: reminder.id)
-                            } onDismiss: {
-                                dismissReminder(id: reminder.id)
-                            }
+                    SettingsList(active) { reminder in
+                        FollowUpReminderRow(reminder: reminder) {
+                            completeReminder(id: reminder.id)
+                        } onDismiss: {
+                            dismissReminder(id: reminder.id)
                         }
                     }
                 }
@@ -175,7 +173,7 @@ struct VIPAndRemindersSection: View {
                 SettingsInfoCallout(
                     symbolName: "info.circle",
                     message: String(
-                        localized: "Follow-up reminders are local to this device. They are not synced to the server.",
+                        localized: "Follow-up reminders are saved on this device, and in iCloud if you sync preferences. They are never sent to the mail server.",
                         bundle: .module
                     ),
                     tone: .info
@@ -238,16 +236,19 @@ private struct BlockedSenderRow: View {
             Image(systemName: "nosign")
                 .foregroundStyle(theme.danger.color)
                 .font(.system(size: 12))
+                .settingsListSymbol()
             Text(email)
-                .brevFont(.subheadline)
+                .settingsListTitle()
                 .foregroundStyle(theme.textPrimary.color)
             Spacer()
             SettingsButton(String(localized: "Unblock", bundle: .module), style: .tertiary) { onUnblock() }
         }
+        #if os(iOS)
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
         .background(theme.bgSecondary.color)
         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+        #endif
     }
 }
 
@@ -261,30 +262,40 @@ private struct VIPSenderRow: View {
             Image(systemName: "star.fill")
                 .foregroundStyle(theme.warning.color)
                 .font(.system(size: 12))
+                .settingsListSymbol()
 
             VStack(alignment: .leading, spacing: 2) {
                 if let displayName = sender.displayName, !displayName.isEmpty {
                     Text(displayName)
-                        .brevFont(.subheadline)
+                        .settingsListTitle()
                         .foregroundStyle(theme.textPrimary.color)
                     Text(sender.email)
-                        .brevFont(.caption)
+                        .settingsListDetail()
                         .foregroundStyle(theme.textTertiary.color)
                 } else {
                     Text(sender.email)
-                        .brevFont(.subheadline)
+                        .settingsListTitle()
                         .foregroundStyle(theme.textPrimary.color)
                 }
             }
 
             Spacer()
 
+            #if os(iOS)
             SettingsButton(String(localized: "Remove", bundle: .module), style: .tertiary) { onRemove() }
+            #else
+            SettingsDeleteButton(
+                label: String(localized: "Remove \(sender.email)", bundle: .module),
+                action: onRemove
+            )
+            #endif
         }
+        #if os(iOS)
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
         .background(theme.bgSecondary.color)
         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+        #endif
     }
 }
 
@@ -306,13 +317,14 @@ private struct FollowUpReminderRow: View {
             Image(systemName: reminder.isDue() ? "clock.badge.exclamationmark" : "clock")
                 .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textTertiary.color)
                 .font(.system(size: 12))
+                .settingsListSymbol()
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Message \(String(reminder.messageID.prefix(8)))…", bundle: .module)
-                    .brevFont(.subheadline)
+                    .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
                 Text("Due: \(Self.dateFormatter.string(from: reminder.dueAt))", bundle: .module)
-                    .brevFont(.caption)
+                    .settingsListDetail()
                     .foregroundStyle(reminder.isDue() ? theme.warning.color : theme.textSecondary.color)
             }
 
@@ -321,9 +333,11 @@ private struct FollowUpReminderRow: View {
             SettingsButton(String(localized: "Done", bundle: .module), style: .secondary) { onComplete() }
             SettingsButton(String(localized: "Dismiss", bundle: .module), style: .tertiary) { onDismiss() }
         }
+        #if os(iOS)
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
         .background(theme.bgSecondary.color)
         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+        #endif
     }
 }

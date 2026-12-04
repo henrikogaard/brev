@@ -58,7 +58,7 @@ trigger and control.
 
 ### Manual GitHub release check
 
-If you choose **Check GitHub Releases** in Settings -> About & Updates -> Updates, Brev
+If you choose **Check now** in Settings -> About & Updates -> Updates, Brev
 requests Brev's latest public release metadata from `api.github.com`.
 The request can expose normal HTTPS metadata such as your IP address,
 user agent, and the requested Brev repository to GitHub. Brev does not

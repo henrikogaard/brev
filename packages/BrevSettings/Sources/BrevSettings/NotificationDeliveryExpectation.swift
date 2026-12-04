@@ -12,7 +12,7 @@
 
 enum NotificationDeliveryExpectation {
     static let settingsCalloutMessage = String(
-        localized: "While Brev is running, accounts use local sync, polling, IDLE, or provider history to alert you about new mail. When Brev is closed, alerts are limited to best-effort background refresh. Brev does not operate a push relay and does not promise closed-app delivery.",
+        localized: "Brev alerts you about new mail while it is running. If you quit Brev, alerts may arrive late or not at all.",
         bundle: .module
     )
 

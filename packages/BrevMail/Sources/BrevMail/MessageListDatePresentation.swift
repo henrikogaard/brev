@@ -16,6 +16,20 @@ enum MessageListDatePresentation {
     enum RelativeStyle: Equatable, Sendable {
         case standard
         case compact
+        /// The time today, "Yesterday", the weekday within the last week, then
+        /// a short date: how macOS mail lists read (#405). An elapsed age such
+        /// as "1h" has to be converted back into a time to be useful.
+        case calendar
+    }
+
+    /// The style list rows use: clock times on macOS (#405), the compact
+    /// elapsed age on iOS, where #398 settled the phone list.
+    static var rowStyle: RelativeStyle {
+        #if os(macOS)
+        .calendar
+        #else
+        .compact
+        #endif
     }
 
     static var unknownDateLabel: String { String(localized: "Unknown date", bundle: .module) }
@@ -42,6 +56,14 @@ enum MessageListDatePresentation {
                     calendar: calendar,
                     locale: locale
                 )
+            case .calendar:
+                return calendarLabel(
+                    for: date,
+                    referenceDate: referenceDate,
+                    calendar: calendar,
+                    locale: locale,
+                    timeZone: timeZone
+                )
             }
         }
 
@@ -56,16 +78,19 @@ enum MessageListDatePresentation {
 
     /// The spoken form of the row date: "25 minutes ago" rather than "25m" (audit L10).
     /// Absolute arrival times are already readable and stay as they are.
+    /// Calendar labels are spoken as the full arrival time, since "Thu" alone
+    /// does not say which Thursday.
     static func accessibilityLabel(
         for date: Date,
         showsAbsoluteArrivalTime: Bool,
+        relativeStyle: RelativeStyle = .standard,
         referenceDate: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale = .autoupdatingCurrent,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> String {
         guard isKnown(date) else { return unknownDateLabel }
-        guard !showsAbsoluteArrivalTime else {
+        guard !showsAbsoluteArrivalTime, relativeStyle != .calendar else {
             return absoluteLabel(
                 for: date,
                 referenceDate: referenceDate,
@@ -145,6 +170,36 @@ enum MessageListDatePresentation {
             : "MMM d y"
         let day = formatted(date, template: dateTemplate, calendar: calendar, locale: locale, timeZone: timeZone)
         return "\(day), \(time)"
+    }
+
+    private static func calendarLabel(
+        for date: Date,
+        referenceDate: Date,
+        calendar: Calendar,
+        locale: Locale,
+        timeZone: TimeZone
+    ) -> String {
+        var zoned = calendar
+        zoned.timeZone = timeZone
+        func format(_ template: String) -> String {
+            formatted(date, template: template, calendar: calendar, locale: locale, timeZone: timeZone)
+        }
+        if zoned.isDate(date, inSameDayAs: referenceDate) {
+            return format("jm")
+        }
+        let startOfToday = zoned.startOfDay(for: referenceDate)
+        if let startOfYesterday = zoned.date(byAdding: .day, value: -1, to: startOfToday),
+           date >= startOfYesterday, date < startOfToday {
+            return String(localized: "Yesterday", bundle: .module)
+        }
+        if let startOfWeekWindow = zoned.date(byAdding: .day, value: -6, to: startOfToday),
+           date >= startOfWeekWindow, date < startOfToday {
+            return format("EEE")
+        }
+        if zoned.isDate(date, equalTo: referenceDate, toGranularity: .year) {
+            return format("MMMd")
+        }
+        return format("yyMd")
     }
 
     private static func formatted(

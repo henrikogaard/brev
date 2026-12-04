@@ -42,6 +42,9 @@ public struct SettingsView: View {
         .rawValue
     @State private var searchText = ""
     @State private var searchTarget: String?
+    /// The search result that opened the pane on screen. Two results can share
+    /// a scroll target, so the target alone does not say which one it was.
+    @State private var openedResultID: SettingsSearchResult.ID?
     @State private var selectedSourceID: MailSourceID?
     /// Mirrors the mail sidebar's icons preference (Settings → Mailbox View →
     /// Show folder icons) so one toggle compacts every icon rail.
@@ -385,24 +388,7 @@ public struct SettingsView: View {
             if !normalizedSearchText.isEmpty {
                 List {
                     if searchResults.isEmpty { settingsSearchEmptyState }
-                    ForEach(searchResults) { result in
-                        Button {
-                            searchTarget = result.target
-                            selectedPluginContribution = nil
-                            navigation.select(result.section)
-                        } label: {
-                            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                                Text(result.title).foregroundStyle(theme.textPrimary.color)
-                                Text(result.section.category.title + " › " + result.section.title)
-                                    .brevFont(.footnote)
-                                    .foregroundStyle(theme.textSecondary.color)
-                            }
-                            .padding(.vertical, BrevSpacing.xs)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    ForEach(searchResults) { searchResultRow($0) }
                 }
             } else {
                 List {
@@ -432,27 +418,107 @@ public struct SettingsView: View {
             .background(BrevSplitViewColumnTransparencyFixer())
             // Handle arrows when the native sidebar list itself holds keyboard focus.
             .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-                guard normalizedSearchText.isEmpty else { return .ignored }
+                let offset = press.key == .downArrow ? 1 : -1
+                guard normalizedSearchText.isEmpty else {
+                    return openSearchResult(offset: offset) ? .handled : .ignored
+                }
                 let categories = navigation.availability.visibleCategories
                 guard let index = categories.firstIndex(of: navigation.selected.category) else { return .ignored }
-                let offset = press.key == .downArrow ? 1 : -1
                 let next = min(max(index + offset, 0), categories.count - 1)
-                selectedPluginContribution = nil
-                searchTarget = nil
                 selectCategory(categories[next])
                 return .handled
             }
+            // Return and the arrows typed in the search field itself.
+            .background(SettingsSearchKeyMonitor { handleSearchKey($0) })
         #endif
+    }
+
+    #if os(macOS)
+    /// The arrows step through the results, opening each; Return opens the
+    /// best match unless a result is already open.
+    private func handleSearchKey(_ key: SettingsSearchKey) -> Bool {
+        guard !normalizedSearchText.isEmpty else { return false }
+        switch key {
+        case .down: return openSearchResult(offset: 1)
+        case .up: return openSearchResult(offset: -1)
+        case .submit:
+            guard let best = searchResults.first else { return false }
+            if !searchResults.contains(where: isShowing) { open(best) }
+            return true
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private func searchResultRow(_ result: SettingsSearchResult) -> some View {
+        #if os(macOS)
+        let selected = isShowing(result)
+        Button { open(result) } label: {
+            sidebarRowChrome(searchResultLabel(result, selected: selected), selected: selected)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowInsets(sidebarRowInsets)
+        #else
+        Button { open(result) } label: {
+            searchResultLabel(result, selected: false)
+                .padding(.vertical, BrevSpacing.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    private func searchResultLabel(_ result: SettingsSearchResult, selected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(result.title)
+                .fontWeight(sidebarRowWeight(selected: selected))
+                .foregroundStyle(theme.textPrimary.color)
+            Text(result.section.category.title + " › " + result.section.title)
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+        }
+    }
+
+    private func open(_ result: SettingsSearchResult) {
+        searchTarget = result.target
+        openedResultID = result.id
+        selectedPluginContribution = nil
+        navigation.select(result.section)
+    }
+
+    #if os(macOS)
+    /// Opens the result `offset` rows from the one on screen, or the first one.
+    private func openSearchResult(offset: Int) -> Bool {
+        let results = searchResults
+        guard !results.isEmpty else { return false }
+        let next = results.firstIndex(where: isShowing).map { min(max($0 + offset, 0), results.count - 1) } ?? 0
+        open(results[next])
+        return true
+    }
+    #endif
+
+    /// Whether the pane on screen was opened from this search result.
+    private func isShowing(_ result: SettingsSearchResult) -> Bool {
+        selectedPluginContribution == nil
+            && navigation.selected == result.section
+            && openedResultID == result.id
+    }
+
+    private func clearSearchTarget() {
+        searchTarget = nil
+        openedResultID = nil
     }
 
     private func selectCategory(_ category: SettingsCategory) {
         guard let section = category.sections(in: navigation.availability).first else { return }
         selectedPluginContribution = nil
-        searchTarget = nil
+        clearSearchTarget()
         navigation.select(section)
     }
 
-    private func categoryRow(_ category: SettingsCategory) -> some View {
+    private func categoryRow(_ category: SettingsCategory, selected: Bool) -> some View {
         HStack(spacing: BrevSpacing.sm) {
             if showSidebarIcons {
                 Image(systemName: category.symbolName)
@@ -460,23 +526,42 @@ public struct SettingsView: View {
                 #if os(iOS)
                     .dynamicTypeSize(...DynamicTypeSize.large)
                 #endif
-                    .foregroundStyle(theme.textSecondary.color)
+                    .foregroundStyle(categoryIconColor(category))
                     .frame(width: SettingsLayout.symbolWidth)
             }
             Text(category.title)
                 .lineLimit(nil)
                 .brevFont(.body)
+                .fontWeight(sidebarRowWeight(selected: selected))
                 .foregroundStyle(theme.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .settingsTouchTarget()
     }
 
+    private func categoryIconColor(_ category: SettingsCategory) -> Color {
+        #if os(macOS)
+        category.identityColor.map { theme.categoryColor($0).color } ?? theme.textSecondary.color
+        #else
+        theme.textSecondary.color
+        #endif
+    }
+
+    /// The mail sidebar's selected weight: the selection fill alone is nearly
+    /// the sidebar's own colour in some themes.
+    private func sidebarRowWeight(selected: Bool) -> Font.Weight? {
+        #if os(macOS)
+        selected ? .semibold : .regular
+        #else
+        nil
+        #endif
+    }
+
     private func sidebarCategoryRows(supplementary: Bool) -> some View {
         ForEach(navigation.availability.visibleCategories.filter { $0.isSupplementary == supplementary }) { category in
             let selected = selectedPluginContribution == nil && navigation.selected.category == category
             Button { selectCategory(category) } label: {
-                sidebarRowChrome(categoryRow(category), selected: selected)
+                sidebarRowChrome(categoryRow(category, selected: selected), selected: selected)
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -495,8 +580,16 @@ public struct SettingsView: View {
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(selected ? theme.selection.color : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
+            .clipShape(RoundedRectangle(cornerRadius: sidebarRowCornerRadius, style: .continuous))
             .contentShape(Rectangle())
+    }
+
+    private var sidebarRowCornerRadius: CGFloat {
+        #if os(macOS)
+        SettingsLayout.sidebarSelectionCornerRadius
+        #else
+        BrevRadius.md
+        #endif
     }
 
     /// The sidebar list insets rows a few points inside the search field;
@@ -534,7 +627,8 @@ public struct SettingsView: View {
                         selectedPluginContribution = contribution
                     } label: {
                         sidebarRowChrome(
-                            pluginSettingsRow(contribution),
+                            pluginSettingsRow(contribution)
+                                .fontWeight(sidebarRowWeight(selected: selectedPluginContribution == contribution)),
                             selected: selectedPluginContribution == contribution
                         )
                     }
@@ -622,7 +716,6 @@ public struct SettingsView: View {
             VacationResponderSection(
                 settingsStore: settingsStore,
                 accounts: accounts,
-                currentAccountID: selectedSourceID?.accountID ?? currentAccountID,
                 backendProvider: backendProvider
             )
         case .folderSync:
@@ -716,13 +809,21 @@ public struct SettingsView: View {
                 let sections = category.sections(in: navigation.availability)
                 if sections.count > 1 {
                     VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                        #if os(macOS)
+                        SettingsPaneTitle(title: category.title)
+                        #else
                         Text(category.title).brevFont(.headline)
                             .foregroundStyle(theme.textPrimary.color)
+                        #endif
                         ViewThatFits(in: .horizontal) {
                             if !dynamicTypeSize.isAccessibilitySize {
+                                #if os(macOS)
+                                sectionTabs(category: category, sections: sections)
+                                #else
                                 sectionPicker(category: category, sections: sections)
                                     .pickerStyle(.segmented)
                                     .fixedSize(horizontal: true, vertical: false)
+                                #endif
                             }
                             sectionPicker(category: category, sections: sections)
                                 .pickerStyle(.menu)
@@ -734,15 +835,38 @@ public struct SettingsView: View {
                 }
                 scopedDetail(for: navigation.selected)
                     .environment(\.settingsSearchTarget, searchTarget)
+                #if os(macOS)
+                    .environment(\.settingsTabNamesPane, sections.count > 1)
+                    .environment(\.settingsAccountSources, accountSourceOrder)
+                #endif
             }
         }
     }
 
-    private func sectionPicker(category: SettingsCategory, sections: [SettingsSection]) -> some View {
-        Picker(category.title, selection: Binding(
+    #if os(macOS)
+    /// The category's panes.
+    private func sectionTabs(category: SettingsCategory, sections: [SettingsSection]) -> some View {
+        SettingsChipPicker(label: category.title, options: sections, title: \.title, selection: selectedSection)
+    }
+
+    /// Accounts in the mail sidebar's order, so each keeps its colour here;
+    /// the account list's own order until the mail window has loaded.
+    private var accountSourceOrder: [MailSourceID] {
+        mailboxContext.mailboxes.isEmpty
+            ? accounts.map { MailSourceID(accountID: $0.id, mailboxID: "") }
+            : mailboxContext.colorOrder
+    }
+    #endif
+
+    private var selectedSection: Binding<SettingsSection> {
+        Binding(
             get: { navigation.selected },
-            set: { section in searchTarget = nil; navigation.select(section) }
-        )) {
+            set: { section in clearSearchTarget(); navigation.select(section) }
+        )
+    }
+
+    private func sectionPicker(category: SettingsCategory, sections: [SettingsSection]) -> some View {
+        Picker(category.title, selection: selectedSection) {
             ForEach(sections) { section in Text(section.title).tag(section) }
         }
         .labelsHidden()
@@ -870,33 +994,27 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private func settingsScope(for section: SettingsSection) -> some View {
-        if section == .mailStorage {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(currentAccount?.emailAddress ?? String(localized: "No account selected", bundle: .module))
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text("Storage and repair actions apply to this entire account.", bundle: .module)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
-            .padding(.vertical, BrevSpacing.sm)
-            .background(theme.bgSecondary.color)
-        } else if section == .folderSync {
+        if section == .mailStorage || section == .folderSync {
             Group {
                 if mailboxContext.mailboxes.isEmpty {
                     SettingsRowLabel(
                         symbolName: "tray",
-                        title: String(localized: "Mailbox", bundle: .module),
-                        subtitle: String(localized: "Open a mailbox in Mail to choose its settings.", bundle: .module)
+                        title: section == .mailStorage
+                            ? currentAccount?.emailAddress ?? String(localized: "No account selected", bundle: .module)
+                            : String(localized: "Mailbox", bundle: .module),
+                        subtitle: section == .mailStorage
+                            ? String(localized: "Storage and repair actions apply to this entire account.", bundle: .module)
+                            : String(localized: "Open a mailbox in Mail to choose its settings.", bundle: .module)
                     )
                 } else {
                     SettingsPickerRow(
                         symbolName: "tray",
                         title: String(localized: "Mailbox", bundle: .module),
-                        subtitle: String(localized: "These settings apply only to the selected mailbox.", bundle: .module),
-                        selection: $selectedSourceID
+                        subtitle: section == .mailStorage
+                            ? String(localized: "Storage and repair actions apply to this entire account.", bundle: .module)
+                            : String(localized: "These settings apply only to the selected mailbox.", bundle: .module),
+                        selection: $selectedSourceID,
+                        mailbox: selectedMailbox
                     ) {
                         if selectedMailbox == nil {
                             Text("Choose mailbox", bundle: .module).tag(MailSourceID?.none)
@@ -909,10 +1027,11 @@ public struct SettingsView: View {
                     .accessibilityLabel(String(localized: "Settings mailbox", bundle: .module))
                 }
             }
+            // The same content column as the pane below it.
+            .frame(maxWidth: SettingsLayout.contentMaxWidth, alignment: .leading)
             .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
             .padding(.vertical, BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.bgSecondary.color)
             .overlay(alignment: .bottom) {
                 Rectangle().fill(theme.separator.color).frame(height: 1)
             }

@@ -404,7 +404,7 @@ enum MailStoragePresentation {
         return MailStorageResetConfirmationPresentation(
             title: String(localized: "Reset & re-download local mail?", bundle: .module),
             message: String(
-                localized: "Brev will delete \(target), including the local mail cache, search index, draft staging, pending offline retries, and reviewed conflict metadata, then rebuild local mail from the server. Accounts, credentials, settings, and server mail stay untouched.",
+                localized: "Brev will delete \(target) from this device, including drafts and changes that have not reached the server, then download your mail again. Mail on the server, accounts, and settings are not affected.",
                 bundle: .module
             ),
             confirmTitle: String(localized: "Reset & re-download", bundle: .module)
@@ -596,6 +596,7 @@ enum MailStoragePresentation {
 
 struct MailStorageSection: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.settingsSearchTarget) private var searchTarget
 
     private let account: BrevAccount?
     private let backend: (any MailBackend)?
@@ -679,6 +680,9 @@ struct MailStorageSection: View {
         .task(id: reloadKey) {
             await reload()
         }
+        .onChange(of: searchTarget, initial: true) { _, target in
+            expandAdvanced(matching: target)
+        }
         .onDisappear {
             stopSyncHealthPolling()
         }
@@ -690,6 +694,31 @@ struct MailStorageSection: View {
         } message: {
             Text(storageResetPresentation.message)
         }
+    }
+
+    /// Titles of everything behind the Advanced disclosure. Settings search
+    /// opens the disclosure for these, or the result would land on a pane
+    /// that shows none of it.
+    private static let advancedSearchTitles: Set<String> = [
+        String(localized: "Breakdown", bundle: .module),
+        String(localized: "Details", bundle: .module),
+        String(localized: "Mail cache", bundle: .module),
+        String(localized: "Draft staging", bundle: .module),
+        String(localized: "Offline sync metadata", bundle: .module),
+        String(localized: "Search index database", bundle: .module),
+        String(localized: "Search index", bundle: .module),
+        String(localized: "Search", bundle: .module),
+        String(localized: "Local search", bundle: .module),
+        String(localized: "Local retention", bundle: .module),
+        String(localized: "Cache lookback", bundle: .module),
+        String(localized: "Download", bundle: .module),
+        String(localized: "Reset", bundle: .module),
+        String(localized: "Reset & re-download local mail?", bundle: .module),
+    ]
+
+    private func expandAdvanced(matching target: String?) {
+        guard let target, Self.advancedSearchTitles.contains(target) else { return }
+        isAdvancedExpanded = true
     }
 
     private var localFoldersGroup: some View {
@@ -766,7 +795,21 @@ struct MailStorageSection: View {
         }
     }
 
+    @ViewBuilder
     private var advancedDisclosureControl: some View {
+        #if os(macOS)
+        SettingsDisclosureRow(
+            symbolName: "internaldrive",
+            title: String(localized: "Advanced storage options", bundle: .module),
+            isExpanded: $isAdvancedExpanded
+        )
+        .settingsGroupedSurface()
+        #else
+        iOSAdvancedDisclosureControl
+        #endif
+    }
+
+    private var iOSAdvancedDisclosureControl: some View {
         Button {
             withAnimation(.easeInOut(duration: 0.2)) {
                 isAdvancedExpanded.toggle()

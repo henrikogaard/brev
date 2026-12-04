@@ -13,26 +13,36 @@
 import SwiftUI
 
 /// Keeps settings search honest on iPhone: rows that only exist on Mac are
-/// not offered, and the badge row is found under its iPhone name.
+/// not offered, and the badge rows are found under their iPhone names.
 enum SettingsSearchPlatformAdjustment {
     /// Titles with no iPhone counterpart: the sandbox cache path, the
-    /// capability roadmap and the Mac-only import tools.
+    /// list of source features, the Mac-only import tools and Mac-only groups.
     private static var macOnlyTitles: Set<String> {
         [
             String(localized: "Cache location", bundle: .module),
-            String(localized: "Capabilities and roadmap", bundle: .module),
+            String(localized: "What works with your sources", bundle: .module),
             String(localized: "Available now", bundle: .module),
             String(localized: "Import mail", bundle: .module),
-            String(localized: "Single-key shortcuts", bundle: .module)
+            String(localized: "Single-key shortcuts", bundle: .module),
+            String(localized: "Sorting and grouping", bundle: .module),
+            String(localized: "Keyboard", bundle: .module),
+            String(localized: "New mail", bundle: .module),
+            String(localized: "Dock badge", bundle: .module),
+            String(localized: "Background mail", bundle: .module),
+            String(localized: "Keep checking mail in the background", bundle: .module),
+            String(localized: "Open Brev at login", bundle: .module),
+            String(localized: "Show new-mail drop-down panel", bundle: .module)
         ]
     }
 
     /// Applies the iPhone adjustments to a section's searchable titles.
     static func iOSTitles(from titles: [String]) -> [String] {
         let dockBadge = String(localized: "Show dock badge", bundle: .module)
+        let badgeCounts = String(localized: "Badge counts", bundle: .module)
         let hidden = macOnlyTitles
         return titles.compactMap { title in
             if title == dockBadge { return String(localized: "App icon badge", bundle: .module) }
+            if title == badgeCounts { return String(localized: "App badge", bundle: .module) }
             return hidden.contains(title) ? nil : title
         }
     }
@@ -107,11 +117,13 @@ extension SettingsSection {
                 String(localized: "Spam", bundle: .module),
                 String(localized: "Trash", bundle: .module),
                 String(localized: "Archive", bundle: .module),
+                String(localized: "Sidebar icons", bundle: .module),
                 String(localized: "Reading", bundle: .module),
                 String(localized: "Use rich HTML renderer", bundle: .module),
                 String(localized: "Conversation order", bundle: .module),
                 String(localized: "Text size", bundle: .module),
                 String(localized: "Mailbox list", bundle: .module),
+                String(localized: "Sorting and grouping", bundle: .module),
                 String(localized: "Group conversations", bundle: .module),
                 String(localized: "Group by received date", bundle: .module),
                 String(localized: "Show arrival time", bundle: .module),
@@ -123,6 +135,7 @@ extension SettingsSection {
                 String(localized: "Show folder stats", bundle: .module),
                 String(localized: "Inbox classification", bundle: .module),
                 String(localized: "Stats detail", bundle: .module),
+                String(localized: "Keyboard", bundle: .module),
                 String(localized: "Single-key shortcuts", bundle: .module),
             ]
         case .compose: return [
@@ -182,6 +195,7 @@ extension SettingsSection {
                 String(localized: "Retention", bundle: .module),
                 String(localized: "Related mail", bundle: .module),
                 String(localized: "Automatically load related mail", bundle: .module),
+                String(localized: "Search inside attachments", bundle: .module),
             ]
         case .mailStorage: return [
                 String(localized: "Reset & re-download local mail?", bundle: .module),
@@ -217,7 +231,7 @@ extension SettingsSection {
                 String(localized: "Enable Tasks", bundle: .module),
                 String(localized: "Google Calendar & Contacts", bundle: .module),
                 String(localized: "Calendar invites", bundle: .module),
-                String(localized: "Accepted invite write target", bundle: .module),
+                String(localized: "Invite responses", bundle: .module),
                 String(localized: "Compose contact suggestions", bundle: .module),
                 String(localized: "DAV source connections", bundle: .module),
                 String(localized: "Calendar browsing", bundle: .module),
@@ -227,7 +241,7 @@ extension SettingsSection {
                 String(localized: "Contact editing", bundle: .module),
                 String(localized: "Task editing", bundle: .module),
                 String(localized: "Calendar/contact search results", bundle: .module),
-                String(localized: "Capabilities and roadmap", bundle: .module),
+                String(localized: "What works with your sources", bundle: .module),
                 String(localized: "Available now", bundle: .module),
                 String(localized: "Not available yet", bundle: .module),
             ]
@@ -235,6 +249,7 @@ extension SettingsSection {
                 String(localized: "Import / Export", bundle: .module),
                 String(localized: "Import mail", bundle: .module),
                 String(localized: "Export mail", bundle: .module),
+                String(localized: "Brev backup", bundle: .module),
             ]
         case .security: return [
                 String(localized: "Security", bundle: .module),
@@ -254,6 +269,8 @@ extension SettingsSection {
                 String(localized: "Sync preferences with iCloud", bundle: .module),
             ]
         case .privacy: return [
+                String(localized: "Remote content", bundle: .module),
+                String(localized: "Remove tracking pixels", bundle: .module),
                 String(localized: "Always load remote images", bundle: .module),
                 String(localized: "Load remote images for trusted senders", bundle: .module),
                 String(localized: "Sender image sources", bundle: .module),
@@ -276,19 +293,28 @@ extension SettingsSection {
                 String(localized: "Agent access", bundle: .module),
                 String(localized: "Local MCP server", bundle: .module),
                 String(localized: "Allow local agents to access mail", bundle: .module),
+                String(localized: "Allowed accounts", bundle: .module),
                 String(localized: "Exposed tools", bundle: .module),
+                String(localized: "MCP client setup", bundle: .module),
                 String(localized: "Audit log", bundle: .module),
             ]
         case .notifications: return [
                 String(localized: "Notifications", bundle: .module),
                 String(localized: "Enable notifications", bundle: .module),
+                String(localized: "New mail", bundle: .module),
+                String(localized: "Show new-mail drop-down panel", bundle: .module),
+                String(localized: "Dock badge", bundle: .module),
                 String(localized: "Show dock badge", bundle: .module),
-                String(localized: "App badge", bundle: .module),
+                String(localized: "Badge counts", bundle: .module),
                 String(localized: "Notification sound", bundle: .module),
                 String(localized: "Show message previews", bundle: .module),
                 String(localized: "Accounts", bundle: .module),
                 String(localized: "Badge", bundle: .module),
                 String(localized: "Sound", bundle: .module),
+                String(localized: "Background mail", bundle: .module),
+                String(localized: "Keep checking mail in the background", bundle: .module),
+                String(localized: "Open Brev at login", bundle: .module),
+                String(localized: "Sign-in codes and links", bundle: .module),
                 String(localized: "Quiet hours", bundle: .module),
                 String(localized: "Enable quiet hours", bundle: .module),
                 String(localized: "Starts at", bundle: .module),
@@ -300,22 +326,22 @@ extension SettingsSection {
             ]
         case .updates: return [
                 String(localized: "Updates", bundle: .module),
-                String(localized: "Check cadence", bundle: .module),
+                String(localized: "Automatic updates", bundle: .module),
                 String(localized: "Update checks", bundle: .module),
-                String(localized: "Release channel", bundle: .module),
-                String(localized: "Channel", bundle: .module),
-                String(localized: "GitHub releases", bundle: .module),
-                String(localized: "Sparkle", bundle: .module),
+                String(localized: "Version type", bundle: .module),
             ]
         case .aiWriter: return [
                 String(localized: "AI Writer", bundle: .module),
                 String(localized: "Availability", bundle: .module),
                 String(localized: "Enable AI Writer", bundle: .module),
+                String(localized: "Automatic on-device summaries & priority", bundle: .module),
+                String(localized: "AI provider", bundle: .module),
             ]
         case .developer: return [
                 String(localized: "Developer", bundle: .module),
                 String(localized: "Runtime", bundle: .module),
                 String(localized: "Demo mailbox mode", bundle: .module),
+                String(localized: "Show Example Plugin", bundle: .module),
             ]
         case .about: return [
                 String(localized: "About", bundle: .module),
@@ -325,6 +351,11 @@ extension SettingsSection {
 
     func searchScrollTarget(for controlTitle: String) -> String {
         guard self == .notifications else { return controlTitle }
+        // The row is only there while background checking is on, so the
+        // switch that shows it is always a place to land.
+        if controlTitle == String(localized: "Open Brev at login", bundle: .module) {
+            return String(localized: "Keep checking mail in the background", bundle: .module)
+        }
         let pushRelayGroupTitle = String(localized: "Closed-App Push (Self-Hosted)", bundle: .module)
         let pushRelayAliases: Set<String> = [
             pushRelayGroupTitle,
@@ -367,6 +398,10 @@ private struct SettingsScopeCaptionKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
+private struct SettingsTabNamesPaneKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct SettingsScopeAccessoryKey: EnvironmentKey {
     static let defaultValue: AnyView? = nil
 }
@@ -382,6 +417,13 @@ extension EnvironmentValues {
     var settingsScopeCaption: String? {
         get { self[SettingsScopeCaptionKey.self] }
         set { self[SettingsScopeCaptionKey.self] = newValue }
+    }
+
+    /// Whether a selected tab right above the pane already says its name, so
+    /// the pane does not repeat it as a title.
+    var settingsTabNamesPane: Bool {
+        get { self[SettingsTabNamesPaneKey.self] }
+        set { self[SettingsTabNamesPaneKey.self] = newValue }
     }
 
     /// Optional scope control (e.g. the mailbox picker) that SectionScaffold

@@ -24,22 +24,18 @@ struct SectionScaffold<Content: View>: View {
     @Environment(\.settingsSearchTarget) private var searchTarget
     @Environment(\.settingsScopeCaption) private var scopeCaption
     @Environment(\.settingsScopeAccessory) private var scopeAccessory
+    @Environment(\.settingsTabNamesPane) private var tabNamesPane
     let title: String
     let subtitle: String?
-    /// Panes whose tab row already names them hide the repeated heading so the
-    /// same word is not the pane title, the tab and the first group at once.
-    let showsTitle: Bool
     let content: Content
 
     init(
         title: String,
         subtitle: String? = nil,
-        showsTitle: Bool = true,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.showsTitle = showsTitle
         self.content = content()
     }
 
@@ -101,22 +97,22 @@ struct SectionScaffold<Content: View>: View {
                 // than the gap between groups so the pane reads as titled
                 // content rather than as one more group in the stack.
                 VStack(alignment: .leading, spacing: interfaceDensity.desktopSpacing(BrevSpacing.xl)) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                        if showsTitle, !Self.navigationBarShowsTitle {
-                            Text(title)
-                                .brevFont(.headline)
-                                .foregroundStyle(theme.textPrimary.color)
-                        }
-                        if let subtitle {
-                            Text(subtitle)
-                                .brevFont(.subheadline)
-                                .foregroundStyle(theme.textSecondary.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let scopeCaption {
-                            Text(scopeCaption)
-                                .brevFont(.footnote)
-                                .foregroundStyle(theme.textSecondary.color)
+                    if !tabNamesPane || subtitle != nil || scopeCaption != nil {
+                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                            if !tabNamesPane {
+                                SettingsPaneTitle(title: title)
+                            }
+                            if let subtitle {
+                                Text(subtitle)
+                                    .brevFont(.callout)
+                                    .foregroundStyle(theme.textSecondary.color)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let scopeCaption {
+                                Text(scopeCaption)
+                                    .brevFont(.footnote)
+                                    .foregroundStyle(theme.textSecondary.color)
+                            }
                         }
                     }
                     if let scopeAccessory {
@@ -124,41 +120,53 @@ struct SectionScaffold<Content: View>: View {
                     }
                     content
                 }
-                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: SettingsLayout.contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, horizontalPadding)
                 .padding(.top, topPadding)
                 .padding(.bottom, BrevSpacing.xl)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+                .id(Self.topID)
             }
             .task(id: searchTarget) {
                 guard let searchTarget else { return }
                 await Task.yield()
-                proxy.scrollTo(searchTarget, anchor: .top)
+                // A result named like the pane is the pane itself, from the top.
+                if searchTarget == title {
+                    proxy.scrollTo(Self.topID, anchor: .top)
+                } else {
+                    proxy.scrollTo(searchTarget, anchor: .top)
+                }
             }
         }
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-    }
-
-    /// iOS panes are pushed with the section name as the navigation title,
-    /// so the in-pane heading would only repeat it.
-    private static var navigationBarShowsTitle: Bool {
-        #if os(iOS)
-        true
-        #else
-        false
-        #endif
     }
 
     private var horizontalPadding: CGFloat {
         SettingsLayout.paneHorizontalInset(interfaceDensity)
     }
 
+    /// Where a search result named like the pane lands.
+    private static var topID: String { "settings-pane-top" }
+
+    /// A pane that draws its own title puts it where the tabbed panes' header
+    /// has theirs, so the title does not jump between categories.
     private var topPadding: CGFloat {
-        #if os(iOS)
-        BrevSpacing.xl
-        #else
-        interfaceDensity.desktopSpacing(BrevSpacing.xxl)
-        #endif
+        tabNamesPane ? interfaceDensity.desktopSpacing(BrevSpacing.xl) : BrevSpacing.lg
+    }
+}
+
+/// The name at the top of a Settings pane on macOS, in the size the mail
+/// window uses for the open mailbox (#405). Group titles stay a step below.
+struct SettingsPaneTitle: View {
+    @Environment(\.brevTheme) private var theme
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .brevFont(.title)
+            .fontWeight(.bold)
+            .foregroundStyle(theme.textPrimary.color)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

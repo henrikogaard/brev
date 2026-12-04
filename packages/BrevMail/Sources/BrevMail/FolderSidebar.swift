@@ -466,6 +466,12 @@ public struct FolderSidebar: View {
                     )
                     .padding(.bottom, BrevSpacing.xs)
             }
+            if SidebarAccountCardPresentation.showsCards(accountCount: sourceSections.count) {
+                accountCards
+                    .padding(.horizontal, sidebarMetrics.sidebarPadding)
+                    .padding(.top, onOpenAssistant == nil ? BrevSpacing.xs : 0)
+                    .padding(.bottom, BrevSpacing.sm)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: sidebarMetrics.sectionSpacing) {
@@ -1443,7 +1449,11 @@ public struct FolderSidebar: View {
                             Image(systemName: favorite.symbol)
                                 .brevFont(.body)
                                 .foregroundStyle(
-                                    FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme)
+                                    FolderSidebarIconTint.macOSRowColor(
+                                        for: favorite.role,
+                                        isSelected: isSelected,
+                                        in: theme
+                                    )
                                 )
                                 .frame(width: sidebarMetrics.iconWidth)
                         }
@@ -1494,9 +1504,87 @@ public struct FolderSidebar: View {
     }
 
     #if os(macOS)
-    /// Calm Apple-Mail-style collapsible account section header: renders each
-    /// account directly as a quiet muted footnote header without an outer
-    /// "Accounts" wrapper, revealing chevron and Add-account controls on hover.
+    /// The colour an account carries in the sidebar and as the message-list
+    /// dot (#405); nil with a single account.
+    private func accountCategory(for section: MailSourceSection) -> BrevCategoryColor? {
+        MailIdentityColorPolicy.sourceCategory(
+            sourceID: section.id,
+            orderedSourceIDs: sourceSections.map(\.id)
+        )
+    }
+
+    /// One card per account above the mailboxes, like Mimestream's account
+    /// switcher (#405). A card shows only that account's mailboxes; the
+    /// highlighted cards are the accounts whose mailboxes are showing.
+    private var accountCards: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 84), spacing: BrevSpacing.xs)],
+            alignment: .leading,
+            spacing: BrevSpacing.xs
+        ) {
+            ForEach(sourceSections) { section in
+                accountCard(section)
+            }
+        }
+    }
+
+    private func accountCard(_ section: MailSourceSection) -> some View {
+        let isShowing = expandedSourceIDs.contains(section.id)
+        let tint = theme.categoryColor(accountCategory(for: section) ?? .blue)
+        let label = SidebarAccountCardPresentation.shortLabel(title: section.title, email: section.mailbox.email)
+        let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
+        return Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+                expandedSourceIDs = [section.id]
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                HStack(alignment: .top, spacing: BrevSpacing.xs) {
+                    Text(verbatim: String(label.prefix(1)).uppercased())
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.bgPrimary.color)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(tint.color))
+                    Spacer(minLength: 0)
+                    if inboxUnread > 0 {
+                        Text(verbatim: "\(inboxUnread)")
+                            .brevFont(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
+                }
+                Text(verbatim: label)
+                    .brevFont(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(BrevSpacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                    .fill(isShowing ? theme.selection.color : theme.textPrimary.color.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
+                    .strokeBorder(theme.border.color.opacity(isShowing ? 0 : 0.6), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help("\(section.title)\n\(section.subtitle)")
+        .accessibilityLabel("\(section.title), \(section.subtitle)")
+        .accessibilityValue(
+            FolderSidebarAccessibility.accountHeaderValue(isExpanded: isShowing, unreadCount: inboxUnread)
+        )
+        .accessibilityHint(String(localized: "Shows only this account’s mailboxes", bundle: .module))
+    }
+
+    /// Calm collapsible account section header: renders each account directly
+    /// as a quiet muted footnote header without an outer "Accounts" wrapper,
+    /// revealing chevron and Add-account controls on hover. The dot before the
+    /// name is the account's colour (#405).
     private func accountSectionHeader(_ section: MailSourceSection, isFirstAccount: Bool) -> some View {
         let isExpanded = expandedSourceIDs.contains(section.id)
         let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
@@ -1509,6 +1597,12 @@ public struct FolderSidebar: View {
                     expandedSourceIDs = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
                 } label: {
                     HStack(spacing: BrevSpacing.xs) {
+                        if let category = accountCategory(for: section) {
+                            Circle()
+                                .fill(theme.categoryColor(category).color)
+                                .frame(width: 7, height: 7)
+                                .accessibilityHidden(true)
+                        }
                         Text(verbatim: section.title)
                             .brevFont(.footnote)
                             .fontWeight(.semibold)
@@ -2811,7 +2905,7 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private func roleIcon(for role: FolderRole, isSelected: Bool) -> some View {
         Image(systemName: systemImage(for: role))
-            .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
+            .foregroundStyle(FolderSidebarIconTint.macOSRowColor(for: role, isSelected: isSelected, in: theme))
             .brevFont(.body)
             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
     }

@@ -82,10 +82,18 @@ public struct RulesSection: View {
         }
         .listRowBackground(theme.bgPrimary.color)
         #else
-        rulesSourcePicker
+        if activeBackend != nil {
+            SettingsChipPicker(
+                label: String(localized: "Rules source", bundle: .module),
+                options: RulesTab.allCases,
+                title: \.title,
+                selection: $selectedTab
+            )
+        }
         #endif
     }
 
+    #if os(iOS)
     private var rulesSourcePicker: some View {
         Picker(String(localized: "Rules source", bundle: .module), selection: $selectedTab) {
             ForEach(RulesTab.allCases) { tab in
@@ -94,6 +102,7 @@ public struct RulesSection: View {
         }
         .pickerStyle(.segmented)
     }
+    #endif
 
     @ViewBuilder
     private func tabContent(for backend: any MailBackend) -> some View {
@@ -145,9 +154,15 @@ private struct ServerRulesPane: View {
     @State private var statusMessage: String?
 
     var body: some View {
-        SettingsRowStack(spacing: BrevSpacing.lg) {
+        SettingsGroupStack {
             capabilityGroup
+            #if os(macOS)
+            if isServerRulesSupported {
+                listGroup
+            }
+            #else
             listGroup
+            #endif
         }
         .task(id: backend.account.id) { await reload() }
         .sheet(item: $editorDraft) { draft in
@@ -211,7 +226,7 @@ private struct ServerRulesPane: View {
         SettingsGroup(
             title: String(localized: "Configured rules", bundle: .module),
             subtitle: String(
-                localized: "Each rule runs in order. Drag to reorder server-side rules via your provider.",
+                localized: "Rules run from top to bottom. Change the order on your provider's website.",
                 bundle: .module
             ),
             symbolName: "list.bullet.rectangle"
@@ -242,24 +257,30 @@ private struct ServerRulesPane: View {
                         tone: .info
                     )
                 } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(rules) { rule in
-                            ServerRuleRow(
-                                rule: rule,
-                                onToggle: { isEnabled in toggle(rule: rule, isEnabled: isEnabled) },
-                                onEdit: { editorDraft = ServerRuleEditorDraft(rule: rule) },
-                                onDelete: { pendingDeleteID = rule.id }
-                            )
-                        }
+                    SettingsList(rules) { rule in
+                        ServerRuleRow(
+                            rule: rule,
+                            onToggle: { isEnabled in toggle(rule: rule, isEnabled: isEnabled) },
+                            onEdit: { editorDraft = ServerRuleEditorDraft(rule: rule) },
+                            onDelete: { pendingDeleteID = rule.id }
+                        )
                     }
                 }
 
                 SettingsButtonRow {
-                    SettingsButton(String(localized: "Add rule", bundle: .module), style: .secondary) {
+                    SettingsButton(
+                        String(localized: "Add rule", bundle: .module),
+                        systemImage: SettingsButton.addSymbol,
+                        style: .secondary
+                    ) {
                         editorDraft = ServerRuleEditorDraft.newRule()
                     }
                     .disabled(!isServerRulesSupported)
-                    SettingsButton(String(localized: "Refresh", bundle: .module), style: .tertiary) {
+                    SettingsButton(
+                        String(localized: "Refresh", bundle: .module),
+                        systemImage: Self.refreshSymbol,
+                        style: .tertiary
+                    ) {
                         Task { await reload(force: true) }
                     }
                     .disabled(isLoading || !isServerRulesSupported)
@@ -276,15 +297,30 @@ private struct ServerRulesPane: View {
         }
     }
 
+    /// The refresh arrow of the macOS button; iOS rows carry text alone.
+    private static let refreshSymbol: String? = {
+        #if os(macOS)
+        "arrow.clockwise"
+        #else
+        nil
+        #endif
+    }()
+
+    /// iOS only: macOS hides the list when the account has no server rules.
+    @ViewBuilder
     private var notSupportedCallout: some View {
+        #if os(iOS)
         SettingsInfoCallout(
             symbolName: "exclamationmark.triangle",
             message: String(
-                localized: "Server rules are not supported by the current account's backend. The list below is read-only.",
+                localized: "Server rules are not supported by this account. The list below is read-only.",
                 bundle: .module
             ),
             tone: .warning
         )
+        #else
+        EmptyView()
+        #endif
     }
 
     private var deleteDialogBinding: Binding<Bool> {
@@ -382,23 +418,20 @@ private struct ServerRuleRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.sm) {
-                Toggle(
-                    rule.name,
+                SettingsSwitch(
+                    label: rule.name,
                     isOn: Binding(
                         get: { rule.isEnabled },
                         set: { onToggle($0) }
                     )
                 )
-                .toggleStyle(.switch)
-                .tint(theme.accent.color)
-                .labelsHidden()
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rule.name)
-                        .brevFont(.subheadline)
+                        .settingsListTitle()
                         .foregroundStyle(theme.textPrimary.color)
                     Text(conditionSummary)
-                        .brevFont(.caption)
+                        .settingsListDetail()
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
@@ -406,7 +439,10 @@ private struct ServerRuleRow: View {
                 Spacer(minLength: BrevSpacing.sm)
 
                 SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-                SettingsButton(String(localized: "Delete", bundle: .module), style: .destructive) { onDelete() }
+                SettingsDeleteButton(
+                    label: String(localized: "Delete rule \(rule.name)", bundle: .module),
+                    action: onDelete
+                )
             }
 
             HStack(spacing: BrevSpacing.xs) {
@@ -420,8 +456,9 @@ private struct ServerRuleRow: View {
                 }
             }
         }
+        #if os(iOS)
         .padding(BrevSpacing.md)
-        .settingsInlineSurface()
+        #endif
     }
 
     private var conditionSummary: String {
@@ -473,7 +510,7 @@ private struct LocalRulesPane: View {
     }
 
     var body: some View {
-        SettingsRowStack(spacing: BrevSpacing.lg) {
+        SettingsGroupStack {
             controlsGroup
             listGroup
         }
@@ -574,33 +611,35 @@ private struct LocalRulesPane: View {
                         tone: .info
                     )
                 } else {
-                    SettingsRowStack(spacing: BrevSpacing.xs) {
-                        ForEach(Array(settings.rules.enumerated()), id: \.element.id) { index, rule in
-                            LocalRuleRow(
-                                rule: rule,
-                                isFirst: index == 0,
-                                isLast: index == settings.rules.count - 1,
-                                onToggle: { isEnabled in
-                                    settings.setEnabled(isEnabled, id: rule.id)
-                                    persist()
-                                },
-                                onEdit: { editorDraft = LocalRuleEditorDraft(rule: rule) },
-                                onMoveUp: {
-                                    settings.moveUp(id: rule.id)
-                                    persist()
-                                },
-                                onMoveDown: {
-                                    settings.moveDown(id: rule.id)
-                                    persist()
-                                },
-                                onDelete: { pendingDeleteID = rule.id }
-                            )
-                        }
+                    SettingsList(settings.rules) { rule in
+                        LocalRuleRow(
+                            rule: rule,
+                            isFirst: rule.id == settings.rules.first?.id,
+                            isLast: rule.id == settings.rules.last?.id,
+                            onToggle: { isEnabled in
+                                settings.setEnabled(isEnabled, id: rule.id)
+                                persist()
+                            },
+                            onEdit: { editorDraft = LocalRuleEditorDraft(rule: rule) },
+                            onMoveUp: {
+                                settings.moveUp(id: rule.id)
+                                persist()
+                            },
+                            onMoveDown: {
+                                settings.moveDown(id: rule.id)
+                                persist()
+                            },
+                            onDelete: { pendingDeleteID = rule.id }
+                        )
                     }
                 }
 
                 SettingsButtonRow {
-                    SettingsButton(String(localized: "Add rule", bundle: .module), style: .secondary) {
+                    SettingsButton(
+                        String(localized: "Add rule", bundle: .module),
+                        systemImage: SettingsButton.addSymbol,
+                        style: .secondary
+                    ) {
                         editorDraft = LocalRuleEditorDraft.newRule()
                     }
                 }
@@ -741,45 +780,44 @@ struct LocalRuleRow: View {
                 enabledControl
                 details
                 Spacer(minLength: BrevSpacing.sm)
-                BrevIconButton(
+                SettingsIconButton(
                     systemName: "chevron.up",
-                    accessibilityLabel: "Move Rule Up",
-                    bundle: .module
+                    label: String(localized: "Move Rule Up", bundle: .module)
                 ) {
                     onMoveUp()
                 }
                 .disabled(isFirst)
-                BrevIconButton(
+                SettingsIconButton(
                     systemName: "chevron.down",
-                    accessibilityLabel: "Move Rule Down",
-                    bundle: .module
+                    label: String(localized: "Move Rule Down", bundle: .module)
                 ) {
                     onMoveDown()
                 }
                 .disabled(isLast)
                 SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) { onEdit() }
-                SettingsButton(String(localized: "Delete", bundle: .module), style: .destructive) { onDelete() }
+                SettingsDeleteButton(
+                    label: String(localized: "Delete rule \(rule.name)", bundle: .module),
+                    action: onDelete
+                )
             }
             #endif
         }
+        #if os(iOS)
         .padding(BrevSpacing.sm)
-        .settingsInlineSurface()
+        #endif
     }
 
     private var enabledControl: some View {
-        Toggle(rule.name, isOn: Binding(get: { rule.isEnabled }, set: { onToggle($0) }))
-            .toggleStyle(.switch)
-            .tint(theme.accent.color)
-            .labelsHidden()
+        SettingsSwitch(label: rule.name, isOn: Binding(get: { rule.isEnabled }, set: { onToggle($0) }))
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(rule.name)
-                .brevFont(.subheadline)
+                .settingsListTitle()
                 .foregroundStyle(theme.textPrimary.color)
             Text("\(conditionSummary) → \(actionSummary)", bundle: .module)
-                .brevFont(.caption)
+                .settingsListDetail()
                 .foregroundStyle(theme.textSecondary.color)
                 .lineLimit(1)
         }

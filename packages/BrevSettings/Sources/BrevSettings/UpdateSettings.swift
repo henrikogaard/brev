@@ -90,9 +90,9 @@ public enum UpdateCheckCadence: String, CaseIterable, Identifiable, Sendable, Co
     var subtitle: String {
         switch self {
         case .oncePerLaunch:
-            return String(localized: "Check the direct-download update feed when Brev opens.", bundle: .module)
+            return String(localized: "Look for updates each time Brev opens.", bundle: .module)
         case .weekly:
-            return String(localized: "Let Sparkle check in the background about once a week.", bundle: .module)
+            return String(localized: "Look for updates about once a week.", bundle: .module)
         case .manual:
             return String(localized: "Only check when you choose Check for Updates.", bundle: .module)
         }
@@ -127,9 +127,9 @@ public enum UpdateRing: String, Sendable, Codable, CaseIterable {
     public var subtitle: String {
         switch self {
         case .stable:
-            return String(localized: "Updates come from tagged releases.", bundle: .module)
+            return String(localized: "Tested releases.", bundle: .module)
         case .nightly:
-            return String(localized: "Built from main every night. Expect rough edges.", bundle: .module)
+            return String(localized: "A new test version every night. Expect rough edges.", bundle: .module)
         }
     }
 

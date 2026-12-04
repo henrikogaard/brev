@@ -268,17 +268,19 @@ struct UnifiedInboxListView: View {
 
     /// Precomputes account-dot colours once per list pass so each row does an O(1) lookup
     /// instead of re-sorting `sourceSections` per row (#306 slice 5).
-    private func makeAccountDotColorsByAccountID() -> [BrevAccount.ID: Color] {
-        let palette = theme.avatarPalette
-        let accounts = MessageListAccountDot.orderedAccountIDs(sourceSections.map(\.account.id))
-        guard accounts.count > 1, !palette.isEmpty else { return [:] }
-        var map: [BrevAccount.ID: Color] = [:]
-        map.reserveCapacity(accounts.count)
-        for accountID in accounts {
-            if let index = MessageListAccountDot.paletteIndex(
-                accountID: accountID, orderedAccountIDs: accounts, paletteCount: palette.count
+    /// Uses the category colours shared with the sidebar's account cards
+    /// (#405), keyed by mailbox source like the cards; the avatar palette is
+    /// grey in the monochrome themes.
+    private func makeAccountDotColorsBySourceID() -> [MailSourceID: Color] {
+        let sources = sourceSections.map(\.id)
+        guard Set(sources).count > 1 else { return [:] }
+        var map: [MailSourceID: Color] = [:]
+        map.reserveCapacity(sources.count)
+        for sourceID in sources {
+            if let category = MailIdentityColorPolicy.sourceCategory(
+                sourceID: sourceID, orderedSourceIDs: sources
             ) {
-                map[accountID] = palette[index].color
+                map[sourceID] = theme.categoryColor(category).color
             }
         }
         return map
@@ -562,7 +564,7 @@ struct UnifiedInboxListView: View {
                     }
                 } else {
                     let signInCodeSettings = signInCodeSettings
-                    let accountDotColorsByAccountID = makeAccountDotColorsByAccountID()
+                    let accountDotColorsBySourceID = makeAccountDotColorsBySourceID()
                     Group {
                         ScrollViewReader { proxy in
                             List {
@@ -571,14 +573,14 @@ struct UnifiedInboxListView: View {
                                         dateSectionHeaderRow(section)
                                         messageRows(
                                             section.visibleItems, presentation: presentation, selectedRowID: selectedRowID,
-                                            accountDotColorsByAccountID: accountDotColorsByAccountID,
+                                            accountDotColorsBySourceID: accountDotColorsBySourceID,
                                             signInCodeSettings: signInCodeSettings
                                         )
                                     }
                                 } else {
                                     messageRows(
                                         presentation.visibleItems, presentation: presentation, selectedRowID: selectedRowID,
-                                        accountDotColorsByAccountID: accountDotColorsByAccountID,
+                                        accountDotColorsBySourceID: accountDotColorsBySourceID,
                                         signInCodeSettings: signInCodeSettings
                                     )
                                 }
@@ -1781,7 +1783,7 @@ struct UnifiedInboxListView: View {
         _ items: [UnifiedInboxItem],
         presentation: UnifiedInboxPresentationSnapshot,
         selectedRowID: UnifiedInboxItem.ID?,
-        accountDotColorsByAccountID: [BrevAccount.ID: Color],
+        accountDotColorsBySourceID: [MailSourceID: Color],
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
         InlineThreadListRows(items: items, hasExpandedThreads: !expandedThreadKeys.isEmpty) { item in
@@ -1798,7 +1800,7 @@ struct UnifiedInboxListView: View {
                 threadKey: key,
                 threadCount: presentation.threadCounts[key] ?? 1,
                 selectedRowID: selectedRowID,
-                accountDotColor: accountDotColorsByAccountID[item.sourceID.accountID],
+                accountDotColor: accountDotColorsBySourceID[item.sourceID],
                 signInCodeSettings: signInCodeSettings
             )
         } childRow: { child in

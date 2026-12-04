@@ -202,6 +202,36 @@ struct SenderContextModelTests {
         #expect(snapshot.lastSeen == Self.date(day: 10))
     }
 
+    #if os(macOS)
+    @Test("a snapshot cached for one message lists the sender's others when another is opened (#405)")
+    func cachedSnapshotFollowsTheOpenMessage() {
+        let first = Self.makeHeader(
+            id: "a", fromName: "Ada Lovelace", fromEmail: "ada@example.com", subject: "First", date: Self.date(day: 3)
+        )
+        let second = Self.makeHeader(
+            id: "b", fromName: "Ada Lovelace", fromEmail: "ada@example.com", subject: "Second", date: Self.date(day: 2)
+        )
+        let third = Self.makeHeader(
+            id: "c", fromName: "Ada Lovelace", fromEmail: "ada@example.com", subject: "Third", date: Self.date(day: 1)
+        )
+        // Built while A was open, then served from the per-sender cache for B.
+        let cached = SenderContextSnapshotBuilder.make(
+            from: first,
+            matchingHeaders: [first, second, third],
+            contactDisplayName: nil,
+            folderNameByID: [:],
+            recentLimit: SenderContextRecentPolicy.storedLimit
+        )
+        let servedForSecond = cached.replacingSelectedIdentity(second)
+
+        #expect(SenderContextRecentPolicy.visible(cached.recent, openMessageID: first.id).map(\.id) == ["b", "c"])
+        #expect(
+            SenderContextRecentPolicy.visible(servedForSecond.recent, openMessageID: second.id).map(\.id)
+                == ["a", "c"]
+        )
+    }
+    #endif
+
     private static func makeHeader(
         id: String,
         fromName: String,

@@ -135,10 +135,10 @@ struct MailStorageSectionTests {
         #expect(presentation.title == "Reset & re-download local mail?")
         #expect(presentation.confirmTitle == "Reset & re-download")
         #expect(presentation.message.contains(MailStorageInfo.formattedSize(7680)))
-        #expect(presentation.message.contains("search index"))
-        #expect(presentation.message.contains("draft staging"))
-        #expect(presentation.message.contains("pending offline retries"))
-        #expect(presentation.message.contains("server mail stay untouched"))
+        // What is lost for good comes first; what is safe comes last.
+        #expect(presentation.message.contains("including drafts and changes that have not reached the server"))
+        #expect(presentation.message.contains("download your mail again"))
+        #expect(presentation.message.contains("Mail on the server, accounts, and settings are not affected"))
     }
 
     @Test("storage reset confirmation handles unknown local footprint")

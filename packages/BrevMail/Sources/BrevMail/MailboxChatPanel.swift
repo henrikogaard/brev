@@ -318,20 +318,14 @@ struct MailboxChatPanel: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            #if os(iOS)
-            // The sheet's navigation bar carries the title; the provider label
-            // stays as the first line of the panel.
+            // The sheet's navigation bar (iOS) or the AI Sidebar's tab (macOS,
+            // #405) carries the title; the provider label stays as the first
+            // line of the panel.
             if let transparencyLabel = aiBackend?.transparencyLabel {
                 Text(transparencyLabel)
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
             }
-            #else
-            MailContextSectionHeader(
-                title: String(localized: "Mailbox chat", bundle: .module),
-                trailing: aiBackend?.transparencyLabel
-            )
-            #endif
 
             HStack(spacing: BrevSpacing.sm) {
                 Text("Search scope", bundle: .module)

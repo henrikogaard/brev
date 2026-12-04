@@ -31,11 +31,21 @@ public struct SettingsMailbox: Equatable, Sendable, Identifiable {
 public struct SettingsMailboxContext: Equatable, Sendable {
     public let selectedSourceID: MailSourceID?
     public let mailboxes: [SettingsMailbox]
+    /// Every mailbox in the order its identity colour is handed out: the
+    /// sidebar's own first, then the hidden and turned off ones.
+    public let colorOrder: [MailSourceID]
 
-    /// Creates a context from the visible mail workspace.
-    public init(selectedSourceID: MailSourceID? = nil, mailboxes: [SettingsMailbox] = []) {
+    /// Creates a context from the visible mail workspace. `sidebarSourceIDs`
+    /// are the mailboxes the mail sidebar shows, in its order.
+    public init(
+        selectedSourceID: MailSourceID? = nil,
+        mailboxes: [SettingsMailbox] = [],
+        sidebarSourceIDs: [MailSourceID] = []
+    ) {
         self.selectedSourceID = selectedSourceID
         self.mailboxes = mailboxes
+        let shown = Set(sidebarSourceIDs)
+        colorOrder = sidebarSourceIDs + mailboxes.map(\.id).filter { !shown.contains($0) }
     }
 
     /// Follows a new Mail selection while retaining deliberate Settings choices during refresh.

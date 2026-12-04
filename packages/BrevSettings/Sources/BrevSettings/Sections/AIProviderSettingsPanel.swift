@@ -27,6 +27,10 @@ struct AIProviderSettingsPanel: View {
     @State private var isEditingProvider = false
     @State private var isWorking = false
     @State private var statusMessage: ProviderStatusMessage?
+    #if os(macOS)
+    @State private var isProviderOptionsExpanded = false
+    @State private var isProviderActionsExpanded = false
+    #endif
 
     private let settingsStore: SettingsPersistenceStore
     private let secretStore: any AIProviderSecretStore
@@ -68,6 +72,9 @@ struct AIProviderSettingsPanel: View {
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 onDeviceAppleIntelligenceCard
+                #if os(macOS)
+                BrevDivider()
+                #endif
                 providerContent
             }
             .task {
@@ -104,15 +111,23 @@ struct AIProviderSettingsPanel: View {
     private var onDeviceAppleIntelligenceCard: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                #if os(iOS)
                 Image(systemName: "cpu")
                     .foregroundStyle(
                         appleIntelligenceAvailability.isSelectable
                             ? theme.accent.color
                             : theme.textSecondary.color
                     )
+                #else
+                SettingsSymbol(symbolName: "cpu")
+                #endif
                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                     Text(OnDeviceAIPlatformLabel.appleIntelligenceDisplayName)
+                    #if os(iOS)
                         .brevFont(.headline)
+                    #else
+                        .brevFont(.body)
+                    #endif
                         .foregroundStyle(theme.textPrimary.color)
                     Text(appleIntelligenceAvailability.settingsStatusMessage)
                         .brevFont(.footnote)
@@ -134,8 +149,9 @@ struct AIProviderSettingsPanel: View {
                 }
             }
         }
+        #if os(iOS)
         .padding(BrevSpacing.md)
-        .settingsInlineSurface()
+        #endif
         .opacity(appleIntelligenceAvailability.isSelectable ? 1 : 0.72)
     }
 
@@ -163,14 +179,18 @@ struct AIProviderSettingsPanel: View {
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text("Set up a provider", bundle: .module)
+                #if os(macOS)
+                    .brevFont(.body)
+                #else
                     .brevFont(.headline)
+                #endif
                     .foregroundStyle(theme.textPrimary.color)
                 Text("Use OpenAI-compatible services, a self-hosted endpoint, or a local model such as Ollama.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
             }
 
-            SettingsButton(String(localized: "Choose provider", bundle: .module)) {
+            SettingsButton(String(localized: "Choose provider", bundle: .module), style: .primary) {
                 beginAddingProvider()
             }
             .disabled(isWorking)
@@ -187,7 +207,11 @@ struct AIProviderSettingsPanel: View {
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(selectedConfiguration?.displayName ?? String(localized: "Configured provider", bundle: .module))
+                #if os(macOS)
+                    .brevFont(.body)
+                #else
                     .brevFont(.headline)
+                #endif
                     .foregroundStyle(theme.textPrimary.color)
                 Text(selectedConfiguration?.transparencyLabel ?? draft.transparencyPreview)
                     .brevFont(.footnote)
@@ -200,8 +224,9 @@ struct AIProviderSettingsPanel: View {
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
             }
+            #if os(iOS)
             .padding(BrevSpacing.md)
-            .settingsInlineSurface()
+            #endif
 
             ViewThatFits(in: .horizontal) {
                 SettingsButtonRow {
@@ -209,7 +234,11 @@ struct AIProviderSettingsPanel: View {
                         isEditingProvider = true
                         statusMessage = nil
                     }
-                    SettingsButton(String(localized: "Add provider", bundle: .module), style: .secondary) {
+                    SettingsButton(
+                        String(localized: "Add provider", bundle: .module),
+                        systemImage: SettingsButton.addSymbol,
+                        style: .secondary
+                    ) {
                         beginAddingProvider()
                     }
                 }
@@ -219,7 +248,11 @@ struct AIProviderSettingsPanel: View {
                         isEditingProvider = true
                         statusMessage = nil
                     }
-                    SettingsButton(String(localized: "Add provider", bundle: .module), style: .secondary) {
+                    SettingsButton(
+                        String(localized: "Add provider", bundle: .module),
+                        systemImage: SettingsButton.addSymbol,
+                        style: .secondary
+                    ) {
                         beginAddingProvider()
                     }
                 }
@@ -337,19 +370,21 @@ struct AIProviderSettingsPanel: View {
                 )
             }
 
-            DisclosureGroup(String(localized: "Provider options", bundle: .module)) {
-                VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                    SettingsToggleRow(
-                        symbolName: "star",
-                        title: String(localized: "Default provider", bundle: .module),
-                        subtitle: String(localized: "Use this when an account has no override.", bundle: .module),
-                        isOn: $draft.isDefault
-                    )
-
-                    accountRoutingPicker
-                }
-                .padding(.top, BrevSpacing.sm)
+            #if os(macOS)
+            SettingsDisclosureRow(
+                symbolName: "slider.horizontal.3",
+                title: String(localized: "Provider options", bundle: .module),
+                isExpanded: $isProviderOptionsExpanded
+            )
+            if isProviderOptionsExpanded {
+                providerOptionsContent
             }
+            #else
+            DisclosureGroup(String(localized: "Provider options", bundle: .module)) {
+                providerOptionsContent
+                    .padding(.top, BrevSpacing.sm)
+            }
+            #endif
 
             validationMessages
             statusCallout
@@ -358,6 +393,19 @@ struct AIProviderSettingsPanel: View {
             if selectedProviderID != nil {
                 existingProviderActions
             }
+        }
+    }
+
+    private var providerOptionsContent: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            SettingsToggleRow(
+                symbolName: "star",
+                title: String(localized: "Default provider", bundle: .module),
+                subtitle: String(localized: "Use this when an account has no override.", bundle: .module),
+                isOn: $draft.isDefault
+            )
+
+            accountRoutingPicker
         }
     }
 
@@ -486,7 +534,7 @@ struct AIProviderSettingsPanel: View {
     }
 
     private var saveButton: some View {
-        SettingsButton(String(localized: "Save provider", bundle: .module)) {
+        SettingsButton(String(localized: "Save provider", bundle: .module), style: .primary) {
             Task { await saveDraft() }
         }
         .disabled(
@@ -503,22 +551,39 @@ struct AIProviderSettingsPanel: View {
         .disabled(isWorking)
     }
 
+    @ViewBuilder
     private var existingProviderActions: some View {
+        #if os(macOS)
+        SettingsDisclosureRow(
+            symbolName: "ellipsis.circle",
+            title: String(localized: "Provider actions", bundle: .module),
+            isExpanded: $isProviderActionsExpanded
+        )
+        if isProviderActionsExpanded {
+            providerActionsContent
+                .settingsStackedControl()
+        }
+        #else
         DisclosureGroup(String(localized: "Provider actions", bundle: .module)) {
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                SettingsButton(String(localized: "Restore preset", bundle: .module), style: .secondary) {
-                    draft.applyPreset(draft.kind)
-                    statusMessage = ProviderStatusMessage(
-                        message: String(localized: "Provider fields restored to the selected preset.", bundle: .module),
-                        tone: .info
-                    )
-                }
-                .disabled(isWorking)
+            providerActionsContent
+                .padding(.top, BrevSpacing.sm)
+        }
+        #endif
+    }
 
-                disableButton
-                deleteButton
+    private var providerActionsContent: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            SettingsButton(String(localized: "Restore preset", bundle: .module), style: .secondary) {
+                draft.applyPreset(draft.kind)
+                statusMessage = ProviderStatusMessage(
+                    message: String(localized: "Provider fields restored to the selected preset.", bundle: .module),
+                    tone: .info
+                )
             }
-            .padding(.top, BrevSpacing.sm)
+            .disabled(isWorking)
+
+            disableButton
+            deleteButton
         }
     }
 

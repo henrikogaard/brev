@@ -161,7 +161,7 @@ struct SecuritySection: View {
                     SettingsInfoCallout(
                         symbolName: "key.slash",
                         message: String(localized: "No local key material records yet.", bundle: .module),
-                        tone: .warning
+                        tone: .info
                     )
                 } else {
                     ForEach(sortedRecords) { record in
@@ -169,44 +169,59 @@ struct SecuritySection: View {
                     }
                 }
 
+                #if os(macOS)
+                SettingsDisclosureRow(
+                    symbolName: "key",
+                    title: String(localized: "Manage key material", bundle: .module),
+                    isExpanded: $showsKeyMaterialDetails
+                )
+                if showsKeyMaterialDetails {
+                    keyMaterialManagement
+                }
+                #else
                 DisclosureGroup(
                     String(localized: "Manage key material", bundle: .module),
                     isExpanded: $showsKeyMaterialDetails
                 ) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                        if !keyMaterialSettings.records.isEmpty {
-                            ForEach(sortedRecords) { record in
-                                recordRow(record)
-                            }
-
-                            BrevDivider()
-                        }
-
-                        draftEditor
-
-                        SettingsButtonRow {
-                            SettingsButton("Remove All S/MIME", style: .destructive, bundle: .module) {
-                                requestBulkDelete(.removeAllSMIME)
-                            }
-                            .disabled(!keyMaterialSettings.records.contains(where: { $0.family == .smime }))
-
-                            SettingsButton(String(localized: "Remove Everything", bundle: .module), style: .destructive) {
-                                requestBulkDelete(.removeAllMaterial)
-                            }
-                            .disabled(keyMaterialSettings.records.isEmpty)
-                        }
-
-                        if let materialOperationMessage {
-                            SettingsInfoCallout(
-                                symbolName: "key",
-                                message: materialOperationMessage,
-                                tone: .info
-                            )
-                        }
-                    }
-                    .padding(.top, BrevSpacing.sm)
+                    keyMaterialManagement
+                        .padding(.top, BrevSpacing.sm)
                 }
                 .brevFont(.caption)
+                #endif
+            }
+        }
+    }
+
+    private var keyMaterialManagement: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            if !keyMaterialSettings.records.isEmpty {
+                SettingsList(sortedRecords) { record in
+                    recordRow(record)
+                }
+
+                BrevDivider()
+            }
+
+            draftEditor
+
+            SettingsButtonRow {
+                SettingsButton("Remove All S/MIME", style: .destructive, bundle: .module) {
+                    requestBulkDelete(.removeAllSMIME)
+                }
+                .disabled(!keyMaterialSettings.records.contains(where: { $0.family == .smime }))
+
+                SettingsButton(String(localized: "Remove Everything", bundle: .module), style: .destructive) {
+                    requestBulkDelete(.removeAllMaterial)
+                }
+                .disabled(keyMaterialSettings.records.isEmpty)
+            }
+
+            if let materialOperationMessage {
+                SettingsInfoCallout(
+                    symbolName: "key",
+                    message: materialOperationMessage,
+                    tone: .info
+                )
             }
         }
     }
@@ -229,35 +244,50 @@ struct SecuritySection: View {
                     }
                 }
 
+                #if os(macOS)
+                SettingsDisclosureRow(
+                    symbolName: "slider.horizontal.3",
+                    title: String(localized: "Advanced", bundle: .module),
+                    isExpanded: $showsImportExportDetails
+                )
+                if showsImportExportDetails {
+                    importExportAdvancedRows
+                }
+                #else
                 DisclosureGroup(
                     String(localized: "Advanced", bundle: .module),
                     isExpanded: $showsImportExportDetails
                 ) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                        SettingsToggleRow(
-                            symbolName: "lock.open",
-                            title: String(localized: "Allow private material in exports", bundle: .module),
-                            subtitle: String(
-                                localized: "When enabled, exports may include private key material. Use only on secure devices.",
-                                bundle: .module
-                            ),
-                            isOn: importExportBinding(for: \.includePrivateMaterialInExport)
-                        )
-
-                        SettingsToggleRow(
-                            symbolName: "arrow.triangle.2.circlepath",
-                            title: String(localized: "Replace existing records on import", bundle: .module),
-                            subtitle: String(
-                                localized: "Allow importing over existing fingerprints instead of skipping duplicates.",
-                                bundle: .module
-                            ),
-                            isOn: importExportBinding(for: \.allowReplacingExistingMaterialOnImport)
-                        )
-                    }
-                    .padding(.top, BrevSpacing.sm)
+                    importExportAdvancedRows
+                        .padding(.top, BrevSpacing.sm)
                 }
                 .brevFont(.caption)
+                #endif
             }
+        }
+    }
+
+    private var importExportAdvancedRows: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            SettingsToggleRow(
+                symbolName: "lock.open",
+                title: String(localized: "Allow private material in exports", bundle: .module),
+                subtitle: String(
+                    localized: "When enabled, exports may include private key material. Use only on secure devices.",
+                    bundle: .module
+                ),
+                isOn: importExportBinding(for: \.includePrivateMaterialInExport)
+            )
+
+            SettingsToggleRow(
+                symbolName: "arrow.triangle.2.circlepath",
+                title: String(localized: "Replace existing records on import", bundle: .module),
+                subtitle: String(
+                    localized: "Allow importing over existing fingerprints instead of skipping duplicates.",
+                    bundle: .module
+                ),
+                isOn: importExportBinding(for: \.allowReplacingExistingMaterialOnImport)
+            )
         }
     }
 
@@ -300,7 +330,11 @@ struct SecuritySection: View {
                 Toggle(String(localized: "Can encrypt", bundle: .module), isOn: $draftRecord.canEncrypt)
                 Toggle(String(localized: "Private material", bundle: .module), isOn: $draftRecord.hasPrivateMaterial)
             }
+            #if os(macOS)
+            .toggleStyle(.checkbox)
+            #else
             .toggleStyle(.switch)
+            #endif
 
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 Text("Certificate payload (PEM, DER, or base64 PKCS#12)", bundle: .module)
@@ -308,9 +342,13 @@ struct SecuritySection: View {
                     .foregroundStyle(theme.textSecondary.color)
                 TextEditor(text: $draftMaterialPayload)
                     .frame(minHeight: 100)
+                #if os(macOS)
+                    .settingsEditorSurface()
+                #else
                     .padding(BrevSpacing.xs)
                     .background(theme.bgSecondary.color)
                     .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                #endif
             }
 
             if draftRecord.hasPrivateMaterial {
@@ -320,7 +358,11 @@ struct SecuritySection: View {
                 )
             }
 
-            SettingsButton(String(localized: "Add Record", bundle: .module), style: .secondary) {
+            SettingsButton(
+                String(localized: "Add Record", bundle: .module),
+                systemImage: SettingsButton.addSymbol,
+                style: .secondary
+            ) {
                 addDraftRecord()
             }
             .disabled(!draftRecord.isValid)
@@ -331,7 +373,7 @@ struct SecuritySection: View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.sm) {
                 Text(record.label)
-                    .brevFont(.subheadline)
+                    .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
                 Text("S/MIME", bundle: .module)
                     .brevFont(.caption)
@@ -346,7 +388,10 @@ struct SecuritySection: View {
                     exportMaterial(record: record)
                 }
 
-                SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
+                SettingsDeleteButton(
+                    title: String(localized: "Remove", bundle: .module),
+                    label: String(localized: "Remove \(record.label)", bundle: .module)
+                ) {
                     requestRemoveRecord(record)
                 }
             }
@@ -362,25 +407,30 @@ struct SecuritySection: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
         }
+        #if os(iOS)
         .padding(BrevSpacing.sm)
-        .settingsInlineSurface(cornerRadius: BrevRadius.sm)
+        #endif
     }
 
     /// Compact identity row: what is trusted stays visible while the
     /// fingerprint and per-record actions live in the detail disclosure.
     private func recordSummaryRow(_ record: SecurityKeyMaterialSettings.Record) -> some View {
         HStack(alignment: .top, spacing: BrevSpacing.sm) {
+            #if os(macOS)
+            SettingsSymbol(symbolName: "key")
+            #else
             Image(systemName: "key")
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(theme.textSecondary.color)
                 .frame(width: 18)
+            #endif
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(record.label)
-                    .brevFont(.subheadline)
+                    .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
                 Text(summaryDetail(for: record))
-                    .brevFont(.caption)
+                    .settingsListDetail()
                     .foregroundStyle(theme.textSecondary.color)
             }
 
@@ -644,9 +694,13 @@ struct SecurityMaterialExportPreviewSheet: View {
                 }
                 TextEditor(text: .constant(preview.payload))
                     .frame(minHeight: 220)
+                #if os(macOS)
+                    .settingsEditorSurface()
+                #else
                     .padding(BrevSpacing.xs)
                     .background(theme.bgSecondary.color)
                     .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                #endif
             }
             .padding(BrevSpacing.lg)
             .navigationTitle(String(localized: "Export Material", bundle: .module))

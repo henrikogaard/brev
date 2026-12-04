@@ -36,6 +36,24 @@ struct SenderContextSnapshot: Equatable, Sendable {
     var recent: [SenderContextRecentItem]
 }
 
+/// Which recent messages the sender panel lists (#405).
+///
+/// The open message is already in the reader, so it is left out — at display
+/// time, because snapshots are cached per sender and reused when another of the
+/// sender's messages is opened. The loader stores one row more than it shows so
+/// the list stays full after that row is dropped.
+enum SenderContextRecentPolicy {
+    /// Rows the panel shows.
+    static let visibleLimit = 8
+    /// Rows a snapshot keeps.
+    static let storedLimit = visibleLimit + 1
+
+    /// The rows to show while `openMessageID` is in the reader.
+    static func visible(_ recent: [SenderContextRecentItem], openMessageID: String) -> [SenderContextRecentItem] {
+        Array(recent.lazy.filter { $0.id != openMessageID }.prefix(visibleLimit))
+    }
+}
+
 enum SenderContextSnapshotBuilder {
     static func make(
         from selected: MessageHeader,

@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevThemes
 import Foundation
 
 /// Task destinations group stable leaf IDs without migrating saved preferences or deep links.
@@ -46,6 +47,23 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .syncStorage: "internaldrive"
         case .aboutUpdates: "info.circle"
         case .developer: "hammer"
+        }
+    }
+
+    /// The macOS sidebar icon's colour, so a category is found by colour as
+    /// well as by name, like the mailboxes in the mail window (#405). The
+    /// categories you rarely visit stay neutral.
+    var identityColor: BrevCategoryColor? {
+        switch self {
+        case .accountsConnections: .blue
+        case .appearance: .pink
+        case .mailboxesReading: .teal
+        case .writing: .green
+        case .notifications: .red
+        case .rulesOrganization: .orange
+        case .privacySecurity: .yellow
+        case .syncStorage: .purple
+        case .aboutUpdates, .developer: nil
         }
     }
 

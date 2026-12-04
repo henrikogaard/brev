@@ -123,46 +123,6 @@ struct MailContextColumnStateTests {
         #expect(cache.cachedValueSynchronously(for: key, now: t0.addingTimeInterval(5)) == snap)
     }
 
-    @Test("resizable panels preserve both minimum heights")
-    func resizablePanelsPreserveBothMinimumHeights() {
-        let availableHeight: CGFloat = 800
-
-        #expect(
-            MailContextPanelSplitPolicy.senderHeight(
-                preferred: 40,
-                available: availableHeight
-            ) == MailContextPanelSplitPolicy.senderMinimumHeight
-        )
-        #expect(
-            MailContextPanelSplitPolicy.senderHeight(
-                preferred: 900,
-                available: availableHeight
-            ) == availableHeight - MailContextPanelSplitPolicy.chatMinimumHeight
-        )
-    }
-
-    @Test("resizable panels share short inspector space without collapsing")
-    func resizablePanelsShareShortInspectorSpace() {
-        let availableHeight: CGFloat = 300
-
-        #expect(
-            MailContextPanelSplitPolicy.senderHeight(
-                preferred: MailContextPanelSplitPolicy.defaultSenderHeight,
-                available: availableHeight
-            ) == availableHeight / 2
-        )
-    }
-
-    @Test("resizing starts from the visible clamped divider height")
-    func resizablePanelsStartDraggingFromVisibleHeight() {
-        #expect(
-            MailContextPanelSplitPolicy.dragStartHeight(
-                preferred: 800,
-                available: 500
-            ) == 280
-        )
-    }
-
     @Test("empty state is reachable when sender search returns no headers")
     func emptyStateWhenSearchReturnsNoHeaders() {
         let selected = MessageHeader(

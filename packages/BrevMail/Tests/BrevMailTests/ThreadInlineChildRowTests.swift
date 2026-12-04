@@ -20,12 +20,14 @@ struct ThreadInlineChildRowTests {
     @Test("date label is derived from the injected reference date, not wall-clock now")
     func dateLabelUsesInjectedReferenceDate() {
         let header = Self.header
-        let fifteenDaysLater = header.date.addingTimeInterval(15 * 86400)
+        // A minute later reads as a time on macOS (#405) and as an age on iOS;
+        // thirty days later reads differently on both.
+        let aMinuteLater = header.date.addingTimeInterval(60)
         let thirtyDaysLater = header.date.addingTimeInterval(30 * 86400)
 
-        let labelAtFifteen = ThreadInlineChildRow.dateLabel(
+        let labelAMinuteLater = ThreadInlineChildRow.dateLabel(
             for: header,
-            referenceDate: fifteenDaysLater,
+            referenceDate: aMinuteLater,
             calendar: Self.calendar,
             locale: Self.locale,
             timeZone: Self.timeZone
@@ -39,10 +41,11 @@ struct ThreadInlineChildRowTests {
         )
 
         #expect(
-            labelAtFifteen == MessageListDatePresentation.label(
+            labelAMinuteLater == MessageListDatePresentation.label(
                 for: header.date,
                 showsAbsoluteArrivalTime: false,
-                referenceDate: fifteenDaysLater,
+                relativeStyle: MessageListDatePresentation.rowStyle,
+                referenceDate: aMinuteLater,
                 calendar: Self.calendar,
                 locale: Self.locale,
                 timeZone: Self.timeZone
@@ -50,7 +53,7 @@ struct ThreadInlineChildRowTests {
         )
         // The same message must label differently when the injected "now"
         // differs — proof the label cannot drift with the wall clock.
-        #expect(labelAtFifteen != labelAtThirty)
+        #expect(labelAMinuteLater != labelAtThirty)
     }
 
     private static let locale = Locale(identifier: "en_US")
