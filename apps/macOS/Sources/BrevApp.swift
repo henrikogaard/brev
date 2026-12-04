@@ -462,7 +462,7 @@ struct BrevApp: App {
             SettingsView(
                 accountStore: session.accountStore,
                 activeTheme: $session.theme,
-                activeAppIcon: appIconBinding,
+                activeAppIcon: $appIconVariant,
                 sectionAvailability: settingsSectionAvailability,
                 sectionRequest: $settingsSectionRequest,
                 initialAccounts: session.visibleBackends.map(\.account),
@@ -511,6 +511,13 @@ struct BrevApp: App {
                 },
                 backgroundIndexingModel: session.backgroundIndexing.statusModel
             )
+            // The stored binding plus `onChange`, not a closure-based
+            // `Binding(get:set:)`: macOS 27 crashed in that getter's main-actor
+            // check whenever Settings opened.
+            .onChange(of: appIconVariant) { _, variant in
+                AppIconPreferences.save(variant)
+                applyMacOSAppIcon(variant)
+            }
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)
             .brevHiddenWindowTitle()
@@ -693,17 +700,6 @@ struct BrevApp: App {
     private func consumePendingBrevURL() {
         guard let url = BrevMacOSAppDelegate.takePendingBrevURL() else { return }
         handleIncomingURL(url)
-    }
-
-    private var appIconBinding: Binding<AppIconVariant> {
-        Binding(
-            get: { appIconVariant },
-            set: { variant in
-                appIconVariant = variant
-                AppIconPreferences.save(variant)
-                applyMacOSAppIcon(variant)
-            }
-        )
     }
 
     private var settingsSectionAvailability: SettingsSectionAvailability {
