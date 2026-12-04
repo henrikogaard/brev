@@ -210,6 +210,20 @@ extension View {
     func brevMailPaneColumnWidth(_ width: MailPaneColumnWidth?) -> some View {
         modifier(MailPaneColumnWidthModifier(width: width))
     }
+
+    /// Stops a split-view column from handing its content's minimum height to AppKit (#407).
+    ///
+    /// A column's hosting view turns the content's size for a zero proposal
+    /// into its minimum-height constraint. Wrapping text held at full height
+    /// with `.fixedSize(horizontal: false, vertical: true)` measures one
+    /// character per line at that width: the empty reader's hint asked for
+    /// about 800 pt in English. In a shorter window the split views under the
+    /// AI Sidebar inspector re-ran constraint updates until AppKit stopped the
+    /// app at launch. With a zero minimum the column takes whatever height
+    /// the window gives it.
+    func brevMailPaneFlexibleHeight() -> some View {
+        frame(minHeight: 0, maxHeight: .infinity)
+    }
 }
 
 private struct MailPaneSurfaceModifier: ViewModifier {
