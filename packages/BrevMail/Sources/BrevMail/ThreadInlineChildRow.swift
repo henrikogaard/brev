@@ -212,6 +212,7 @@ struct ThreadInlineChildRow: View {
         MessageListDatePresentation.label(
             for: header.date,
             showsAbsoluteArrivalTime: false,
+            relativeStyle: MessageListDatePresentation.rowStyle,
             referenceDate: referenceDate,
             calendar: calendar,
             locale: locale,

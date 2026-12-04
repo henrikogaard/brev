@@ -129,11 +129,22 @@ enum FolderSidebarIconTint: Equatable, Sendable {
     case danger
     case neutral
 
-    /// Monochrome SF Symbol colour for macOS sidebar rows: soft muted tertiary
-    /// at rest and lifted to secondary when selected so primary mailbox labels
-    /// lead the visual hierarchy, harmonized with iOS/iPadOS and Apple Mail (#398).
+    /// Neutral SF Symbol colour for macOS sidebar rows that have no category
+    /// colour (custom folders, smart views, saved searches): soft muted
+    /// tertiary at rest and lifted to secondary when selected (#398).
     static func macOSRowColor(isSelected: Bool, in theme: BrevTheme) -> Color {
         isSelected ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.68)
+    }
+
+    /// macOS sidebar icon colour for a mailbox type (#405): the type's
+    /// category colour in every state, so a mailbox keeps its colour while
+    /// selected. Custom folders keep the neutral tint, which leaves the
+    /// coloured rows as the ones you navigate by.
+    static func macOSRowColor(for role: FolderRole?, isSelected: Bool, in theme: BrevTheme) -> Color {
+        guard let role, let category = MailIdentityColorPolicy.category(for: role) else {
+            return macOSRowColor(isSelected: isSelected, in: theme)
+        }
+        return theme.categoryColor(category).color
     }
 
     /// Semantic accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows,

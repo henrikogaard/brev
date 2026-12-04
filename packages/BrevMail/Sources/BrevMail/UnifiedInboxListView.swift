@@ -268,17 +268,18 @@ struct UnifiedInboxListView: View {
 
     /// Precomputes account-dot colours once per list pass so each row does an O(1) lookup
     /// instead of re-sorting `sourceSections` per row (#306 slice 5).
+    /// Uses the category colours shared with the sidebar's account cards
+    /// (#405); the avatar palette is grey in the monochrome themes.
     private func makeAccountDotColorsByAccountID() -> [BrevAccount.ID: Color] {
-        let palette = theme.avatarPalette
         let accounts = MessageListAccountDot.orderedAccountIDs(sourceSections.map(\.account.id))
-        guard accounts.count > 1, !palette.isEmpty else { return [:] }
+        guard accounts.count > 1 else { return [:] }
         var map: [BrevAccount.ID: Color] = [:]
         map.reserveCapacity(accounts.count)
         for accountID in accounts {
-            if let index = MessageListAccountDot.paletteIndex(
-                accountID: accountID, orderedAccountIDs: accounts, paletteCount: palette.count
+            if let category = MailIdentityColorPolicy.accountCategory(
+                accountID: accountID, orderedAccountIDs: accounts
             ) {
-                map[accountID] = palette[index].color
+                map[accountID] = theme.categoryColor(category).color
             }
         }
         return map

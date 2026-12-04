@@ -5190,6 +5190,19 @@ struct MessageListRowContentPresentation: Equatable, Sendable {
 }
 
 enum MessageListRowContentPolicy {
+    /// Whether the account dot on the avatar stands in for the account-name
+    /// line (#405). On macOS the dot carries the account in the same colour
+    /// as its sidebar card, so the row keeps three lines; the name moves to
+    /// the avatar's accessibility label. Without an avatar or a dot, and on
+    /// iOS, the line stays.
+    static func accountDotReplacesSourceLine(hasAccountDot: Bool, showsAvatar: Bool) -> Bool {
+        #if os(macOS)
+        hasAccountDot && showsAvatar
+        #else
+        false
+        #endif
+    }
+
     static func presentation(
         isCompactWidth: Bool,
         requestedPreviewLineCount: Int
@@ -5559,8 +5572,11 @@ struct MessageListRow: View {
                 )
                 .overlay(alignment: .bottomTrailing) { accountDot }
                 // The initials would be read before the sender's name (audit L10).
-                // The account name is already in the row's text.
-                .accessibilityHidden(true)
+                // The account name is in the row's text, or, when the dot
+                // replaces that line (#405), it is this element's label.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: replacesSourceLine ? (sourceContext ?? "") : ""))
+                .accessibilityHidden(!replacesSourceLine)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 senderMetadataHeader
@@ -5596,7 +5612,7 @@ struct MessageListRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 }
-                if contentPresentation.showsSourceContext, let sourceContext {
+                if contentPresentation.showsSourceContext, !replacesSourceLine, let sourceContext {
                     Text(sourceContext)
                         .font(fontFamily.font(size: max(12, textSize.captionPointSize)))
                         .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
@@ -5881,7 +5897,7 @@ struct MessageListRow: View {
                     labelChip(label)
                 }
                 if chips.overflowCount > 0 {
-                    labelChip("+\(chips.overflowCount)")
+                    labelChip("+\(chips.overflowCount)", isOverflow: true)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -5894,15 +5910,31 @@ struct MessageListRow: View {
         }
     }
 
-    private func labelChip(_ text: String) -> some View {
-        Text(text)
+    /// A label in its own colour (#405), so "Travel" reads the same in
+    /// every row. The "+2" overflow chip stays neutral.
+    private func labelChip(_ text: String, isOverflow: Bool = false) -> some View {
+        let category = MailIdentityColorPolicy.labelCategory(for: text)
+        return Text(text)
             .font(fontFamily.font(size: max(11, textSize.captionPointSize - 1)))
-            .foregroundStyle(theme.textSecondary.color)
+            .fontWeight(isOverflow ? .regular : .medium)
+            .foregroundStyle(isOverflow
+                ? theme.textSecondary.color
+                : theme.readableCategoryColor(category).color)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(Capsule().fill(theme.bgSecondary.color))
-            .overlay(Capsule().strokeBorder(theme.border.color, lineWidth: 0.5))
+            .background(Capsule().fill(isOverflow
+                ? theme.bgSecondary.color
+                : theme.categoryChipFill(category).color))
+            .overlay(Capsule().strokeBorder(theme.border.color.opacity(isOverflow ? 1 : 0), lineWidth: 0.5))
+    }
+
+    /// Whether the avatar's account dot stands in for the account-name line.
+    private var replacesSourceLine: Bool {
+        MessageListRowContentPolicy.accountDotReplacesSourceLine(
+            hasAccountDot: accountDotColor != nil,
+            showsAvatar: showAvatar && !usesAccessibilityLayout
+        )
     }
 
     @ViewBuilder
@@ -5911,6 +5943,7 @@ struct MessageListRow: View {
         let spokenDate = MessageListDatePresentation.accessibilityLabel(
             for: header.date,
             showsAbsoluteArrivalTime: showsAbsoluteArrivalTime,
+            relativeStyle: MessageListDatePresentation.rowStyle,
             referenceDate: now,
             calendar: calendar,
             locale: locale,
@@ -5919,7 +5952,7 @@ struct MessageListRow: View {
         let compactDate = MessageListDatePresentation.label(
             for: header.date,
             showsAbsoluteArrivalTime: showsAbsoluteArrivalTime,
-            relativeStyle: .compact,
+            relativeStyle: MessageListDatePresentation.rowStyle,
             referenceDate: now,
             calendar: calendar,
             locale: locale,

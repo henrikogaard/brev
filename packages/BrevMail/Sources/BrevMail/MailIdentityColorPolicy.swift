@@ -1,0 +1,87 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevBackend
+import BrevThemes
+import Foundation
+
+/// Which category colour identifies a mailbox type, a label or an account (#405).
+///
+/// Colour carries identity only. Read state, selection and status keep their
+/// own tokens, so a coloured icon never doubles as a warning.
+enum MailIdentityColorPolicy {
+    /// The colour of a system mailbox; nil keeps custom folders neutral so the
+    /// coloured rows stay the ones you navigate by.
+    static func category(for role: FolderRole) -> BrevCategoryColor? {
+        switch role {
+        case .inbox: .blue
+        case .sent: .green
+        case .drafts: .teal
+        case .trash: .red
+        case .spam: .orange
+        case .archive, .allMail: .purple
+        case .snoozed, .scheduled: .pink
+        case .starred: .yellow
+        case .custom: nil
+        }
+    }
+
+    /// A label's colour, fixed by its lowercased name.
+    ///
+    /// FNV-1a rather than `hashValue`, whose seed changes on every launch;
+    /// folding the high half in spreads short names across all eight slots.
+    static func labelCategory(for label: String) -> BrevCategoryColor {
+        var hash: UInt32 = 0x811C_9DC5
+        for byte in label.lowercased().utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 0x0100_0193
+        }
+        let folded = (hash >> 16) ^ hash
+        let cases = BrevCategoryColor.allCases
+        return cases[Int(folded % UInt32(cases.count))]
+    }
+
+    /// An account's colour by its position in the sidebar; nil with a single
+    /// account, where a colour would tell nothing apart.
+    static func accountCategory(accountID: String, orderedAccountIDs: [String]) -> BrevCategoryColor? {
+        let order = BrevCategoryColor.accountOrder
+        return MessageListAccountDot.paletteIndex(
+            accountID: accountID,
+            orderedAccountIDs: orderedAccountIDs,
+            paletteCount: order.count
+        ).map { order[$0] }
+    }
+}
+
+/// The account cards at the top of the macOS sidebar (#405).
+enum SidebarAccountCardPresentation {
+    /// One account needs no switcher.
+    static func showsCards(accountCount: Int) -> Bool {
+        accountCount > 1
+    }
+
+    /// The card's short name: the qualifier in "Name (work)" when there is
+    /// one, since accounts often share the owner's name; otherwise the name,
+    /// and the address when the name is blank.
+    static func shortLabel(title: String, email: String) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasSuffix(")"),
+           let open = trimmed.lastIndex(of: "(") {
+            let qualifier = trimmed[trimmed.index(after: open) ..< trimmed.index(before: trimmed.endIndex)]
+                .trimmingCharacters(in: .whitespaces)
+            if !qualifier.isEmpty {
+                return qualifier.prefix(1).uppercased() + qualifier.dropFirst()
+            }
+        }
+        return trimmed.isEmpty ? email : trimmed
+    }
+}
