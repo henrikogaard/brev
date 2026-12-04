@@ -588,25 +588,33 @@ struct MailContextInspectorModifier: ViewModifier {
                     .brevMailFallbackToolbar {
                         // The tabs own the inspector's toolbar row, the way the
                         // list's title owns its column's (#405). Under the
-                        // toolbar they floated in an empty band.
+                        // toolbar they floated in an empty band. Only while the
+                        // column is open: SwiftUI keeps an inspector's toolbar
+                        // items when it closes (that is how the toggle stays),
+                        // and the tabs then crowded the reader's toolbar into
+                        // its overflow menu.
                         #if compiler(>=6.2)
                         if #available(macOS 26.0, *) {
-                            ToolbarItem(placement: .primaryAction) {
-                                // Lines the first pill up with the column's
-                                // content edge below the toolbar.
-                                MailContextTabBar(selection: $selectedTab)
-                                    .padding(.leading, BrevSpacing.xs)
+                            if isPresented {
+                                ToolbarItem(placement: .primaryAction) {
+                                    // Lines the first pill up with the column's
+                                    // content edge below the toolbar.
+                                    MailContextTabBar(selection: $selectedTab)
+                                        .padding(.leading, BrevSpacing.xs)
+                                }
+                                .sharedBackgroundVisibility(.hidden)
                             }
-                            .sharedBackgroundVisibility(.hidden)
                             ToolbarSpacer(.flexible, placement: .primaryAction)
-                        } else {
+                        } else if isPresented {
                             ToolbarItem(placement: .primaryAction) {
                                 MailContextTabBar(selection: $selectedTab)
                             }
                         }
                         #else
-                        ToolbarItem(placement: .primaryAction) {
-                            MailContextTabBar(selection: $selectedTab)
+                        if isPresented {
+                            ToolbarItem(placement: .primaryAction) {
+                                MailContextTabBar(selection: $selectedTab)
+                            }
                         }
                         #endif
                         // Flat like the reader actions beside it (#405).
