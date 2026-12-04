@@ -118,43 +118,32 @@ struct MailContextColumn: View {
                 )
                 .frame(maxHeight: .infinity)
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    unconfiguredChatFooter
-                    Spacer(minLength: 0)
-                }
+                unconfiguredChatState
             }
         }
     }
 
-    private var unconfiguredChatFooter: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            HStack(spacing: BrevSpacing.xs) {
-                Image(systemName: "sparkles")
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .accessibilityHidden(true)
+    /// The Mailbox chat tab before an AI provider is set up: a centred empty
+    /// state like the Sender tab's, with setup as its one action (#405).
+    private var unconfiguredChatState: some View {
+        ContentUnavailableView {
+            Label {
                 Text("Mailbox chat", bundle: .module)
-                    .brevFont(.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer(minLength: BrevSpacing.xs)
-                if let onOpenSettings {
-                    Button(String(localized: "Set Up Provider…", bundle: .module)) {
-                        onOpenSettings()
-                    }
-                    .buttonStyle(.borderless)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.accent.color)
-                    .fixedSize(horizontal: true, vertical: false)
+            } icon: {
+                Image(systemName: "sparkles")
+            }
+            .foregroundStyle(theme.textPrimary.color)
+        } description: {
+            Text("Mailbox chat needs an AI provider for this account.", bundle: .module)
+                .foregroundStyle(theme.textSecondary.color)
+        } actions: {
+            if let onOpenSettings {
+                Button(String(localized: "Set Up Provider…", bundle: .module)) {
+                    onOpenSettings()
                 }
             }
-            Text("Mailbox chat needs an AI provider for this account.", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var senderLoadTaskID: String {

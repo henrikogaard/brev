@@ -5924,8 +5924,8 @@ struct MessageListRow: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(Capsule().fill(isOverflow
-                ? theme.bgSecondary.color
-                : theme.categoryChipFill(category).color))
+                    ? theme.bgSecondary.color
+                    : theme.categoryChipFill(category).color))
             .overlay(Capsule().strokeBorder(theme.border.color.opacity(isOverflow ? 1 : 0), lineWidth: 0.5))
     }
 
