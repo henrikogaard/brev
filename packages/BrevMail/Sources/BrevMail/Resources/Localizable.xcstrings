@@ -18830,6 +18830,39 @@
           }
         }
       }
+    },
+    "Show Sidebar": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis sidepanel"
+          }
+        }
+      }
+    },
+    "Hide Sidebar": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjul sidepanel"
+          }
+        }
+      }
+    },
+    "Opens Mailbox chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpner postkassechat"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

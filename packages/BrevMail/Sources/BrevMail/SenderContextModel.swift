@@ -50,16 +50,22 @@ enum SenderContextSnapshotBuilder {
             }
             return lhs.date > rhs.date
         }
-        let recent = sortedHeaders.prefix(max(0, recentLimit)).map { header in
-            SenderContextRecentItem(
-                id: header.id,
-                folderID: header.folderID,
-                subject: normalizedSubject(header.subject),
-                date: header.date,
-                folderName: folderNameByID[header.folderID],
-                sourceID: nil
-            )
-        }
+        // The open message is already in the reader beside the panel, so
+        // "Recent mail" lists the sender's other mail (#405). The counts and
+        // seen dates below still use every match.
+        let recent = sortedHeaders.lazy
+            .filter { $0.id != selected.id }
+            .prefix(max(0, recentLimit))
+            .map { header in
+                SenderContextRecentItem(
+                    id: header.id,
+                    folderID: header.folderID,
+                    subject: normalizedSubject(header.subject),
+                    date: header.date,
+                    folderName: folderNameByID[header.folderID],
+                    sourceID: nil
+                )
+            }
 
         return SenderContextSnapshot(
             identity: SenderContextIdentity(

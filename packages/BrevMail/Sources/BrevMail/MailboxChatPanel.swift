@@ -160,6 +160,19 @@ enum MailboxChatComposerPolicy {
     /// it will not take. The notice above carries the full explanation and the
     /// action; the placeholder restates the short version next to the field
     /// that notice disables.
+    /// What the chat is about in its prompt: "this sender", "this folder" or
+    /// "all folders". Shared with the Sender tab's ask entry (#405).
+    static func promptSubject(for scope: MailboxChatScope) -> String {
+        switch scope {
+        case .sender:
+            String(localized: "this sender", bundle: .module)
+        case .folder:
+            String(localized: "thisFolder.lower", bundle: .module)
+        case .account:
+            String(localized: "allFolders.lower", bundle: .module)
+        }
+    }
+
     static func placeholder(
         subject: String,
         disabledReason: MailboxChatDisabledReason?
@@ -934,14 +947,7 @@ struct MailboxChatPanel: View {
     }
 
     private var scopePromptSubject: String {
-        switch effectiveScope ?? scope {
-        case .sender:
-            return String(localized: "this sender", bundle: .module)
-        case .folder:
-            return String(localized: "thisFolder.lower", bundle: .module)
-        case .account:
-            return String(localized: "allFolders.lower", bundle: .module)
-        }
+        MailboxChatComposerPolicy.promptSubject(for: effectiveScope ?? scope)
     }
 
     private func send() async {

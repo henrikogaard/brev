@@ -124,8 +124,9 @@ struct SenderContextLoaderTests {
         #expect(snapshot.messageCount == 4)
         #expect(snapshot.firstSeen == Self.date(day: 2))
         #expect(snapshot.lastSeen == Self.date(day: 5))
-        #expect(snapshot.recent.map { $0.id } == ["inbox-1", "selected", "sent-1", "archive-1"])
-        #expect(snapshot.recent.map { $0.folderName } == ["Inbox", "Archive", "Sent", "Archive"])
+        // The open message is left out of "Recent mail" (#405); the count keeps it.
+        #expect(snapshot.recent.map { $0.id } == ["inbox-1", "sent-1", "archive-1"])
+        #expect(snapshot.recent.map { $0.folderName } == ["Inbox", "Sent", "Archive"])
         #expect(snapshot.recent.allSatisfy { $0.sourceID == sourceID })
     }
 
@@ -167,7 +168,7 @@ struct SenderContextLoaderTests {
         let snapshot = try result.get()
         #expect(snapshot.identity.contactDisplayName == nil)
         #expect(snapshot.messageCount == 2)
-        #expect(snapshot.recent.map { $0.folderName } == [nil, nil])
+        #expect(snapshot.recent.map { $0.folderName } == [nil])
         #expect(snapshot.recent.allSatisfy { $0.sourceID == nil })
     }
 

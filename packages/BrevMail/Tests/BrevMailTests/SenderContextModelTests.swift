@@ -43,7 +43,7 @@ struct SenderContextModelTests {
         )
     }
 
-    @Test("builder sorts recent headers by date, caps to eight, and normalizes blank subjects")
+    @Test("builder sorts recent headers by date, leaves out the open message, caps to eight, and normalizes blank subjects")
     func builderSortsCapsAndNormalizesRecentItems() {
         let selected = Self.makeHeader(
             id: "selected",
@@ -144,10 +144,11 @@ struct SenderContextModelTests {
             ]
         )
 
+        // The open message is already in the reader, so "Recent mail" starts
+        // with the sender's other mail (#405); counts still include it.
         #expect(snapshot.recent.count == 8)
         #expect(
             snapshot.recent.map(\.id) == [
-                "selected",
                 "m-9",
                 "m-8",
                 "m-7",
@@ -155,11 +156,12 @@ struct SenderContextModelTests {
                 "m-5",
                 "m-4",
                 "m-3",
+                "m-2",
             ]
         )
-        #expect(snapshot.recent[0].folderName == "Archive")
-        #expect(snapshot.recent[1].folderName == "Inbox")
-        #expect(snapshot.recent[4].folderName == "Sent")
+        #expect(snapshot.recent[0].folderName == "Inbox")
+        #expect(snapshot.recent[3].folderName == "Sent")
+        #expect(snapshot.messageCount == headers.count)
         #expect(snapshot.recent.allSatisfy { $0.sourceID == nil })
 
         let blankSubjectSnapshot = SenderContextSnapshotBuilder.make(

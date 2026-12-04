@@ -232,16 +232,20 @@ struct SenderContextPanel: View {
                 if let contactDisplayName,
                    contactDisplayName != displayName {
                     Text(displayName)
-                        .brevFont(.caption)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
 
+                // Middle truncation keeps the domain, which is what tells
+                // senders apart; the tooltip has the whole address (#405).
                 Text(email)
-                    .brevFont(.caption)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .textSelection(.enabled)
+                    .help(email)
             }
 
             Spacer(minLength: 0)
@@ -261,10 +265,14 @@ struct SenderContextPanel: View {
             )
             if let snapshot, let summary = relationshipSummary(for: snapshot) {
                 Text(verbatim: summary)
-                    .brevFont(.caption)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // Actions are the card's footer, set off by a rule and in the
+            // accent, so they read as controls rather than one more line of
+            // facts (Canary's "Show Emails" row).
+            MailContextDivider()
             actionsSection(for: header)
         }
         .padding(BrevSpacing.md)
@@ -301,7 +309,7 @@ struct SenderContextPanel: View {
                     HStack(alignment: .top, spacing: BrevSpacing.sm) {
                         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             Text(item.subject)
-                                .brevFont(.subheadline)
+                                .brevFont(.body)
                                 .foregroundStyle(theme.textPrimary.color)
                                 .multilineTextAlignment(.leading)
                                 .lineLimit(2)
@@ -313,7 +321,7 @@ struct SenderContextPanel: View {
                                     Text(folderName)
                                 }
                             }
-                            .brevFont(.caption)
+                            .brevFont(.callout)
                             .foregroundStyle(theme.textSecondary.color)
                             .lineLimit(1)
                         }
@@ -376,15 +384,16 @@ struct SenderContextPanel: View {
         return Button(action: action) {
             HStack(spacing: BrevSpacing.sm) {
                 Image(systemName: systemImage)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: 16, alignment: .center)
+                    .brevFont(.body)
+                    .frame(width: 18, alignment: .center)
                 Text(title)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textPrimary.color)
+                    .brevFont(.body)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
+            // The accent is for things you can act on (see MailContextChrome);
+            // monochrome themes take their semantic info accent instead (#398).
+            .foregroundStyle(MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color)
             .padding(.vertical, BrevSpacing.xs)
             .padding(.horizontal, BrevSpacing.sm)
             .background(

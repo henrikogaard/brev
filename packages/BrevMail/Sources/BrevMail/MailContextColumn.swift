@@ -44,14 +44,19 @@ struct MailContextColumn: View {
     var onOpenSettings: (() -> Void)?
     /// Shared contact-cache actions for the sender panel (#10).
     var contactActions: MailSenderContactActions?
+    /// Set by a host that shows the tabs in its own toolbar (the inspector);
+    /// nil draws them at the top of the column.
+    var tabSelection: Binding<MailContextColumnTab>?
 
     @State private var senderPanelState: SenderContextPanelState = .idle
     @State private var senderLoadGeneration = 0
     @State private var lastSenderSelectionChangeAt: Date?
-    // Scene-scoped so each mail window keeps its own tab.
-    @SceneStorage("mail.context.tab")
-    private var selectedTab = MailContextColumnTab.sender
+    @State private var inlineTab = MailContextColumnTab.sender
     private let senderContextCache = SenderContextSnapshotCache.shared
+
+    private var activeTab: Binding<MailContextColumnTab> {
+        tabSelection ?? $inlineTab
+    }
 
     var body: some View {
         // No title row. The column labelled itself "AI Sidebar" directly under a
@@ -64,7 +69,12 @@ struct MailContextColumn: View {
         // the full height, and the chat no longer starts in a sliver under a
         // long sender history.
         VStack(spacing: 0) {
-            MailContextTabBar(selection: $selectedTab)
+            if tabSelection == nil {
+                MailContextTabBar(selection: $inlineTab)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.vertical, BrevSpacing.xs)
+            }
             // The GeometryReader hands each tab an exact size. Without it the chat's
             // scope chips (`ViewThatFits` over fixed-size chips) report their
             // ideal width up to the inspector's split view, and AppKit loops
@@ -76,8 +86,11 @@ struct MailContextColumn: View {
         }
         // Keep SwiftUI's native full-height inspector layout so AppKit gives
         // the inspector its own toolbar section instead of letting reader
-        // message actions cross the inspector's leading divider.
-        .background(theme.bgSecondary.color.ignoresSafeArea())
+        // message actions cross the inspector's leading divider. The surface is
+        // the mailbox sidebar's (#405): an opaque bgSecondary made this the
+        // brightest pane in the window, even over the toolbar band.
+        .brevMacSidebarPaneSurface()
+        .overlay(alignment: .leading) { MailContextColumnLeadingEdge() }
         .accessibilityLabel(MailContextColumnVisibility.toolbarLabel)
         .task(id: senderLoadTaskID) {
             await loadSenderContext()
@@ -98,6 +111,9 @@ struct MailContextColumn: View {
                     onShowAllFromSender: onShowAllFromSender,
                     contactActions: contactActions
                 )
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    askEntry
+                }
             }
             tabPane(.chat) {
                 if aiBackend != nil {
@@ -128,7 +144,7 @@ struct MailContextColumn: View {
         _ tab: MailContextColumnTab,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let isSelected = selectedTab == tab
+        let isSelected = activeTab.wrappedValue == tab
         return content()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .opacity(isSelected ? 1 : 0)
@@ -137,26 +153,70 @@ struct MailContextColumn: View {
             .accessibilityHidden(!isSelected)
     }
 
-    /// The Mailbox chat tab before an AI provider is set up: a centred empty
-    /// state like the Sender tab's, with setup as its one action (#405).
-    private var unconfiguredChatState: some View {
-        ContentUnavailableView {
-            Label {
-                Text("Mailbox chat", bundle: .module)
-            } icon: {
+    /// The foot of the Sender tab: a one-line field, level with the reader's
+    /// reply field, that opens Mailbox chat (#405). It gives the column a
+    /// bottom edge the way Canary's "Ask me anything" field does, instead of
+    /// ending wherever the sender's recent mail runs out.
+    private var askEntry: some View {
+        let prompt = aiBackend == nil
+            ? String(localized: "Set up an AI provider to ask", bundle: .module)
+            : MailboxChatComposerPolicy.placeholder(
+                subject: MailboxChatComposerPolicy.promptSubject(for: mailboxChatScope),
+                disabledReason: nil
+            )
+        return Button {
+            activeTab.wrappedValue = .chat
+        } label: {
+            HStack(spacing: BrevSpacing.sm) {
                 Image(systemName: "sparkles")
+                    .accessibilityHidden(true)
+                Text(verbatim: prompt)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(theme.textPrimary.color)
-        } description: {
+            .brevFont(.body)
+            .foregroundStyle(theme.textTertiary.color)
+            .padding(.horizontal, BrevSpacing.sm)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .fill(theme.bgPrimary.color.opacity(0.85))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .stroke(BrevSeparator.color(for: theme, opacity: BrevSeparator.edgeOpacity), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
+        .accessibilityLabel(prompt)
+        .accessibilityHint(String(localized: "Opens Mailbox chat", bundle: .module))
+    }
+
+    /// The Mailbox chat tab before an AI provider is set up: what is missing
+    /// and the one action that fixes it (#405). The tab above already names
+    /// the panel, so the state does not repeat "Mailbox chat" as a title.
+    private var unconfiguredChatState: some View {
+        VStack(spacing: BrevSpacing.md) {
+            Image(systemName: "sparkles")
+                .brevFont(.largeTitle)
+                .foregroundStyle(theme.textTertiary.color)
+                .accessibilityHidden(true)
             Text("Mailbox chat needs an AI provider for this account.", bundle: .module)
+                .brevFont(.body)
                 .foregroundStyle(theme.textSecondary.color)
-        } actions: {
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             if let onOpenSettings {
-                Button(String(localized: "Set Up Provider…", bundle: .module)) {
+                BrevButton(verbatim: String(localized: "Set Up Provider…", bundle: .module)) {
                     onOpenSettings()
                 }
             }
         }
+        .padding(.horizontal, BrevSpacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -314,39 +374,48 @@ enum MailContextColumnTab: String, CaseIterable, Sendable {
     }
 }
 
-/// Text tabs with an underline, in the column's own type rather than a
-/// system segmented control (#405).
+/// The AI Sidebar's two tabs as Brev's soft pills (#306, #405), the same
+/// selection the message list's category tabs use. Weight stays constant so a
+/// label does not widen and push its neighbour when selected.
 struct MailContextTabBar: View {
-    @Environment(\.brevTheme) private var theme
     @Binding var selection: MailContextColumnTab
 
     var body: some View {
-        HStack(spacing: BrevSpacing.lg) {
+        HStack(spacing: BrevSpacing.xs) {
             ForEach(MailContextColumnTab.allCases, id: \.self) { tab in
                 let isSelected = selection == tab
                 Button {
                     selection = tab
                 } label: {
                     Text(verbatim: tab.title)
-                        .brevFont(.subheadline)
-                        .fontWeight(isSelected ? .semibold : .regular)
-                        .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
-                        .padding(.vertical, BrevSpacing.sm)
-                        .overlay(alignment: .bottom) {
-                            Capsule()
-                                .fill(isSelected ? theme.textPrimary.color : Color.clear)
-                                .frame(height: 2)
-                        }
-                        .contentShape(Rectangle())
+                        .brevFont(.callout)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .brevChip(selected: isSelected)
+                        .fixedSize()
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .overlay(alignment: .bottom) { MailContextDivider() }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// The hairline between the reader and the AI Sidebar. The list and reader
+/// already meet at one; the inspector's edge had only a change of grey (#405).
+private struct MailContextColumnLeadingEdge: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(BrevSeparator.color(for: theme, opacity: MailContextSeparator.edgeOpacity))
+            .frame(width: 1 / max(displayScale, 1))
+            .frame(maxHeight: .infinity)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 
@@ -459,6 +528,11 @@ struct MailContextInspectorModifier: ViewModifier {
     var onOpenSettings: (() -> Void)?
     var contactActions: MailSenderContactActions?
 
+    // Scene-scoped so each mail window keeps its own tab. Held here because the
+    // tabs sit in the inspector's toolbar section, outside the column (#405).
+    @SceneStorage("mail.context.tab")
+    private var selectedTab = MailContextColumnTab.sender
+
     @ViewBuilder
     private var toggleButton: some View {
         let title = isPresented
@@ -501,7 +575,8 @@ struct MailContextInspectorModifier: ViewModifier {
                         onOpenMessage: onOpenMessage,
                         onShowAllFromSender: onShowAllFromSender,
                         onOpenSettings: onOpenSettings,
-                        contactActions: contactActions
+                        contactActions: contactActions,
+                        tabSelection: $selectedTab
                     )
                     .inspectorColumnWidth(
                         min: width.minimum,
@@ -509,9 +584,24 @@ struct MailContextInspectorModifier: ViewModifier {
                         max: width.maximum
                     )
                     .brevMailFallbackToolbar {
+                        // The tabs own the inspector's toolbar row, the way the
+                        // list's title owns its column's (#405). Under the
+                        // toolbar they floated in an empty band.
                         #if compiler(>=6.2)
                         if #available(macOS 26.0, *) {
+                            ToolbarItem(placement: .primaryAction) {
+                                MailContextTabBar(selection: $selectedTab)
+                            }
+                            .sharedBackgroundVisibility(.hidden)
                             ToolbarSpacer(.flexible, placement: .primaryAction)
+                        } else {
+                            ToolbarItem(placement: .primaryAction) {
+                                MailContextTabBar(selection: $selectedTab)
+                            }
+                        }
+                        #else
+                        ToolbarItem(placement: .primaryAction) {
+                            MailContextTabBar(selection: $selectedTab)
                         }
                         #endif
                         // Flat like the reader actions beside it (#405).
