@@ -28,9 +28,11 @@ struct NavigationSelectionProfileHandshakeTests {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let notification = "eu.brevmail.brev.profile.test.\(UUID().uuidString)"
+        // Returns as soon as the notification arrives; the generous timeout only
+        // covers late resumption under a loaded parallel test run.
         let waiter = Task {
             try await NavigationSelectionProfileHandshake.awaitTracer(
-                directory: directory, notification: notification, timeout: .seconds(5)
+                directory: directory, notification: notification, timeout: .seconds(30)
             )
         }
         defer { waiter.cancel() }
@@ -61,7 +63,11 @@ struct NavigationSelectionProfileHandshakeTests {
                 directory: directory, notification: notification, timeout: .milliseconds(300)
             )
         }
-        #expect(clock.now - start < .seconds(3))
+        // Proves the 300 ms budget is used, not the 120 s default. Wall-clock
+        // time is not tight: while the whole BrevMail suite runs in parallel on
+        // CI, the 100 ms polls resume late, and 3.2–5.4 s was measured against
+        // the old 3 s bound.
+        #expect(clock.now - start < .seconds(30))
         #expect(!FileManager.default.fileExists(atPath: directory + "/workload.ready"))
     }
 
