@@ -640,9 +640,12 @@ public struct FolderSidebar: View {
     /// indent hierarchy, with Calendar/Contacts/Tasks anchored in a compact
     /// bottom utility dock (#398).
     private var mailboxesList: some View {
-        List {
+        let candidates = favoriteCandidates
+        let favorites = MailboxFavorites(data: favoritesData).ordered(candidates, visibleOnly: true)
+        let activeFavoriteID = activeSelectedFavorite(in: favorites)
+        return List {
             if !sourceSections.isEmpty {
-                favoritesListSection
+                favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
                 if showsSmartViews,
                    smartViewSettings.showInSidebar,
                    smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
@@ -653,7 +656,7 @@ public struct FolderSidebar: View {
             if !FolderSidebarIOSPresentation.usesCompactUtilityDock {
                 appsListSection
             }
-            accountListSections
+            accountListSections(activeFavoriteID: activeFavoriteID)
             pluginListSection
         }
         .listStyle(.sidebar)
@@ -822,13 +825,13 @@ public struct FolderSidebar: View {
     // MARK: Favorites
 
     @ViewBuilder
-    private var favoritesListSection: some View {
-        let favorites = visibleFavorites
-        let activeFavoriteID = activeSelectedFavoriteID
+    private func favoritesListSection(
+        _ favorites: [MailboxFavorite], hasCandidates: Bool, activeFavoriteID: MailboxFavoriteID?
+    ) -> some View {
         // Keep the Favorites header and inline Edit control reachable whenever
         // candidates exist so hiding every favorite never locks users out of
         // MailboxFavoritesEditor (#398, matches macOS).
-        if !favoriteCandidates.isEmpty {
+        if hasCandidates {
             Section {
                 favoritesSectionHeaderRow
                 ForEach(favorites) { favorite in
@@ -1026,11 +1029,11 @@ public struct FolderSidebar: View {
     // MARK: Accounts
 
     @ViewBuilder
-    private var accountListSections: some View {
+    private func accountListSections(activeFavoriteID: MailboxFavoriteID?) -> some View {
         if !sourceSections.isEmpty {
             ForEach(sourceSections) { section in
                 Section {
-                    accountListRows(section)
+                    accountListRows(section, activeFavoriteID: activeFavoriteID)
                 }
             }
         } else if !profiles.isEmpty, normalizedActiveProfileID != MailProfile.allMailboxesID {
@@ -1055,13 +1058,13 @@ public struct FolderSidebar: View {
                 }
             }
             Section {
-                folderListRows(folders: folders, sourceID: nil, loadError: loadError)
+                folderListRows(folders: folders, sourceID: nil, loadError: loadError, activeFavoriteID: activeFavoriteID)
             }
         }
     }
 
     @ViewBuilder
-    private func accountListRows(_ section: MailSourceSection) -> some View {
+    private func accountListRows(_ section: MailSourceSection, activeFavoriteID: MailboxFavoriteID?) -> some View {
         let isExpanded = expandedSourceIDs.contains(section.id)
         let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
         MailboxDisclosureRow(
@@ -1108,7 +1111,9 @@ public struct FolderSidebar: View {
             }
         }
         if isExpanded {
-            folderListRows(folders: section.folders, sourceID: section.id, loadError: section.loadError)
+            folderListRows(
+                folders: section.folders, sourceID: section.id, loadError: section.loadError, activeFavoriteID: activeFavoriteID
+            )
         }
     }
 
@@ -1116,7 +1121,8 @@ public struct FolderSidebar: View {
     private func folderListRows(
         folders: [Folder],
         sourceID: MailSourceID?,
-        loadError: FolderLoadError?
+        loadError: FolderLoadError?,
+        activeFavoriteID: MailboxFavoriteID?
     ) -> some View {
         if let status = FolderSidebarPresentation.status(
             folders: folders,
@@ -1141,6 +1147,7 @@ public struct FolderSidebar: View {
                     folderListRow(
                         scoped.row,
                         sourceID: sourceID,
+                        activeFavoriteID: activeFavoriteID,
                         contextMetrics: FolderContextMenuMetrics(
                             hasChildren: scoped.row.hasChildren,
                             isExpanded: !collapsedIDs.contains(scoped.row.folder.id),
@@ -1154,6 +1161,7 @@ public struct FolderSidebar: View {
                     folderListRow(
                         row,
                         sourceID: nil,
+                        activeFavoriteID: activeFavoriteID,
                         contextMetrics: FolderContextMenuMetrics(
                             hasChildren: row.hasChildren,
                             isExpanded: !collapsedIDs.contains(row.folder.id),
@@ -1169,6 +1177,7 @@ public struct FolderSidebar: View {
     private func folderListRow(
         _ row: FolderSidebarRow,
         sourceID: MailSourceID?,
+        activeFavoriteID: MailboxFavoriteID?,
         contextMetrics: FolderContextMenuMetrics
     ) -> some View {
         let folder = row.folder
@@ -1176,7 +1185,7 @@ public struct FolderSidebar: View {
             title: displayName(for: folder, sourceID: sourceID),
             systemImage: systemImage(for: folder.role),
             unreadCount: folder.unreadCount,
-            isSelected: isSelected(folder, in: sourceID, activeFavoriteID: activeSelectedFavoriteID),
+            isSelected: isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID),
             depth: row.depth,
             // Leaf rows stay clean without navigation chevrons; only expandable
             // parent folders render a disclosure control.
@@ -1352,7 +1361,11 @@ public struct FolderSidebar: View {
     /// Keep selection attached to the row used (Favorite vs account folder),
     /// even when the account repeats an inbox on macOS or iPadOS.
     private var activeSelectedFavoriteID: MailboxFavoriteID? {
-        visibleFavorites.first { favorite in
+        activeSelectedFavorite(in: visibleFavorites)
+    }
+
+    private func activeSelectedFavorite(in favorites: [MailboxFavorite]) -> MailboxFavoriteID? {
+        favorites.first { favorite in
             guard isFavoriteSelected(favorite.id) else { return false }
             switch favorite.id {
             case .allInboxes: return true

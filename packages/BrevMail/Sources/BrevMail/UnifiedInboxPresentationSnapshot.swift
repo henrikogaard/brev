@@ -217,15 +217,14 @@ struct UnifiedInboxPresentationSnapshot {
             groupedItems.append((title: "Pinned", items: pinnedItems))
         }
 
+        let grouping = MessageListDateGrouping.ReferenceContext(referenceDate: referenceDate, calendar: calendar)
         var currentTitle: String?
         var currentItems: [UnifiedInboxItem] = []
         for item in items where !pinnedMessageIDs.contains(item.pinID) {
-            let title = MessageListDateGrouping.sectionTitle(
+            let title = grouping.sectionTitle(
                 for: effectiveDateOverrides[
                     SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
-                ] ?? item.header.date,
-                referenceDate: referenceDate,
-                calendar: calendar
+                ] ?? item.header.date
             )
             if currentTitle == title {
                 currentItems.append(item)

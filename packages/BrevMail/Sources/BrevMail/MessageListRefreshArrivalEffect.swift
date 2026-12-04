@@ -59,12 +59,15 @@ private struct MessageListRefreshArrivalEffect: ViewModifier {
 }
 
 extension View {
-    @ViewBuilder
-    func messageListRefreshArrival(isArrival: Bool, delay: TimeInterval) -> some View {
-        if isArrival {
-            modifier(MessageListRefreshArrivalEffect(isArrival: true, delay: delay))
-        } else {
-            self
+    /// Keep the conditional accessibility and arrival effects inside one layout
+    /// root. List can then count the row without evaluating those conditions.
+    func messageListRowContent(isArrival: Bool = false, delay: TimeInterval = 0) -> some View {
+        VStack(spacing: 0) {
+            if isArrival {
+                modifier(MessageListRefreshArrivalEffect(isArrival: true, delay: delay))
+            } else {
+                self
+            }
         }
     }
 }
