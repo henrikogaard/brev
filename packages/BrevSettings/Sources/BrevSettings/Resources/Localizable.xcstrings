@@ -376,6 +376,17 @@
         }
       }
     },
+    "A new test version every night. Expect rough edges.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ny testversjon hver natt. Regn med feil og mangler."
+          }
+        }
+      }
+    },
     "A quick view of Brev's network and data boundaries.": {
       "extractionState": "manual",
       "localizations": {
@@ -525,28 +536,6 @@
         }
       }
     },
-    "Accepted invite write target": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skrivemål for godtatte invitasjoner"
-          }
-        }
-      }
-    },
-    "Accepted on the product roadmap; each arrives as its source work ships.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Godtatt på produktplanen; hver del kommer når kildearbeidet leveres."
-          }
-        }
-      }
-    },
     "Access token": {
       "extractionState": "manual",
       "localizations": {
@@ -609,6 +598,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kontotype"
+          }
+        }
+      }
+    },
+    "Account type: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontotype: %@"
           }
         }
       }
@@ -955,6 +955,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Avansert"
+          }
+        }
+      }
+    },
+    "Advanced storage options": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avanserte lagringsvalg"
           }
         }
       }
@@ -1334,7 +1345,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "En ekstern AI-leverandør er tilordnet en konto. Gjennomgå ruting per konto i Innstillinger → Skriving → AI-skrivehjelp før du slår på AI."
+            "value": "En ekstern AI-leverandør er tilordnet en konto. Gjennomgå ruting per konto i Innstillinger → Skriving → AI-skriver før du slår på AI."
           }
         }
       }
@@ -1444,7 +1455,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple Intelligence er tilordnet en bestemt konto sammen med en annen standardleverandør. Administrer ruting per konto i Innstillinger → Skriving → AI-skrivehjelp."
+            "value": "Apple Intelligence er tilordnet en bestemt konto sammen med en annen standardleverandør. Administrer ruting per konto i Innstillinger → Skriving → AI-skriver."
           }
         }
       }
@@ -1495,6 +1506,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gjelder alle postkasser"
+          }
+        }
+      }
+    },
+    "Applies to every mailbox. Choose single folders in Sync & Storage, under Folder Sync.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjelder alle postkasser. Enkeltmapper velger du i Synkronisering og lagring, under Mappesynkronisering."
           }
         }
       }
@@ -1608,17 +1630,6 @@
         }
       }
     },
-    "Ask Sparkle to check the update feed now.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Be Sparkle sjekke oppdateringskanalen nå."
-          }
-        }
-      }
-    },
     "At least one external sender icon source is enabled.": {
       "extractionState": "manual",
       "localizations": {
@@ -1685,17 +1696,6 @@
         }
       }
     },
-    "Authorization": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorisasjon"
-          }
-        }
-      }
-    },
     "Authorized": {
       "extractionState": "manual",
       "localizations": {
@@ -1751,13 +1751,24 @@
         }
       }
     },
+    "Automatic updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatiske oppdateringer"
+          }
+        }
+      }
+    },
     "Automatic uses rich text while Plain Text keeps outgoing markup escaped.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatisk bruker rik tekst, mens Ren tekst holder utgående markering escaped."
+            "value": "Automatisk bruker rik tekst. Ren tekst sender bare tekst."
           }
         }
       }
@@ -1846,17 +1857,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Støttes av de tilkoblede kildene dine."
-          }
-        }
-      }
-    },
-    "Backend: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serverdel: %@"
           }
         }
       }
@@ -2011,6 +2011,17 @@
         }
       }
     },
+    "Badge counts": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merket teller"
+          }
+        }
+      }
+    },
     "Balanced frequency and battery usage.": {
       "extractionState": "manual",
       "localizations": {
@@ -2050,13 +2061,13 @@
         }
       }
     },
-    "Block a sender from the message header. Blocking is local to this device.": {
+    "Block a sender from the message header. The list is saved on this device, and in iCloud if you sync preferences.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blokker en avsender fra meldingshodet. Blokkering er lokal på denne enheten."
+            "value": "Blokker en avsender fra meldingshodet. Listen lagres på denne enheten, og i iCloud hvis du synkroniserer innstillinger."
           }
         }
       }
@@ -2160,6 +2171,17 @@
         }
       }
     },
+    "Brev alerts you about new mail while it is running. If you quit Brev, alerts may arrive late or not at all.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev varsler deg om ny e-post mens appen kjører. Hvis du avslutter Brev, kan varsler komme sent eller utebli."
+          }
+        }
+      }
+    },
     "Brev alerts you while it is open or refreshing in the background. iOS decides when background refresh runs, so alerts can arrive late when Brev is closed.": {
       "extractionState": "manual",
       "localizations": {
@@ -2237,13 +2259,13 @@
         }
       }
     },
-    "Brev is free software. Source code, ADRs, and the privacy promise live in the repository.": {
+    "Brev is free software. You can read the source code and the privacy promise on GitHub.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev er fri programvare. Kildekode, ADR-er og personvernløftet ligger i kodelageret."
+            "value": "Brev er fri programvare. Du kan lese kildekoden og personvernløftet på GitHub."
           }
         }
       }
@@ -2397,13 +2419,13 @@
         }
       }
     },
-    "Brev will delete %@, including the local mail cache, search index, draft staging, pending offline retries, and reviewed conflict metadata, then rebuild local mail from the server. Accounts, credentials, settings, and server mail stay untouched.": {
+    "Brev will delete %@ from this device, including drafts and changes that have not reached the server, then download your mail again. Mail on the server, accounts, and settings are not affected.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev sletter %@, inkludert den lokale e-postbufferen, søkeindeksen, utkastklargjøring, ventende offline-forsøk og gjennomgåtte konfliktmetadata, og bygger deretter lokal e-post fra serveren på nytt. Kontoer, legitimasjon, innstillinger og e-post på serveren berøres ikke."
+            "value": "Brev sletter %@ fra denne enheten, inkludert utkast og endringer som ikke har nådd serveren, og laster deretter ned e-posten din på nytt. E-post på serveren, kontoer og innstillinger påvirkes ikke."
           }
         }
       }
@@ -2441,17 +2463,6 @@
         }
       }
     },
-    "Built from main every night. Expect rough edges.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bygd fra main hver natt. Forvent ujevnheter."
-          }
-        }
-      }
-    },
     "Built-in on-device language model; works offline with no API key.": {
       "extractionState": "manual",
       "localizations": {
@@ -2481,17 +2492,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bufferperiode"
-          }
-        }
-      }
-    },
-    "CalDAV remains a narrow destination for accepted invites, not a browsable calendar surface yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CalDAV er fortsatt et smalt mål for godtatte invitasjoner, ikke en kalenderflate å bla i ennå."
           }
         }
       }
@@ -2551,6 +2551,17 @@
         }
       }
     },
+    "Calendar and contact sources are not available right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kalender- og kontaktkilder er ikke tilgjengelige akkurat nå."
+          }
+        }
+      }
+    },
     "Calendar and contacts already support mail workflows.": {
       "extractionState": "manual",
       "localizations": {
@@ -2568,7 +2579,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kalenderblæddring"
+            "value": "Kalendervisning"
           }
         }
       }
@@ -2661,17 +2672,6 @@
         }
       }
     },
-    "Capabilities and roadmap": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Funksjoner og veikart"
-          }
-        }
-      }
-    },
     "Carbon": {
       "extractionState": "manual",
       "localizations": {
@@ -2727,28 +2727,6 @@
         }
       }
     },
-    "Channel": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kanal"
-          }
-        }
-      }
-    },
-    "Check cadence": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sjekkintervall"
-          }
-        }
-      }
-    },
     "Check for Updates": {
       "extractionState": "manual",
       "localizations": {
@@ -2789,28 +2767,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stavekontroll mens du skriver"
-          }
-        }
-      }
-    },
-    "Check the direct-download update feed when Brev opens.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sjekk oppdateringskanalen for direktnedlasting når Brev åpnes."
-          }
-        }
-      }
-    },
-    "Check the public GitHub release feed for the latest version.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sjekk den offentlige GitHub-versjonskanalen for siste versjon."
           }
         }
       }
@@ -2925,6 +2881,17 @@
         }
       }
     },
+    "Choose how Brev keeps itself up to date.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg hvordan Brev holdes oppdatert."
+          }
+        }
+      }
+    },
     "Choose how transparent Brev's window surfaces feel.": {
       "extractionState": "manual",
       "localizations": {
@@ -2964,7 +2931,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg offline-oppbevaring og sidelinjesynlighet for denne postkassen."
+            "value": "Velg offline-oppbevaring og synlighet i sidepanelet for denne postkassen."
           }
         }
       }
@@ -3025,7 +2992,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg hva som vises i sidelinjen og ordne det i ønsket rekkefølge."
+            "value": "Velg hva som vises i sidepanelet, og i hvilken rekkefølge."
           }
         }
       }
@@ -3041,13 +3008,24 @@
         }
       }
     },
-    "Choose when Brev checks the signed Sparkle appcast.": {
+    "Choose what each row in the message list shows.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg når Brev sjekker den signerte Sparkle-appcasten."
+            "value": "Velg hva hver rad i meldingslisten viser."
+          }
+        }
+      }
+    },
+    "Choose when Brev looks for a new version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg når Brev ser etter en ny versjon."
           }
         }
       }
@@ -3169,7 +3147,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg hvilke postkasser som vises i Mail. Minst én må være på."
+            "value": "Velg hvilke postkasser som vises i Brev. Minst én må være på."
           }
         }
       }
@@ -3317,6 +3295,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Codex CLI (TOML)"
+          }
+        }
+      }
+    },
+    "Collapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lukket"
           }
         }
       }
@@ -3702,7 +3691,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kontaktblæddring"
+            "value": "Kontaktvisning"
           }
         }
       }
@@ -3740,17 +3729,6 @@
         }
       }
     },
-    "Control how new messages alert you.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Styr hvordan nye meldinger varsler deg."
-          }
-        }
-      }
-    },
     "Control preferred export formats and replacement behavior.": {
       "extractionState": "manual",
       "localizations": {
@@ -3779,7 +3757,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Styrer mappe- og innstillingssidelinjer separat."
+            "value": "Styrer sidepanelene for mapper og innstillinger hver for seg."
           }
         }
       }
@@ -4410,7 +4388,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Standard følger appens oppbevaringsvalg. Synlighet endrer bare sidelinjen."
+            "value": "Standard følger appens oppbevaringsvalg. Synlighet endrer bare sidepanelet."
           }
         }
       }
@@ -4558,6 +4536,17 @@
         }
       }
     },
+    "Delete model %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett modellen %@"
+          }
+        }
+      }
+    },
     "Delete rule": {
       "extractionState": "manual",
       "localizations": {
@@ -4569,6 +4558,17 @@
         }
       }
     },
+    "Delete rule %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett regelen %@"
+          }
+        }
+      }
+    },
     "Delete server rule?": {
       "extractionState": "manual",
       "localizations": {
@@ -4576,6 +4576,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Slett serverregel?"
+          }
+        }
+      }
+    },
+    "Delete template %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett malen %@"
           }
         }
       }
@@ -4839,7 +4850,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis avatar-, bilde- eller initialbokser ved siden av meldinger og topptekster."
+            "value": "Vis bilde eller initialer ved siden av meldinger."
           }
         }
       }
@@ -4895,6 +4906,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ikke vis merker for uleste."
+          }
+        }
+      }
+    },
+    "Dock badge": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock-merke"
           }
         }
       }
@@ -5116,17 +5138,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Forfaller: %@"
-          }
-        }
-      }
-    },
-    "Each rule runs in order. Drag to reorder server-side rules via your provider.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hver regel kjøres i rekkefølge. Dra for å endre rekkefølgen på serverregler via leverandøren."
           }
         }
       }
@@ -5627,6 +5638,17 @@
         }
       }
     },
+    "Expanded": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utvidet"
+          }
+        }
+      }
+    },
     "Expired": {
       "extractionState": "manual",
       "localizations": {
@@ -6050,13 +6072,13 @@
         }
       }
     },
-    "Follow-up reminders are local to this device. They are not synced to the server.": {
+    "Follow-up reminders are saved on this device, and in iCloud if you sync preferences. They are never sent to the mail server.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oppfølgings­påminnelser er lokale på denne enheten. De synkroniseres ikke til serveren."
+            "value": "Oppfølgingspåminnelser lagres på denne enheten, og i iCloud hvis du synkroniserer innstillinger. De sendes aldri til e-postserveren."
           }
         }
       }
@@ -6211,7 +6233,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Genererer korte lokale trådsammendrag og merkene Haster eller Trenger svar kun fra lokalt lagret e-post. Kontakter aldri noen tjener."
+            "value": "Genererer korte lokale trådsammendrag og merkene Haster eller Trenger svar kun fra lokalt lagret e-post. Kontakter aldri noen server."
           }
         }
       }
@@ -6260,17 +6282,6 @@
         }
       }
     },
-    "GitHub releases": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub-utgivelser"
-          }
-        }
-      }
-    },
     "Give the template a name, optional account scope, and body.": {
       "extractionState": "manual",
       "localizations": {
@@ -6288,7 +6299,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Glass bruker Liquid Glass der det er tilgjengelig, med separate lag for panel- og sidelinje-gjennomsiktighet for lesbarhet."
+            "value": "Glass bruker Liquid Glass der det er tilgjengelig, med separate lag for gjennomsiktighet i panel og sidepanel for lesbarhet."
           }
         }
       }
@@ -7069,6 +7080,17 @@
         }
       }
     },
+    "Invite responses": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar på invitasjoner"
+          }
+        }
+      }
+    },
     "Is flagged": {
       "extractionState": "manual",
       "localizations": {
@@ -7319,18 +7341,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fortsetter å sjekke dine konfigurerte e-posttjenere når ingen vinduer er åpne, og viser status i menylinjen."
-          }
-        }
-      }
-    },
-    "Keeps outgoing messages locally queued before handoff to the backend.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Holder utgående meldinger i lokal kø før levering til serverdelen."
+            "value": "Fortsetter å sjekke dine konfigurerte e-postservere når ingen vinduer er åpne, og viser status i menylinjen."
           }
         }
       }
@@ -7342,6 +7353,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Beholder gjeldende regler, signaturer og lister, og legger til alt som mangler fra sikkerhetskopien."
+          }
+        }
+      }
+    },
+    "Keyboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tastatur"
           }
         }
       }
@@ -7408,13 +7430,13 @@
         }
       }
     },
-    "Let Sparkle check in the background about once a week.": {
+    "Latest release": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "La Sparkle sjekke i bakgrunnen cirka én gang i uken."
+            "value": "Siste versjon"
           }
         }
       }
@@ -7474,6 +7496,17 @@
         }
       }
     },
+    "List them together with your mailboxes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis dem sammen med postkassene dine."
+          }
+        }
+      }
+    },
     "Listens only on a user-private Unix socket while Brev is running. Zero TCP or UDP ports.": {
       "extractionState": "manual",
       "localizations": {
@@ -7513,7 +7546,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Last inn eksterne bilder for klarerte avsendere"
+            "value": "Last inn eksterne bilder for betrodde avsendere"
           }
         }
       }
@@ -7601,7 +7634,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lokal MCP-tjener"
+            "value": "Lokal MCP-server"
           }
         }
       }
@@ -7837,6 +7870,28 @@
         }
       }
     },
+    "Look for updates about once a week.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se etter oppdateringer omtrent én gang i uken."
+          }
+        }
+      }
+    },
+    "Look for updates each time Brev opens.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se etter oppdateringer hver gang Brev åpnes."
+          }
+        }
+      }
+    },
     "Look up conversation members across this mailbox's folders.": {
       "extractionState": "manual",
       "localizations": {
@@ -8063,17 +8118,6 @@
         }
       }
     },
-    "Manage direct-download macOS update checks.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Administrer oppdateringssjekker for direktnedlasting på macOS."
-          }
-        }
-      }
-    },
     "Manage key material": {
       "extractionState": "manual",
       "localizations": {
@@ -8234,7 +8278,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Materialeffekter gjelder e-post- og Innstillings-rammeverk; panel- og sidelinje-gjennomsiktighet holder innholdet lesbart."
+            "value": "Materialeffekter gjelder e-post- og Innstillings-rammeverk; gjennomsiktighet i panel og sidepanel holder innholdet lesbart."
           }
         }
       }
@@ -8432,7 +8476,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speiler ikke-hemmelige innstillinger (VIP-er, signaturer, slumring, smartvisninger, skrive- og sidefeltinnstillinger) via din iCloud nøkkel-verdi-lagring. Synkroniserer aldri e-postinnhold eller påloggingsdata."
+            "value": "Speiler ikke-hemmelige innstillinger (VIP-er, signaturer, slumring, smartvisninger, skrive- og sidepanelinnstillinger) via din iCloud nøkkel-verdi-lagring. Synkroniserer aldri e-postinnhold eller påloggingsdata."
           }
         }
       }
@@ -8681,6 +8725,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ny lokal regel"
+          }
+        }
+      }
+    },
+    "New mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny e-post"
           }
         }
       }
@@ -8993,6 +9048,17 @@
         }
       }
     },
+    "No scheduled checks. New mail can still arrive when the server announces it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen faste kontroller. Ny e-post kan likevel komme når serveren varsler om den."
+          }
+        }
+      }
+    },
     "No senders or domains are allowed to load remote content automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -9055,6 +9121,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ikke en buffer. Tømmes bare når du sletter en lokal mappe."
+          }
+        }
+      }
+    },
+    "Not available for %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke tilgjengelig for %@."
           }
         }
       }
@@ -9959,7 +10036,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personblæddring over tilkoblede kontaktkilder med navn, e-postadresser, organisasjoner og grupper."
+            "value": "Se personer fra de tilkoblede kontaktkildene dine, med navn, e-postadresser, organisasjoner og grupper."
           }
         }
       }
@@ -10059,6 +10136,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Planlagt etter DAV-verifisering"
+          }
+        }
+      }
+    },
+    "Planned for a later version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planlagt for en senere versjon."
           }
         }
       }
@@ -10627,7 +10715,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skrivebeskyttet kalenderblæddring"
+            "value": "Kalendervisning (kun lesing)"
           }
         }
       }
@@ -10638,7 +10726,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skrivebeskyttet kontaktblæddring"
+            "value": "Kontaktvisning (kun lesing)"
           }
         }
       }
@@ -10947,28 +11035,6 @@
         }
       }
     },
-    "Release channel": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utgivelseskanal"
-          }
-        }
-      }
-    },
-    "Release ring": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utgivelsesring"
-          }
-        }
-      }
-    },
     "Remote content": {
       "localizations": {
         "nb": {
@@ -11041,7 +11107,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eksterne bilder lastes inn automatisk for klarerte avsendere; ukjente avsendere forblir blokkert."
+            "value": "Eksterne bilder lastes inn automatisk for betrodde avsendere; ukjente avsendere forblir blokkert."
           }
         }
       }
@@ -11145,6 +11211,17 @@
         }
       }
     },
+    "Remove action %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern handling %lld"
+          }
+        }
+      }
+    },
     "Remove all S/MIME certificates?": {
       "extractionState": "manual",
       "localizations": {
@@ -11196,6 +11273,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fjern betingelse"
+          }
+        }
+      }
+    },
+    "Remove condition %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern betingelse %lld"
           }
         }
       }
@@ -11817,6 +11905,17 @@
         }
       }
     },
+    "Review…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå …"
+          }
+        }
+      }
+    },
     "Revoked": {
       "extractionState": "manual",
       "localizations": {
@@ -11883,6 +11982,17 @@
       },
       "extractionState": "manual"
     },
+    "Rules run from top to bottom. Change the order on your provider's website.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reglene kjører ovenfra og ned. Endre rekkefølgen på nettsiden til leverandøren din."
+          }
+        }
+      }
+    },
     "Rules source": {
       "extractionState": "manual",
       "localizations": {
@@ -11922,7 +12032,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kjører AI-skrivehjelp, trådsammendrag og e-postassistent lokalt (%@) uten nettverkskall og uten API-nøkkel. Sky- og egendefinerte leverandører konfigureres aldri her."
+            "value": "Kjører AI-skriver, trådsammendrag og e-postassistent lokalt (%@) uten nettverkskall og uten API-nøkkel. Sky- og egendefinerte leverandører konfigureres aldri her."
           }
         }
       }
@@ -12358,6 +12468,17 @@
         }
       }
     },
+    "See whether a newer version is listed on GitHub. Nothing is installed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se om en nyere versjon ligger på GitHub. Ingenting installeres."
+          }
+        }
+      }
+    },
     "Select Destination Folder for EML Files": {
       "extractionState": "manual",
       "localizations": {
@@ -12755,17 +12876,6 @@
         }
       }
     },
-    "Server rules are not supported by the current account's backend. The list below is read-only.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serverregler støttes ikke av gjeldende kontos serverdel. Listen under er skrivebeskyttet."
-          }
-        }
-      }
-    },
     "Server rules are not supported by this account.": {
       "extractionState": "manual",
       "localizations": {
@@ -12773,6 +12883,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Serverregler støttes ikke av denne kontoen."
+          }
+        }
+      }
+    },
+    "Server rules are not supported by this account. The list below is read-only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serverregler støttes ikke av denne kontoen. Listen under er skrivebeskyttet."
           }
         }
       }
@@ -12882,7 +13003,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis %@ i Mail"
+            "value": "Vis %@ i Brev"
           }
         }
       }
@@ -12893,7 +13014,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis %@ i sidelinjen"
+            "value": "Vis %@ i sidepanelet"
           }
         }
       }
@@ -12921,7 +13042,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis smartvisninger i sidelinjen"
+            "value": "Vis smartvisninger i sidepanelet"
           }
         }
       }
@@ -12987,7 +13108,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis ikoner ved siden av sidelinjerader. Slå av for en tettere, kun-tekst skinne."
+            "value": "Vis ikoner i sidepanelet. Slå av for en tettere liste med bare tekst."
           }
         }
       }
@@ -13009,7 +13130,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis i Mail"
+            "value": "Vis i Brev"
           }
         }
       }
@@ -13031,7 +13152,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis i sidelinjen"
+            "value": "Vis i sidepanelet"
           }
         }
       }
@@ -13085,7 +13206,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis eller skjul standardmapper i postkassesidelinjen."
+            "value": "Vis eller skjul standardmapper i sidepanelet."
           }
         }
       }
@@ -13250,7 +13371,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sidelinje"
+            "value": "Sidepanel"
           }
         }
       }
@@ -13278,7 +13399,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sidelinjeikoner"
+            "value": "Sidepanelikoner"
           }
         }
       }
@@ -13289,7 +13410,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sidelinjegjennomsiktighet"
+            "value": "Gjennomsiktighet i sidepanelet"
           }
         }
       }
@@ -13329,6 +13450,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Logg inn på en konto for å eksportere e-post."
+          }
+        }
+      }
+    },
+    "Sign in to an account to import mail.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn på en konto for å importere e-post."
           }
         }
       }
@@ -13647,7 +13779,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usettelser, VIP-er, innbokskategorivalg, festede meldinger, blokkerte avsendere, påminnelser, signaturer, maler, smartpostkasser, skriving og sidelinjeinnstillinger. Aldri e-post, kontoer eller passord."
+            "value": "Utsettelser, VIP-er, innbokskategorivalg, festede meldinger, blokkerte avsendere, påminnelser, signaturer, maler, smartpostkasser, skriving og sidepanelinnstillinger. Aldri e-post, kontoer eller passord."
           }
         }
       }
@@ -13670,6 +13802,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sorteringsrekkefølge"
+          }
+        }
+      }
+    },
+    "Sorting and grouping": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortering og gruppering"
           }
         }
       }
@@ -13740,17 +13883,6 @@
         }
       }
     },
-    "Sparkle": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sparkle"
-          }
-        }
-      }
-    },
     "Spotlight search": {
       "extractionState": "manual",
       "localizations": {
@@ -13775,6 +13907,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stable"
+          }
+        }
+      }
+    },
+    "Stable and Nightly are separate apps. Download the other one to switch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stable og Nightly er separate apper. Last ned den andre for å bytte."
           }
         }
       }
@@ -13830,6 +13973,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Status hentet fra dine lagrede innstillinger."
+          }
+        }
+      }
+    },
+    "Stop allowing images from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slutt å tillate bilder fra %@"
           }
         }
       }
@@ -14226,7 +14380,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oppgaveblæddring"
+            "value": "Oppgavevisning"
           }
         }
       }
@@ -14275,13 +14429,13 @@
         }
       }
     },
-    "Templates are local to this device. Provider-native templates are a future roadmap item.": {
+    "Templates are saved on this device, and in iCloud if you sync preferences.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Maler er lokale på denne enheten. Leverandørinnebygde maler er et fremtidig veikartpunkt."
+            "value": "Maler lagres på denne enheten, og i iCloud hvis du synkroniserer innstillinger."
           }
         }
       }
@@ -14310,6 +14464,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Testvarsel"
+          }
+        }
+      }
+    },
+    "Tested releases.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Testede versjoner."
           }
         }
       }
@@ -14379,13 +14544,13 @@
         }
       }
     },
-    "The ring is fixed per build; Stable and Nightly are separate apps.": {
+    "The message stays on this device until the delay ends.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ringen er fast per bygg; Stable og Nightly er separate apper."
+            "value": "Meldingen blir på denne enheten til ventetiden er over."
           }
         }
       }
@@ -14522,13 +14687,13 @@
         }
       }
     },
-    "This build is missing direct-download Sparkle configuration, so update checks are disabled.": {
+    "This copy of Brev can't update itself.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dette bygget mangler Sparkle-konfigurasjon for direktnedlasting, så oppdateringssjekker er slått av."
+            "value": "Denne utgaven av Brev kan ikke oppdatere seg selv."
           }
         }
       }
@@ -14771,7 +14936,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skriv SLETT for å bekrefte at alle lokale S/MIME-sertifikater og -nøkler fjernes fra denne enheten."
+            "value": "Skriv DELETE for å bekrefte at alle lokale S/MIME-sertifikater og -nøkler fjernes fra denne enheten."
           }
         }
       }
@@ -14782,7 +14947,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skriv SLETT for å bekrefte at alt lokalt signerings- og krypteringsmateriale fjernes fra denne enheten."
+            "value": "Skriv DELETE for å bekrefte at alle lokale sertifikater og nøkler for signering og kryptering fjernes fra denne enheten."
           }
         }
       }
@@ -14903,13 +15068,13 @@
         }
       }
     },
-    "Update checks contact the GitHub Pages appcast feed (henrikogaard.github.io) only for direct-download macOS builds.": {
+    "Update checks contact henrikogaard.github.io.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oppdateringssjekker kontakter GitHub Pages-appcast-kanalen (henrikogaard.github.io) bare for direktnedlastede macOS-bygg."
+            "value": "Oppdateringssjekker kontakter henrikogaard.github.io."
           }
         }
       }
@@ -14943,17 +15108,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oppdateringer"
-          }
-        }
-      }
-    },
-    "Updates come from tagged releases.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oppdateringer kommer fra taggede utgivelser."
           }
         }
       }
@@ -15261,13 +15415,13 @@
         }
       }
     },
-    "VIP status is local to this device. You can also mark a sender as VIP from the message header.": {
+    "VIP senders are saved on this device, and in iCloud if you sync preferences. You can also mark a sender as VIP from the message header.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "VIP-status er lokal på denne enheten. Du kan også merke en avsender som VIP fra meldingshodet."
+            "value": "VIP-avsendere lagres på denne enheten, og i iCloud hvis du synkroniserer innstillinger. Du kan også merke en avsender som VIP fra meldingshodet."
           }
         }
       }
@@ -15372,6 +15526,17 @@
         }
       }
     },
+    "Version type": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versjonstype"
+          }
+        }
+      }
+    },
     "View release notes →": {
       "extractionState": "manual",
       "localizations": {
@@ -15383,13 +15548,13 @@
         }
       }
     },
-    "Visible": {
+    "Wait before sending so you can change your mind.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Synlig"
+            "value": "Vent litt før sending, så du kan ombestemme deg."
           }
         }
       }
@@ -15488,13 +15653,13 @@
         }
       }
     },
-    "When enabled, Send holds the draft locally for the selected delay so you can cancel before backend handoff.": {
+    "What works with your sources": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Når slått på, holder Send utkastet lokalt i valgt forsinkelse slik at du kan avbryte før levering til serverdelen."
+            "value": "Dette fungerer med kildene dine"
           }
         }
       }
@@ -15510,6 +15675,17 @@
         }
       }
     },
+    "When you answer an invite that is already in a connected calendar, Brev updates your response there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når du svarer på en invitasjon som allerede ligger i en tilkoblet kalender, oppdaterer Brev svaret ditt der."
+          }
+        }
+      }
+    },
     "When you open a conversation, ask the provider for related headers across this mailbox, including folders that aren't synced.": {
       "extractionState": "manual",
       "localizations": {
@@ -15517,17 +15693,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Når du åpner en samtale, be leverandøren om relaterte topptekster på tvers av denne postkassen, inkludert mapper som ikke er synkronisert."
-          }
-        }
-      }
-    },
-    "While Brev is running, accounts use local sync, polling, IDLE, or provider history to alert you about new mail. When Brev is closed, alerts are limited to best-effort background refresh. Brev does not operate a push relay and does not promise closed-app delivery.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mens Brev kjører, bruker kontoer lokal synkronisering, polling, IDLE eller leverandørhistorikk for å varsle deg om ny e-post. Når Brev er lukket, er varsler begrenset til best-effort bakgrunnsoppdatering. Brev drifter ikke en push-relé og lover ikke levering når appen er lukket."
           }
         }
       }
@@ -15694,7 +15859,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kun din e-posttjener"
+            "value": "Kun e-postserveren din"
           }
         }
       }

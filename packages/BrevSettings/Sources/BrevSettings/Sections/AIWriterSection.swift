@@ -22,6 +22,9 @@ struct AIWriterSection: View {
     @State private var providerSummary: AIWriterSectionProviderSummary
     @State private var providerRefreshRevision = 0
     @State private var installedModelsRevision = 0
+    #if os(macOS)
+    @State private var isPrivacyExpanded = false
+    #endif
 
     private let settingsStore: SettingsPersistenceStore
     private let providerSecretStore: any AIProviderSecretStore
@@ -106,14 +109,12 @@ struct AIWriterSection: View {
                             localized: "Generates short thread summaries and Urgent or Needs reply badges automatically only when an on-device AI provider is active. Never sends mail to cloud providers.",
                             bundle: .module
                         ),
-                        isOn: proactiveOnDeviceBinding
+                        isOn: proactiveOnDeviceBinding,
+                        isEnabled: canInteractWithProactiveOnDeviceTriage
                     )
-                    .disabled(!canInteractWithProactiveOnDeviceTriage)
 
                     if let proactiveStatusNote {
-                        Text(proactiveStatusNote)
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
+                        statusNote(Text(proactiveStatusNote))
                     }
                 }
 
@@ -147,23 +148,55 @@ struct AIWriterSection: View {
                     }
                 )
 
-                DisclosureGroup(String(localized: "Privacy and consent", bundle: .module)) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                        Text(privacySummary)
-                            .brevFont(.footnote)
-                            .foregroundStyle(theme.textSecondary.color)
-
-                        SettingsButton(String(localized: "Reset AI consent", bundle: .module), style: .secondary) {
-                            settings.resetConsent()
-                            settingsStore.save(settings)
-                        }
-                        .disabled(!settings.consentGiven)
+                #if os(macOS)
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                    SettingsDisclosureRow(
+                        symbolName: "hand.raised",
+                        title: String(localized: "Privacy and consent", bundle: .module),
+                        isExpanded: $isPrivacyExpanded
+                    )
+                    if isPrivacyExpanded {
+                        privacyConsentContent
+                            .settingsStackedControl()
                     }
-                    .padding(.top, BrevSpacing.xs)
                 }
+                .settingsGroupedSurface()
+                #else
+                DisclosureGroup(String(localized: "Privacy and consent", bundle: .module)) {
+                    privacyConsentContent
+                        .padding(.top, BrevSpacing.xs)
+                }
+                #endif
             }
             .task { await refreshConfiguredProvider() }
         }
+    }
+
+    private var privacyConsentContent: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            Text(privacySummary)
+                .brevFont(.footnote)
+                .foregroundStyle(theme.textSecondary.color)
+
+            SettingsButton(String(localized: "Reset AI consent", bundle: .module), style: .secondary) {
+                settings.resetConsent()
+                settingsStore.save(settings)
+            }
+            .disabled(!settings.consentGiven)
+        }
+    }
+
+    /// A loose status sentence inside a group; on macOS it starts on the row text edge.
+    @ViewBuilder
+    private func statusNote(_ text: Text) -> some View {
+        let note = text
+            .brevFont(.caption)
+            .foregroundStyle(theme.textSecondary.color)
+        #if os(macOS)
+        note.settingsStackedControl()
+        #else
+        note
+        #endif
     }
 
     private var enabledBinding: Binding<Bool> {
@@ -195,13 +228,9 @@ struct AIWriterSection: View {
     @ViewBuilder
     private var providerStatus: some View {
         if let configuredProvider {
-            Text("Using \(configuredProvider.displayName) · \(configuredProvider.transparencyLabel)", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+            statusNote(Text("Using \(configuredProvider.displayName) · \(configuredProvider.transparencyLabel)", bundle: .module))
         } else {
-            Text("Choose a provider below before AI Writer can send a request.", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+            statusNote(Text("Choose a provider below before AI Writer can send a request.", bundle: .module))
         }
     }
 

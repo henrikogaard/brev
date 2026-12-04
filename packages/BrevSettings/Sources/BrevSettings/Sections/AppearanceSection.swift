@@ -160,7 +160,7 @@ struct AppearanceSection: View {
     private var macResetRow: some View {
         HStack {
             Spacer(minLength: 0)
-            Button(String(localized: "Reset to Defaults", bundle: .module)) {
+            SettingsButton(String(localized: "Reset to Defaults", bundle: .module)) {
                 isResetConfirmationPresented = true
             }
             .help(resetMessage)
@@ -349,11 +349,17 @@ struct AppearanceSection: View {
             }
 
             if themeSettings.accentSource != .theme {
+                #if os(macOS)
+                SettingsButton(String(localized: "Follow theme", bundle: .module), style: .tertiary) {
+                    updateThemeSettings { $0.accentSource = .theme }
+                }
+                #else
                 Button(String(localized: "Follow theme", bundle: .module)) {
                     updateThemeSettings { $0.accentSource = .theme }
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(theme.textPrimary.color)
+                #endif
             }
         }
     }
@@ -499,7 +505,7 @@ struct AppearanceSection: View {
     }
 
     private var chooseThemesButton: some View {
-        Button(String(localized: "Choose…", bundle: .module)) {
+        SettingsButton(String(localized: "Choose…", bundle: .module)) {
             isThemePickerPresented = true
         }
         .accessibilityLabel(String(localized: "Choose light and dark themes", bundle: .module))

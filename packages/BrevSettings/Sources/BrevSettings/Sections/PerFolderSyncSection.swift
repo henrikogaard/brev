@@ -232,10 +232,15 @@ public struct PerFolderSyncSection: View {
     @ViewBuilder
     private var refreshButton: some View {
         if let onReload {
+            #if os(macOS)
+            SettingsButton(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise", action: onReload)
+                .disabled(isLoading)
+            #else
             Button(action: onReload) {
                 Label(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise")
             }
             .disabled(isLoading)
+            #endif
         }
     }
 
@@ -257,9 +262,28 @@ public struct PerFolderSyncSection: View {
         .frame(maxWidth: .infinity, minHeight: 36)
         .settingsInlineSurface(cornerRadius: BrevRadius.md)
         #else
-        TextField(String(localized: "Filter folders", bundle: .module), text: $filter)
-            .textFieldStyle(.roundedBorder)
-            .accessibilityLabel(String(localized: "Filter folders", bundle: .module))
+        HStack(spacing: BrevSpacing.xs) {
+            Image(systemName: "magnifyingglass")
+                .brevFont(.body)
+                .foregroundStyle(theme.textTertiary.color)
+                .accessibilityHidden(true)
+            TextField(
+                text: $filter,
+                prompt: Text("Filter folders", bundle: .module).foregroundStyle(theme.textTertiary.color)
+            ) {
+                Text("Filter folders", bundle: .module)
+            }
+            .textFieldStyle(.plain)
+            .brevFont(.body)
+        }
+        .padding(.horizontal, BrevSpacing.sm)
+        .padding(.vertical, BrevSpacing.xs)
+        .frame(maxWidth: .infinity, minHeight: 28)
+        .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                .strokeBorder(theme.controlBorder.color, lineWidth: 0.5)
+        }
         #endif
     }
 
@@ -377,6 +401,20 @@ public struct PerFolderSyncSection: View {
     #endif
 
     private var macFolderOverridesGroup: some View {
+        SettingsGroup(
+            title: String(localized: "Folders", bundle: .module),
+            subtitle: String(
+                localized: "Default follows the app's retention preference. Visibility only changes the sidebar.",
+                bundle: .module
+            ),
+            symbolName: "folder"
+        ) {
+            macFolderOverridesContent
+        }
+        .id(String(localized: "Per-folder overrides", bundle: .module))
+    }
+
+    private var macFolderOverridesContent: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             ViewThatFits(in: .horizontal) {
                 if !dynamicTypeSize.isAccessibilitySize {
@@ -409,19 +447,14 @@ public struct PerFolderSyncSection: View {
                         }
                     }
                 }
-                .padding(.horizontal, BrevSpacing.md)
-                .padding(.vertical, BrevSpacing.sm)
+                .padding(.top, BrevSpacing.xs)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .settingsInlineSurface(cornerRadius: BrevRadius.md)
                 if visibleRows.isEmpty {
                     Text("No matching folders", bundle: .module)
                         .foregroundStyle(theme.textSecondary.color)
                         .padding(.vertical, BrevSpacing.md)
                 }
             }
-            Text("Default follows the app's retention preference. Visibility only changes the sidebar.", bundle: .module)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
         }
     }
 
@@ -525,7 +558,7 @@ public struct PerFolderSyncSection: View {
 
     private func folderIdentity(_ row: FolderSyncRow) -> some View {
         HStack(spacing: SettingsLayout.symbolSpacing) {
-            SettingsSymbol(symbolName: folderIcon(for: row.folder.role))
+            SettingsSymbol(symbolName: folderIcon(for: row.folder.role), color: folderIconColor(for: row.folder))
             Text(row.folder.name)
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
@@ -533,6 +566,11 @@ public struct PerFolderSyncSection: View {
                 .help(row.folder.name)
         }
         .padding(.leading, CGFloat(min(row.depth, 6)) * 14)
+    }
+
+    /// The mailbox type's colour, as in the sidebar; plain folders stay neutral.
+    private func folderIconColor(for folder: Folder) -> BrevColor {
+        MailIdentityColorPolicy.category(for: folder.role).map { theme.categoryColor($0) } ?? theme.textSecondary
     }
 
     private func retentionPicker(_ folder: Folder, fixedWidth: Bool = true) -> some View {

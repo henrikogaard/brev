@@ -21,21 +21,32 @@ struct SettingsSearchPlatformTests {
             + SettingsSection.mailStorage.searchableControlTitles
             + SettingsSection.calendarContacts.searchableControlTitles
             + SettingsSection.importExport.searchableControlTitles
+            + SettingsSection.mailboxView.searchableControlTitles
         let adjusted = SettingsSearchPlatformAdjustment.iOSTitles(from: titles)
-        for macOnly in ["Show dock badge", "Cache location", "Capabilities and roadmap", "Import mail"] {
+        for macOnly in [
+            "Show dock badge", "Dock badge", "Badge counts", "New mail", "Background mail", "Cache location",
+            "What works with your sources", "Import mail", "Sorting and grouping", "Keyboard"
+        ] {
             #expect(!adjusted.contains(macOnly), "\(macOnly) should not be searchable on iPhone")
         }
     }
 
     @Test("the badge row is searchable under its iPhone name")
     func badgeRowIsRenamed() {
-        let adjusted = SettingsSearchPlatformAdjustment.iOSTitles(from: ["Show dock badge", "Quiet hours"])
-        #expect(adjusted == ["App icon badge", "Quiet hours"])
+        let adjusted = SettingsSearchPlatformAdjustment.iOSTitles(from: ["Show dock badge", "Badge counts", "Quiet hours"])
+        #expect(adjusted == ["App icon badge", "App badge", "Quiet hours"])
     }
 
     @Test("titles that exist on both platforms are untouched")
     func sharedTitlesSurvive() {
         let shared = ["Enable notifications", "Size on disk", "Export mail"]
         #expect(SettingsSearchPlatformAdjustment.iOSTitles(from: shared) == shared)
+    }
+
+    @Test("a row that can be hidden leads to the switch that shows it")
+    func openAtLoginLandsOnItsSwitch() {
+        let target = SettingsSection.notifications.searchScrollTarget(for: "Open Brev at login")
+        #expect(target == "Keep checking mail in the background")
+        #expect(SettingsSection.notifications.searchableControlTitles.contains(target))
     }
 }

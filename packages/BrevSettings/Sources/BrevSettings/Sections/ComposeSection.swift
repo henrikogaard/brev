@@ -40,8 +40,7 @@ struct ComposeSection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Compose", bundle: .module),
-            subtitle: String(localized: "Local defaults for replies, forwarding, formatting, and send safety.", bundle: .module),
-            showsTitle: false
+            subtitle: String(localized: "Local defaults for replies, forwarding, formatting, and send safety.", bundle: .module)
         ) {
             SettingsGroupStack {
                 defaultsGroup
@@ -128,7 +127,7 @@ struct ComposeSection: View {
                     symbolName: "clock.arrow.circlepath",
                     title: String(localized: "Undo send delay", bundle: .module),
                     subtitle: String(
-                        localized: "Keeps outgoing messages locally queued before handoff to the backend.",
+                        localized: "Wait before sending so you can change your mind.",
                         bundle: .module
                     ),
                     selection: binding(for: \.undoSendDelay)
@@ -138,14 +137,16 @@ struct ComposeSection: View {
                     }
                 }
 
+                #if os(iOS)
                 SettingsInfoCallout(
                     symbolName: "tray",
                     message: String(
-                        localized: "When enabled, Send holds the draft locally for the selected delay so you can cancel before backend handoff.",
+                        localized: "The message stays on this device until the delay ends.",
                         bundle: .module
                     ),
                     tone: .info
                 )
+                #endif
             }
         }
     }
@@ -184,12 +185,30 @@ struct ComposeSection: View {
                         .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                 } else {
+                    #if os(macOS)
+                    SettingsDisclosureRow(
+                        symbolName: "clock.arrow.circlepath",
+                        title: String(localized: "Manage recent recipients", bundle: .module),
+                        count: recentRecipients.count,
+                        isExpanded: $showsRecentRecipients
+                    )
+                    #else
                     recentRecipientsToggle
+                    #endif
                     if showsRecentRecipients {
                         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                             ForEach(recentRecipients) { recipient in
                                 recentRecipientRow(recipient)
                             }
+                            #if os(macOS)
+                            SettingsButton(
+                                String(localized: "Clear recent recipients", bundle: .module),
+                                style: .destructive
+                            ) {
+                                recentRecipientStore.removeAll()
+                                refreshRecentRecipients()
+                            }
+                            #else
                             Button(
                                 String(localized: "Clear recent recipients", bundle: .module),
                                 role: .destructive
@@ -198,6 +217,7 @@ struct ComposeSection: View {
                                 refreshRecentRecipients()
                             }
                             .buttonStyle(.borderless)
+                            #endif
                         }
                         .settingsStackedControl()
                     }
@@ -270,6 +290,16 @@ struct ComposeSection: View {
                 }
             }
             Spacer(minLength: BrevSpacing.sm)
+            #if os(macOS)
+            SettingsIconButton(
+                systemName: "trash",
+                label: String(localized: "Remove \(recipient.email) from recent recipients", bundle: .module),
+                isDestructive: true
+            ) {
+                recentRecipientStore.remove(email: recipient.email)
+                refreshRecentRecipients()
+            }
+            #else
             Button {
                 recentRecipientStore.remove(email: recipient.email)
                 refreshRecentRecipients()
@@ -280,6 +310,7 @@ struct ComposeSection: View {
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Remove \(recipient.email) from recent recipients", bundle: .module))
             .help(String(localized: "Remove from recent recipients", bundle: .module))
+            #endif
         }
         .padding(.vertical, BrevSpacing.xs)
     }

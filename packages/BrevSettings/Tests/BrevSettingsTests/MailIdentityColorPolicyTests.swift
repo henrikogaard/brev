@@ -11,7 +11,7 @@
  */
 
 import BrevBackend
-@testable import BrevMail
+@testable import BrevSettings
 import BrevThemes
 import Testing
 
@@ -55,6 +55,13 @@ struct MailIdentityColorPolicyTests {
         #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "club", orderedSourceIDs: ordered) == .green)
         #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "personal", orderedSourceIDs: ["personal"]) == nil)
         #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "missing", orderedSourceIDs: ordered) == nil)
+    }
+
+    @Test("a repeated source keeps one colour, and a ninth account starts the order again")
+    func accountColoursRepeatAfterTheLastHue() {
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "b", orderedSourceIDs: ["a", "a", "b"]) == .red)
+        let nine = (1 ... 9).map { "account-\($0)" }
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "account-9", orderedSourceIDs: nine) == .blue)
     }
 
     @Test("two mailboxes of one account are two sidebar accounts with two colours")

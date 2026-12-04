@@ -168,15 +168,12 @@ struct PIMSourcesSettingsView: View {
                 }
 
                 HStack(spacing: BrevSpacing.sm) {
-                    Button {
+                    SettingsButton(
+                        String(localized: "Add DAV Source…", bundle: .module),
+                        systemImage: "plus"
+                    ) {
                         isShowingConnectSheet = true
-                    } label: {
-                        Label(
-                            String(localized: "Add DAV Source…", bundle: .module),
-                            systemImage: "plus"
-                        )
                     }
-                    .settingsButtonStyle()
                     .accessibilityHint(String(
                         localized: "Connect a CalDAV or CardDAV source",
                         bundle: .module
@@ -277,20 +274,24 @@ struct PIMSourcesSettingsView: View {
     private func sourceRow(_ row: PIMSourceRowPresentation) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(alignment: .top, spacing: BrevSpacing.sm) {
+                #if os(macOS)
+                SettingsSymbol(symbolName: row.statusSymbolName, color: statusColor(for: row))
+                #else
                 Image(systemName: row.statusSymbolName)
                     .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(statusColor(for: row))
-                    .frame(width: 18)
+                    .foregroundStyle(statusColor(for: row).color)
+                    .frame(width: Self.statusGlyphWidth)
+                #endif
                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                     Text(row.displayName)
-                        .brevFont(.subheadline)
+                        .settingsListTitle()
                         .foregroundStyle(theme.textPrimary.color)
                     Text(statusLine(for: row))
-                        .brevFont(.caption)
+                        .settingsListDetail()
                         .foregroundStyle(theme.textSecondary.color)
                     if let detail = row.statusDetail {
                         Text(detail)
-                            .brevFont(.caption)
+                            .settingsListDetail()
                             .foregroundStyle(theme.warning.color)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -314,12 +315,13 @@ struct PIMSourcesSettingsView: View {
         .padding(.vertical, BrevSpacing.xxs)
     }
 
-    private static let statusGlyphWidth: CGFloat = 18
     /// iOS switches are taller than a footnote line, so they need more air
     /// than macOS small switches to avoid touching.
     #if os(iOS)
+    private static let statusGlyphWidth: CGFloat = 18
     private static let controlSpacing = BrevSpacing.md
     #else
+    private static let statusGlyphWidth = SettingsLayout.symbolWidth
     private static let controlSpacing = BrevSpacing.xs
     #endif
 
@@ -348,11 +350,7 @@ struct PIMSourcesSettingsView: View {
                 .foregroundStyle(theme.textPrimary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch)
-        .tint(theme.accent.color)
-        #if os(macOS)
-            .controlSize(.small)
-        #endif
+        .settingsSwitchStyle()
     }
 
     @ViewBuilder
@@ -451,24 +449,14 @@ struct PIMSourcesSettingsView: View {
                     ))
             }
             Spacer(minLength: BrevSpacing.xs)
-            Toggle(
-                String(localized: "Visible", bundle: .module),
+            SettingsSwitch(
+                label: String(localized: "Show \(collection.displayName)", bundle: .module),
                 isOn: collectionVisibilityBinding(
                     for: collection,
                     sourceID: sourceID
                 )
             )
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .tint(theme.accent.color)
-            #if os(macOS)
-                .controlSize(.small)
-            #endif
-                .accessibilityLabel(String(
-                    localized: "Show \(collection.displayName)",
-                    bundle: .module
-                ))
-                .disabled(model.pendingSourceID == sourceID)
+            .disabled(model.pendingSourceID == sourceID)
         }
     }
 
@@ -595,18 +583,14 @@ struct PIMSourcesSettingsView: View {
                             .foregroundStyle(theme.textSecondary.color)
                         HStack(spacing: BrevSpacing.xs) {
                             ForEach(missingKinds, id: \.self) { kind in
-                                Button {
+                                SettingsButton(googleKindButtonTitle(kind)) {
                                     Task {
                                         await model.enableGoogleFeature(
                                             accountID: account.id,
                                             kind: kind
                                         )
                                     }
-                                } label: {
-                                    Text(googleKindButtonTitle(kind))
                                 }
-                                .settingsButtonStyle()
-                                .controlSize(.small)
                                 .disabled(model.pendingGoogleAccountID == account.id)
                             }
                             if model.pendingGoogleAccountID == account.id {
@@ -681,16 +665,16 @@ struct PIMSourcesSettingsView: View {
         )
     }
 
-    private func statusColor(for row: PIMSourceRowPresentation) -> Color {
+    private func statusColor(for row: PIMSourceRowPresentation) -> BrevColor {
         guard let source = model.sources.first(where: { $0.id == row.id }) else {
-            return theme.textTertiary.color
+            return theme.textTertiary
         }
         return switch source.status {
-        case .ready: theme.success.color
-        case .syncing, .connecting: theme.info.color
-        case .disconnected: theme.textTertiary.color
-        case .permissionLimited, .authenticationRequired: theme.warning.color
-        case .failed: theme.danger.color
+        case .ready: theme.success
+        case .syncing, .connecting: theme.info
+        case .disconnected: theme.textTertiary
+        case .permissionLimited, .authenticationRequired: theme.warning
+        case .failed: theme.danger
         }
     }
 }

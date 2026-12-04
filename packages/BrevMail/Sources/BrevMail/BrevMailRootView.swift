@@ -951,6 +951,11 @@ public struct BrevMailRootView: View {
             .onChange(of: sourceSections.map(\.id), initial: true) { _, _ in
                 requestNoReplyFollowUpRefresh()
             }
+            // Hiding a mailbox or switching profile moves the account colours
+            // in the sidebar, and Settings shows the same ones.
+            .onChange(of: visibleSourceSections.map(\.id)) { _, _ in
+                onSettingsMailboxContextChange?(settingsMailboxContext)
+            }
             .modifier(externalInputConsumer)
             .modifier(systemIntegrationModifier)
             .onChange(of: navigation.composePresentationID) {
@@ -1845,7 +1850,7 @@ public struct BrevMailRootView: View {
                 sidebarPane
             } detail: {
                 assistantDestinationPane
-                #if os(macOS)
+                #if os(macOS) && compiler(>=6.2)
                 .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
                 #endif
             }
@@ -3353,11 +3358,13 @@ public struct BrevMailRootView: View {
         .help(title)
     }
 
+    #if compiler(>=6.2)
     /// The toggle at the leading edge of `host`'s toolbar section while the
-    /// mailboxes are hidden and `host` is the leftmost column on screen.
+    /// mailboxes are hidden and `host` is the leftmost column on screen. Older
+    /// toolchains lack `sharedBackgroundVisibility` and keep the system toggle;
+    /// the whole builder is compiled out because they reject an empty one.
     @ToolbarContentBuilder
     private func sidebarToggleToolbar(in host: MailRootSidebarToggleHost) -> some ToolbarContent {
-        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if !BrevMailToolbarRuntime.usesNativeToolbar, host != .sidebar, sidebarToggleHost == host {
                 ToolbarItem(placement: .primaryAction) {
@@ -3366,8 +3373,8 @@ public struct BrevMailRootView: View {
                 .sharedBackgroundVisibility(.hidden)
             }
         }
-        #endif
     }
+    #endif
 
     private var macToolbarDestinationTitle: some View {
         let subtitle = [selectedMessageDestinationContext, selectedMessageDestinationSubtitle]
@@ -3398,7 +3405,9 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         // While the mailboxes are hidden, the sidebar toggle leads the list's
         // section, where the system toggle used to move to (#405).
+        #if compiler(>=6.2)
         sidebarToggleToolbar(in: .list)
+        #endif
         // The mailbox name leads the list column and the filter sits at its
         // trailing edge (#405). Neither draws the Liquid Glass capsule macOS 26
         // puts behind toolbar items: a title is not a control, and the filter
@@ -3714,11 +3723,9 @@ public struct BrevMailRootView: View {
     /// fixed spacers between groups still keep reply and filing apart.
     @ToolbarContentBuilder
     private var toolbarDetailChrome: some ToolbarContent {
-        #if os(macOS)
+        #if os(macOS) && compiler(>=6.2)
         // Reader-only window: the reader is the leftmost column (#405).
         sidebarToggleToolbar(in: .reader)
-        #endif
-        #if os(macOS) && compiler(>=6.2)
         if #available(macOS 26.0, *) {
             toolbarDetail
                 .sharedBackgroundVisibility(.hidden)
@@ -5051,7 +5058,8 @@ public struct BrevMailRootView: View {
             ),
             mailboxes: sourceSections.map {
                 SettingsMailbox(account: $0.account, mailbox: $0.mailbox, folders: $0.folders)
-            }
+            },
+            sidebarSourceIDs: visibleSourceSections.map(\.id)
         )
     }
 

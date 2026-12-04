@@ -75,7 +75,7 @@ struct AboutSection: View {
                 }
                 .settingsGroupedSurface()
 
-                Text("Brev is free software. Source code, ADRs, and the privacy promise live in the repository.", bundle: .module)
+                Text("Brev is free software. You can read the source code and the privacy promise on GitHub.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
                     .padding(.top, BrevSpacing.sm)

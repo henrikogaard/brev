@@ -133,7 +133,7 @@ struct BackgroundIndexingSettingsGroup: View {
                     model.onPause?()
                 }
             } else if BackgroundIndexingStatusPresentation.isUserPaused(currentStatus.state) {
-                SettingsButton(String(localized: "Resume", bundle: .module), style: .primary) {
+                SettingsButton(String(localized: "Resume", bundle: .module), style: .secondary) {
                     model.onResume?()
                 }
             } else {

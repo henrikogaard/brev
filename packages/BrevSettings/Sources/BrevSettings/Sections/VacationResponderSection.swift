@@ -28,18 +28,15 @@ public struct VacationResponderSection: View {
 
     private let settingsStore: SettingsPersistenceStore
     private let accounts: [BrevAccount]
-    private let currentAccountID: BrevAccount.ID?
     private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
 
     public init(
         settingsStore: SettingsPersistenceStore,
         accounts: [BrevAccount],
-        currentAccountID: BrevAccount.ID?,
         backendProvider: @escaping @MainActor (BrevAccount.ID) -> (any MailBackend)?
     ) {
         self.settingsStore = settingsStore
         self.accounts = accounts
-        self.currentAccountID = currentAccountID
         self.backendProvider = backendProvider
     }
 
@@ -60,8 +57,17 @@ public struct VacationResponderSection: View {
                     )
                 } else {
                     ForEach(accounts) { account in
+                        #if os(macOS)
+                        if supportsAutoReply(account) {
+                            accountCard(for: account)
+                        }
+                        #else
                         accountCard(for: account)
+                        #endif
                     }
+                    #if os(macOS)
+                    unsupportedAccountsCallout
+                    #endif
                 }
             }
         }
@@ -81,13 +87,37 @@ public struct VacationResponderSection: View {
             accountHeader(account)
             vacationCard(account: account, backend: backend)
         }
-        .padding(BrevSpacing.md)
-        .settingsInlineSurface()
         #endif
     }
 
+    #if os(macOS)
+    private func supportsAutoReply(_ account: BrevAccount) -> Bool {
+        backendProvider(account.id)?.extensionService(AutoReplyManaging.self) != nil
+    }
+
+    /// One neutral note for every account whose provider has no auto-reply,
+    /// instead of a warning card per account.
+    @ViewBuilder
+    private var unsupportedAccountsCallout: some View {
+        let addresses = accounts.filter { !supportsAutoReply($0) }.map(\.emailAddress)
+        if !addresses.isEmpty {
+            SettingsInfoCallout(
+                symbolName: "info.circle",
+                message: String(
+                    localized: "Not available for \(addresses.formatted(.list(type: .and))).",
+                    bundle: .module
+                ),
+                tone: .info
+            )
+        }
+    }
+    #endif
+
     private func accountHeader(_ account: BrevAccount) -> some View {
         HStack(alignment: .center, spacing: BrevSpacing.sm) {
+            #if os(macOS)
+            SettingsAccountBadge(account: account, diameter: SettingsLayout.symbolWidth)
+            #endif
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.displayName)
                     .brevFont(.headline)
@@ -97,11 +127,6 @@ public struct VacationResponderSection: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
             Spacer(minLength: BrevSpacing.md)
-            if account.id == currentAccountID {
-                Text("Default", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.accent.color)
-            }
         }
     }
 
@@ -148,6 +173,15 @@ private struct VacationResponderPane: View {
         self.service = service
         _draft = State(initialValue: VacationResponderDraftState.empty)
     }
+
+    /// Turning the responder off can be undone, so macOS keeps red for deleting.
+    private static let disableStyle: BrevButtonStyle = {
+        #if os(macOS)
+        .secondary
+        #else
+        .destructive
+        #endif
+    }()
 
     var body: some View {
         SettingsGroup(
@@ -219,7 +253,7 @@ private struct VacationResponderPane: View {
                     }
                     .disabled(isVacationBusy || draft.id == nil)
 
-                    SettingsButton(String(localized: "Disable", bundle: .module), style: .destructive) {
+                    SettingsButton(String(localized: "Disable", bundle: .module), style: Self.disableStyle) {
                         Task { await disable() }
                     }
                     .disabled(isVacationBusy || draft.id == nil)
@@ -308,9 +342,13 @@ private struct VacationResponderPane: View {
                 .foregroundStyle(theme.textSecondary.color)
             TextEditor(text: $draft.message)
                 .frame(minHeight: 120)
+            #if os(iOS)
                 .scrollContentBackground(.hidden)
                 .padding(BrevSpacing.xs)
                 .settingsInlineSurface(cornerRadius: BrevRadius.sm)
+            #else
+                .settingsEditorSurface()
+            #endif
             if draft.isEnabled, let validationError = draft.firstValidationError {
                 Text(validationError)
                     .brevFont(.caption)

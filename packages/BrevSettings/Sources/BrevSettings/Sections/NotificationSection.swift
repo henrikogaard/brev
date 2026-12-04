@@ -139,10 +139,7 @@ struct NotificationSection: View {
                         isEnabled: launchAtLoginStatus != .requiresApproval
                     )
                     if launchAtLoginStatus == .requiresApproval {
-                        SettingsButton(
-                            String(localized: "Open Login Items Settings…", bundle: .module),
-                            style: .secondary
-                        ) {
+                        SettingsButton(String(localized: "Open Login Items Settings…", bundle: .module)) {
                             launchAtLoginController.openSystemSettings()
                         }
                     }
@@ -179,59 +176,38 @@ struct NotificationSection: View {
     }
     #endif
 
+    @ViewBuilder
     private var notificationGroup: some View {
+        #if os(iOS)
         SettingsGroup(
             title: String(localized: "Notifications", bundle: .module),
-            subtitle: notificationGroupFooter,
+            subtitle: NotificationPanePresentation.deliveryFooter(platform: .iOS),
             symbolName: "bell"
         ) {
             SettingsRowStack {
-                SettingsToggleRow(
-                    symbolName: "bell.badge",
-                    title: String(localized: "Enable notifications", bundle: .module),
-                    subtitle: String(localized: "Receive alerts when new messages arrive.", bundle: .module),
-                    isOn: notificationsEnabledBinding
-                )
-
+                enableRow
                 authorizationRow
-
-                SettingsToggleRow(
-                    symbolName: "app.badge",
-                    title: NotificationPanePresentation.badgeToggleTitle(platform: .current),
-                    subtitle: String(localized: "Show unread count on the app icon.", bundle: .module),
-                    isOn: binding(for: \.badgeEnabled)
-                )
-
-                SettingsPickerRow(
-                    symbolName: "number.square",
-                    title: String(localized: "App badge", bundle: .module),
-                    subtitle: settings.badgePolicy.subtitle,
-                    selection: binding(for: \.badgePolicy)
-                ) {
-                    ForEach(NotificationBadgePolicy.allCases, id: \.self) { policy in
-                        Text(policy.title).tag(policy)
-                    }
+                badgeRow
+                badgePolicyRow
+                alertContentRows
+                testNotificationButton
+            }
+        }
+        #else
+        // The pane is already called Notifications, and the Dock badge is not
+        // an alert, so macOS splits the two.
+        SettingsGroup(
+            title: String(localized: "New mail", bundle: .module),
+            subtitle: "",
+            symbolName: "bell"
+        ) {
+            SettingsRowStack {
+                enableRow
+                // Permission only matters while it is missing.
+                if !canFireTestNotification {
+                    authorizationRow
                 }
-
-                SettingsToggleRow(
-                    symbolName: "speaker.wave.2",
-                    title: String(localized: "Notification sound", bundle: .module),
-                    subtitle: String(localized: "Play a sound for incoming messages.", bundle: .module),
-                    isOn: binding(for: \.soundEnabled),
-                    isEnabled: NotificationPanePresentation
-                        .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
-                )
-
-                SettingsToggleRow(
-                    symbolName: "text.bubble",
-                    title: String(localized: "Show message previews", bundle: .module),
-                    subtitle: String(localized: "Display sender and subject in notifications.", bundle: .module),
-                    isOn: showPreviewsBinding,
-                    isEnabled: NotificationPanePresentation
-                        .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
-                )
-
-                #if os(macOS)
+                alertContentRows
                 SettingsToggleRow(
                     symbolName: "rectangle.topthird.inset.filled",
                     title: String(localized: "Show new-mail drop-down panel", bundle: .module),
@@ -241,27 +217,78 @@ struct NotificationSection: View {
                     ),
                     isOn: newMailPanelEnabledBinding
                 )
-                #endif
-
                 testNotificationButton
-
-                #if os(macOS)
                 SettingsInfoCallout(
                     symbolName: "bell",
                     message: NotificationDeliveryExpectation.settingsCalloutMessage,
                     tone: .info
                 )
-                #endif
+            }
+        }
+        SettingsGroup(
+            title: String(localized: "Dock badge", bundle: .module),
+            subtitle: "",
+            symbolName: "app.badge"
+        ) {
+            SettingsRowStack {
+                badgeRow
+                badgePolicyRow
+                    .disabled(!settings.badgeEnabled)
+            }
+        }
+        #endif
+    }
+
+    private var enableRow: some View {
+        SettingsToggleRow(
+            symbolName: "bell.badge",
+            title: String(localized: "Enable notifications", bundle: .module),
+            subtitle: String(localized: "Receive alerts when new messages arrive.", bundle: .module),
+            isOn: notificationsEnabledBinding
+        )
+    }
+
+    private var badgeRow: some View {
+        SettingsToggleRow(
+            symbolName: "app.badge",
+            title: NotificationPanePresentation.badgeToggleTitle(platform: .current),
+            subtitle: String(localized: "Show unread count on the app icon.", bundle: .module),
+            isOn: binding(for: \.badgeEnabled)
+        )
+    }
+
+    private var badgePolicyRow: some View {
+        SettingsPickerRow(
+            symbolName: "number.square",
+            title: NotificationPanePresentation.badgePolicyTitle(platform: .current),
+            subtitle: settings.badgePolicy.subtitle,
+            selection: binding(for: \.badgePolicy)
+        ) {
+            ForEach(NotificationBadgePolicy.allCases, id: \.self) { policy in
+                Text(policy.title).tag(policy)
             }
         }
     }
 
-    private var notificationGroupFooter: String {
-        #if os(iOS)
-        NotificationPanePresentation.deliveryFooter(platform: .iOS)
-        #else
-        String(localized: "Control how new messages alert you.", bundle: .module)
-        #endif
+    @ViewBuilder
+    private var alertContentRows: some View {
+        SettingsToggleRow(
+            symbolName: "speaker.wave.2",
+            title: String(localized: "Notification sound", bundle: .module),
+            subtitle: String(localized: "Play a sound for incoming messages.", bundle: .module),
+            isOn: binding(for: \.soundEnabled),
+            isEnabled: NotificationPanePresentation
+                .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
+        )
+
+        SettingsToggleRow(
+            symbolName: "text.bubble",
+            title: String(localized: "Show message previews", bundle: .module),
+            subtitle: String(localized: "Display sender and subject in notifications.", bundle: .module),
+            isOn: showPreviewsBinding,
+            isEnabled: NotificationPanePresentation
+                .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
+        )
     }
 
     private var accountScopeGroup: some View {
@@ -289,7 +316,10 @@ struct NotificationSection: View {
                             accountOverrideLabel(account)
                         }
                         #else
-                        accountOverrideCard(account)
+                        if account.id != accounts.first?.id {
+                            BrevDivider()
+                        }
+                        accountOverrideRows(account)
                         #endif
                     }
                 }
@@ -329,22 +359,21 @@ struct NotificationSection: View {
     }
     #endif
 
-    private func accountOverrideCard(_ account: BrevAccount) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account.displayName)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Text(account.emailAddress)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-
+    #if os(macOS)
+    private func accountOverrideRows(_ account: BrevAccount) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            SettingsRowLabel(
+                symbolName: "person.crop.circle",
+                title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
+                subtitle: account.displayName.isEmpty ? "" : account.emailAddress,
+                account: account
+            )
+            .accessibilityElement(children: .combine)
             accountOverrideToggles(account)
+                .padding(.leading, SettingsLayout.symbolColumn)
         }
-        .padding(BrevSpacing.md)
-        .settingsInlineSurface()
     }
+    #endif
 
     @ViewBuilder
     private func accountOverrideToggles(_ account: BrevAccount) -> some View {
@@ -515,38 +544,31 @@ struct NotificationSection: View {
             VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                 authorizationText
                 authorizationActions
+                    .settingsStackedControl()
             }
         }
-        .padding(BrevSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .settingsInlineSurface()
     }
 
     private var authorizationText: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Authorization", bundle: .module)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-            Text(authorizationStatus.displaySubtitle)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-        }
-        .fixedSize(horizontal: false, vertical: true)
+        SettingsRowLabel(
+            symbolName: "checkmark.shield",
+            title: String(localized: "Permission", bundle: .module),
+            subtitle: authorizationStatus.displaySubtitle
+        )
     }
 
     private var authorizationActions: some View {
         HStack(spacing: BrevSpacing.md) {
             statusPill
             if authorizationStatus == .notDetermined {
-                Button {
+                SettingsButton(
+                    isRequestingAuthorization
+                        ? String(localized: "Requesting…", bundle: .module)
+                        : String(localized: "Request Access", bundle: .module),
+                    style: .primary
+                ) {
                     Task { await requestAuthorization() }
-                } label: {
-                    Text(isRequestingAuthorization ? String(localized: "Requesting…", bundle: .module) : String(
-                        localized: "Request Access",
-                        bundle: .module
-                    ))
                 }
-                .buttonStyle(.borderedProminent)
                 .disabled(isRequestingAuthorization)
             }
         }
@@ -565,7 +587,7 @@ struct NotificationSection: View {
     private var statusPillBackground: AnyShapeStyle {
         switch authorizationStatus {
         case .authorized, .provisional, .ephemeral:
-            return AnyShapeStyle(theme.accent.color.opacity(0.25))
+            return AnyShapeStyle(theme.success.color.opacity(0.25))
         case .denied:
             return AnyShapeStyle(theme.danger.color.opacity(0.25))
         case .notDetermined:
@@ -591,12 +613,9 @@ struct NotificationSection: View {
         }
         #else
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Button {
+            SettingsButton(String(localized: "Test notification", bundle: .module), systemImage: "paperplane") {
                 Task { await fireTestNotification() }
-            } label: {
-                Label(String(localized: "Test notification", bundle: .module), systemImage: "paperplane")
             }
-            .buttonStyle(.bordered)
             .disabled(!canFireTestNotification)
             if let lastTestResult {
                 Text(lastTestResult)
@@ -604,6 +623,7 @@ struct NotificationSection: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
         }
+        .settingsStackedControl()
         #endif
     }
 

@@ -98,30 +98,22 @@ struct WindowAppearanceControls: View {
                     .disabled(reduceTransparency)
                 }
 
+                #if os(macOS)
+                SettingsDisclosureRow(
+                    symbolName: "slider.horizontal.3",
+                    title: String(localized: "Advanced", bundle: .module),
+                    isExpanded: $showsAdvanced
+                )
+                if showsAdvanced {
+                    advancedContent
+                }
+                #else
                 DisclosureGroup(String(localized: "Advanced", bundle: .module), isExpanded: $showsAdvanced) {
-                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                        if selection != .off {
-                            SettingsPickerRow(symbolName: "circle.lefthalf.filled",
-                                              title: String(localized: "Background effect", bundle: .module),
-                                              subtitle: String(
-                                                  localized: "Choose the blur style for transparent areas.",
-                                                  bundle: .module
-                                              ),
-                                              selection: binding(\.mode)) {
-                                ForEach(WindowTranslucencyMode.allCases.filter { $0 != .solid }) { Text($0.title).tag($0) }
-                            }
-                            .disabled(reduceTransparency)
-                        }
-                        SettingsToggleRow(symbolName: "macwindow.on.rectangle",
-                                          title: String(localized: "Unified title bar", bundle: .module),
-                                          subtitle: String(
-                                              localized: "Extend content behind the title bar. This does not change transparency.",
-                                              bundle: .module
-                                          ), isOn: $unifiedTitlebar, isEnabled: true)
-                    }
-                    .padding(.top, BrevSpacing.sm)
+                    advancedContent
+                        .padding(.top, BrevSpacing.sm)
                 }
                 .brevFont(.caption)
+                #endif
 
                 if reduceTransparency {
                     SettingsInfoCallout(symbolName: "accessibility",
@@ -131,6 +123,29 @@ struct WindowAppearanceControls: View {
                                         ), tone: .warning)
                 }
             }
+        }
+    }
+
+    private var advancedContent: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            if selection != .off {
+                SettingsPickerRow(symbolName: "circle.lefthalf.filled",
+                                  title: String(localized: "Background effect", bundle: .module),
+                                  subtitle: String(
+                                      localized: "Choose the blur style for transparent areas.",
+                                      bundle: .module
+                                  ),
+                                  selection: binding(\.mode)) {
+                    ForEach(WindowTranslucencyMode.allCases.filter { $0 != .solid }) { Text($0.title).tag($0) }
+                }
+                .disabled(reduceTransparency)
+            }
+            SettingsToggleRow(symbolName: "macwindow.on.rectangle",
+                              title: String(localized: "Unified title bar", bundle: .module),
+                              subtitle: String(
+                                  localized: "Extend content behind the title bar. This does not change transparency.",
+                                  bundle: .module
+                              ), isOn: $unifiedTitlebar, isEnabled: true)
         }
     }
 

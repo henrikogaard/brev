@@ -13,6 +13,7 @@
 import BrevAvatars
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -26,26 +27,15 @@ import SwiftUI
 /// markers, and folder glyphs immediately scannable while preserving every
 /// chromatic theme's own `accent` and `selection` palette verbatim.
 enum MailAccentHierarchyPolicy {
-    /// Maximum sRGB channel spread (0–255) still treated as achromatic/monochrome.
-    private static let achromaticChannelSpreadThreshold = 12
-
     /// Returns `true` when `color` is neutral grey/black/white (channel spread <= 12).
     static func isAchromatic(_ color: BrevColor) -> Bool {
-        guard let channels = sRGBByteChannels(from: color.hex) else {
-            return false
-        }
-        let maxChannel = max(channels.red, channels.green, channels.blue)
-        let minChannel = min(channels.red, channels.green, channels.blue)
-        return (maxChannel - minChannel) <= achromaticChannelSpreadThreshold
+        color.isAchromatic
     }
 
     /// Semantic accent token: lifts monochrome themes to their `info` token
     /// (Nordic slate/frost blue) and keeps chromatic themes on `accent`.
     static func semanticAccentToken(in theme: BrevTheme) -> BrevColor {
-        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
-            return theme.info
-        }
-        return theme.accent
+        theme.semanticAccent
     }
 
     /// iOS/iPadOS sidebar folder icon color: softly muted neutral grey on
@@ -91,30 +81,6 @@ enum MailAccentHierarchyPolicy {
     /// Unread indicator dot color on iOS/iPadOS message list rows.
     static func iOSUnreadIndicatorColor(in theme: BrevTheme) -> Color {
         semanticAccentToken(in: theme).color
-    }
-
-    private static func sRGBByteChannels(from hex: String) -> (red: Int, green: Int, blue: Int)? {
-        var stripped = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        if stripped.hasPrefix("#") {
-            stripped.removeFirst()
-        }
-        guard let raw = UInt64(stripped, radix: 16) else { return nil }
-        switch stripped.count {
-        case 6:
-            return (
-                Int((raw & 0xFF0000) >> 16),
-                Int((raw & 0x00FF00) >> 8),
-                Int(raw & 0x0000FF)
-            )
-        case 8:
-            return (
-                Int((raw & 0xFF00_0000) >> 24),
-                Int((raw & 0x00FF_0000) >> 16),
-                Int((raw & 0x0000_FF00) >> 8)
-            )
-        default:
-            return nil
-        }
     }
 }
 

@@ -303,12 +303,12 @@ struct ImportExportSection: View {
                 destinationPicker
 
                 HStack(spacing: BrevSpacing.sm) {
-                    Button(String(localized: "Import MBOX File…", bundle: .module)) {
+                    SettingsButton(String(localized: "Import MBOX File…", bundle: .module)) {
                         startImportMBOX()
                     }
                     .disabled(!canImport)
 
-                    Button(String(localized: "Import Maildir Folder…", bundle: .module)) {
+                    SettingsButton(String(localized: "Import Maildir Folder…", bundle: .module)) {
                         startImportMaildir()
                     }
                     .disabled(!canImport)
@@ -320,6 +320,10 @@ struct ImportExportSection: View {
                                             localized: "Mail import is not supported by this account yet.",
                                             bundle: .module
                                         ), tone: .info)
+                } else if currentBackend == nil {
+                    SettingsInfoCallout(symbolName: "person.crop.circle",
+                                        message: String(localized: "Sign in to an account to import mail.", bundle: .module),
+                                        tone: .info)
                 }
                 #if os(iOS)
                 Text("Mail import is currently available on Mac.", bundle: .module)
@@ -332,15 +336,24 @@ struct ImportExportSection: View {
 
     private var destinationPicker: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Picker(String(localized: "Destination", bundle: .module), selection: $importDestination) {
+            SettingsSegmentedRow(
+                symbolName: "folder.badge.plus",
+                title: String(localized: "Destination", bundle: .module),
+                subtitle: "",
+                selection: $importDestination
+            ) {
                 ForEach(ImportDestination.allCases) { dest in
                     Text(dest.title).tag(dest)
                 }
             }
-            .pickerStyle(.segmented)
 
             if importDestination == .mergeExisting {
-                Picker(String(localized: "Target folder", bundle: .module), selection: $selectedFolderID) {
+                SettingsPickerRow(
+                    symbolName: "folder",
+                    title: String(localized: "Target folder", bundle: .module),
+                    subtitle: "",
+                    selection: $selectedFolderID
+                ) {
                     Text("Select folder…", bundle: .module).tag(Folder.ID?.none)
                     ForEach(allFolders) { folder in
                         Text(folder.name).tag(Folder.ID?.some(folder.id))
@@ -414,14 +427,47 @@ struct ImportExportSection: View {
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 if exportMailboxes.count > 1 {
+                    #if os(macOS)
+                    SettingsPickerRow(
+                        symbolName: "tray.2",
+                        title: String(localized: "Mailbox", bundle: .module),
+                        subtitle: "",
+                        selection: $exportMailboxID
+                    ) {
+                        ForEach(exportMailboxes) { mailbox in
+                            Text(mailbox.displayName.isEmpty ? mailbox.email : mailbox.displayName)
+                                .tag(Mailbox.ID?.some(mailbox.id))
+                        }
+                    }
+                    #else
                     Picker(String(localized: "Mailbox", bundle: .module), selection: $exportMailboxID) {
                         ForEach(exportMailboxes) { mailbox in
                             Text(mailbox.displayName.isEmpty ? mailbox.email : mailbox.displayName)
                                 .tag(Mailbox.ID?.some(mailbox.id))
                         }
                     }
+                    #endif
                 }
                 HStack(spacing: BrevSpacing.sm) {
+                    #if os(macOS)
+                    SettingsPickerRow(
+                        symbolName: "folder",
+                        title: String(localized: "Source folder", bundle: .module),
+                        subtitle: "",
+                        selection: $exportFolderID
+                    ) {
+                        Text("Select folder…", bundle: .module).tag(Folder.ID?.none)
+                        ForEach(exportFolders) { folder in
+                            Text(folder.name).tag(Folder.ID?.some(folder.id))
+                        }
+                    }
+                    .disabled(exportFolders.isEmpty || isLoadingExportFolders)
+                    SettingsIconButton(
+                        systemName: "arrow.clockwise",
+                        label: String(localized: "Refresh export folders", bundle: .module)
+                    ) { exportReloadRevision &+= 1 }
+                        .disabled(currentBackend == nil || isLoadingExportFolders || isImporting)
+                    #else
                     Picker(String(localized: "Source folder", bundle: .module), selection: $exportFolderID) {
                         Text("Select folder…", bundle: .module).tag(Folder.ID?.none)
                         ForEach(exportFolders) { folder in
@@ -435,13 +481,14 @@ struct ImportExportSection: View {
                     .help(String(localized: "Refresh folders", bundle: .module))
                     .accessibilityLabel(String(localized: "Refresh export folders", bundle: .module))
                     .disabled(currentBackend == nil || isLoadingExportFolders || isImporting)
+                    #endif
                 }
 
                 if isLoadingExportFolders {
                     progressRow(symbol: "folder", text: String(localized: "Loading folders…", bundle: .module))
                 } else if let error = exportFolderError {
                     SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: error, tone: .warning)
-                    Button(String(localized: "Retry", bundle: .module)) { exportReloadRevision &+= 1 }
+                    SettingsButton(String(localized: "Retry", bundle: .module)) { exportReloadRevision &+= 1 }
                 } else if let backend = currentBackend, !backend.extendedCapabilities.contains(.rawMessageBytes) {
                     SettingsInfoCallout(symbolName: "info.circle",
                                         message: String(
@@ -456,12 +503,17 @@ struct ImportExportSection: View {
                 }
 
                 HStack(spacing: BrevSpacing.sm) {
+                    #if os(iOS)
                     Button { startExportMBOX() } label: {
                         Text("Export as MBOX…", bundle: .module).modifier(ExportControlHitTarget())
                     }
                     Button { startExportEML() } label: {
                         Text("Export as EML…", bundle: .module).modifier(ExportControlHitTarget())
                     }
+                    #else
+                    SettingsButton("Export as MBOX…", bundle: .module) { startExportMBOX() }
+                    SettingsButton("Export as EML…", bundle: .module) { startExportEML() }
+                    #endif
                 }
                 .disabled(!canExport)
             }
@@ -479,15 +531,29 @@ struct ImportExportSection: View {
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
                 HStack(spacing: BrevSpacing.sm) {
-                    Button(String(localized: "Back up settings and accounts…", bundle: .module)) {
+                    SettingsButton(String(localized: "Back up settings and accounts…", bundle: .module), style: .primary) {
                         startBackupExport()
                     }
-                    Button(String(localized: "Restore from backup…", bundle: .module)) {
+                    SettingsButton(String(localized: "Restore from backup…", bundle: .module)) {
                         startBackupRestore()
                     }
                 }
 
                 if let localMailSummary, localMailSummary.folderCount > 0 {
+                    #if os(macOS)
+                    SettingsToggleRow(
+                        symbolName: "externaldrive",
+                        title: String(
+                            localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: localMailSummary.bytes, countStyle: .file)))",
+                            bundle: .module
+                        ),
+                        subtitle: String(
+                            localized: "Local folders are your mail, not a cache. The backup carries one MBOX file per folder.",
+                            bundle: .module
+                        ),
+                        isOn: $includeLocalMailInBackup
+                    )
+                    #else
                     Toggle(
                         String(
                             localized: "Include local folders (\(ByteCountFormatter.string(fromByteCount: localMailSummary.bytes, countStyle: .file)))",
@@ -499,6 +565,7 @@ struct ImportExportSection: View {
                          bundle: .module)
                         .brevFont(.caption)
                         .foregroundStyle(theme.textSecondary.color)
+                    #endif
                 }
 
                 if let backupResultMessage {

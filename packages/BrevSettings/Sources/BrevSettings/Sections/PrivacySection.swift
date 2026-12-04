@@ -50,13 +50,17 @@ struct PrivacySection: View {
     var body: some View {
         SectionScaffold(
             title: String(localized: "Privacy", bundle: .module),
-            subtitle: String(localized: "Control remote images, sender image sources, and trusted senders.", bundle: .module),
-            showsTitle: false
+            subtitle: String(localized: "Control remote images, sender image sources, and trusted senders.", bundle: .module)
         ) {
             SettingsGroupStack {
                 remoteImagesGroup
+                #if os(macOS)
+                remoteContentAllowlist
+                senderIconGroup
+                #else
                 senderIconGroup
                 remoteContentAllowlist
+                #endif
                 spotlightIndexingGroup
                 privacyDefaults
             }
@@ -251,6 +255,9 @@ struct PrivacySection: View {
         title: String,
         subtitle: String
     ) -> some View {
+        #if os(macOS)
+        SettingsRowLabel(symbolName: symbolName, title: title, subtitle: subtitle)
+        #else
         HStack(alignment: .top, spacing: BrevSpacing.sm) {
             Image(systemName: symbolName)
                 .foregroundStyle(theme.accent.color)
@@ -265,6 +272,7 @@ struct PrivacySection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        #endif
     }
 
     private func allowlistRow(
@@ -274,20 +282,32 @@ struct PrivacySection: View {
         onRevoke: @escaping () -> Void
     ) -> some View {
         HStack(alignment: .center, spacing: BrevSpacing.sm) {
+            #if os(macOS)
+            SettingsSymbol(symbolName: symbolName)
+            #else
             Image(systemName: symbolName)
                 .foregroundStyle(theme.accent.color)
                 .frame(width: 18)
+            #endif
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(title)
-                    .brevFont(.subheadline)
+                    .settingsListTitle()
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(subtitle)
-                    .brevFont(.caption)
+                    .settingsListDetail()
                     .foregroundStyle(theme.textSecondary.color)
             }
             Spacer(minLength: BrevSpacing.md)
+            #if os(macOS)
+            SettingsIconButton(
+                systemName: "trash",
+                label: String(localized: "Stop allowing images from \(title)", bundle: .module),
+                isDestructive: true,
+                action: onRevoke
+            )
+            #else
             Button {
                 #if os(iOS)
                 pendingRevocation = PendingAllowlistRevocation(title: title, revoke: onRevoke)
@@ -304,6 +324,7 @@ struct PrivacySection: View {
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Remove allowlist entry", bundle: .module))
             .help(String(localized: "Remove allowlist entry", bundle: .module))
+            #endif
         }
     }
 
@@ -351,7 +372,15 @@ struct PrivacySection: View {
                     isOn: mailboxBinding(for: \.stripTrackingPixels)
                 )
 
+                #if os(macOS)
+                // With both switches off the group subtitle already says images are blocked.
+                if mailboxSettings.useRichRenderer,
+                   mailboxSettings.allowRemoteContent || mailboxSettings.allowRemoteContentForTrustedSenders {
+                    SettingsInfoCallout(symbolName: "checkmark.shield", message: remoteContentStatus, tone: .info)
+                }
+                #else
                 SettingsInfoCallout(symbolName: "checkmark.shield", message: remoteContentStatus, tone: .info)
+                #endif
             }
         }
     }

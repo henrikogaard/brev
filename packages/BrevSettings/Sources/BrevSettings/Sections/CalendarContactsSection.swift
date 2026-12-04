@@ -74,9 +74,9 @@ enum CalendarContactsScopePresentation {
             ),
             CalendarContactsCapabilityPresentation(
                 kind: .caldavInviteWrite,
-                title: String(localized: "Accepted invite write target", bundle: .module),
+                title: String(localized: "Invite responses", bundle: .module),
                 detail: String(
-                    localized: "CalDAV remains a narrow destination for accepted invites, not a browsable calendar surface yet.",
+                    localized: "When you answer an invite that is already in a connected calendar, Brev updates your response there.",
                     bundle: .module
                 ),
                 status: .available,
@@ -226,6 +226,18 @@ struct CalendarContactsSection: View {
                         model: model,
                         googleAccounts: googleAccounts
                     )
+                } else {
+                    #if os(macOS)
+                    SettingsInfoCallout(
+                        symbolName: "calendar.badge.exclamationmark",
+                        message: String(
+                            localized: "Calendar and contact sources are not available right now.",
+                            bundle: .module
+                        ),
+                        tone: .info
+                    )
+                    .settingsGroupedSurface()
+                    #endif
                 }
 
                 #if os(macOS)
@@ -247,31 +259,30 @@ struct CalendarContactsSection: View {
     /// Capability lists are reference material, not the primary action, so
     /// they sit behind one disclosure; settings search opens it on demand.
     private var capabilityDisclosure: some View {
-        DisclosureGroup(
-            String(localized: "Capabilities and roadmap", bundle: .module),
-            isExpanded: $showsCapabilities
-        ) {
-            SettingsGroupStack {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            SettingsDisclosureRow(
+                symbolName: "checklist",
+                title: String(localized: "What works with your sources", bundle: .module),
+                isExpanded: $showsCapabilities
+            )
+            if showsCapabilities {
                 capabilityGroup(
                     title: String(localized: "Available now", bundle: .module),
                     subtitle: String(localized: "Backed by your connected sources.", bundle: .module),
-                    symbolName: "checkmark.circle",
                     capabilities: summary.currentCapabilities
                 )
 
                 capabilityGroup(
                     title: String(localized: "Not available yet", bundle: .module),
                     subtitle: String(
-                        localized: "Accepted on the product roadmap; each arrives as its source work ships.",
+                        localized: "Planned for a later version.",
                         bundle: .module
                     ),
-                    symbolName: "clock",
                     capabilities: summary.unavailableCapabilities
                 )
             }
-            .padding(.top, BrevSpacing.sm)
         }
-        .brevFont(.caption)
+        .settingsGroupedSurface()
     }
 
     /// Expands the disclosure when settings search targets the group heading
@@ -291,41 +302,56 @@ struct CalendarContactsSection: View {
         String(localized: "Not available yet", bundle: .module),
     ]
 
+    /// A heading and its rows. It draws no surface of its own: it sits inside
+    /// the disclosure's surface, and a nested card would be a card in a card.
     private func capabilityGroup(
         title: String,
         subtitle: String,
-        symbolName: String,
         capabilities: [CalendarContactsCapabilityPresentation]
     ) -> some View {
-        SettingsGroup(title: title, subtitle: subtitle, symbolName: symbolName) {
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                ForEach(capabilities) { capability in
-                    capabilityRow(capability)
-                    if capability.id != capabilities.last?.id {
-                        Divider()
-                    }
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(title)
+                    .id(title)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+                Text(subtitle)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(capabilities) { capability in
+                capabilityRow(capability)
+                if capability.id != capabilities.last?.id {
+                    Divider()
                 }
             }
         }
+        .padding(.top, BrevSpacing.sm)
     }
 
     private func capabilityRow(_ capability: CalendarContactsCapabilityPresentation) -> some View {
         HStack(alignment: .top, spacing: BrevSpacing.sm) {
+            #if os(macOS)
+            SettingsSymbol(symbolName: capability.symbolName, color: statusColor(for: capability.status))
+            #else
             Image(systemName: capability.symbolName)
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(statusColor(for: capability.status))
+                .foregroundStyle(statusColor(for: capability.status).color)
                 .frame(width: 18)
+            #endif
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 HStack(spacing: BrevSpacing.xs) {
                     Text(capability.title)
-                        .brevFont(.subheadline)
+                        .settingsListTitle()
                         .foregroundStyle(theme.textPrimary.color)
                     if capability.status == .notAvailableYet {
                         notAvailableBadge
                     }
                 }
                 Text(capability.detail)
-                    .brevFont(.caption)
+                    .settingsListDetail()
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -341,12 +367,12 @@ struct CalendarContactsSection: View {
             .settingsInlineSurface(cornerRadius: BrevRadius.sm)
     }
 
-    private func statusColor(for status: CalendarContactsCapabilityStatus) -> Color {
+    private func statusColor(for status: CalendarContactsCapabilityStatus) -> BrevColor {
         switch status {
         case .available:
-            return theme.success.color
+            return theme.success
         case .notAvailableYet, .outOfScope:
-            return theme.textTertiary.color
+            return theme.textTertiary
         }
     }
 }

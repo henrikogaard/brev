@@ -19,6 +19,7 @@ import SwiftUI
 /// from drifting on opacity values.
 public struct BrevQuietSurface: ViewModifier {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private let cornerRadius: CGFloat
 
@@ -33,8 +34,13 @@ public struct BrevQuietSurface: ViewModifier {
             .background(theme.bgSecondary.color.opacity(0.42))
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .overlay {
+                // The hairline is deliberately faint; Increase Contrast asks
+                // for a boundary you can see.
                 RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(theme.border.color.opacity(0.45), lineWidth: 1)
+                    .stroke(
+                        contrast == .increased ? theme.controlBorder.color : theme.border.color.opacity(0.45),
+                        lineWidth: 1
+                    )
             }
     }
 }

@@ -112,7 +112,11 @@ public struct ServerRuleEditorView: View {
             ForEach(Array(draft.conditions.enumerated()), id: \.offset) { index, _ in
                 conditionRow(at: index)
             }
-            SettingsButton(String(localized: "Add condition", bundle: .module), style: .tertiary) {
+            SettingsButton(
+                String(localized: "Add condition", bundle: .module),
+                systemImage: SettingsButton.addSymbol,
+                style: .tertiary
+            ) {
                 draft.conditions.append(.subjectContains(""))
             }
         }
@@ -128,7 +132,10 @@ public struct ServerRuleEditorView: View {
                 }
                 .labelsHidden()
                 Spacer(minLength: BrevSpacing.sm)
-                SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
+                SettingsDeleteButton(
+                    title: String(localized: "Remove", bundle: .module),
+                    label: String(localized: "Remove condition \(index + 1)", bundle: .module)
+                ) {
                     draft.conditions.remove(at: index)
                 }
             }
@@ -149,7 +156,11 @@ public struct ServerRuleEditorView: View {
             ForEach(Array(draft.actions.enumerated()), id: \.offset) { index, _ in
                 actionRow(at: index)
             }
-            SettingsButton(String(localized: "Add action", bundle: .module), style: .tertiary) {
+            SettingsButton(
+                String(localized: "Add action", bundle: .module),
+                systemImage: SettingsButton.addSymbol,
+                style: .tertiary
+            ) {
                 draft.actions.append(.markRead)
             }
         }
@@ -165,7 +176,10 @@ public struct ServerRuleEditorView: View {
                 }
                 .labelsHidden()
                 Spacer(minLength: BrevSpacing.sm)
-                SettingsButton(String(localized: "Remove", bundle: .module), style: .destructive) {
+                SettingsDeleteButton(
+                    title: String(localized: "Remove", bundle: .module),
+                    label: String(localized: "Remove action \(index + 1)", bundle: .module)
+                ) {
                     draft.actions.remove(at: index)
                 }
             }

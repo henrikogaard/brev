@@ -26,7 +26,9 @@ public struct BrevIconButton: View {
     private let help: Text?
     @ScaledMetric private var scaledIconSize: CGFloat
     @ScaledMetric(relativeTo: .body) private var scaledHitSize: CGFloat = 44
+    private let macHitSize: CGFloat
     private let isDestructive: Bool
+    @State private var isHovered = false
     private let action: () -> Void
 
     /// Creates an icon-only button.
@@ -36,6 +38,8 @@ public struct BrevIconButton: View {
     ///   - help: Optional macOS tooltip; defaults to the accessibility label.
     ///   - iconSize: Glyph point size at the default text size. The glyph and the
     ///     hit area scale with Dynamic Type; the hit area never drops below 44 pt on iOS.
+    ///   - macHitSize: Side of the clickable square on macOS, with a hover
+    ///     fill. Zero, the default, keeps the target at the glyph's own size.
     ///   - isDestructive: Tints the glyph with the theme danger role.
     public init(
         systemName: String,
@@ -43,6 +47,7 @@ public struct BrevIconButton: View {
         bundle: Bundle? = nil,
         help: LocalizedStringKey? = nil,
         iconSize: CGFloat = 14,
+        macHitSize: CGFloat = 0,
         isDestructive: Bool = false,
         action: @escaping () -> Void
     ) {
@@ -50,6 +55,26 @@ public struct BrevIconButton: View {
         self.accessibilityLabel = Text(accessibilityLabel, bundle: bundle)
         self.help = help.map { Text($0, bundle: bundle) }
         _scaledIconSize = ScaledMetric(wrappedValue: iconSize, relativeTo: .body)
+        self.macHitSize = macHitSize
+        self.isDestructive = isDestructive
+        self.action = action
+    }
+
+    /// Creates an icon-only button from already-localized text, for labels that
+    /// name the row they act on. The label is also the macOS tooltip.
+    public init(
+        systemName: String,
+        verbatimLabel: String,
+        iconSize: CGFloat = 14,
+        macHitSize: CGFloat = 0,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.systemName = systemName
+        accessibilityLabel = Text(verbatim: verbatimLabel)
+        help = nil
+        _scaledIconSize = ScaledMetric(wrappedValue: iconSize, relativeTo: .body)
+        self.macHitSize = macHitSize
         self.isDestructive = isDestructive
         self.action = action
     }
@@ -60,9 +85,14 @@ public struct BrevIconButton: View {
                 .font(.system(size: scaledIconSize, weight: .medium))
                 .foregroundStyle(isDestructive ? theme.danger.color : theme.textSecondary.color)
                 .frame(minWidth: minimumHitSize, minHeight: minimumHitSize)
+                .background(
+                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                        .fill(theme.textPrimary.color.opacity(isHovered && isEnabled ? 0.08 : 0))
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 && macHitSize > 0 }
         .opacity(isEnabled ? 1.0 : 0.45)
         .accessibilityLabel(accessibilityLabel)
         .help(help ?? accessibilityLabel)
@@ -72,7 +102,7 @@ public struct BrevIconButton: View {
         #if os(iOS)
         BrevHitTarget.resolved(scaled: scaledHitSize)
         #else
-        0
+        macHitSize
         #endif
     }
 }

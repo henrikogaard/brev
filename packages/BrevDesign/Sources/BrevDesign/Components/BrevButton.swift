@@ -26,6 +26,17 @@ public enum BrevButtonStyle: Sendable, Hashable {
     case destructive
 }
 
+/// How much room a `BrevButton` takes.
+public enum BrevButtonSize: Sendable, Hashable {
+    /// Dialogs, sheets and the reader's main actions.
+    case regular
+    /// Beside other controls in a row, at about the height of a popup button.
+    /// Only `primary` is filled with a colour here; `destructive` is the
+    /// standard shape outlined and labelled in the danger colour, so a pane with several
+    /// buttons stays quiet (#405).
+    case compact
+}
+
 /// Brev's primary button primitive.
 ///
 /// Always pulls colors from the environment theme. Per ADR-0028
@@ -35,7 +46,9 @@ public enum BrevButtonStyle: Sendable, Hashable {
 public struct BrevButton: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .headline) private var scaledMinimumHeight: CGFloat = 44
+    @State private var isHovered = false
 
     private enum Title {
         case localized(LocalizedStringKey, bundle: Bundle?)
@@ -44,6 +57,8 @@ public struct BrevButton: View {
 
     private let title: Title
     private let style: BrevButtonStyle
+    private let size: BrevButtonSize
+    private let systemImage: String?
     private let expands: Bool
     private let action: () -> Void
 
@@ -52,16 +67,20 @@ public struct BrevButton: View {
     ///
     /// Pass the owning package's `Bundle.module` when the title is declared
     /// in a Swift package. The default keeps app-target call sites on the
-    /// normal main-bundle lookup path.
+    /// normal main-bundle lookup path. `systemImage` adds a leading symbol.
     public init(
         _ title: LocalizedStringKey,
+        systemImage: String? = nil,
         style: BrevButtonStyle = .primary,
+        size: BrevButtonSize = .regular,
         bundle: Bundle? = nil,
         expands: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = .localized(title, bundle: bundle)
         self.style = style
+        self.size = size
+        self.systemImage = systemImage
         self.expands = expands
         self.action = action
     }
@@ -70,12 +89,16 @@ public struct BrevButton: View {
     /// as a localization key (for example, an email address or provider name).
     public init(
         verbatim title: String,
+        systemImage: String? = nil,
         style: BrevButtonStyle = .primary,
+        size: BrevButtonSize = .regular,
         expands: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = .verbatim(title)
         self.style = style
+        self.size = size
+        self.systemImage = systemImage
         self.expands = expands
         self.action = action
     }
@@ -95,7 +118,12 @@ public struct BrevButton: View {
 
     public var body: some View {
         Button(action: action) {
-            Group {
+            HStack(spacing: BrevSpacing.xs) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
                 switch title {
                 case .localized(let title, let bundle):
                     Text(title, bundle: bundle)
@@ -103,10 +131,10 @@ public struct BrevButton: View {
                     Text(verbatim: title)
                 }
             }
-            .brevFont(.headline)
+            .modifier(BrevButtonLabelFont(size: size))
             .multilineTextAlignment(.center)
-            .padding(.horizontal, BrevSpacing.lg)
-            .padding(.vertical, BrevSpacing.sm)
+            .padding(.horizontal, size == .compact ? BrevSpacing.md : BrevSpacing.lg)
+            .padding(.vertical, size == .compact ? BrevSpacing.xxs : BrevSpacing.sm)
             // iOS keeps the 44 pt touch-target floor and grows with Dynamic Type;
             // macOS stays compact.
             .frame(maxWidth: expands ? .infinity : nil, minHeight: minimumHeight)
@@ -117,48 +145,93 @@ public struct BrevButton: View {
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1.0 : 0.5)
+        .opacity(isEnabled ? 1.0 : disabledOpacity)
+        .onHover { isHovered = $0 && size == .compact }
     }
 
     @ViewBuilder
     private var background: some View {
-        switch style {
-        case .primary:
+        switch (style, size) {
+        case (.primary, _):
             theme.accent.color
-        case .destructive:
+        case (.destructive, .regular):
             theme.danger.color
-        case .secondary, .tertiary:
+        case (.secondary, .compact):
+            // Translucent, so the button also stands out on a tinted row.
+            theme.textPrimary.color.opacity(isHovered && isEnabled ? 0.14 : 0.08)
+        case (.destructive, .compact):
+            // No resting fill: red text on grey is too faint in many themes.
+            theme.danger.color.opacity(isHovered && isEnabled ? 0.12 : 0)
+        case (.tertiary, .compact):
+            // The main window's row hover, so a quiet button answers the pointer.
+            theme.textPrimary.color.opacity(isHovered && isEnabled ? 0.08 : 0)
+        case (.secondary, .regular), (.tertiary, .regular):
             Color.clear
         }
+    }
+
+    /// The plain style already dims a disabled label on macOS; fading the
+    /// compact button as well made it too faint to read.
+    private var disabledOpacity: Double {
+        #if os(macOS)
+        size == .compact ? 1 : 0.5
+        #else
+        0.5
+        #endif
     }
 
     private var minimumHeight: CGFloat {
         #if os(iOS)
         BrevHitTarget.resolved(scaled: scaledMinimumHeight)
         #else
-        32
+        size == .compact ? 24 : 32
         #endif
     }
 
     private var foreground: Color {
-        switch style {
-        case .primary, .destructive:
-            return style == .primary ? theme.onAccent.color : theme.bgPrimary.color
-        case .secondary:
+        switch (style, size) {
+        case (.primary, _):
+            return theme.onAccent.color
+        case (.destructive, .regular):
+            return theme.bgPrimary.color
+        case (.destructive, .compact):
+            return theme.danger.color
+        case (.secondary, _):
             return theme.textPrimary.color
-        case .tertiary:
+        case (.tertiary, .regular):
             return theme.accent.color
+        case (.tertiary, .compact):
+            return theme.semanticAccent.color
         }
     }
 
     @ViewBuilder
     private var border: some View {
-        switch style {
-        case .secondary:
-            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                .strokeBorder(theme.controlBorder.color, lineWidth: 1)
-        case .primary, .destructive, .tertiary:
+        let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+        switch (style, size) {
+        case (.secondary, .regular):
+            shape.strokeBorder(theme.controlBorder.color, lineWidth: 1)
+        case (.secondary, .compact):
+            if contrast == .increased {
+                shape.strokeBorder(theme.controlBorder.color, lineWidth: 1)
+            } else {
+                shape.strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
+            }
+        case (.destructive, .compact):
+            shape.strokeBorder(theme.danger.color.opacity(contrast == .increased ? 1 : 0.5), lineWidth: 1)
+        case (.primary, _), (.destructive, .regular), (.tertiary, _):
             EmptyView()
+        }
+    }
+}
+
+private struct BrevButtonLabelFont: ViewModifier {
+    let size: BrevButtonSize
+
+    func body(content: Content) -> some View {
+        switch size {
+        case .regular: content.brevFont(.headline)
+        case .compact: content.brevFont(.body).fontWeight(.medium)
         }
     }
 }

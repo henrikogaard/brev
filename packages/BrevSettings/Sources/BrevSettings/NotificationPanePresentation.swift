@@ -45,6 +45,15 @@ enum NotificationPanePresentation {
         }
     }
 
+    /// Title of the picker for what the badge counts. On macOS the group and
+    /// the toggle above it already say "Dock badge".
+    static func badgePolicyTitle(platform: NotificationPanePlatform) -> String {
+        switch platform {
+        case .macOS: String(localized: "Badge counts", bundle: .module)
+        case .iOS: String(localized: "App badge", bundle: .module)
+        }
+    }
+
     /// The single action the permission row exposes for a status.
     static func authorizationAction(for status: BrevSettingsNotificationAuthStatus) -> NotificationAuthorizationAction {
         switch status {

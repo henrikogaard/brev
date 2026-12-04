@@ -132,23 +132,37 @@ public struct SmartViewsSection: View {
                             localized: "Choose what appears in the sidebar and arrange it in your preferred order.",
                             bundle: .module
                         )) {
-            Toggle(String(localized: "Show Smart Views in sidebar", bundle: .module), isOn: Binding(
-                get: { settings.showInSidebar }, set: { value in update { $0.showInSidebar = value } }
-            ))
-            .id(String(localized: "Show Smart Views in sidebar", bundle: .module))
-            .settingsGroupedSurface()
-            VStack(spacing: 0) {
-                ForEach(Array(settings.orderedEntries.enumerated()), id: \.element.id) { index, entry in
-                    row(entry, index: index)
+            SettingsGroupStack {
+                SettingsGroup(
+                    title: String(localized: "Sidebar", bundle: .module),
+                    subtitle: "",
+                    symbolName: "sidebar.left"
+                ) {
+                    SettingsToggleRow(
+                        symbolName: "sidebar.left",
+                        title: String(localized: "Show Smart Views in sidebar", bundle: .module),
+                        subtitle: String(localized: "List them together with your mailboxes.", bundle: .module),
+                        isOn: Binding(
+                            get: { settings.showInSidebar }, set: { value in update { $0.showInSidebar = value } }
+                        )
+                    )
                 }
-            }
-            .id(String(localized: "Display order", bundle: .module))
-            .settingsGroupedSurface()
-            Button {
-                editing = nil
-                showsEditor = true
-            } label: {
-                Label(String(localized: "New Smart View", bundle: .module), systemImage: "plus")
+                SettingsGroup(
+                    title: String(localized: "Display order", bundle: .module),
+                    subtitle: "",
+                    symbolName: "list.number"
+                ) {
+                    SettingsList(settings.orderedEntries) { entry in
+                        row(entry)
+                    }
+                    SettingsButton(
+                        String(localized: "New Smart View", bundle: .module),
+                        systemImage: "plus"
+                    ) {
+                        editing = nil
+                        showsEditor = true
+                    }
+                }
             }
         }
         .sheet(isPresented: $showsEditor) {
@@ -169,32 +183,44 @@ public struct SmartViewsSection: View {
         if let data = try? JSONEncoder().encode(current) { settingsData = data }
     }
 
-    private func row(_ entry: SmartViewDisplayEntry, index: Int) -> some View {
+    private func row(_ entry: SmartViewDisplayEntry) -> some View {
         HStack(spacing: BrevSpacing.sm) {
             Toggle(isOn: Binding(get: { entry.isEnabled }, set: { enabled in
                 update { $0.setEntry(entry, isEnabled: enabled) }
             })) {
-                Label(entry.title, systemImage: entry.symbolName)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: BrevSpacing.sm) {
+                    SettingsSymbol(symbolName: entry.symbolName)
+                    Text(entry.title)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.checkboxOnMac)
             .accessibilityLabel(String(localized: "Show \(entry.title)", bundle: .module))
             if let mailbox = entry.mailbox {
-                Button(String(localized: "Edit", bundle: .module)) {
+                SettingsButton(String(localized: "Edit", bundle: .module), style: .tertiary) {
                     editing = mailbox
                     showsEditor = true
                 }
                 .accessibilityLabel(String(localized: "Edit \(entry.title)", bundle: .module))
             }
-            moveButton(entry, offset: -1, disabled: index == 0)
-            moveButton(entry, offset: 1, disabled: index == settings.orderedEntries.count - 1)
+            moveButton(entry, offset: -1, disabled: entry.id == settings.orderedEntries.first?.id)
+            moveButton(entry, offset: 1, disabled: entry.id == settings.orderedEntries.last?.id)
         }
         .brevFont(.body)
         .foregroundStyle(theme.textPrimary.color)
-        .padding(.vertical, BrevSpacing.sm)
     }
 
+    @ViewBuilder
     private func moveButton(_ entry: SmartViewDisplayEntry, offset: Int, disabled: Bool) -> some View {
+        #if os(macOS)
+        SettingsIconButton(
+            systemName: offset < 0 ? "chevron.up" : "chevron.down",
+            label: offset < 0
+                ? String(localized: "Move \(entry.title) up", bundle: .module)
+                : String(localized: "Move \(entry.title) down", bundle: .module)
+        ) { update { $0.moveEntry(id: entry.id, by: offset) } }
+            .disabled(disabled)
+        #else
         Button { update { $0.moveEntry(id: entry.id, by: offset) } } label: {
             Image(systemName: offset < 0 ? "chevron.up" : "chevron.down")
             #if os(iOS)
@@ -206,6 +232,7 @@ public struct SmartViewsSection: View {
             ? String(localized: "Move \(entry.title) up", bundle: .module)
             : String(localized: "Move \(entry.title) down", bundle: .module))
         .help(offset < 0 ? String(localized: "Move up", bundle: .module) : String(localized: "Move down", bundle: .module))
+        #endif
     }
 }
 

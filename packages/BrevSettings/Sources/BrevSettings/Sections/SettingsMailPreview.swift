@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAvatars
 import BrevDesign
 import BrevThemes
 import SwiftUI
@@ -48,9 +49,12 @@ struct SettingsMailPreview: View {
                 sample(sender: String(localized: "Design team", bundle: .module),
                        subject: String(localized: "Updated project notes", bundle: .module), selected: false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+            .padding(.vertical, BrevSpacing.xxs)
+            .background(theme.bgPrimary.color)
+            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.sm).stroke(theme.border.color, lineWidth: 1)
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .strokeBorder(theme.border.color, lineWidth: 1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -59,10 +63,7 @@ struct SettingsMailPreview: View {
     private func sample(sender: String, subject: String, selected: Bool) -> some View {
         HStack(alignment: .top, spacing: BrevSpacing.sm) {
             if settings.showSenderAvatars {
-                Text(String(sender.prefix(1)))
-                    .brevFont(.body)
-                    .frame(width: avatarSize, height: avatarSize)
-                    .background(theme.bgTertiary.color, in: Circle())
+                avatar(for: sender)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(sender).fontWeight(.semibold)
@@ -81,14 +82,51 @@ struct SettingsMailPreview: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, verticalPadding)
-        .background(selected ? theme.selection.color : theme.bgPrimary.color)
-        .overlay(alignment: .leading) {
-            if selected {
-                Rectangle().fill(theme.textPrimary.color).frame(width: 2)
-            }
-        }
         #if os(iOS)
-        .listRowInsets(EdgeInsets())
+            .background(selected ? theme.selection.color : theme.bgPrimary.color)
+            .overlay(alignment: .leading) {
+                if selected {
+                    Rectangle().fill(theme.textPrimary.color).frame(width: 2)
+                }
+            }
+            .listRowInsets(EdgeInsets())
+        #else
+            // The real list's selected row: an inset rounded fill, no accent bar.
+            .background {
+                ZStack {
+                    theme.bgPrimary.color
+                    if selected {
+                        RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                            .fill(BrevSelectionPalette(theme: theme).background.color)
+                            .padding(.horizontal, BrevSpacing.xxs)
+                    }
+                }
+            }
+        #endif
+    }
+
+    @ViewBuilder
+    private func avatar(for sender: String) -> some View {
+        #if os(iOS)
+        Text(String(sender.prefix(1)))
+            .brevFont(.body)
+            .frame(width: avatarSize, height: avatarSize)
+            .background(theme.bgTertiary.color, in: Circle())
+        #else
+        // The list's initials avatar: a theme palette swatch with a readable initial.
+        let palette = theme.avatarPalette
+        let swatch = palette.isEmpty
+            ? theme.accent
+            : palette[InitialsAvatar.colorIndex(email: sender, paletteCount: palette.count)]
+        let foreground = switch (InitialsAvatar.foregroundStyle(forBackgroundHex: swatch.hex), theme.mode) {
+        case (.dark, .light), (.light, .dark): theme.textPrimary.color
+        case (.dark, .dark), (.light, .light): theme.bgPrimary.color
+        }
+        Text(InitialsAvatar.initials(displayName: sender, email: sender))
+            .font(.system(size: avatarSize * 0.42, weight: .semibold, design: .rounded))
+            .foregroundStyle(foreground)
+            .frame(width: avatarSize, height: avatarSize)
+            .background(swatch.color, in: Circle())
         #endif
     }
 

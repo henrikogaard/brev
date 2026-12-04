@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 #endif
+import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
@@ -28,7 +29,13 @@ enum SettingsLayout {
     /// Trailing slot for popups; each popup hugs its value and ends on the
     /// same right edge as the switches above and below it.
     static let trailingControlWidth: CGFloat = 220
+    /// The narrowest a row label gets before its control moves below it.
+    static let wrappingLabelWidth: CGFloat = 240
     static let segmentedControlWidth: CGFloat = 320
+    /// Reading width of a pane's groups on macOS.
+    static let contentMaxWidth: CGFloat = 680
+    /// The mail sidebar's selection radius (`FolderSidebarSelectionPresentation`).
+    static let sidebarSelectionCornerRadius: CGFloat = 10
 
     /// Leading/trailing inset shared by pane headers, scope bars and content.
     /// iOS menu pickers pad their label inside the tappable button; offset it
@@ -115,10 +122,13 @@ struct SettingsGroup<Content: View>: View {
                     .id(title)
                     .brevFont(.headline)
                     .foregroundStyle(theme.textPrimary.color)
-                Text(subtitle)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             VStack(alignment: .leading, spacing: interfaceDensity.desktopSpacing(BrevSpacing.md)) {
@@ -161,9 +171,54 @@ struct SettingsRowStack<Content: View>: View {
     }
 }
 
-/// A button inside a settings pane. macOS keeps the sanctioned `BrevButton`
-/// pill; iOS draws a plain accent row (red for destructive actions) the way
-/// iOS Settings does, so a Form never carries bordered pills inside rows.
+/// The rows of an editable list, such as rules, templates and VIP senders.
+/// macOS draws flat rows with a hairline between them, as in Accounts (#405);
+/// on iOS each row is its own `Form` row.
+struct SettingsList<Element, ID: Hashable, Row: View>: View {
+    private let elements: [Element]
+    private let id: KeyPath<Element, ID>
+    private let row: (Element) -> Row
+
+    /// Creates a list that identifies its elements by `id`.
+    init(_ elements: [Element], id: KeyPath<Element, ID>, @ViewBuilder row: @escaping (Element) -> Row) {
+        self.elements = elements
+        self.id = id
+        self.row = row
+    }
+
+    var body: some View {
+        #if os(iOS)
+        ForEach(elements, id: id) { row($0) }
+        #else
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(elements, id: id) { element in
+                if element[keyPath: id] != elements.first?[keyPath: id] {
+                    BrevDivider()
+                }
+                row(element)
+                    .padding(.vertical, BrevSpacing.sm)
+            }
+        }
+        #endif
+    }
+}
+
+extension SettingsList where Element: Identifiable, ID == Element.ID {
+    /// Creates a list of identifiable elements.
+    init(_ elements: [Element], @ViewBuilder row: @escaping (Element) -> Row) {
+        self.init(elements, id: \.id, row: row)
+    }
+}
+
+/// A button inside a settings pane: the one button look Settings has on macOS,
+/// the compact `BrevButton` (#405). iOS draws a plain accent row (red for
+/// destructive actions) the way iOS Settings does, so a Form never carries
+/// bordered pills inside rows.
+///
+/// On macOS use `.primary` only for the action that saves or starts a setup,
+/// `.secondary` (the default) for everything else, `.tertiary` for a lesser
+/// action beside one of those, and `SettingsIconButton` for deleting or
+/// moving a row in a list.
 struct SettingsButton: View {
     @Environment(\.brevTheme) private var theme
 
@@ -172,25 +227,35 @@ struct SettingsButton: View {
         case localized(LocalizedStringKey, Bundle?)
     }
 
+    /// The plus of an "add" button on macOS; iOS rows carry text alone.
+    static let addSymbol: String? = {
+        #if os(macOS)
+        "plus"
+        #else
+        nil
+        #endif
+    }()
+
     private let title: Title
     private let style: BrevButtonStyle
-    /// Question asked before a destructive action runs on iOS. macOS keeps
-    /// the existing flow of each call site.
+    /// Leading symbol, for "add" and "refresh" actions.
+    private let systemImage: String?
+    /// Question asked before a destructive action runs.
     private let confirmationTitle: String?
     private let action: () -> Void
-    #if os(iOS)
     @State private var isConfirming = false
-    #endif
 
     /// Creates a button from an already-localized title.
     init(
         _ title: String,
-        style: BrevButtonStyle = .primary,
+        systemImage: String? = nil,
+        style: BrevButtonStyle = .secondary,
         confirmationTitle: String? = nil,
         action: @escaping () -> Void
     ) {
         self.title = .verbatim(title)
         self.style = style
+        self.systemImage = systemImage
         self.confirmationTitle = confirmationTitle
         self.action = action
     }
@@ -198,45 +263,57 @@ struct SettingsButton: View {
     /// Creates a button from a catalog key in the given bundle.
     init(
         _ title: LocalizedStringKey,
-        style: BrevButtonStyle = .primary,
+        systemImage: String? = nil,
+        style: BrevButtonStyle = .secondary,
         bundle: Bundle?,
         action: @escaping () -> Void
     ) {
         self.title = .localized(title, bundle)
         self.style = style
+        self.systemImage = systemImage
         confirmationTitle = nil
         self.action = action
     }
 
     var body: some View {
         #if os(iOS)
-        Button(role: style == .destructive ? .destructive : nil) {
-            if confirmationTitle != nil { isConfirming = true } else { action() }
-        } label: {
-            switch title {
-            case .verbatim(let text): Text(verbatim: text)
-            case .localized(let key, let bundle): Text(key, bundle: bundle)
+        Button(role: style == .destructive ? .destructive : nil, action: start) {
+            if let systemImage {
+                Label { titleText } icon: { Image(systemName: systemImage) }
+            } else {
+                titleText
             }
         }
         .buttonStyle(.borderless)
         .foregroundStyle(style == .destructive ? theme.danger.color : theme.accent.color)
-        .confirmationDialog(
-            confirmationTitle ?? "",
-            isPresented: $isConfirming,
-            titleVisibility: .visible
-        ) {
-            if case .verbatim(let text) = title {
-                Button(text, role: .destructive, action: action)
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        }
+        .settingsConfirmation(confirmationTitle, confirm: confirmTitle, isPresented: $isConfirming, action: action)
         #else
         switch title {
-        case .verbatim(let text): BrevButton(verbatim: text, style: style, action: action)
-        case .localized(let key, let bundle): BrevButton(key, style: style, bundle: bundle, action: action)
+        case .verbatim(let text):
+            BrevButton(verbatim: text, systemImage: systemImage, style: style, size: .compact, action: start)
+                .settingsConfirmation(confirmationTitle, confirm: text, isPresented: $isConfirming, action: action)
+        case .localized(let key, let bundle):
+            BrevButton(key, systemImage: systemImage, style: style, size: .compact, bundle: bundle, action: start)
         }
         #endif
     }
+
+    private func start() {
+        if confirmationTitle != nil { isConfirming = true } else { action() }
+    }
+
+    #if os(iOS)
+    private var confirmTitle: String {
+        if case .verbatim(let text) = title { text } else { "" }
+    }
+
+    private var titleText: Text {
+        switch title {
+        case .verbatim(let text): Text(verbatim: text)
+        case .localized(let key, let bundle): Text(key, bundle: bundle)
+        }
+    }
+    #endif
 }
 
 /// Lays a pane's action buttons side by side on macOS; on iOS each button is
@@ -263,6 +340,10 @@ struct SettingsToggleRow: View {
     let subtitle: String
     @Binding var isOn: Bool
     var isEnabled = true
+    /// Draws the account's badge in the symbol column on macOS.
+    var account: BrevAccount?
+    /// The symbol's colour on macOS when the row stands for a mailbox type.
+    var category: BrevCategoryColor?
 
     var body: some View {
         #if os(iOS)
@@ -282,39 +363,17 @@ struct SettingsToggleRow: View {
         // A macOS switch hugs its label, so without the greedy frame each
         // row's switch landed just after its own text — every row at a
         // different x, and none lined up with the pickers beside them.
-        // Dark monochrome themes use a near-white accent that AppKit's native
-        // NSSwitch clamps to a low-contrast mid-gray (~#9c9c9e) to keep its
-        // white knob legible; switch those themes to a crisp high-contrast
-        // monochrome toggle using theme tokens only.
-        Group {
-            if Self.usesHighContrastMonochromeSwitch(for: theme) {
-                Toggle(isOn: $isOn) {
-                    SettingsRowLabel(
-                        symbolName: symbolName,
-                        title: title,
-                        subtitle: subtitle
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .toggleStyle(SettingsHighContrastSwitchToggleStyle(theme: theme))
-            } else {
-                Toggle(isOn: $isOn) {
-                    SettingsRowLabel(
-                        symbolName: symbolName,
-                        title: title,
-                        subtitle: subtitle
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .toggleStyle(.switch)
-                .tint(theme.accent.color)
-            }
+        Toggle(isOn: $isOn) {
+            SettingsRowLabel(
+                symbolName: symbolName, title: title, subtitle: subtitle, account: account, category: category
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .settingsSwitchStyle()
         .accessibilityLabel(title)
         .accessibilityHint(subtitle)
         .help(subtitle)
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.55)
         #endif
     }
 
@@ -323,6 +382,49 @@ struct SettingsToggleRow: View {
         theme.mode == .dark && theme.accent.relativeLuminance >= 0.65
     }
     #endif
+}
+
+extension View {
+    /// The switch every Settings toggle draws, so a switch inside a list row
+    /// looks like the ones in plain rows.
+    func settingsSwitchStyle() -> some View {
+        modifier(SettingsSwitchStyle())
+    }
+}
+
+/// A switch without text, for a list row that draws its own title.
+struct SettingsSwitch: View {
+    /// What the switch turns on, for VoiceOver.
+    let label: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) { EmptyView() }
+            .labelsHidden()
+            .settingsSwitchStyle()
+            .accessibilityLabel(label)
+    }
+}
+
+/// Dark monochrome themes use a near-white accent that AppKit's native
+/// NSSwitch clamps to a low-contrast mid-gray (~#9c9c9e) to keep its white
+/// knob legible; those themes get a crisp high-contrast switch drawn from
+/// theme tokens. Every other theme keeps the tinted native switch.
+private struct SettingsSwitchStyle: ViewModifier {
+    @Environment(\.brevTheme) private var theme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        if SettingsToggleRow.usesHighContrastMonochromeSwitch(for: theme) {
+            content.toggleStyle(SettingsHighContrastSwitchToggleStyle(theme: theme))
+        } else {
+            content.toggleStyle(.switch).tint(theme.accent.color)
+        }
+        #else
+        content.toggleStyle(.switch).tint(theme.accent.color)
+        #endif
+    }
 }
 
 #if os(macOS)
@@ -349,11 +451,9 @@ private struct SettingsHighContrastSwitchToggleStyle: ToggleStyle {
                     Capsule()
                         .fill(configuration.isOn ? theme.accent.color : theme.bgTertiary.color)
                         .overlay {
-                            Capsule()
-                                .strokeBorder(
-                                    configuration.isOn ? theme.accent.color : theme.border.color,
-                                    lineWidth: 1
-                                )
+                            if !configuration.isOn {
+                                Capsule().strokeBorder(theme.controlBorder.color, lineWidth: 1)
+                            }
                         }
                         .frame(width: Self.trackWidth, height: Self.trackHeight)
 
@@ -363,6 +463,9 @@ private struct SettingsHighContrastSwitchToggleStyle: ToggleStyle {
                         .padding(2)
                 }
                 .contentShape(Capsule())
+                // The row's text stays readable when disabled; only the
+                // control fades, as a native switch does.
+                .opacity(isEnabled ? 1 : 0.45)
             }
             .buttonStyle(.plain)
             .focusable(isEnabled)
@@ -393,6 +496,10 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
     let subtitle: String
     @Binding var selection: Selection
     var selectionTitle: String?
+    /// Draws the account's badge in the symbol column on macOS.
+    var account: BrevAccount?
+    /// Like `account`, for a row that stands for one mailbox.
+    var mailbox: SettingsMailbox?
     @ViewBuilder let content: Content
 
     init(
@@ -401,6 +508,8 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
         subtitle: String,
         selection: Binding<Selection>,
         selectionTitle: String? = nil,
+        account: BrevAccount? = nil,
+        mailbox: SettingsMailbox? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.symbolName = symbolName
@@ -408,6 +517,8 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
         self.subtitle = subtitle
         _selection = selection
         self.selectionTitle = selectionTitle
+        self.account = account
+        self.mailbox = mailbox
         self.content = content()
     }
 
@@ -430,8 +541,12 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
         ViewThatFits(in: .horizontal) {
             if !dynamicTypeSize.isAccessibilitySize {
                 HStack(alignment: .center, spacing: BrevSpacing.md) {
+                    // A long subtitle wraps beside the menu; measured on one
+                    // line it would send the menu below the text.
                     label
-                    Spacer(minLength: BrevSpacing.md)
+                        .frame(
+                            idealWidth: SettingsLayout.wrappingLabelWidth, maxWidth: .infinity, alignment: .leading
+                        )
                     picker
                         .frame(width: SettingsLayout.trailingControlWidth, alignment: .trailing)
                 }
@@ -442,7 +557,9 @@ struct SettingsPickerRow<Selection: Hashable, Content: View>: View {
     }
 
     private var label: some View {
-        SettingsRowLabel(symbolName: symbolName, title: title, subtitle: subtitle)
+        SettingsRowLabel(
+            symbolName: symbolName, title: title, subtitle: subtitle, account: account, mailbox: mailbox
+        )
     }
 
     private var stacked: some View {
@@ -528,7 +645,7 @@ struct SettingsSegmentedRow<Selection: Hashable, Content: View>: View {
                     .frame(maxWidth: .infinity)
                     .frame(width: controlWidth, alignment: .trailing)
             }
-            .opacity(isEnabled ? 1 : 0.55)
+            .disabled(!isEnabled)
         } else {
             // Same trailing column as switches and popups when it fits; otherwise
             // the control drops under the title text, never under the symbol.
@@ -551,7 +668,7 @@ struct SettingsSegmentedRow<Selection: Hashable, Content: View>: View {
                         .settingsStackedControl(isMenu: true)
                 }
             }
-            .opacity(isEnabled ? 1 : 0.55)
+            .disabled(!isEnabled)
         }
         #endif
     }
@@ -649,6 +766,8 @@ struct SettingsEqualWidthSegmentedControl<Selection: Hashable>: NSViewRepresenta
 }
 #endif
 
+/// A note under the rows it explains: a tinted symbol and small text on the
+/// row grid. It has no surface of its own, which would be a card in a card.
 struct SettingsInfoCallout: View {
     @Environment(\.brevTheme) private var theme
     let symbolName: String
@@ -660,28 +779,39 @@ struct SettingsInfoCallout: View {
             SettingsSymbol(symbolName: symbolName, color: theme[keyPath: tone.symbolColor])
             Text(message)
                 .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+                .foregroundStyle(textColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        #if os(macOS)
-        .padding(BrevSpacing.sm)
-        #endif
-        // The frame must precede the surface: applied after it, the surface
-        // still hugged the text and each note ended at a different x.
         .frame(maxWidth: .infinity, alignment: .leading)
-        .settingsInlineSurface(cornerRadius: BrevRadius.sm)
+    }
+
+    private var textColor: Color {
+        #if os(macOS)
+        (tone == .warning ? theme.textPrimary : theme.textSecondary).color
+        #else
+        theme.textSecondary.color
+        #endif
     }
 }
 
 struct SettingsRowLabel: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
     let symbolName: String
     let title: String
     let subtitle: String
+    /// Draws the account's badge instead of the symbol on macOS.
+    var account: BrevAccount?
+    /// Like `account`, for a row that stands for one mailbox.
+    var mailbox: SettingsMailbox?
+    /// The symbol's colour on macOS when the row stands for a mailbox type.
+    /// Every other row symbol stays neutral.
+    var category: BrevCategoryColor?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
-            SettingsSymbol(symbolName: symbolName)
+        HStack(alignment: account == nil && mailbox == nil ? .firstTextBaseline : .center,
+               spacing: SettingsLayout.symbolSpacing) {
+            leading
             // `.body` is the token's documented size for settings rows.
             // These were a step down at `.subheadline`, which left the
             // controls reading as secondary to the sidebar next to them.
@@ -689,14 +819,239 @@ struct SettingsRowLabel: View {
                 Text(title)
                     .id(title)
                     .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
+                    .foregroundStyle(titleColor)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(subtitle)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .brevFont(.footnote)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        #if os(macOS)
+        if let mailbox {
+            SettingsAccountBadge(mailbox: mailbox, diameter: SettingsLayout.symbolWidth)
+        } else if let account {
+            SettingsAccountBadge(account: account, diameter: SettingsLayout.symbolWidth)
+        } else {
+            SettingsSymbol(symbolName: symbolName, color: category.map { theme.categoryColor($0) })
+        }
+        #else
+        SettingsSymbol(symbolName: symbolName)
+        #endif
+    }
+
+    /// A disabled row stays readable: the title steps down one text role and
+    /// the control fades, instead of the whole row fading together.
+    private var titleColor: Color {
+        #if os(macOS)
+        (isEnabled ? theme.textPrimary : theme.textSecondary).color
+        #else
+        theme.textPrimary.color
+        #endif
+    }
+}
+
+/// An account's coloured initial, the same badge as the account cards in the
+/// mail window's sidebar (#405).
+struct SettingsAccountBadge: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.settingsAccountSources) private var orderedSourceIDs
+    private let label: String
+    private let accountID: BrevAccount.ID
+    private let sourceID: MailSourceID?
+    private let diameter: CGFloat
+
+    /// The badge of an account, in the colour of its first mailbox.
+    init(account: BrevAccount, diameter: CGFloat = 22) {
+        label = SidebarAccountCardPresentation.shortLabel(title: account.displayName, email: account.emailAddress)
+        accountID = account.id
+        sourceID = nil
+        self.diameter = diameter
+    }
+
+    /// The badge of one mailbox, which the sidebar lists as an account.
+    init(mailbox: SettingsMailbox, diameter: CGFloat = 22) {
+        label = SidebarAccountCardPresentation.shortLabel(
+            title: mailbox.mailbox.displayName,
+            email: mailbox.mailbox.email
+        )
+        accountID = mailbox.account.id
+        sourceID = mailbox.id
+        self.diameter = diameter
+    }
+
+    var body: some View {
+        Text(verbatim: String(label.prefix(1)).uppercased())
+            .font(.system(size: diameter / 2, weight: .bold))
+            .foregroundStyle(theme.bgPrimary.color)
+            .frame(width: diameter, height: diameter)
+            .background(Circle().fill(theme.categoryColor(category).color))
+            .accessibilityHidden(true)
+    }
+
+    private var category: BrevCategoryColor {
+        SettingsAccountColorPolicy.category(
+            accountID: accountID,
+            sourceID: sourceID,
+            orderedSourceIDs: orderedSourceIDs
+        )
+    }
+}
+
+/// Which colour an account has in Settings: the one its mailbox has in the
+/// mail window's sidebar, where a lone account is blue.
+enum SettingsAccountColorPolicy {
+    static func category(
+        accountID: BrevAccount.ID,
+        sourceID: MailSourceID? = nil,
+        orderedSourceIDs: [MailSourceID]
+    ) -> BrevCategoryColor {
+        guard let sourceID = sourceID ?? orderedSourceIDs.first(where: { $0.accountID == accountID }) else {
+            return .blue
+        }
+        return MailIdentityColorPolicy.sourceCategory(sourceID: sourceID, orderedSourceIDs: orderedSourceIDs) ?? .blue
+    }
+}
+
+private struct SettingsAccountSourcesKey: EnvironmentKey {
+    static let defaultValue: [MailSourceID] = []
+}
+
+extension EnvironmentValues {
+    /// Mailbox sources in the order the mail window's sidebar lists them.
+    var settingsAccountSources: [MailSourceID] {
+        get { self[SettingsAccountSourcesKey.self] }
+        set { self[SettingsAccountSourcesKey.self] = newValue }
+    }
+}
+
+/// A row that shows or hides the rows below it: symbol, title and a trailing
+/// chevron on the shared grid. A stock `DisclosureGroup` puts its chevron in
+/// the symbol column and its title in the small control size.
+struct SettingsDisclosureRow: View {
+    @Environment(\.brevTheme) private var theme
+    let symbolName: String
+    let title: String
+    var count: Int?
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { isExpanded.toggle() }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
+                SettingsSymbol(symbolName: symbolName)
+                Text(title)
+                    .id(title)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                Spacer(minLength: BrevSpacing.md)
+                if let count {
+                    Text(verbatim: "\(count)")
+                        .brevFont(.body)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .monospacedDigit()
+                }
+                Image(systemName: "chevron.right")
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isExpanded
+            ? String(localized: "Expanded", bundle: .module)
+            : String(localized: "Collapsed", bundle: .module))
+    }
+}
+
+/// Deletes one row of a list: a flat trash icon on macOS, so ten rows are not
+/// ten filled buttons, and the iOS row action elsewhere.
+struct SettingsDeleteButton: View {
+    /// The visible title on iOS.
+    var title = String(localized: "Delete", bundle: .module)
+    /// What is deleted, for VoiceOver and the macOS tooltip.
+    let label: String
+    /// Question asked first, for a deletion that is slow or impossible to undo.
+    var confirmationTitle: String?
+    let action: () -> Void
+    #if os(macOS)
+    @State private var isConfirming = false
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        SettingsButton(title, style: .destructive, confirmationTitle: confirmationTitle, action: action)
+            .accessibilityLabel(label)
+        #else
+        SettingsIconButton(systemName: "trash", label: label, isDestructive: true) {
+            if confirmationTitle != nil { isConfirming = true } else { action() }
+        }
+        .settingsConfirmation(confirmationTitle, confirm: title, isPresented: $isConfirming, action: action)
+        #endif
+    }
+}
+
+#if os(macOS)
+/// A row of soft pills that switches what is shown, the look of the AI
+/// Sidebar's tabs (#405). Segmented controls are left to rows that set a value.
+struct SettingsChipPicker<Option: Identifiable & Equatable>: View {
+    /// What the pills choose between, for VoiceOver.
+    let label: String
+    let options: [Option]
+    let title: KeyPath<Option, String>
+    @Binding var selection: Option
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.xs) {
+            ForEach(options) { option in
+                let isSelected = selection == option
+                Button {
+                    selection = option
+                } label: {
+                    Text(verbatim: option[keyPath: title])
+                        .brevFont(.callout)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .brevChip(selected: isSelected)
+                        .fixedSize()
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}
+#endif
+
+/// Deletes, moves or refreshes one row of a list: the flat icon button with a
+/// comfortable target and a hover fill on macOS (#405).
+struct SettingsIconButton: View {
+    let systemName: String
+    /// What the button does, naming the row when a list repeats it.
+    let label: String
+    var isDestructive = false
+    let action: () -> Void
+
+    var body: some View {
+        BrevIconButton(
+            systemName: systemName,
+            verbatimLabel: label,
+            macHitSize: 24,
+            isDestructive: isDestructive,
+            action: action
+        )
     }
 }
 
@@ -716,6 +1071,8 @@ struct SettingsSymbol: View {
             glyph.imageScale(.small)
         }
         .frame(width: width, alignment: .center)
+        // Decoration: the row's title says what it is.
+        .accessibilityHidden(true)
     }
 
     private var glyph: some View {
@@ -726,6 +1083,48 @@ struct SettingsSymbol: View {
 }
 
 extension View {
+    /// Asks `question` before `action` runs; does nothing without a question.
+    func settingsConfirmation(
+        _ question: String?,
+        confirm: String,
+        isPresented: Binding<Bool>,
+        action: @escaping () -> Void
+    ) -> some View {
+        confirmationDialog(question ?? "", isPresented: isPresented, titleVisibility: .visible) {
+            Button(confirm, role: .destructive, action: action)
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+        }
+    }
+
+    /// Puts a list row's symbol in the shared symbol column on macOS.
+    @ViewBuilder
+    func settingsListSymbol() -> some View {
+        #if os(iOS)
+        self
+        #else
+        frame(width: SettingsLayout.symbolWidth)
+            .accessibilityHidden(true)
+        #endif
+    }
+
+    /// The title of a list row: the size of every other settings row on macOS.
+    func settingsListTitle() -> some View {
+        #if os(iOS)
+        brevFont(.subheadline)
+        #else
+        brevFont(.body)
+        #endif
+    }
+
+    /// The second line of a list row: the size of every other subtitle on macOS.
+    func settingsListDetail() -> some View {
+        #if os(iOS)
+        brevFont(.caption)
+        #else
+        brevFont(.footnote)
+        #endif
+    }
+
     /// Indents a control stacked below a row label to the label's text edge.
     /// - Parameter isMenu: Offsets the iOS menu button's internal label padding.
     func settingsStackedControl(isMenu: Bool = false) -> some View {
@@ -748,21 +1147,6 @@ private struct SettingsStackedControl: ViewModifier {
 }
 
 extension View {
-    /// Bordered pill on macOS; a plain tinted row button on iOS, where a pill
-    /// inside a `Form` row reads as a card inside a card.
-    @ViewBuilder
-    func settingsButtonStyle(prominent: Bool = false) -> some View {
-        #if os(iOS)
-        buttonStyle(.borderless)
-        #else
-        if prominent {
-            buttonStyle(.borderedProminent)
-        } else {
-            buttonStyle(.bordered)
-        }
-        #endif
-    }
-
     /// The rounded inset surface every Settings group draws its rows on.
     /// iOS rows already sit on the `Form`'s grouped surface, so nothing is added.
     @ViewBuilder
@@ -773,19 +1157,61 @@ extension View {
         padding(.horizontal, BrevSpacing.md)
             .padding(.vertical, BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .brevQuietSurface(cornerRadius: BrevRadius.md)
+            .brevQuietSurface(cornerRadius: BrevRadius.lg)
         #endif
     }
 
-    /// A quiet card for content nested inside a settings row. macOS keeps the
-    /// shared quiet surface; on iOS the enclosing `Form` row is already the
-    /// surface, so a second card would read as card-in-card.
+    /// A tile for one item nested inside a group, such as a rule or a template.
+    /// macOS gives it the faint fill of the sidebar's account cards and no
+    /// outline, so it does not read as a card in a card; on iOS the enclosing
+    /// `Form` row is already the surface.
     @ViewBuilder
     func settingsInlineSurface(cornerRadius: CGFloat = BrevRadius.md) -> some View {
         #if os(iOS)
         self
         #else
-        brevQuietSurface(cornerRadius: cornerRadius)
+        modifier(SettingsInlineSurface(cornerRadius: cornerRadius))
+        #endif
+    }
+
+    /// The box around a multi-line text editor, so every editable text area
+    /// in Settings shows where to type.
+    @ViewBuilder
+    func settingsEditorSurface() -> some View {
+        #if os(iOS)
+        self
+        #else
+        modifier(SettingsEditorSurface())
         #endif
     }
 }
+
+#if os(macOS)
+private struct SettingsInlineSurface: ViewModifier {
+    @Environment(\.brevTheme) private var theme
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        content.background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(theme.textPrimary.color.opacity(0.04))
+        )
+    }
+}
+
+private struct SettingsEditorSurface: ViewModifier {
+    @Environment(\.brevTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .padding(BrevSpacing.sm)
+            .background(theme.bgPrimary.color)
+            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .strokeBorder(theme.controlBorder.color, lineWidth: 0.5)
+            }
+    }
+}
+#endif

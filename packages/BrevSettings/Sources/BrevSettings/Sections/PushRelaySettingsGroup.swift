@@ -251,6 +251,20 @@ struct PushRelaySettingsGroup: View {
                     tone: .info
                 )
             } else {
+                #if os(macOS)
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                    ForEach(accounts) { account in
+                        SettingsToggleRow(
+                            symbolName: "envelope",
+                            title: account.displayName.isEmpty ? account.emailAddress : account.displayName,
+                            subtitle: account.emailAddress,
+                            isOn: accountBinding(for: account.id),
+                            account: account
+                        )
+                    }
+                }
+                .settingsStackedControl()
+                #else
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     ForEach(accounts) { account in
                         SettingsToggleRow(
@@ -263,6 +277,7 @@ struct PushRelaySettingsGroup: View {
                 }
                 .padding(BrevSpacing.md)
                 .settingsInlineSurface()
+                #endif
             }
         }
     }
