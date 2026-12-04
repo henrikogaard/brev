@@ -2374,6 +2374,9 @@ public struct BrevMailRootView: View {
             .environment(\.mailPaneReaderHingeInsets, readerHingeInsets)
         #endif
         #else
+            // The empty reader's hint must not set the window's minimum
+            // height; a short English window quit at launch (#407).
+            .brevMailPaneFlexibleHeight()
             .mailToolbarScrollUnder()
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
