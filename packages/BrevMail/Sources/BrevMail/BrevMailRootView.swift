@@ -942,19 +942,25 @@ public struct BrevMailRootView: View {
         }
     }
 
-    private var mailRootObservedContent: some View {
+    /// Kept out of `mailRootObservedContent`: one more modifier in that chain
+    /// is more than Swift 6.1 type-checks in time.
+    private var mailRootSettingsContextStage: some View {
         MailRootRenderStage { mailRootLoadingContent }
+            // Hiding a mailbox or switching profile moves the account colours
+            // in the sidebar, and Settings shows the same ones.
+            .onChange(of: visibleSourceSections.map(\.id)) { _, _ in
+                onSettingsMailboxContextChange?(settingsMailboxContext)
+            }
+    }
+
+    private var mailRootObservedContent: some View {
+        mailRootSettingsContextStage
             .onChange(of: sourceSectionsRevision, initial: true) { _, _ in
                 onSettingsMailboxContextChange?(settingsMailboxContext)
                 requestNoReplyFollowUpRefresh()
             }
             .onChange(of: sourceSections.map(\.id), initial: true) { _, _ in
                 requestNoReplyFollowUpRefresh()
-            }
-            // Hiding a mailbox or switching profile moves the account colours
-            // in the sidebar, and Settings shows the same ones.
-            .onChange(of: visibleSourceSections.map(\.id)) { _, _ in
-                onSettingsMailboxContextChange?(settingsMailboxContext)
             }
             .modifier(externalInputConsumer)
             .modifier(systemIntegrationModifier)
