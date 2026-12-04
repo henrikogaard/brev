@@ -46,7 +46,11 @@ heights="${BREV_MATRIX_HEIGHTS:-$(seq -s ' ' 700 10 900)}"
 width="${BREV_MATRIX_WIDTH:-1440}"
 settle="${BREV_MATRIX_SETTLE:-6}"
 prefs="$HOME/Library/Containers/$bundle_id/Data/Library/Preferences/$bundle_id"
-frame_key="NSWindow Frame brev-main-AppWindow-1"
+# AppKit's autosaved frame sizes the window before its first layout; Brev's own
+# store (`brevRestoresWindowFrame`) re-applies its key just after launch. Both
+# are set, the way a relaunch after a resize finds them.
+appkit_frame_key="NSWindow Frame brev-main-AppWindow-1"
+brev_frame_key="brev.window.frame.BrevMainWindow"
 app_binary="$app/Contents/MacOS/$executable"
 
 for state in $sidebar_states; do
@@ -94,7 +98,8 @@ for language in $languages; do
     presented=NO
     [[ "$state" == open ]] && presented=YES
     results=""
-    defaults delete "$prefs" "$frame_key" >/dev/null 2>&1 || true
+    defaults delete "$prefs" "$appkit_frame_key" >/dev/null 2>&1 || true
+    defaults delete "$prefs" "$brev_frame_key" >/dev/null 2>&1 || true
     if launch_survives "$language" "$presented"; then
       results+=" default:ok"
     else
@@ -102,7 +107,8 @@ for language in $languages; do
       failures+=("$language/$state@default")
     fi
     for height in $heights; do
-      defaults write "$prefs" "$frame_key" "120 60 $width $height 0 0 1920 1050 "
+      defaults write "$prefs" "$appkit_frame_key" "120 60 $width $height 0 0 1920 1050 "
+      defaults write "$prefs" "$brev_frame_key" "{{120, 60}, {$width, $height}}"
       if launch_survives "$language" "$presented"; then
         results+=" $height:ok"
       else
