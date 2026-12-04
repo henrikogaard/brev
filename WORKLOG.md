@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-04 — Agent — #408 review fixes
+
+- Goal: fix three review findings on `feature/plane-app-icon`: Nightly looked like release in dark mode, Xcode 16 (PR CI) had no app icon, and snapshot baselines were stale.
+- Changes:
+  - Nightly keeps the plane on an indigo background derived from the release background (`assets/app-icon/derive-artwork.swift`, run by the bundle generator); tinted mode uses the darker plane.
+  - Flat `AppIcon` (macOS, iOS) and `AppIcon-Nightly` (macOS) icon sets are back, generated from the composites, for Xcode older than 26.
+  - `LoginViewSnapshotTests` pins the host appearance to its theme, as the JMAP suite does: the brand mark now follows light and dark, and both recording Macs are in Dark mode.
+  - 22 baselines updated. `ADRs/0004` no longer exists (#345 replaced the ADRs), so the icon setup is described in `docs/design/design-system-and-ui.md` and `platform-release-and-qa.md`.
+- Verification:
+  - macOS builds with `AppIcon` and `AppIcon-Nightly` and the iOS Simulator build (Xcode 27.2) succeeded; `assetutil` still shows the adaptive Aqua, DarkAqua and Tintable (iOS light, dark, tintable) stacks. The asset catalogs alone also compile an icon with `actool`.
+  - BrevSettings logic tests (538), `scripts/lint.sh`, `scripts/format.sh`: OK.
+  - Snapshots on macmini-devbox (macOS 27.0, iOS 27.2 on a temporary simulator, Xcode 27.2, `en_US`): recorded at 3210f674 and at 25fc5a77 with the pinned login suite on both, and committed only the images that differ: 4 BrevSettings macOS, 5 BrevSettings iOS, 11 login, 2 JMAP setup. Differences are the brand mark and the Appearance subtitle. Many of the previous login, JMAP and appearance baselines already differed from `main`'s rendering. The scratch clone and simulator were removed.
+- Skipped: no Xcode 16 is installed here or on the mini, so the CI toolchain build is unverified until the PR runs. The new baselines were not re-run in compare mode.
+- Next: open the PR and check the `macos-15` build jobs.
+
 ## 2026-12-04 — Agent — #408
 
 - Goal: replace the envelope app icons with one paper-plane icon that follows light and dark mode, and remove the app-icon picker. Branch `feature/plane-app-icon` from `origin/main` (3210f674).
