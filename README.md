@@ -185,8 +185,8 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 - Independent sidebar/window background opacity, labelled from More transparent
   to Fully opaque, with a live schematic preview. Advanced controls hold the
   material style and unified title bar; Reduce Transparency keeps surfaces solid.
-- Three selectable glass envelope icons: Frost, Smoke (default), and Obsidian; macOS Dock icon switching
-  and iOS alternate icons.
+- A paper-plane app icon that follows light and dark mode on macOS and iOS
+  (artwork in [`assets/app-icon/`](assets/app-icon/README.md)).
 
 ### AI Writer (opt-in)
 
@@ -316,7 +316,7 @@ The current focus is closing the remaining gaps:
   Graph/Exchange support stays deferred.
 - Full-mail download/indexing, server-side search, and local storage
   visibility QA with redacted live-provider evidence.
-- Real-device QA on iOS (compact reading pane, alternate icons, and
+- Real-device QA on iOS (compact reading pane and
   local/background notifications) — currently driven by snapshot and unit
   coverage.
 - macOS notarization, Sparkle release-machine hardening, and the

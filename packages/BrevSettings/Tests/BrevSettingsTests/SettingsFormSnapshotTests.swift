@@ -144,7 +144,6 @@ struct SettingsFormSnapshotTests {
             NavigationStack {
                 AppearanceSection(
                     activeTheme: .constant(fixture.theme),
-                    activeAppIcon: .constant(.defaultVariant),
                     settingsStore: fixture.store
                 )
                 .navigationTitle("Appearance")

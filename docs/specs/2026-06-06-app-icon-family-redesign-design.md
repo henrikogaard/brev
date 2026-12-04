@@ -1,5 +1,8 @@
 # Brev App Icon Family Redesign
 
+> Superseded by #408: one paper-plane icon replaced the icon variants and
+> the picker. See `assets/app-icon/README.md`.
+
 ## Context
 
 The current Graphite default app icon is polished at large sizes but is

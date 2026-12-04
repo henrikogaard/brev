@@ -1,5 +1,22 @@
 # Worklog
 
+## 2026-12-04 — Agent — #408
+
+- Goal: replace the envelope app icons with one paper-plane icon that follows light and dark mode, and remove the app-icon picker. Branch `feature/plane-app-icon` from `origin/main` (3210f674).
+- Changes:
+  - Artwork layers in `assets/app-icon/` with a README and `generate-icon-bundles.py`; `assets/icon.png` and the new `BrevAppIcon` sign-in image set show the plane.
+  - `AppIcon.icon` (macOS and iOS) and `AppIcon-Nightly.icon` (dark artwork in both appearances) replace the app icon sets, previews and `.icns` files. The artwork's own shadow is a layer; glass, specular and translucency are off. The alternate-icon build settings and Info.plist entries are gone; iOS resets an active alternate icon at launch.
+  - Removed `AppIconVariant`, `AppIconPreferences`, the Appearance picker, its strings, the icon generator script and its tests. Backups with `appIcon` import and the key is not reported as unknown. The old `appearance.appIconVariant` default is left in place.
+  - Projects regenerated with Tuist 4.119.4; Tuist writes the `.icon` file references without a file type, and Xcode 27.2 still hands them to `actool`.
+- Verification (macOS 27.2, Xcode 27.2):
+  - `swift test --package-path packages/BrevSettings --skip 'Snapshot|CompactSettingsViewSmokeTests|AIWriterSectionMacSnapshotTests|DeveloperSettingsTests'`: 538 tests passed. The new old-backup test failed before the change.
+  - `xcodebuild` Debug build of BrevMacOS (unsigned, separate test bundle ID, `-skipMacroValidation`), also with `BREV_APP_ICON_NAME=AppIcon-Nightly`, and BrevIOS for the generic simulator; BrevSettings `build-for-testing` for iOS Simulator. All succeeded.
+  - `assetutil`: macOS `Assets.car` has Aqua, DarkAqua and Tintable `AppIcon` stacks, with `AppIcon.icns` and `CFBundleIconName = AppIcon`; the Nightly build reports `AppIcon-Nightly`; iOS has light, dark and tintable renditions. `ictool` renders and the `.icns` fallback were inspected.
+  - `scripts/format.sh` (no diff) and `scripts/lint.sh`: OK.
+- Skipped: nothing was launched and no window-hosting or snapshot suite ran. `DeveloperSettingsTests` was skipped because it creates windows.
+- Baselines to re-record on a compatible renderer: BrevSettings `appearance-light/dark`, `desktop-small-compact`, `desktop-large-spacious`, `forms.appearance-*` and `appearance-accessible-*` (iOS); BrevMail `LoginViewSnapshotTests` images that show the brand mark.
+- Next: review and PR; re-record those baselines; check the Dock and Home Screen in light, dark and tinted modes on real builds. The two dated records that name the old types (`docs/specs/2026-06-06-…`, `docs/qa/glass-icons-2026-10-11`) are kept as history. Project board status was not changed (the issue is on no board).
+
 ## 2026-12-04 — Agent — #405 feature/mac-visual-identity (Settings)
 
 - Goal: Henrik asked for a new UI/UX pass and a check that Settings matches the polished main window, buttons and theme. It did not: Settings still had boxes inside boxes, accent-coloured row symbols, several button looks and Apple-Mail-style grey chrome.

@@ -84,8 +84,9 @@ let project = Project(
             infoPlist: .file(path: "Resources/Info.plist"),
             sources: ["Sources/**"],
             resources: [
+                "Resources/AppIcon.icon",
+                "Resources/AppIcon-Nightly.icon",
                 "Resources/Assets.xcassets",
-                "Resources/AppIcons/*.icns",
                 "Resources/Localizable.xcstrings",
                 "Resources/InfoPlist.xcstrings"
             ],

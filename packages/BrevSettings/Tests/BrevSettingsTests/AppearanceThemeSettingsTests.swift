@@ -327,13 +327,11 @@ struct AppearanceThemeSettingsTests {
         custom.accentSource = .custom
         custom.accentHex = "#FF0000"
         store.save(custom)
-        store.save(AppIconVariant.envelopeCarbon)
         defaults.set(false, forKey: AppearancePreferenceKey.transparentMainTitlebar)
 
         AppearanceReset.apply(to: store)
 
         #expect(store.appearanceThemeSettings() == AppearanceThemeSettings.defaults)
-        #expect(store.appIconVariant() == AppIconVariant.defaultVariant)
         #expect(defaults.bool(forKey: AppearancePreferenceKey.transparentMainTitlebar))
     }
 

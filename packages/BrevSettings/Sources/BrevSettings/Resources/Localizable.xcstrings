@@ -40,17 +40,6 @@
         }
       }
     },
-    "%@ app icon": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@-appsymbol"
-          }
-        }
-      }
-    },
     "%@. Tap to review.": {
       "extractionState": "manual",
       "localizations": {
@@ -1379,17 +1368,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "App-merke"
-          }
-        }
-      }
-    },
-    "App icon": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appsymbol"
           }
         }
       }
@@ -2815,24 +2793,24 @@
         }
       }
     },
-    "Choose Brev's colors and app icon.": {
+    "Choose Brev's colors and window style.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg Brevs farger og appsymbol."
+            "value": "Velg Brevs farger og vindusstil."
           }
         }
       }
     },
-    "Choose Brev's colors, window style, and Dock icon.": {
+    "Choose Brev's colors.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg Brevs farger, vindusstil og Dock-symbol."
+            "value": "Velg Brevs farger."
           }
         }
       }
@@ -4279,17 +4257,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mørk metall"
-          }
-        }
-      }
-    },
-    "Dark glass": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mørkt glass"
           }
         }
       }
@@ -6160,17 +6127,6 @@
         }
       }
     },
-    "Frost": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Frost"
-          }
-        }
-      }
-    },
     "Full calendar editing": {
       "extractionState": "manual",
       "localizations": {
@@ -7470,17 +7426,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lys"
-          }
-        }
-      }
-    },
-    "Light glass": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lyst glass"
           }
         }
       }
@@ -9263,17 +9208,6 @@
         }
       }
     },
-    "Obsidian": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Obsidian"
-          }
-        }
-      }
-    },
     "Off": {
       "extractionState": "manual",
       "localizations": {
@@ -10885,17 +10819,6 @@
         }
       }
     },
-    "Recommended": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Anbefalt"
-          }
-        }
-      }
-    },
     "Reconnect Source": {
       "extractionState": "manual",
       "localizations": {
@@ -11734,24 +11657,24 @@
         }
       }
     },
-    "Restores the default themes, accent, fonts, and app icon.": {
+    "Restores the default themes, accent, and fonts.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gjenoppretter standardtemaer, aksentfarge, skrifter og appikon."
+            "value": "Gjenoppretter standardtemaer, aksentfarge og skrifter."
           }
         }
       }
     },
-    "Restores the default themes, accent, window style, text size, density, fonts, and app icon.": {
+    "Restores the default themes, accent, window style, text size, density, and fonts.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gjenoppretter standardtemaer, aksentfarge, vindusstil, tekststørrelse, tetthet, skrifter og appikon."
+            "value": "Gjenoppretter standardtemaer, aksentfarge, vindusstil, tekststørrelse, tetthet og skrifter."
           }
         }
       }
@@ -12530,28 +12453,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg mappe …"
-          }
-        }
-      }
-    },
-    "Select the icon shown on your Home Screen.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg symbolet som vises på Hjem-skjermen."
-          }
-        }
-      }
-    },
-    "Select the logo style used by the app and Dock.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg logostilen som brukes av appen og Dock."
           }
         }
       }
@@ -13747,17 +13648,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Smartvisninger"
-          }
-        }
-      }
-    },
-    "Smoke": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Røyk"
           }
         }
       }

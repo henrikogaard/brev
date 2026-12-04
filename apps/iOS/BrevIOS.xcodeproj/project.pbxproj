@@ -28,6 +28,7 @@
 		5E49D6F475B1D2DD830B8D45 /* BrevPlugins in Frameworks */ = {isa = PBXBuildFile; productRef = 9FD372448E5F001093C2A4AE /* BrevPlugins */; };
 		643BA521B97DB2EDE9675FC9 /* BrevCalendar in Frameworks */ = {isa = PBXBuildFile; productRef = 6372421B61EB6DF6BCE5557D /* BrevCalendar */; };
 		64D06B49DDC1916AC0FA1182 /* NotificationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B003066EF060E98686AC7133 /* NotificationViewController.swift */; };
+		674DD97F85A258D991315206 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 35D74FFC008C7ED11F127353 /* AppIcon.icon */; };
 		780617CA06183D0FC8B135D3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 38E87C1F2E5629870BB9B263 /* PrivacyInfo.xcprivacy */; };
 		8485C2C64589CB17FDDD8931 /* BrevSettings in Frameworks */ = {isa = PBXBuildFile; productRef = 88F5D6FCE16020B61D8194DF /* BrevSettings */; };
 		884FDE55C3B99A564E7D5CF1 /* TuistBundle+BrevShareExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81713220D56445E2F44C26CF /* TuistBundle+BrevShareExtension.swift */; };
@@ -155,6 +156,7 @@
 		28F5F05C3FA5A7BF5EAB7787 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2DF7D97D906ACC34010FFE99 /* BrevMailWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BrevMailWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		2E1A991BCC8873E581D0CE28 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		35D74FFC008C7ED11F127353 /* AppIcon.icon */ = {isa = PBXFileReference; path = AppIcon.icon; sourceTree = "<group>"; };
 		372F0D6FE653CA49AE2F6B19 /* BrevJMAP */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevJMAP; path = ../../packages/BrevJMAP; sourceTree = "<group>"; };
 		38E87C1F2E5629870BB9B263 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		47375753181B03AA7742959E /* BrevBackend */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevBackend; path = ../../packages/BrevBackend; sourceTree = "<group>"; };
@@ -288,6 +290,7 @@
 		263B4A9B97696514567C851A /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				35D74FFC008C7ED11F127353 /* AppIcon.icon */,
 				28F5F05C3FA5A7BF5EAB7787 /* Assets.xcassets */,
 				B68C666D63F9992B277DD089 /* BrevIOS.entitlements */,
 				053EB55930B230F768FBD2F2 /* Info.plist */,
@@ -617,6 +620,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				674DD97F85A258D991315206 /* AppIcon.icon in Resources */,
 				D87B05AA347C5660541DDDB7 /* Assets.xcassets in Resources */,
 				9B50D7400765786055C06C4C /* InfoPlist.xcstrings in Resources */,
 				8E9BC2F85342E77B5A3B86A7 /* Localizable.xcstrings in Resources */,
@@ -742,8 +746,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "BrevIconEnvelopeLight BrevIconEnvelopeCarbon";
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				BREV_GOOGLE_API_KEY = "";
 				BREV_GOOGLE_APP_ID = "";
 				BREV_GOOGLE_OAUTH_IOS_CALLBACK_SCHEME = eu.brevmail.brev;
@@ -926,8 +928,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "BrevIconEnvelopeLight BrevIconEnvelopeCarbon";
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				BREV_GOOGLE_API_KEY = "";
 				BREV_GOOGLE_APP_ID = "";
 				BREV_GOOGLE_OAUTH_IOS_CALLBACK_SCHEME = eu.brevmail.brev;

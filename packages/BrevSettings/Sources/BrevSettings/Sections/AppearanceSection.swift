@@ -24,7 +24,6 @@ struct AppearanceSection: View {
     @AppStorage(AppearancePreferenceKey.transparentMainTitlebar)
     private var transparentMainTitlebar = true
     @Binding var activeTheme: BrevTheme
-    @Binding var activeAppIcon: AppIconVariant
     @State private var themeSettings: AppearanceThemeSettings
     @State private var windowAppearance: WindowAppearancePreferences
     @State private var mailboxSettings: MailboxViewSettings
@@ -34,20 +33,15 @@ struct AppearanceSection: View {
     private let appearanceControls = AppearanceControlsPolicy.current
     private let settingsStore: SettingsPersistenceStore
 
-    private let iconColumns = [
-        GridItem(.adaptive(minimum: 112, maximum: 132), spacing: BrevSpacing.sm)
-    ]
     private var prefersDarkTheme: Bool {
         colorScheme == .dark
     }
 
     init(
         activeTheme: Binding<BrevTheme>,
-        activeAppIcon: Binding<AppIconVariant>,
         settingsStore: SettingsPersistenceStore = .standard
     ) {
         _activeTheme = activeTheme
-        _activeAppIcon = activeAppIcon
         self.settingsStore = settingsStore
         _themeSettings = State(initialValue: settingsStore.appearanceThemeSettings())
         _windowAppearance = State(initialValue: settingsStore.windowAppearancePreferences())
@@ -82,23 +76,6 @@ struct AppearanceSection: View {
                         showsAdvanced: $showsWindowDetails,
                         onChange: { settingsStore.save(windowAppearance) }
                     )
-                }
-
-                SettingsGroup(
-                    title: String(localized: "App icon", bundle: .module),
-                    subtitle: appIconSubtitle,
-                    symbolName: "app.badge"
-                ) {
-                    LazyVGrid(columns: iconColumns, alignment: .leading, spacing: BrevSpacing.sm) {
-                        ForEach(AppIconVariant.allCases) { candidate in
-                            AppIconVariantButton(
-                                variant: candidate,
-                                isSelected: candidate == activeAppIcon
-                            ) {
-                                activeAppIcon = candidate
-                            }
-                        }
-                    }
                 }
 
                 resetRow
@@ -182,11 +159,11 @@ struct AppearanceSection: View {
     private var resetMessage: String {
         #if os(macOS)
         String(
-            localized: "Restores the default themes, accent, window style, text size, density, fonts, and app icon.",
+            localized: "Restores the default themes, accent, window style, text size, density, and fonts.",
             bundle: .module
         )
         #else
-        String(localized: "Restores the default themes, accent, fonts, and app icon.", bundle: .module)
+        String(localized: "Restores the default themes, accent, and fonts.", bundle: .module)
         #endif
     }
 
@@ -196,24 +173,15 @@ struct AppearanceSection: View {
         windowAppearance = settingsStore.windowAppearancePreferences()
         mailboxSettings = settingsStore.mailboxViewSettings()
         transparentMainTitlebar = true
-        activeAppIcon = AppIconVariant.defaultVariant
         applyResolvedTheme()
         NotificationCenter.default.post(name: .brevAppearanceThemeSettingsDidChange, object: nil)
     }
 
     private var appearanceSubtitle: String {
         #if os(macOS)
-        String(localized: "Choose Brev's colors, window style, and Dock icon.", bundle: .module)
+        String(localized: "Choose Brev's colors and window style.", bundle: .module)
         #else
-        String(localized: "Choose Brev's colors and app icon.", bundle: .module)
-        #endif
-    }
-
-    private var appIconSubtitle: String {
-        #if os(macOS)
-        String(localized: "Select the logo style used by the app and Dock.", bundle: .module)
-        #else
-        String(localized: "Select the icon shown on your Home Screen.", bundle: .module)
+        String(localized: "Choose Brev's colors.", bundle: .module)
         #endif
     }
 
@@ -676,55 +644,6 @@ enum AppearancePreferenceKey {
     static let transparentMainTitlebar = "window.transparentMainTitlebar"
 }
 
-private struct AppIconVariantButton: View {
-    @Environment(\.brevTheme) private var theme
-    let variant: AppIconVariant
-    let isSelected: Bool
-    let onSelect: () -> Void
-
-    var body: some View {
-        Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                ZStack(alignment: .topTrailing) {
-                    Image(variant.previewAssetName, bundle: .main)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg))
-
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(theme.accent.color)
-                            .padding(BrevSpacing.xs)
-                    }
-                }
-                .aspectRatio(1, contentMode: .fit)
-
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(variant.title)
-                        .brevFont(.footnote)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(variant.subtitle)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(BrevSpacing.sm)
-            .background(isSelected ? theme.selection.color : theme.bgPrimary.color)
-            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-            .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .stroke(isSelected ? theme.accent.color : theme.border.color, lineWidth: 1)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "\(variant.title) app icon", bundle: .module))
-    }
-}
-
 private struct ThemeTile: View {
     @Environment(\.brevTheme) private var theme
     let candidate: BrevTheme
@@ -841,7 +760,6 @@ enum AppearanceReset {
         // Clear override keys rather than writing `.solid` so macOS 26 returns
         // to automatic native Liquid Glass instead of an explicit Off choice.
         store.resetWindowAppearancePreferences()
-        store.save(AppIconVariant.defaultVariant)
         store.defaults.set(true, forKey: AppearancePreferenceKey.transparentMainTitlebar)
         for section in BrevFontSection.allCases {
             store.defaults.removeObject(forKey: section.preferenceKey)

@@ -34,7 +34,6 @@ import Foundation
 struct SettingsBackupPayload: Codable, Equatable {
     var appearanceTheme: AppearanceThemeSettings?
     var windowAppearance: WindowAppearancePreferences?
-    var appIcon: AppIconVariant?
     var mailboxView: MailboxViewSettings?
     var inboxClassification: InboxClassificationSettings?
     var avatarPrivacy: AvatarPrivacySettings?
@@ -66,7 +65,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     /// in merge mode means the local value is not destroyed — the unknown
     /// payload content itself is not retained anywhere.
     static let knownKeys: Set<String> = [
-        "appearanceTheme", "windowAppearance", "appIcon", "mailboxView",
+        "appearanceTheme", "windowAppearance", "mailboxView",
         "inboxClassification", "avatarPrivacy", "browser", "compose",
         "signature", "remoteContentPolicy", "notification", "update",
         "smartMailbox", "localRules", "folderPreferences", "vipSender",
@@ -75,6 +74,10 @@ struct SettingsBackupPayload: Codable, Equatable {
         "folderVisibility", "preferenceSync", "backgroundIndexing",
         "relatedMailAutoLoadAccountIDs"
     ]
+
+    /// Keys earlier versions wrote for settings that no longer exist. Restore
+    /// ignores them without counting them as settings from a newer Brev.
+    static let retiredKeys: Set<String> = ["appIcon"]
 }
 
 /// `NotificationSettings` minus the device-bound ADR-0075 fields
@@ -187,7 +190,6 @@ enum SettingsBackupCodec {
         SettingsBackupPayload(
             appearanceTheme: store.appearanceThemeSettings(),
             windowAppearance: store.windowAppearancePreferences(),
-            appIcon: store.appIconVariant(),
             mailboxView: store.mailboxViewSettings(),
             inboxClassification: store.inboxClassificationSettings(),
             avatarPrivacy: store.avatarPrivacySettings(),
@@ -266,8 +268,6 @@ enum SettingsBackupCodec {
                read: { store.appearanceThemeSettings() }, write: { store.save($0) })
         scalar("windowAppearance", payload.windowAppearance,
                read: { store.windowAppearancePreferences() }, write: { store.save($0) })
-        scalar("appIcon", payload.appIcon,
-               read: { store.appIconVariant() }, write: { store.save($0) })
         scalar("mailboxView", payload.mailboxView,
                read: { store.mailboxViewSettings() }, write: { store.save($0) })
         scalar("inboxClassification", payload.inboxClassification,

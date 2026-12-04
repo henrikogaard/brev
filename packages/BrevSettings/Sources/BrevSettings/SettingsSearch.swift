@@ -92,7 +92,6 @@ extension SettingsSection {
                 String(localized: "Background effect", bundle: .module),
                 String(localized: "Transparency", bundle: .module),
                 String(localized: "Unified title bar", bundle: .module),
-                String(localized: "App icon", bundle: .module),
                 String(localized: "Color and themes", bundle: .module),
                 String(localized: "Mode", bundle: .module),
                 String(localized: "Accent color", bundle: .module),

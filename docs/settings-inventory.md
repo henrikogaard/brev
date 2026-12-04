@@ -13,7 +13,6 @@ scattering raw `UserDefaults` keys through panels.
 | --- | --- | --- | --- |
 | Accounts | `AccountStore` | `BrevBackend` | Apps inject the store; `BrevSettings` only reads account values and calls add/sign-out closures. |
 | Appearance themes | `AppearanceThemeSettings` | `SettingsPersistenceStore` | Shared by apps to resolve the active light/dark theme pair. |
-| App icons | `AppIconPreferences` / `AppIconVariant` | `SettingsPersistenceStore` | Apps apply the platform-specific icon change. |
 | Window materials / chrome | `WindowAppearancePreferences`, `WindowTranslucencyMode`, `WindowTranslucencyScope`, `WindowSurfaceRole` | `SettingsPersistenceStore` via `BrevDesign` preference keys | Frozen/protected by ADR-0015. This inventory documents the implemented Appearance controls only: mode, scope, pane opacity, and sidebar opacity. Do not expand this into new window material behavior without the governing ADR changing first. |
 | Mailbox view | `MailboxViewSettings` | `SettingsPersistenceStore` | Uses `MailboxViewPreferenceKey` from `BrevDesign` so mail views and Settings share keys, including sender icons, preview lines, and the folder stats footer. |
 | Avatar privacy | `AvatarPrivacySettings` | `SettingsPersistenceStore` | External avatar sources remain off by default per ADR-0006. |

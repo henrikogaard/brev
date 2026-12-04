@@ -36,7 +36,6 @@ struct BrevApp: App {
     @NSApplicationDelegateAdaptor(BrevMacOSAppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
     @State private var session: AppSession
-    @State private var appIconVariant = AppIconPreferences.load()
     @State private var updateController = MacUpdateController()
     @State private var networkMonitor = NetworkReachabilityMonitor()
     @State private var sessionRestoreAttempted = false
@@ -462,7 +461,6 @@ struct BrevApp: App {
             SettingsView(
                 accountStore: session.accountStore,
                 activeTheme: $session.theme,
-                activeAppIcon: $appIconVariant,
                 sectionAvailability: settingsSectionAvailability,
                 sectionRequest: $settingsSectionRequest,
                 initialAccounts: session.visibleBackends.map(\.account),
@@ -511,13 +509,6 @@ struct BrevApp: App {
                 },
                 backgroundIndexingModel: session.backgroundIndexing.statusModel
             )
-            // The stored binding plus `onChange`, not a closure-based
-            // `Binding(get:set:)`: macOS 27 crashed in that getter's main-actor
-            // check whenever Settings opened.
-            .onChange(of: appIconVariant) { _, variant in
-                AppIconPreferences.save(variant)
-                applyMacOSAppIcon(variant)
-            }
             .brevWindowTranslucency(windowRole: .settings)
             .brevTransparentWindowToolbarBackground(theme: session.theme)
             .brevHiddenWindowTitle()
@@ -777,7 +768,6 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppSession.cleanupAbandonedLocalAIPromptFiles()
-        applyMacOSAppIcon(AppIconPreferences.load())
         UNUserNotificationCenter.current().delegate = notificationDelegate
         #if DEBUG
         let isDeveloperBuild = true
@@ -957,19 +947,6 @@ extension Notification.Name {
     static let brevDidReceiveMailtoURL = Notification.Name("eu.brevmail.mailto.didReceive")
     /// Posted by `BrevMacOSAppDelegate` after storing an incoming `brev://` URL.
     static let brevDidReceiveDeepLinkURL = Notification.Name("eu.brevmail.deepLink.didReceive")
-}
-
-@MainActor
-private func applyMacOSAppIcon(_ variant: AppIconVariant) {
-    // All variants use the same ICNS path. Resetting the primary icon to nil
-    // lets macOS normalize it differently and makes Smoke shrink in the Dock.
-    let isNightlyDefault = variant == .defaultVariant
-        && Bundle.main.object(forInfoDictionaryKey: "BRReleaseRing") as? String == "nightly"
-    let assetName = isNightlyDefault ? AppIconVariant.envelopeCarbon.assetName : variant.assetName
-    if let url = Bundle.main.url(forResource: assetName, withExtension: "icns"),
-       let image = NSImage(contentsOf: url) {
-        NSApplication.shared.applicationIconImage = image
-    }
 }
 
 private extension View {
