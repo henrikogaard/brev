@@ -35,7 +35,6 @@ struct CompactSettingsRowSnapshotTests {
         let theme = settings.resolvedTheme(prefersDark: dark)
         let view = AppearanceSection(
             activeTheme: .constant(theme),
-            activeAppIcon: .constant(.defaultVariant),
             settingsStore: SettingsPersistenceStore(defaults: defaults)
         )
         .brevTheme(theme)

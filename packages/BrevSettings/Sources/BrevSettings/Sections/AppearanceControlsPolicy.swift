@@ -19,7 +19,6 @@ public struct AppearanceControlsPolicy: Equatable, Sendable {
     public enum Platform: Sendable { case macOS, iOS }
 
     public let showsThemePicker: Bool
-    public let showsAppIconPicker: Bool
     public let showsWindowTranslucencyControls: Bool
     public let showsTransparentTitleBarToggle: Bool
 
@@ -29,14 +28,12 @@ public struct AppearanceControlsPolicy: Equatable, Sendable {
         case .macOS:
             return AppearanceControlsPolicy(
                 showsThemePicker: true,
-                showsAppIconPicker: true,
                 showsWindowTranslucencyControls: true,
                 showsTransparentTitleBarToggle: true
             )
         case .iOS:
             return AppearanceControlsPolicy(
                 showsThemePicker: true,
-                showsAppIconPicker: true,
                 showsWindowTranslucencyControls: false,
                 showsTransparentTitleBarToggle: false
             )

@@ -70,14 +70,6 @@ public struct SettingsPersistenceStore: Equatable {
         WindowAppearancePreferences.reset(in: defaults)
     }
 
-    func appIconVariant() -> AppIconVariant {
-        AppIconPreferences.load(defaults: defaults)
-    }
-
-    func save(_ variant: AppIconVariant) {
-        AppIconPreferences.save(variant, defaults: defaults)
-    }
-
     func developerSettings() -> DeveloperSettings {
         DeveloperSettings.load(from: defaults)
     }

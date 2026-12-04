@@ -45,7 +45,6 @@ struct BrevApp: App {
     @State private var showCalendar = false
     @State private var showContacts = false
     @State private var showTasks = false
-    @State private var appIconVariant = AppIconPreferences.load()
     @State private var networkMonitor = NetworkReachabilityMonitor()
     @State private var pendingComposePrefill: ComposePrefill?
     @State private var pendingNotificationRoute: NotificationMailRoute?
@@ -122,7 +121,6 @@ struct BrevApp: App {
         SettingsView(
             accountStore: session.accountStore,
             activeTheme: $session.theme,
-            activeAppIcon: appIconBinding,
             initialSection: settingsInitialSection,
             pushesInitialSection: settingsPushesInitialSection,
             initialAccounts: session.visibleBackends.map(\.account),
@@ -425,11 +423,7 @@ struct BrevApp: App {
             }
             .task {
                 await RetiredSecurityMaterialMigration.run()
-                // Re-assert the persisted icon choice: after an update that
-                // retires the previously active alternate icon, the system
-                // silently falls back to the primary while the preference
-                // still names the migrated variant. No-op when in sync.
-                applyIOSAppIcon(appIconVariant)
+                resetRetiredAlternateAppIcon()
                 await session.ensureAccountsRestored()
                 sessionRestoreAttempted = true
                 let storedAccountBackendIdentifiers = await (session.accountStore.accounts).map(\.backendIdentifier)
@@ -625,17 +619,6 @@ struct BrevApp: App {
                 Task { await tasksBrowsingModel.revealTask(id: id) }
             }
         }
-    }
-
-    private var appIconBinding: Binding<AppIconVariant> {
-        Binding(
-            get: { appIconVariant },
-            set: { variant in
-                appIconVariant = variant
-                AppIconPreferences.save(variant)
-                applyIOSAppIcon(variant)
-            }
-        )
     }
 
     @MainActor
@@ -893,17 +876,16 @@ final class OneShotBGCompletion: @unchecked Sendable {
     }
 }
 
+/// Returns installs that picked one of the retired alternate icons to the
+/// primary icon. A no-op once no alternate icon is active.
 @MainActor
-private func applyIOSAppIcon(_ variant: AppIconVariant) {
-    guard UIApplication.shared.supportsAlternateIcons else { return }
-    guard UIApplication.shared.alternateIconName != variant.alternateIconName else { return }
+private func resetRetiredAlternateAppIcon() {
+    guard UIApplication.shared.alternateIconName != nil else { return }
 
-    UIApplication.shared.setAlternateIconName(variant.alternateIconName) { error in
+    UIApplication.shared.setAlternateIconName(nil) { error in
         if let error {
             let message = error.localizedDescription
-            Logger().error(
-                "Failed to set app icon to \(variant.rawValue, privacy: .public): \(message, privacy: .public)"
-            )
+            Logger().error("Failed to restore the primary app icon: \(message, privacy: .public)")
         }
     }
 }

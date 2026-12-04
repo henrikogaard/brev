@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Brev has a new icon: a metal origami paper plane (#408). It shows a light version in light mode and a dark version in dark mode on macOS and iOS; tinted and clear modes show the plane alone, and macOS 14–15 and iOS 17 show the light plane. Nightly sets the same plane on an indigo background. The sign-in screen shows the same plane.
+- The app-icon picker (Frost, Smoke, Obsidian) is gone from Settings. An earlier choice, including an iOS alternate icon, falls back to the new icon, and settings backups that contain one still import.
 - macOS looks like Brev rather than Apple Mail (#405):
   - Mailboxes, labels and accounts have their own colours: sidebar icons are coloured by mailbox type (custom folders stay neutral), label chips by label name, and each account has a colour shared by its sidebar card, its header dot and its dot in All Inboxes. Every theme derives the eight colours from its own surfaces and passes 3:1 for icons and 4.5:1 for chip text.
   - Account cards above the mailboxes show one account's folders at a time when more than one account is set up.

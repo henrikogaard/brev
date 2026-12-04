@@ -56,7 +56,6 @@ struct BackupPreview {
         var count = 0
         if settings.appearanceTheme != nil { count += 1 }
         if settings.windowAppearance != nil { count += 1 }
-        if settings.appIcon != nil { count += 1 }
         if settings.mailboxView != nil { count += 1 }
         if settings.inboxClassification != nil { count += 1 }
         if settings.avatarPrivacy != nil { count += 1 }
@@ -196,7 +195,9 @@ enum BackupReader {
               let object = try? JSONSerialization.jsonObject(with: data),
               let dictionary = object as? [String: Any]
         else { return 0 }
-        return dictionary.keys.filter { !SettingsBackupPayload.knownKeys.contains($0) }.count
+        return dictionary.keys.filter {
+            !SettingsBackupPayload.knownKeys.contains($0) && !SettingsBackupPayload.retiredKeys.contains($0)
+        }.count
     }
 
     /// Names of fields stripped at export time for privacy, reported so the

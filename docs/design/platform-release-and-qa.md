@@ -20,7 +20,7 @@ Brev enforces architectural and privacy invariants mechanically in CI and local 
 
 - **macOS direct download (Developer ID + Notarization + Sparkle 2):**
   - **Stable ring (`eu.brevmail.brev`):** Tagged `vX.Y.Z` releases via `.github/workflows/release.yml`, EdDSA-signed Sparkle appcast on `gh-pages`.
-  - **Nightly ring (`eu.brevmail.brev.nightly`):** Automated nightly pre-releases via `.github/workflows/nightly.yml` with distinct Nightly app icon and separate appcast feed.
+  - **Nightly ring (`eu.brevmail.brev.nightly`):** Automated nightly pre-releases via `.github/workflows/nightly.yml` with distinct Nightly app icon (the release plane on indigo, `AppIcon-Nightly`) and separate appcast feed.
   - Both rings build with the current macOS SDK (`>= 26`) to preserve native system chrome, embed signed `BrevMacWidgets` and `Contents/Helpers/brev-mcp`, and verify signatures via `scripts/release-artifact-verify.sh`.
 - **iOS (App Store / TestFlight):** Released via `scripts/release-ios-beta.sh` and App Store Connect (`docs/release.md`).
 

@@ -59,7 +59,6 @@ public struct SettingsView: View {
     private let updateRing: UpdateRing
     private let developerActions: DeveloperSettingsActions
     @Binding private var activeTheme: BrevTheme
-    @Binding private var activeAppIcon: AppIconVariant
     private let backendProvider: @MainActor (BrevAccount.ID) -> (any MailBackend)?
     private let isAddAccountAvailable: Bool
     private let onAddAccount: () async -> Void
@@ -78,7 +77,6 @@ public struct SettingsView: View {
     public init(
         accountStore: any AccountStore,
         activeTheme: Binding<BrevTheme>,
-        activeAppIcon: Binding<AppIconVariant> = .constant(AppIconVariant.defaultVariant),
         sectionAvailability: SettingsSectionAvailability = .v1Default,
         sectionRequest: Binding<SettingsSection?> = .constant(nil),
         initialSection: SettingsSection = .accounts,
@@ -123,7 +121,6 @@ public struct SettingsView: View {
         self.updateRing = updateRing
         self.developerActions = developerActions
         _activeTheme = activeTheme
-        _activeAppIcon = activeAppIcon
         _sectionRequest = sectionRequest
         _accounts = State(initialValue: initialAccounts)
         _currentAccountID = State(
@@ -690,7 +687,6 @@ public struct SettingsView: View {
         case .appearance:
             AppearanceSection(
                 activeTheme: $activeTheme,
-                activeAppIcon: $activeAppIcon,
                 settingsStore: settingsStore
             )
         case .mailboxView:

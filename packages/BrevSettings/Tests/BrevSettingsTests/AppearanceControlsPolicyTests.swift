@@ -29,12 +29,11 @@ struct AppearanceControlsPolicyTests {
         #expect(!policy.showsTransparentTitleBarToggle)
     }
 
-    @Test("theme and app-icon controls show on both platforms")
+    @Test("theme controls show on both platforms")
     func sharedControlsAlwaysShow() {
         for platform in [AppearanceControlsPolicy.Platform.macOS, .iOS] {
             let policy = AppearanceControlsPolicy.forPlatform(platform)
             #expect(policy.showsThemePicker)
-            #expect(policy.showsAppIconPicker)
         }
     }
 }

@@ -40,23 +40,6 @@
 	<string>$(BREV_MICROSOFT_OAUTH_CLIENT_ID)</string>
 	<key>CFBundleIcons</key>
 	<dict>
-		<key>CFBundleAlternateIcons</key>
-		<dict>
-			<key>BrevIconEnvelopeLight</key>
-			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>BrevIconEnvelopeLight</string>
-				</array>
-			</dict>
-			<key>BrevIconEnvelopeCarbon</key>
-			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>BrevIconEnvelopeCarbon</string>
-				</array>
-			</dict>
-		</dict>
 		<key>CFBundlePrimaryIcon</key>
 		<dict>
 			<key>CFBundleIconFiles</key>
@@ -67,23 +50,6 @@
 	</dict>
 	<key>CFBundleIcons~ipad</key>
 	<dict>
-		<key>CFBundleAlternateIcons</key>
-		<dict>
-			<key>BrevIconEnvelopeLight</key>
-			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>BrevIconEnvelopeLight</string>
-				</array>
-			</dict>
-			<key>BrevIconEnvelopeCarbon</key>
-			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>BrevIconEnvelopeCarbon</string>
-				</array>
-			</dict>
-		</dict>
 		<key>CFBundlePrimaryIcon</key>
 		<dict>
 			<key>CFBundleIconFiles</key>

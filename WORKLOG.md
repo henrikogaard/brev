@@ -1,5 +1,37 @@
 # Worklog
 
+## 2026-12-04 — Agent — #408 review fixes
+
+- Goal: fix three review findings on `feature/plane-app-icon`: Nightly looked like release in dark mode, Xcode 16 (PR CI) had no app icon, and snapshot baselines were stale.
+- Changes:
+  - Nightly keeps the plane on an indigo background derived from the release background (`assets/app-icon/derive-artwork.swift`, run by the bundle generator); tinted mode uses the darker plane.
+  - Flat `AppIcon` (macOS, iOS) and `AppIcon-Nightly` (macOS) icon sets are back, generated from the composites, for Xcode older than 26.
+  - `LoginViewSnapshotTests` pins the host appearance to its theme, as the JMAP suite does: the brand mark now follows light and dark, and both recording Macs are in Dark mode.
+  - 22 baselines updated. `ADRs/0004` no longer exists (#345 replaced the ADRs), so the icon setup is described in `docs/design/design-system-and-ui.md` and `platform-release-and-qa.md`.
+- Verification:
+  - macOS builds with `AppIcon` and `AppIcon-Nightly` and the iOS Simulator build (Xcode 27.2) succeeded; `assetutil` still shows the adaptive Aqua, DarkAqua and Tintable (iOS light, dark, tintable) stacks. The asset catalogs alone also compile an icon with `actool`.
+  - BrevSettings logic tests (538), `scripts/lint.sh`, `scripts/format.sh`: OK.
+  - Snapshots on macmini-devbox (macOS 27.0, iOS 27.2 on a temporary simulator, Xcode 27.2, `en_US`): recorded at 3210f674 and at 25fc5a77 with the pinned login suite on both, and committed only the images that differ: 4 BrevSettings macOS, 5 BrevSettings iOS, 11 login, 2 JMAP setup. Differences are the brand mark and the Appearance subtitle. Many of the previous login, JMAP and appearance baselines already differed from `main`'s rendering. The scratch clone and simulator were removed.
+- Skipped: no Xcode 16 is installed here or on the mini, so the CI toolchain build is unverified until the PR runs. The new baselines were not re-run in compare mode.
+- Next: open the PR and check the `macos-15` build jobs.
+
+## 2026-12-04 — Agent — #408
+
+- Goal: replace the envelope app icons with one paper-plane icon that follows light and dark mode, and remove the app-icon picker. Branch `feature/plane-app-icon` from `origin/main` (3210f674).
+- Changes:
+  - Artwork layers in `assets/app-icon/` with a README and `generate-icon-bundles.py`; `assets/icon.png` and the new `BrevAppIcon` sign-in image set show the plane.
+  - `AppIcon.icon` (macOS and iOS) and `AppIcon-Nightly.icon` (dark artwork in both appearances) replace the app icon sets, previews and `.icns` files. The artwork's own shadow is a layer; glass, specular and translucency are off. The alternate-icon build settings and Info.plist entries are gone; iOS resets an active alternate icon at launch.
+  - Removed `AppIconVariant`, `AppIconPreferences`, the Appearance picker, its strings, the icon generator script and its tests. Backups with `appIcon` import and the key is not reported as unknown. The old `appearance.appIconVariant` default is left in place.
+  - Projects regenerated with Tuist 4.119.4; Tuist writes the `.icon` file references without a file type, and Xcode 27.2 still hands them to `actool`.
+- Verification (macOS 27.2, Xcode 27.2):
+  - `swift test --package-path packages/BrevSettings --skip 'Snapshot|CompactSettingsViewSmokeTests|AIWriterSectionMacSnapshotTests|DeveloperSettingsTests'`: 538 tests passed. The new old-backup test failed before the change.
+  - `xcodebuild` Debug build of BrevMacOS (unsigned, separate test bundle ID, `-skipMacroValidation`), also with `BREV_APP_ICON_NAME=AppIcon-Nightly`, and BrevIOS for the generic simulator; BrevSettings `build-for-testing` for iOS Simulator. All succeeded.
+  - `assetutil`: macOS `Assets.car` has Aqua, DarkAqua and Tintable `AppIcon` stacks, with `AppIcon.icns` and `CFBundleIconName = AppIcon`; the Nightly build reports `AppIcon-Nightly`; iOS has light, dark and tintable renditions. `ictool` renders and the `.icns` fallback were inspected.
+  - `scripts/format.sh` (no diff) and `scripts/lint.sh`: OK.
+- Skipped: nothing was launched and no window-hosting or snapshot suite ran. `DeveloperSettingsTests` was skipped because it creates windows.
+- Baselines to re-record on a compatible renderer: BrevSettings `appearance-light/dark`, `desktop-small-compact`, `desktop-large-spacious`, `forms.appearance-*` and `appearance-accessible-*` (iOS); BrevMail `LoginViewSnapshotTests` images that show the brand mark.
+- Next: review and PR; re-record those baselines; check the Dock and Home Screen in light, dark and tinted modes on real builds. The two dated records that name the old types (`docs/specs/2026-06-06-…`, `docs/qa/glass-icons-2026-10-11`) are kept as history. Project board status was not changed (the issue is on no board).
+
 ## 2026-12-04 — Agent — #407 fix/reader-column-launch-loop
 
 - Goal: Brev Test quit within seconds of launch in English on macOS 27 (#407). Henrik asked for it to be fixed before the next release, after #404 and #406 (both merged this session, #406 after merging #404's `main` into it).
@@ -8,7 +40,7 @@
 - Changes: `brevMailPaneFlexibleHeight()` (zero minimum height) on the macOS reader column; `ReaderColumnMinimumHeightTests`; `scripts/main-window-launch-matrix.sh` with a guard self-test in `scripts/test.sh`; `docs/qa/desktop-smoke.md`; `CHANGELOG.md`.
 - Verification: the new test red against an identity stub, green with the fix. Launch matrix on the mini (88 launches: en/nb × AI Sidebar closed/open × default size and 700–900 pt at 1440 wide): fix all OK, 0 new crash reports; pre-fix `3210f674` fails at en default, en 700–840 (open), en 840 (closed), nb 700–760 (open), nb 760 (closed). Reviewer (sonnet): no proven defects; its point that the app's own frame key could override the matrix led to the matrix setting both frame keys (and the red run caught a `defaults` value-type bug in that change). `scripts/lint.sh`, `scripts/format.sh`, `git diff --check`: OK.
 - Skipped: live mode. The mini has no signed-in live test identity, and creating one needs account credentials; the step-4 test drive before the release covers it.
-- Next: PR to `main`, CI, then the pre-release test drive. Mini cleanup after the PR: `~/Brev407*`, the `CD5CAF36…` and `3206D6BC…` mock containers.
+- Next: the pre-release test drive. The mini's scratch clones (`~/Brev407*`) and the `CD5CAF36…` and `3206D6BC…` mock containers were removed after the PR.
 
 ## 2026-12-04 — Agent — #405 feature/mac-visual-identity (Settings)
 

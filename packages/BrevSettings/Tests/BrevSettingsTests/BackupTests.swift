@@ -241,6 +241,37 @@ struct BackupTests {
         #expect(targetStore.fetchScheduleSettings().interval == .thirtyMinutes)
     }
 
+    @Test("Backups that carry a retired appIcon value still import", arguments: ["envelope-light", "from-the-future"])
+    func retiredAppIconValueIsIgnored(_ appIcon: String) async throws {
+        let directory = try await makeDirectory("retired-app-icon")
+        let sourceStore = try makeStore("source")
+        sourceStore.save(FetchScheduleSettings(interval: .thirtyMinutes))
+        let url = try await writeBackup(to: directory, settings: SettingsBackupCodec.export(from: sourceStore))
+
+        let settingsURL = url.appendingPathComponent(BackupWriter.settingsPayloadName)
+        var object = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
+        )
+        // A new export no longer writes the retired key; older backups carry it.
+        #expect(object["appIcon"] == nil)
+        object["appIcon"] = appIcon
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        try data.write(to: settingsURL)
+        try rewriteManifest(at: url) { manifest in
+            for index in manifest.payloads.indices
+                where manifest.payloads[index].name == BackupWriter.settingsPayloadName {
+                manifest.payloads[index].sha256 = BackupWriter.sha256Hex(data)
+            }
+        }
+
+        let preview = try BackupReader.validate(url: url)
+        #expect(preview.skippedUnknownKeys == 0)
+
+        let targetStore = try makeStore("target")
+        await BackupRestorer.apply(preview: preview, mode: .replace, store: targetStore, signedInEmails: [])
+        #expect(targetStore.fetchScheduleSettings().interval == .thirtyMinutes)
+    }
+
     @Test("Merge keeps local rule order and appends missing backup rules")
     func mergePreservesLocalListOrder() async throws {
         let directory = try await makeDirectory("merge")
@@ -450,7 +481,7 @@ struct BackupTests {
         // Add a row when adding a new accessor — the test fails otherwise.
         let included: Set<String> = [
             "appearanceThemeSettings", "windowAppearancePreferences",
-            "appIconVariant", "mailboxViewSettings", "inboxClassificationSettings",
+            "mailboxViewSettings", "inboxClassificationSettings",
             "avatarPrivacySettings", "browserSettings", "composeSettings",
             "signatureSettings", "remoteContentPolicy", "notificationSettings",
             "updateSettings", "smartMailboxSettings", "localRulesSettings",
@@ -475,9 +506,9 @@ struct BackupTests {
         // payload field must land in `excluded` instead.
         let payloadFields = SettingsBackupPayload.knownKeys
             .subtracting(["relatedMailAutoLoadAccountIDs"])
-        #expect(payloadFields.count == 26)
-        #expect(included.count == 26)
-        #expect(allAccessors.count == 32)
+        #expect(payloadFields.count == 25)
+        #expect(included.count == 25)
+        #expect(allAccessors.count == 31)
         #expect(excluded.count == 6)
     }
 

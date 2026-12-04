@@ -163,13 +163,9 @@ struct BrevSettingsSnapshotTests {
 
 private struct AppearanceSectionContainer: View {
     @State private var activeTheme: BrevTheme = .brevPaper
-    @State private var activeAppIcon = AppIconVariant.defaultVariant
 
     var body: some View {
-        AppearanceSection(
-            activeTheme: $activeTheme,
-            activeAppIcon: $activeAppIcon
-        )
+        AppearanceSection(activeTheme: $activeTheme)
     }
 }
 
@@ -352,7 +348,7 @@ struct AIWriterSectionMacSnapshotTests {
                                      sourceID: MailSourceID(accountID: "account", mailboxID: "personal"),
                                      settings: .defaults, settingsStore: store),
                 theme: theme, name: "folders-narrow-" + mode, size: CGSize(width: 380, height: 600))
-        capture(AppearanceSection(activeTheme: .constant(theme), activeAppIcon: .constant(.defaultVariant), settingsStore: store),
+        capture(AppearanceSection(activeTheme: .constant(theme), settingsStore: store),
                 theme: theme, name: "appearance-" + mode, size: CGSize(width: 700, height: 800))
         capture(MailboxViewSection(settingsStore: store),
                 theme: theme, name: "mailbox-view-" + mode, size: CGSize(width: 700, height: 720))
