@@ -17,11 +17,8 @@ import Testing
 struct SettingsSearchPlatformTests {
     @Test("rows that only exist on Mac are not searchable on iPhone")
     func macOnlyRowsAreDropped() {
-        let titles = SettingsSection.notifications.searchableControlTitles
-            + SettingsSection.mailStorage.searchableControlTitles
-            + SettingsSection.calendarContacts.searchableControlTitles
-            + SettingsSection.importExport.searchableControlTitles
-            + SettingsSection.mailboxView.searchableControlTitles
+        let sections: [SettingsSection] = [.notifications, .mailStorage, .calendarContacts, .importExport, .mailboxView]
+        let titles = sections.flatMap(\.searchableControlTitles)
         let adjusted = SettingsSearchPlatformAdjustment.iOSTitles(from: titles)
         for macOnly in [
             "Show dock badge", "Dock badge", "Badge counts", "New mail", "Background mail", "Cache location",

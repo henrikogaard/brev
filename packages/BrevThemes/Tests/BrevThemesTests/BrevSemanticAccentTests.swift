@@ -39,7 +39,7 @@ struct BrevSemanticAccentTests {
         for theme in BrevTheme.brevBuiltIns {
             for surface in [theme.bgPrimary, theme.bgSecondary] {
                 let fill = Self.blend(theme.textPrimary, over: surface, opacity: 0.08)
-                let pairs = [
+                let pairs: [(name: String, title: BrevColor, background: BrevColor, minimum: Double)] = [
                     ("accent", theme.semanticAccent, surface, 4.5),
                     ("danger", theme.danger, surface, 4.5),
                     ("text", theme.textPrimary, fill, 3.5)
@@ -52,10 +52,17 @@ struct BrevSemanticAccentTests {
         }
     }
 
+    // Typed one channel at a time: Swift 6.1 gave up on the single expression.
     private static func blend(_ top: BrevColor, over bottom: BrevColor, opacity: Double) -> BrevColor {
-        let (first, second) = (top.sRGBComponents, bottom.sRGBComponents)
-        let channels = [(first.red, second.red), (first.green, second.green), (first.blue, second.blue)]
-            .map { Int((($0 * opacity + $1 * (1 - opacity)) * 255).rounded()) }
-        return BrevColor(String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2]))
+        let first = top.sRGBComponents
+        let second = bottom.sRGBComponents
+        func channel(_ upper: Double, _ lower: Double) -> Int {
+            let mixed: Double = upper * opacity + lower * (1 - opacity)
+            return Int((mixed * 255).rounded())
+        }
+        let red = channel(first.red, second.red)
+        let green = channel(first.green, second.green)
+        let blue = channel(first.blue, second.blue)
+        return BrevColor(String(format: "#%02X%02X%02X", red, green, blue))
     }
 }
