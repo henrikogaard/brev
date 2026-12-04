@@ -491,7 +491,8 @@ extension BrevColor {
     }
 }
 
-private extension BrevColor {
+// Internal so category colours (BrevCategoryColor.swift) can reuse the blend.
+extension BrevColor {
     /// sRGB-channel blend toward `other`; `amount` 0 returns self.
     func mixed(with other: BrevColor, amount: Double) -> BrevColor {
         let start = sRGBComponents
