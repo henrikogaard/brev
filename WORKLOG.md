@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-04 — Agent — #405 feature/mac-visual-identity
+
+- Goal: make the macOS app look like Brev rather than Apple Mail (Henrik's assessment request, then "try this" on the five-step plan), using Mimestream and Canary Mail as finish references.
+- Changes:
+  - `BrevThemes`: `BrevCategoryColor` and `BrevTheme.categoryColor/readableCategoryColor/categoryChipFill`, derived per theme (icons 3:1 on `bgPrimary`/`bgSecondary`/`selection`, chip text 4.5:1), cached per theme surfaces. `BrevColor.mixed` is internal instead of private.
+  - `BrevMail`: `MailIdentityColorPolicy` (mailbox role, label FNV-1a, sidebar account by `MailSourceID`) and `SidebarAccountCardPresentation`; coloured macOS sidebar icons and favourites (`MailboxFavorite.role`); account cards (2–4 accounts) and header dots; account dots from category colours; macOS rows drop the account-name line when the dot shows and use the new `.calendar` date style; coloured label chips (colour only on iOS); title-size list title with trailing flat filter; flat reader toolbar via `sharedBackgroundVisibility(.hidden)`; sender card without the cached count; Sender / Mailbox chat tabs (both mounted, inside a `GeometryReader`) replacing the resizable split and `MailContextPanelSplitPolicy`; centred chat setup state.
+  - Docs: `docs/design/design-system-and-ui.md` (category colours, macOS visual identity), `CHANGELOG.md`.
+- Verification:
+  - Henrik-Studio (macOS 27.2.1): `swift test` BrevThemes 25/25; focused BrevMail suites 159/159 after review fixes; `scripts/format.sh` and `scripts/lint.sh` OK; `git diff --check` OK. The full BrevMail run fails 161 issues on this host, all present on `main` too (Mac pixel baselines recorded on 27.0, hover gesture tests) except load-flaky indexing/triage/date-cache tests that pass in isolation.
+  - macmini-devbox (macOS 27.0): isolated mock test builds (`script/build_and_run.sh --build-only --isolated-mock`) at 3a16eb7e, f2470efb, eb788ca0; before/after screenshots of Inbox, All Inboxes, sender card and chat tab. Found and fixed a crash (AppKit Update Constraints loop) when opening the chat tab.
+  - Reviewer agent (Opus): six findings, all fixed in 46f5cdcb; the ReaderToolbar snapshot then showed the AI Sidebar toggle as the last glass button (flattened in 573913f2).
+  - Snapshots: recorded every BrevMail `Snapshot` suite on macmini-devbox from this branch and from `origin/main` (976b69da) and committed only the 44 images that differ (FolderSidebar 18, MailContextColumn 8, MessageListRefresh 6, LocalFolder 2, ProactiveTriage 2, ReaderToolbar 2, SnoozeWakeOrder 2, WaitingAndFollowUp 2, MessageListRow 1, ThreadInlineChildRow 1). A one-off ContactsBrowsing difference did not reproduce. Other macOS baselines already differ from both hosts on `main` and were left alone.
+- Skipped: `scripts/privacy-audit.sh` locally (needs a ripgrep binary; this Mac only has an `rg` shell function); light-appearance and iOS rendered checks; Mailbox chat with a configured AI provider (the mock has none).
+- Next: PR to `main`; Henrik QA on device; move #405 to In review (project board needs the `read:project` token scope).
+
 ## 2026-12-03 — Agent — perf/search-scroll-and-inspector-ux
 
 - Goal: fix remaining mailbox slowness (search, scrolling, message selection, Gmail SQLite reads) and macOS UI/UX defects reported from live `Brev Nightly.app` testing with the right inspector open.
