@@ -460,6 +460,23 @@ struct MailContextInspectorModifier: ViewModifier {
     var contactActions: MailSenderContactActions?
 
     @ViewBuilder
+    private var toggleButton: some View {
+        let title = isPresented
+            ? String(localized: "Hide AI Sidebar", bundle: .module)
+            : String(localized: "AI Sidebar", bundle: .module)
+        return Button {
+            isPresented.toggle()
+        } label: {
+            Label(title, systemImage: MailContextColumnVisibility.toolbarSymbolName)
+                .labelStyle(.iconOnly)
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(isPresented
+            ? String(localized: "Shown", bundle: .module)
+            : String(localized: "Hidden", bundle: .module))
+        .help(title)
+    }
+
     func body(content: Content) -> some View {
         let columnExecuteAction: MailboxChatActionExecute? = executeAction.map { executeAction in
             { @Sendable [executeAction] plan in
@@ -497,22 +514,23 @@ struct MailContextInspectorModifier: ViewModifier {
                             ToolbarSpacer(.flexible, placement: .primaryAction)
                         }
                         #endif
-                        ToolbarItem(placement: .primaryAction) {
-                            let title = isPresented
-                                ? String(localized: "Hide AI Sidebar", bundle: .module)
-                                : String(localized: "AI Sidebar", bundle: .module)
-                            Button {
-                                isPresented.toggle()
-                            } label: {
-                                Label(title, systemImage: MailContextColumnVisibility.toolbarSymbolName)
-                                    .labelStyle(.iconOnly)
+                        // Flat like the reader actions beside it (#405).
+                        #if compiler(>=6.2)
+                        if #available(macOS 26.0, *) {
+                            ToolbarItem(placement: .primaryAction) {
+                                toggleButton
                             }
-                            .accessibilityLabel(title)
-                            .accessibilityValue(isPresented
-                                ? String(localized: "Shown", bundle: .module)
-                                : String(localized: "Hidden", bundle: .module))
-                            .help(title)
+                            .sharedBackgroundVisibility(.hidden)
+                        } else {
+                            ToolbarItem(placement: .primaryAction) {
+                                toggleButton
+                            }
                         }
+                        #else
+                        ToolbarItem(placement: .primaryAction) {
+                            toggleButton
+                        }
+                        #endif
                     }
                 }
         } else {
