@@ -245,7 +245,8 @@ public struct BrevMailRootView: View {
     @State private var quickReplyDraftWasSaved = false
     /// The reading-pane layout held while a reply is docked (#302).
     @State private var dockedReadingPanePresentation: MailRootReadingPanePresentation?
-    @State private var splitViewVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var splitViewVisibility: NavigationSplitViewVisibility = MailRootSidebarTogglePolicy
+        .initialVisibility
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     /// Whether the macOS AI Sidebar column is open. Persisted so relaunching
     /// restores the sidebar exactly as the user left it, in step with the
@@ -1831,6 +1832,9 @@ public struct BrevMailRootView: View {
                 sidebarPane
             } detail: {
                 assistantDestinationPane
+                #if os(macOS)
+                .brevMailFallbackToolbar { hiddenSidebarToggleToolbar }
+                #endif
             }
         } else {
             switch readingPanePresentation {
@@ -2115,6 +2119,7 @@ public struct BrevMailRootView: View {
         .brevDesktopSizing()
         .brevMailFallbackToolbar { toolbarSidebar }
         #if os(macOS)
+            .modifier(MacSystemSidebarToggleRemoval())
             .brevMacSidebarScrollEdgeChrome()
         #else
             .brevMailPaneScrollEdgeBlur()
@@ -3125,6 +3130,19 @@ public struct BrevMailRootView: View {
                 settingsToolbarButton
             }
         }
+        // Brev's flat sidebar toggle where the system's glass one was: the
+        // trailing edge of the sidebar's toolbar section (#405).
+        #if os(macOS) && compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            if !BrevMailToolbarRuntime.usesNativeToolbar, !isMailSidebarHidden {
+                ToolbarSpacer(.flexible, placement: .primaryAction)
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarToggleButton
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        }
+        #endif
         #if os(iOS)
         if MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
             platform: toolbarPlatform,
@@ -3277,6 +3295,59 @@ public struct BrevMailRootView: View {
     }
 
     #if os(macOS)
+    /// Columns in the current split view, for the sidebar toggle's states.
+    private var mailSplitColumnCount: Int {
+        MailRootSidebarTogglePolicy.columnCount(
+            isAssistantSelected: navigation.isAssistantSelected,
+            readingPane: readingPanePresentation
+        )
+    }
+
+    private var isMailSidebarHidden: Bool {
+        MailRootSidebarTogglePolicy.isSidebarHidden(splitViewVisibility, columnCount: mailSplitColumnCount)
+    }
+
+    /// The flat mailbox-sidebar toggle that replaces the system's glass one on
+    /// macOS 26 (#405). View > Hide Sidebar and Control-Command-S still go
+    /// through `toggleSidebar:`; the split view reports that back through
+    /// `splitViewVisibility`, which moves this button with it.
+    private var sidebarToggleButton: some View {
+        let isHidden = isMailSidebarHidden
+        let title = MailRootSidebarTogglePolicy.title(isSidebarHidden: isHidden)
+        return Button {
+            withAnimation {
+                splitViewVisibility = MailRootSidebarTogglePolicy.toggled(
+                    splitViewVisibility,
+                    columnCount: mailSplitColumnCount
+                )
+            }
+        } label: {
+            Label(title, systemImage: MailRootSidebarTogglePolicy.symbolName)
+                .labelStyle(.iconOnly)
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(isHidden
+            ? String(localized: "Hidden", bundle: .module)
+            : String(localized: "Shown", bundle: .module))
+        .help(title)
+    }
+
+    /// The toggle at the leading edge of the first visible column while the
+    /// mailboxes are hidden; nothing while they show.
+    @ToolbarContentBuilder
+    private var hiddenSidebarToggleToolbar: some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            if !BrevMailToolbarRuntime.usesNativeToolbar, isMailSidebarHidden {
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarToggleButton
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        }
+        #endif
+    }
+
     private var macToolbarDestinationTitle: some View {
         let subtitle = [selectedMessageDestinationContext, selectedMessageDestinationSubtitle]
             .compactMap { $0 }
@@ -3304,6 +3375,9 @@ public struct BrevMailRootView: View {
     @ToolbarContentBuilder
     private var toolbarList: some ToolbarContent {
         #if os(macOS)
+        // While the mailboxes are hidden, the sidebar toggle leads the list's
+        // section, where the system toggle used to move to (#405).
+        hiddenSidebarToggleToolbar
         // The mailbox name leads the list column and the filter sits at its
         // trailing edge (#405). Neither draws the Liquid Glass capsule macOS 26
         // puts behind toolbar items: a title is not a control, and the filter
@@ -9942,6 +10016,25 @@ extension View {
         #endif
     }
 }
+
+#if os(macOS)
+/// Drops SwiftUI's own sidebar toggle on macOS 26, where Brev shows a flat one
+/// instead (#405). macOS 14 and 15 keep the system item, which has no glass
+/// there. The modifier belongs on the column that contributes the item.
+private struct MacSystemSidebarToggleRemoval: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !BrevMailToolbarRuntime.usesNativeToolbar {
+            content.toolbar(removing: .sidebarToggle)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+#endif
 
 enum BrevMailToolbarRuntime {
     static var usesNativeToolbar: Bool {
