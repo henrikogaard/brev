@@ -107,8 +107,8 @@ for language in $languages; do
       failures+=("$language/$state@default")
     fi
     for height in $heights; do
-      defaults write "$prefs" "$appkit_frame_key" "120 60 $width $height 0 0 1920 1050 "
-      defaults write "$prefs" "$brev_frame_key" "{{120, 60}, {$width, $height}}"
+      defaults write "$prefs" "$appkit_frame_key" -string "120 60 $width $height 0 0 1920 1050 "
+      defaults write "$prefs" "$brev_frame_key" -string "{{120, 60}, {$width, $height}}"
       if launch_survives "$language" "$presented"; then
         results+=" $height:ok"
       else
