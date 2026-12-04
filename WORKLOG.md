@@ -1,5 +1,15 @@
 # Worklog
 
+## 2026-12-04 — Agent — flaky tracer handshake test; pre-release test drive; issue triage
+
+- Goal: Henrik asked to merge #409 and #410, test-drive `main` on the Mac mini and iOS Simulator, fix the flaky handshake test, check message bodies, and clear issues where recent work allows. No release yet.
+- Merges: #409 (squash `6b503885`, closed #407) and #410 (squash `81fbaa68`, closed #408). #410 conflicted only in this file after #409 landed; `main` was merged into its branch keeping both entries.
+- Flaky test: "fails within its budget when tracing never starts" (`NavigationSelectionProfileHandshakeTests.swift`) bounded a 300 ms timeout at 3 s of wall-clock time and failed in 11 of the last 40 failed CI runs at 3.2–5.4 s, while the whole BrevMail suite ran in parallel. Bound raised to 30 s (still proves the 300 ms budget, not the 120 s default); the sibling test's waiter timeout went from 5 s to 30 s for the same reason.
+- Test drive of `main` tree `45dcc75b` on macmini-devbox (macOS 27.0, iOS 27.2 Simulator, sample mail only), driven over ssh with an injected dylib that captures the app's own windows through ScreenCaptureKit (no screen-recording permission needed for own windows): launch matrix 88/88; main window, AI Sidebar, Settings Appearance (no icon picker), sign-in screen and relaunch in en/nb light/dark; iPhone and iPad sign-in and sample mailbox; icon renditions with `ictool`. Message bodies do not render in the strict `--isolated-mock` profile: it has no `network.client`, and WebKit's WebContent process then fails to launch on macOS 27 (reproduced with a minimal probe app). With Henrik's approval a `--isolated-mock-content-qa` build rendered bodies in dark and light with WebKit healthy. The sample message with a paperclip shows no attachment row because every sample body uses one fallback with no attachments (`MockBackend.swift`).
+- Issues: assessed all seven open issues against `main`; none can close (all wait on live accounts, devices, servers or decisions, or are not started). Ticked verified items on #239 (6) and #3 (2) and posted short status comments on all seven.
+- Verification: handshake suite 21/21 runs on the mini; two full BrevMail runs with timing prints measured 0.32–0.38 s for the 300 ms test (the CI slowdown did not reproduce there). Those full runs also show 49 unrelated failures on the mini (snapshot suites against macOS 27 rendering, and keychain tests over ssh), not compared against `main`.
+- Next: the iOS dark Home Screen icon needs a manual Customize → Dark check; issue blockers are in each issue's 2026-12-04 comment.
+
 ## 2026-12-04 — Agent — #408 review fixes
 
 - Goal: fix three review findings on `feature/plane-app-icon`: Nightly looked like release in dark mode, Xcode 16 (PR CI) had no app icon, and snapshot baselines were stale.
