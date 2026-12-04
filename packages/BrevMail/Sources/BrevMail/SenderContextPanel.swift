@@ -263,11 +263,18 @@ struct SenderContextPanel: View {
                 contactDisplayName: snapshot?.identity.contactDisplayName,
                 email: snapshot?.identity.email ?? header.from.email
             )
-            if let snapshot, let summary = relationshipSummary(for: snapshot) {
-                Text(verbatim: summary)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let snapshot {
+                // One fact per line: joined on one line, the narrow column
+                // broke the second date in the middle ("4." / "des. 2026").
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    ForEach(relationshipLines(for: snapshot), id: \.self) { line in
+                        Text(verbatim: line)
+                    }
+                }
+                .brevFont(.callout)
+                .foregroundStyle(theme.textSecondary.color)
+                .lineLimit(1)
+                .accessibilityElement(children: .combine)
             }
             // Actions are the card's footer, set off by a rule and in the
             // accent, so they read as controls rather than one more line of
@@ -445,16 +452,16 @@ struct SenderContextPanel: View {
         }
     }
 
-    /// "First seen 29 Nov 2026 · Last seen 3 Dec 2026"; nil when neither is known.
-    private func relationshipSummary(for snapshot: SenderContextSnapshot) -> String? {
-        var parts: [String] = []
+    /// "First seen 29 Nov 2026" and "Last seen 3 Dec 2026", each when known.
+    private func relationshipLines(for snapshot: SenderContextSnapshot) -> [String] {
+        var lines: [String] = []
         if let firstSeen = snapshot.firstSeen {
-            parts.append(String(localized: "First seen \(formattedDate(firstSeen))", bundle: .module))
+            lines.append(String(localized: "First seen \(formattedDate(firstSeen))", bundle: .module))
         }
         if let lastSeen = snapshot.lastSeen {
-            parts.append(String(localized: "Last seen \(formattedDate(lastSeen))", bundle: .module))
+            lines.append(String(localized: "Last seen \(formattedDate(lastSeen))", bundle: .module))
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return lines
     }
 
     private func formattedDate(_ date: Date) -> String {

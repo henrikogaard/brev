@@ -158,12 +158,12 @@ struct MailContextColumn: View {
     /// bottom edge the way Canary's "Ask me anything" field does, instead of
     /// ending wherever the sender's recent mail runs out.
     private var askEntry: some View {
-        let prompt = aiBackend == nil
-            ? String(localized: "Set up an AI provider to ask", bundle: .module)
-            : MailboxChatComposerPolicy.placeholder(
-                subject: MailboxChatComposerPolicy.promptSubject(for: mailboxChatScope),
-                disabledReason: nil
-            )
+        // The chat field's own prompt. Without a provider the tab it opens
+        // explains the setup; the longer setup sentence did not fit one line.
+        let prompt = MailboxChatComposerPolicy.placeholder(
+            subject: MailboxChatComposerPolicy.promptSubject(for: mailboxChatScope),
+            disabledReason: nil
+        )
         return Button {
             activeTab.wrappedValue = .chat
         } label: {
