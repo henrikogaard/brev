@@ -47,14 +47,23 @@ struct MailIdentityColorPolicyTests {
         #expect(colours.count >= 5)
     }
 
-    @Test("accounts take colours in sidebar order, blue first and red second")
+    @Test("sidebar accounts take colours in sidebar order, blue first and red second")
     func accountColours() {
         let ordered = ["personal", "work", "club"]
-        #expect(MailIdentityColorPolicy.accountCategory(accountID: "personal", orderedAccountIDs: ordered) == .blue)
-        #expect(MailIdentityColorPolicy.accountCategory(accountID: "work", orderedAccountIDs: ordered) == .red)
-        #expect(MailIdentityColorPolicy.accountCategory(accountID: "club", orderedAccountIDs: ordered) == .green)
-        #expect(MailIdentityColorPolicy.accountCategory(accountID: "personal", orderedAccountIDs: ["personal"]) == nil)
-        #expect(MailIdentityColorPolicy.accountCategory(accountID: "missing", orderedAccountIDs: ordered) == nil)
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "personal", orderedSourceIDs: ordered) == .blue)
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "work", orderedSourceIDs: ordered) == .red)
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "club", orderedSourceIDs: ordered) == .green)
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "personal", orderedSourceIDs: ["personal"]) == nil)
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: "missing", orderedSourceIDs: ordered) == nil)
+    }
+
+    @Test("two mailboxes of one account are two sidebar accounts with two colours")
+    func mailboxesOfOneAccountGetTheirOwnColours() {
+        let privateBox = MailSourceID(accountID: "henrik", mailboxID: "private")
+        let workBox = MailSourceID(accountID: "henrik", mailboxID: "work")
+        let ordered = [privateBox, workBox]
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: privateBox, orderedSourceIDs: ordered) == .blue)
+        #expect(MailIdentityColorPolicy.sourceCategory(sourceID: workBox, orderedSourceIDs: ordered) == .red)
     }
 
     @Test("account cards use the qualifier in parentheses, else the name, else the address")

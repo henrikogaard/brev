@@ -19,7 +19,10 @@ enum MessageListAccountDot {
     /// so two accounts only share a colour when there are more accounts than
     /// colours. Nil when the list shows a single account, the account is not
     /// in the list, or the theme has no palette.
-    static func paletteIndex(accountID: String, orderedAccountIDs: [String], paletteCount: Int) -> Int? {
+    ///
+    /// Generic so the macOS colours can key by mailbox source (#405), which is
+    /// what the sidebar shows as an account.
+    static func paletteIndex<ID: Hashable>(accountID: ID, orderedAccountIDs: [ID], paletteCount: Int) -> Int? {
         guard paletteCount > 0, orderedAccountIDs.count > 1,
               let position = orderedAccountIDs.firstIndex(of: accountID)
         else { return nil }
@@ -27,8 +30,8 @@ enum MessageListAccountDot {
     }
 
     /// Account IDs in the order the sources list them, each account once.
-    static func orderedAccountIDs(_ sourceAccountIDs: [String]) -> [String] {
-        var seen = Set<String>()
+    static func orderedAccountIDs<ID: Hashable>(_ sourceAccountIDs: [ID]) -> [ID] {
+        var seen = Set<ID>()
         return sourceAccountIDs.filter { seen.insert($0).inserted }
     }
 }

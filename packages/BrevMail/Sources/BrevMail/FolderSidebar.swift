@@ -1497,9 +1497,9 @@ public struct FolderSidebar: View {
     /// The colour an account carries in the sidebar and as the message-list
     /// dot (#405); nil with a single account.
     private func accountCategory(for section: MailSourceSection) -> BrevCategoryColor? {
-        MailIdentityColorPolicy.accountCategory(
-            accountID: section.account.id,
-            orderedAccountIDs: MessageListAccountDot.orderedAccountIDs(sourceSections.map(\.account.id))
+        MailIdentityColorPolicy.sourceCategory(
+            sourceID: section.id,
+            orderedSourceIDs: sourceSections.map(\.id)
         )
     }
 

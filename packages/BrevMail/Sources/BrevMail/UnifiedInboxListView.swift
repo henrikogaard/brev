@@ -269,17 +269,18 @@ struct UnifiedInboxListView: View {
     /// Precomputes account-dot colours once per list pass so each row does an O(1) lookup
     /// instead of re-sorting `sourceSections` per row (#306 slice 5).
     /// Uses the category colours shared with the sidebar's account cards
-    /// (#405); the avatar palette is grey in the monochrome themes.
-    private func makeAccountDotColorsByAccountID() -> [BrevAccount.ID: Color] {
-        let accounts = MessageListAccountDot.orderedAccountIDs(sourceSections.map(\.account.id))
-        guard accounts.count > 1 else { return [:] }
-        var map: [BrevAccount.ID: Color] = [:]
-        map.reserveCapacity(accounts.count)
-        for accountID in accounts {
-            if let category = MailIdentityColorPolicy.accountCategory(
-                accountID: accountID, orderedAccountIDs: accounts
+    /// (#405), keyed by mailbox source like the cards; the avatar palette is
+    /// grey in the monochrome themes.
+    private func makeAccountDotColorsBySourceID() -> [MailSourceID: Color] {
+        let sources = sourceSections.map(\.id)
+        guard Set(sources).count > 1 else { return [:] }
+        var map: [MailSourceID: Color] = [:]
+        map.reserveCapacity(sources.count)
+        for sourceID in sources {
+            if let category = MailIdentityColorPolicy.sourceCategory(
+                sourceID: sourceID, orderedSourceIDs: sources
             ) {
-                map[accountID] = theme.categoryColor(category).color
+                map[sourceID] = theme.categoryColor(category).color
             }
         }
         return map
@@ -563,7 +564,7 @@ struct UnifiedInboxListView: View {
                     }
                 } else {
                     let signInCodeSettings = signInCodeSettings
-                    let accountDotColorsByAccountID = makeAccountDotColorsByAccountID()
+                    let accountDotColorsBySourceID = makeAccountDotColorsBySourceID()
                     Group {
                         ScrollViewReader { proxy in
                             List {
@@ -579,7 +580,7 @@ struct UnifiedInboxListView: View {
                                                 threadCounts: presentation.threadCounts,
                                                 itemsByThreadKey: presentation.itemsByThreadKey,
                                                 selectedRowID: selectedRowID,
-                                                accountDotColor: accountDotColorsByAccountID[item.sourceID.accountID],
+                                                accountDotColor: accountDotColorsBySourceID[item.sourceID],
                                                 signInCodeSettings: signInCodeSettings
                                             )
                                         }
@@ -594,7 +595,7 @@ struct UnifiedInboxListView: View {
                                             threadCounts: presentation.threadCounts,
                                             itemsByThreadKey: presentation.itemsByThreadKey,
                                             selectedRowID: selectedRowID,
-                                            accountDotColor: accountDotColorsByAccountID[item.sourceID.accountID],
+                                            accountDotColor: accountDotColorsBySourceID[item.sourceID],
                                             signInCodeSettings: signInCodeSettings
                                         )
                                     }

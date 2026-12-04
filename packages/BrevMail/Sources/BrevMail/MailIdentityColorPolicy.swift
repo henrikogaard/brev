@@ -50,13 +50,17 @@ enum MailIdentityColorPolicy {
         return cases[Int(folded % UInt32(cases.count))]
     }
 
-    /// An account's colour by its position in the sidebar; nil with a single
-    /// account, where a colour would tell nothing apart.
-    static func accountCategory(accountID: String, orderedAccountIDs: [String]) -> BrevCategoryColor? {
+    /// The colour of an account as the sidebar shows it: a mailbox source,
+    /// by its position in the sidebar. Keyed by source rather than account
+    /// because one account can hold several mailboxes that the sidebar lists
+    /// as separate accounts. Nil with a single source, where a colour would
+    /// tell nothing apart.
+    static func sourceCategory<ID: Hashable>(sourceID: ID, orderedSourceIDs: [ID]) -> BrevCategoryColor? {
         let order = BrevCategoryColor.accountOrder
+        let sources = MessageListAccountDot.orderedAccountIDs(orderedSourceIDs)
         return MessageListAccountDot.paletteIndex(
-            accountID: accountID,
-            orderedAccountIDs: orderedAccountIDs,
+            accountID: sourceID,
+            orderedAccountIDs: sources,
             paletteCount: order.count
         ).map { order[$0] }
     }
