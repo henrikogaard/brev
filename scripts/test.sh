@@ -69,6 +69,9 @@ scripts/test-apple-team-config.sh
 echo "── desktop compact layout ──"
 scripts/test-desktop-compact-layout-check.sh
 
+echo "── main-window launch matrix guards ──"
+scripts/test-main-window-launch-matrix.sh
+
 echo "── iOS extension plists ──"
 scripts/test-ios-extension-plists.sh
 

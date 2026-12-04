@@ -37,6 +37,9 @@ test account once local OAuth and mailbox setup are ready.
       the sidebar or list.
 - [ ] Quitting and relaunching in mock mode opens without stale sheet
       or selection errors.
+- [ ] On the Mac mini, `scripts/main-window-launch-matrix.sh` passes for an
+      `--build-only --isolated-mock` build: English and Norwegian, AI Sidebar
+      closed and open, the default window size and 700–900 pt tall (#407).
 
 ## Live OAuth
 
