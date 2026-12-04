@@ -5,8 +5,39 @@
       "layers": [
         {
           "glass": false,
+          "image-name": "plane-light.png",
+          "name": "plane-light",
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        },
+        {
+          "glass": false,
           "image-name": "plane-dark.png",
-          "name": "plane-dark"
+          "name": "plane-dark",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": false
+            }
+          ]
         }
       ],
       "shadow": {
@@ -23,11 +54,29 @@
       "layers": [
         {
           "glass": false,
+          "image-name": "shadow-light.png",
+          "name": "shadow-light",
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        },
+        {
+          "glass": false,
           "image-name": "shadow-dark.png",
           "name": "shadow-dark",
           "hidden-specializations": [
             {
-              "value": false
+              "value": true
             },
             {
               "appearance": "dark",
@@ -54,11 +103,29 @@
       "layers": [
         {
           "glass": false,
+          "image-name": "background-light.png",
+          "name": "background-light",
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        },
+        {
+          "glass": false,
           "image-name": "background-dark.png",
           "name": "background-dark",
           "hidden-specializations": [
             {
-              "value": false
+              "value": true
             },
             {
               "appearance": "dark",
