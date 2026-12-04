@@ -1822,8 +1822,21 @@ public struct BrevMailRootView: View {
         Task { await refreshVisibleMail() }
     }
 
-    @ViewBuilder
     private var mailSplitView: some View {
+        mailSplitViewColumns
+        #if os(macOS)
+        .onChange(of: mailSplitColumnCount) { oldCount, newCount in
+            splitViewVisibility = MailRootSidebarTogglePolicy.normalized(
+                splitViewVisibility,
+                fromColumnCount: oldCount,
+                toColumnCount: newCount
+            )
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var mailSplitViewColumns: some View {
         if navigation.isAssistantSelected {
             NavigationSplitView(
                 columnVisibility: $splitViewVisibility,
@@ -1833,7 +1846,7 @@ public struct BrevMailRootView: View {
             } detail: {
                 assistantDestinationPane
                 #if os(macOS)
-                .brevMailFallbackToolbar { hiddenSidebarToggleToolbar }
+                .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
                 #endif
             }
         } else {
@@ -3134,7 +3147,7 @@ public struct BrevMailRootView: View {
         // trailing edge of the sidebar's toolbar section (#405).
         #if os(macOS) && compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            if !BrevMailToolbarRuntime.usesNativeToolbar, !isMailSidebarHidden {
+            if !BrevMailToolbarRuntime.usesNativeToolbar, sidebarToggleHost == .sidebar {
                 ToolbarSpacer(.flexible, placement: .primaryAction)
                 ToolbarItem(placement: .primaryAction) {
                     sidebarToggleButton
@@ -3307,6 +3320,14 @@ public struct BrevMailRootView: View {
         MailRootSidebarTogglePolicy.isSidebarHidden(splitViewVisibility, columnCount: mailSplitColumnCount)
     }
 
+    private var sidebarToggleHost: MailRootSidebarToggleHost {
+        MailRootSidebarTogglePolicy.host(
+            for: splitViewVisibility,
+            columnCount: mailSplitColumnCount,
+            isAssistantSelected: navigation.isAssistantSelected
+        )
+    }
+
     /// The flat mailbox-sidebar toggle that replaces the system's glass one on
     /// macOS 26 (#405). View > Hide Sidebar and Control-Command-S still go
     /// through `toggleSidebar:`; the split view reports that back through
@@ -3332,13 +3353,13 @@ public struct BrevMailRootView: View {
         .help(title)
     }
 
-    /// The toggle at the leading edge of the first visible column while the
-    /// mailboxes are hidden; nothing while they show.
+    /// The toggle at the leading edge of `host`'s toolbar section while the
+    /// mailboxes are hidden and `host` is the leftmost column on screen.
     @ToolbarContentBuilder
-    private var hiddenSidebarToggleToolbar: some ToolbarContent {
+    private func sidebarToggleToolbar(in host: MailRootSidebarToggleHost) -> some ToolbarContent {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            if !BrevMailToolbarRuntime.usesNativeToolbar, isMailSidebarHidden {
+            if !BrevMailToolbarRuntime.usesNativeToolbar, host != .sidebar, sidebarToggleHost == host {
                 ToolbarItem(placement: .primaryAction) {
                     sidebarToggleButton
                 }
@@ -3377,7 +3398,7 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         // While the mailboxes are hidden, the sidebar toggle leads the list's
         // section, where the system toggle used to move to (#405).
-        hiddenSidebarToggleToolbar
+        sidebarToggleToolbar(in: .list)
         // The mailbox name leads the list column and the filter sits at its
         // trailing edge (#405). Neither draws the Liquid Glass capsule macOS 26
         // puts behind toolbar items: a title is not a control, and the filter
@@ -3693,6 +3714,10 @@ public struct BrevMailRootView: View {
     /// fixed spacers between groups still keep reply and filing apart.
     @ToolbarContentBuilder
     private var toolbarDetailChrome: some ToolbarContent {
+        #if os(macOS)
+        // Reader-only window: the reader is the leftmost column (#405).
+        sidebarToggleToolbar(in: .reader)
+        #endif
         #if os(macOS) && compiler(>=6.2)
         if #available(macOS 26.0, *) {
             toolbarDetail

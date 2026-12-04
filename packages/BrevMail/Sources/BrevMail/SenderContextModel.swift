@@ -36,6 +36,24 @@ struct SenderContextSnapshot: Equatable, Sendable {
     var recent: [SenderContextRecentItem]
 }
 
+/// Which recent messages the sender panel lists (#405).
+///
+/// The open message is already in the reader, so it is left out — at display
+/// time, because snapshots are cached per sender and reused when another of the
+/// sender's messages is opened. The loader stores one row more than it shows so
+/// the list stays full after that row is dropped.
+enum SenderContextRecentPolicy {
+    /// Rows the panel shows.
+    static let visibleLimit = 8
+    /// Rows a snapshot keeps.
+    static let storedLimit = visibleLimit + 1
+
+    /// The rows to show while `openMessageID` is in the reader.
+    static func visible(_ recent: [SenderContextRecentItem], openMessageID: String) -> [SenderContextRecentItem] {
+        Array(recent.lazy.filter { $0.id != openMessageID }.prefix(visibleLimit))
+    }
+}
+
 enum SenderContextSnapshotBuilder {
     static func make(
         from selected: MessageHeader,
@@ -50,22 +68,16 @@ enum SenderContextSnapshotBuilder {
             }
             return lhs.date > rhs.date
         }
-        // The open message is already in the reader beside the panel, so
-        // "Recent mail" lists the sender's other mail (#405). The counts and
-        // seen dates below still use every match.
-        let recent = sortedHeaders.lazy
-            .filter { $0.id != selected.id }
-            .prefix(max(0, recentLimit))
-            .map { header in
-                SenderContextRecentItem(
-                    id: header.id,
-                    folderID: header.folderID,
-                    subject: normalizedSubject(header.subject),
-                    date: header.date,
-                    folderName: folderNameByID[header.folderID],
-                    sourceID: nil
-                )
-            }
+        let recent = sortedHeaders.prefix(max(0, recentLimit)).map { header in
+            SenderContextRecentItem(
+                id: header.id,
+                folderID: header.folderID,
+                subject: normalizedSubject(header.subject),
+                date: header.date,
+                folderName: folderNameByID[header.folderID],
+                sourceID: nil
+            )
+        }
 
         return SenderContextSnapshot(
             identity: SenderContextIdentity(

@@ -19,6 +19,14 @@ import SwiftUI
 /// Brev removes that item and shows this one instead: in the sidebar's toolbar
 /// section while the mailboxes are visible, and at the leading edge of the next
 /// column while they are hidden, as the system item does.
+/// The column whose toolbar section holds the mailbox-sidebar toggle.
+enum MailRootSidebarToggleHost: Equatable, Sendable {
+    case sidebar
+    case list
+    case reader
+    case assistant
+}
+
 enum MailRootSidebarTogglePolicy {
     /// The SF Symbol the system toggle uses.
     static let symbolName = "sidebar.left"
@@ -59,6 +67,38 @@ enum MailRootSidebarTogglePolicy {
             return .all
         }
         return columnCount == 3 ? .doubleColumn : .detailOnly
+    }
+
+    /// Which column's toolbar shows the toggle: the leftmost one on screen.
+    static func host(
+        for visibility: NavigationSplitViewVisibility,
+        columnCount: Int,
+        isAssistantSelected: Bool
+    ) -> MailRootSidebarToggleHost {
+        guard isSidebarHidden(visibility, columnCount: columnCount) else { return .sidebar }
+        if columnCount == 3 {
+            return visibility == .detailOnly ? .reader : .list
+        }
+        // Two columns: the Assistant, or the list with the reader below it.
+        return isAssistantSelected ? .assistant : .list
+    }
+
+    /// Carries "mailboxes hidden" across a change between the two- and
+    /// three-column layouts. Detail-only in two columns would otherwise
+    /// become reader-only in three, and double-column in three would show
+    /// the mailboxes again in two.
+    static func normalized(
+        _ visibility: NavigationSplitViewVisibility,
+        fromColumnCount oldCount: Int,
+        toColumnCount newCount: Int
+    ) -> NavigationSplitViewVisibility {
+        if oldCount == 2, newCount == 3, visibility == .detailOnly {
+            return .doubleColumn
+        }
+        if oldCount == 3, newCount == 2, visibility == .doubleColumn {
+            return .detailOnly
+        }
+        return visibility
     }
 
     /// The button's label and tooltip.

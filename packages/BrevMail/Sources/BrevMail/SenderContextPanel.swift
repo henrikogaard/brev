@@ -82,7 +82,10 @@ struct SenderContextPanel: View {
                     emptyState
                 case .loaded(let header, let snapshot):
                     senderCard(for: header, snapshot: snapshot)
-                    recentSection(snapshot.recent)
+                    let recent = SenderContextRecentPolicy.visible(snapshot.recent, openMessageID: header.id)
+                    if !recent.isEmpty {
+                        recentSection(recent)
+                    }
                 case .failed(let header, let message):
                     senderCard(for: header, snapshot: nil)
                     errorState(message)

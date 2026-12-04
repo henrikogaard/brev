@@ -54,4 +54,25 @@ struct MailRootSidebarTogglePolicyTests {
         #expect(MailRootSidebarTogglePolicy.columnCount(isAssistantSelected: false, readingPane: .bottomStack) == 2)
         #expect(MailRootSidebarTogglePolicy.columnCount(isAssistantSelected: true, readingPane: .splitDetailColumn) == 2)
     }
+
+    @Test("the toggle sits in the leftmost visible column")
+    func toggleHost() {
+        #expect(MailRootSidebarTogglePolicy.host(for: .all, columnCount: 3, isAssistantSelected: false) == .sidebar)
+        #expect(MailRootSidebarTogglePolicy.host(for: .doubleColumn, columnCount: 3, isAssistantSelected: false) == .list)
+        #expect(MailRootSidebarTogglePolicy.host(for: .detailOnly, columnCount: 3, isAssistantSelected: false) == .reader)
+        #expect(MailRootSidebarTogglePolicy.host(for: .all, columnCount: 2, isAssistantSelected: false) == .sidebar)
+        #expect(MailRootSidebarTogglePolicy.host(for: .detailOnly, columnCount: 2, isAssistantSelected: false) == .list)
+        #expect(MailRootSidebarTogglePolicy.host(for: .detailOnly, columnCount: 2, isAssistantSelected: true) == .assistant)
+    }
+
+    @Test("hidden mailboxes stay hidden, with the list showing, when the window changes layout")
+    func layoutChangesKeepTheHiddenState() {
+        // Assistant or reader-below (two columns) to the side-by-side mail view.
+        #expect(MailRootSidebarTogglePolicy.normalized(.detailOnly, fromColumnCount: 2, toColumnCount: 3) == .doubleColumn)
+        #expect(MailRootSidebarTogglePolicy.normalized(.all, fromColumnCount: 2, toColumnCount: 3) == .all)
+        // And back.
+        #expect(MailRootSidebarTogglePolicy.normalized(.doubleColumn, fromColumnCount: 3, toColumnCount: 2) == .detailOnly)
+        #expect(MailRootSidebarTogglePolicy.normalized(.all, fromColumnCount: 3, toColumnCount: 2) == .all)
+        #expect(MailRootSidebarTogglePolicy.normalized(.detailOnly, fromColumnCount: 3, toColumnCount: 3) == .detailOnly)
+    }
 }

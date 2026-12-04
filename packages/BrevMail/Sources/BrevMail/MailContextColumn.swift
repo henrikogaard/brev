@@ -158,12 +158,10 @@ struct MailContextColumn: View {
     /// bottom edge the way Canary's "Ask me anything" field does, instead of
     /// ending wherever the sender's recent mail runs out.
     private var askEntry: some View {
-        // The chat field's own prompt. Without a provider the tab it opens
-        // explains the setup; the longer setup sentence did not fit one line.
-        let prompt = MailboxChatComposerPolicy.placeholder(
-            subject: MailboxChatComposerPolicy.promptSubject(for: mailboxChatScope),
-            disabledReason: nil
-        )
+        // Neutral on purpose: the chat's scope chip can differ from this
+        // column's default, and without a provider the tab it opens explains
+        // the setup (the setup sentence did not fit one line).
+        let prompt = String(localized: "Ask about your mail", bundle: .module)
         return Button {
             activeTab.wrappedValue = .chat
         } label: {
@@ -411,7 +409,9 @@ private struct MailContextColumnLeadingEdge: View {
 
     var body: some View {
         Rectangle()
-            .fill(BrevSeparator.color(for: theme, opacity: MailContextSeparator.edgeOpacity))
+            // The interior weight: over the sidebar surface the edge weight
+            // came out brighter than the system divider between list and reader.
+            .fill(BrevSeparator.color(for: theme, opacity: MailContextSeparator.interiorOpacity))
             .frame(width: 1 / max(displayScale, 1))
             .frame(maxHeight: .infinity)
             .ignoresSafeArea()
@@ -576,7 +576,9 @@ struct MailContextInspectorModifier: ViewModifier {
                         onShowAllFromSender: onShowAllFromSender,
                         onOpenSettings: onOpenSettings,
                         contactActions: contactActions,
-                        tabSelection: $selectedTab
+                        // The opt-in AppKit toolbar has no SwiftUI items, so the
+                        // column draws its own tabs there.
+                        tabSelection: BrevMailToolbarRuntime.usesNativeToolbar ? nil : $selectedTab
                     )
                     .inspectorColumnWidth(
                         min: width.minimum,
@@ -590,7 +592,10 @@ struct MailContextInspectorModifier: ViewModifier {
                         #if compiler(>=6.2)
                         if #available(macOS 26.0, *) {
                             ToolbarItem(placement: .primaryAction) {
+                                // Lines the first pill up with the column's
+                                // content edge below the toolbar.
                                 MailContextTabBar(selection: $selectedTab)
+                                    .padding(.leading, BrevSpacing.xs)
                             }
                             .sharedBackgroundVisibility(.hidden)
                             ToolbarSpacer(.flexible, placement: .primaryAction)

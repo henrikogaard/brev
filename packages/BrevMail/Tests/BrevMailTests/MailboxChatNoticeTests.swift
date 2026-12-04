@@ -97,16 +97,4 @@ struct MailboxChatNoticeTests {
             #expect(blocked != "Unavailable")
         }
     }
-
-    @Test("the prompt subject follows the chat scope, shared by the panel and the Sender tab's ask entry (#405)")
-    func promptSubjectFollowsScope() {
-        let subjects = [
-            MailboxChatComposerPolicy.promptSubject(for: .sender(email: "ada@example.com")),
-            MailboxChatComposerPolicy.promptSubject(for: .folder),
-            MailboxChatComposerPolicy.promptSubject(for: .account),
-        ]
-        #expect(Set(subjects).count == 3)
-        // Resolved from BrevMail's catalog, not the raw "thisFolder.lower" keys.
-        #expect(subjects.allSatisfy { !$0.isEmpty && !$0.contains(".lower") })
-    }
 }
