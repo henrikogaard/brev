@@ -19,14 +19,6 @@ import SwiftUI
 /// Brev removes that item and shows this one instead: in the sidebar's toolbar
 /// section while the mailboxes are visible, and at the leading edge of the next
 /// column while they are hidden, as the system item does.
-/// The column whose toolbar section holds the mailbox-sidebar toggle.
-enum MailRootSidebarToggleHost: Equatable, Sendable {
-    case sidebar
-    case list
-    case reader
-    case assistant
-}
-
 enum MailRootSidebarTogglePolicy {
     /// The SF Symbol the system toggle uses.
     static let symbolName = "sidebar.left"
@@ -107,4 +99,12 @@ enum MailRootSidebarTogglePolicy {
             ? String(localized: "Show Sidebar", bundle: .module)
             : String(localized: "Hide Sidebar", bundle: .module)
     }
+}
+
+/// The column whose toolbar section holds the mailbox-sidebar toggle.
+enum MailRootSidebarToggleHost: Equatable, Sendable {
+    case sidebar
+    case list
+    case reader
+    case assistant
 }
