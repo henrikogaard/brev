@@ -2371,7 +2371,7 @@ public struct BrevMailRootView: View {
             }
         #endif
             .brevDesktopSizing()
-            .brevMailFallbackToolbar { toolbarDetail }
+            .brevMailFallbackToolbar { toolbarDetailChrome }
         #if os(macOS)
             // Declare the reader floor on the enclosing `NSSplitViewItem` rather
             // than an inner `.frame(minWidth:)`: an inner frame sits inside the
@@ -3281,9 +3281,12 @@ public struct BrevMailRootView: View {
         let subtitle = [selectedMessageDestinationContext, selectedMessageDestinationSubtitle]
             .compactMap { $0 }
             .joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 1) {
+        // A title-sized mailbox name rather than a headline (#405): it names
+        // the column, the way Mimestream's "Inbox: Primary" does.
+        return VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: selectedMessageDestinationTitle)
-                .brevFont(.headline)
+                .brevFont(.title)
+                .fontWeight(.bold)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             if !subtitle.isEmpty {
@@ -3301,16 +3304,10 @@ public struct BrevMailRootView: View {
     @ToolbarContentBuilder
     private var toolbarList: some ToolbarContent {
         #if os(macOS)
-        // Mail actions live in the detail section on macOS. What is left here
-        // controls the list's presentation.
-        if MailboxFilterControlPolicy.usesToolbarControl(platform: toolbarPlatform),
-           showsMailboxFilterControl {
-            ToolbarItem(placement: .primaryAction) {
-                mailboxFilterToolbarControl
-            }
-        }
-        // A title is not a control, so it drops the Liquid Glass capsule
-        // macOS 26 puts behind toolbar items.
+        // The mailbox name leads the list column and the filter sits at its
+        // trailing edge (#405). Neither draws the Liquid Glass capsule macOS 26
+        // puts behind toolbar items: a title is not a control, and the filter
+        // matches the flat reader actions.
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             ToolbarItem(placement: .primaryAction) {
@@ -3331,6 +3328,25 @@ public struct BrevMailRootView: View {
         // not slide left across the message list.
         ToolbarItem(placement: .primaryAction) {
             Spacer()
+        }
+        if MailboxFilterControlPolicy.usesToolbarControl(platform: toolbarPlatform),
+           showsMailboxFilterControl {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    mailboxFilterToolbarControl
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    mailboxFilterToolbarControl
+                }
+            }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                mailboxFilterToolbarControl
+            }
+            #endif
         }
         #else
         // The title and its unread subtitle are the pane's navigation title (see
@@ -3595,6 +3611,24 @@ public struct BrevMailRootView: View {
         .disabled(!canPresentCompose())
         .accessibilityLabel(String(localized: "Compose", bundle: .module))
         .help(String(localized: "Compose", bundle: .module))
+    }
+
+    /// The reader's actions as flat icons on macOS 26 (#405). The Liquid Glass
+    /// capsule behind each group was the window's strongest Apple Mail cue,
+    /// and it widened the cluster until it ran into the sender panel. The
+    /// fixed spacers between groups still keep reply and filing apart.
+    @ToolbarContentBuilder
+    private var toolbarDetailChrome: some ToolbarContent {
+        #if os(macOS) && compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            toolbarDetail
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            toolbarDetail
+        }
+        #else
+        toolbarDetail
+        #endif
     }
 
     @ToolbarContentBuilder
