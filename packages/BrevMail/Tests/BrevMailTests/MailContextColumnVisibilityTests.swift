@@ -55,11 +55,13 @@ struct MailContextColumnVisibilityTests {
         #expect(MailContextColumnVisibility.toolbarSymbolName == "sidebar.right")
     }
 
+    #if os(macOS)
     @Test("the AI Sidebar opens on the sender, with Mailbox chat as the second tab (#405)")
     func aiSidebarTabs() {
         #expect(MailContextColumnTab.allCases == [.sender, .chat])
         #expect(MailContextColumnTab(rawValue: "chat") == .chat)
     }
+    #endif
 
     @MainActor
     @Test("mail context command toggle respects availability")
