@@ -65,41 +65,13 @@ struct MailContextColumn: View {
         // long sender history.
         VStack(spacing: 0) {
             MailContextTabBar(selection: $selectedTab)
-            switch selectedTab {
-            case .sender:
-                SenderContextPanel(
-                    state: effectiveSenderPanelState,
-                    sourceID: sourceID,
-                    composeActions: composeActions,
-                    onOpenMessage: onOpenMessage,
-                    onShowAllFromSender: onShowAllFromSender,
-                    contactActions: contactActions,
-                    showsMailboxChat: false
-                )
-                .frame(maxHeight: .infinity)
-            case .chat:
-                if aiBackend != nil {
-                    MailboxChatPanel(
-                        scope: mailboxChatScope,
-                        sourceID: sourceID,
-                        senderDisplayName: resolvedSenderDisplayName,
-                        aiBackend: aiBackend,
-                        actionFolders: actionFolders,
-                        focusedFolder: focusedFolder,
-                        focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
-                        actionSourceScope: actionSourceScope,
-                        executeAction: executeAction,
-                        search: mailboxChatSearch,
-                        onOpenCitation: { citation in
-                            onOpenMessage(citation.recentItem)
-                        },
-                        onOpenSettings: onOpenSettings
-                    )
-                    .frame(maxHeight: .infinity)
-                } else {
-                    unconfiguredChatFooter
-                    Spacer(minLength: 0)
-                }
+            // The GeometryReader hands each tab an exact size. Without it the chat's
+            // scope chips (`ViewThatFits` over fixed-size chips) report their
+            // ideal width up to the inspector's split view, and AppKit loops
+            // on constraint updates until it throws.
+            GeometryReader { geometry in
+                selectedTabContent
+                    .frame(width: geometry.size.width, height: geometry.size.height)
             }
         }
         // Keep SwiftUI's native full-height inspector layout so AppKit gives
@@ -109,6 +81,48 @@ struct MailContextColumn: View {
         .accessibilityLabel(MailContextColumnVisibility.toolbarLabel)
         .task(id: senderLoadTaskID) {
             await loadSenderContext()
+        }
+    }
+
+    @ViewBuilder
+    private var selectedTabContent: some View {
+        switch selectedTab {
+        case .sender:
+            SenderContextPanel(
+                state: effectiveSenderPanelState,
+                sourceID: sourceID,
+                composeActions: composeActions,
+                onOpenMessage: onOpenMessage,
+                onShowAllFromSender: onShowAllFromSender,
+                contactActions: contactActions,
+                showsMailboxChat: false
+            )
+            .frame(maxHeight: .infinity)
+        case .chat:
+            if aiBackend != nil {
+                MailboxChatPanel(
+                    scope: mailboxChatScope,
+                    sourceID: sourceID,
+                    senderDisplayName: resolvedSenderDisplayName,
+                    aiBackend: aiBackend,
+                    actionFolders: actionFolders,
+                    focusedFolder: focusedFolder,
+                    focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
+                    actionSourceScope: actionSourceScope,
+                    executeAction: executeAction,
+                    search: mailboxChatSearch,
+                    onOpenCitation: { citation in
+                        onOpenMessage(citation.recentItem)
+                    },
+                    onOpenSettings: onOpenSettings
+                )
+                .frame(maxHeight: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    unconfiguredChatFooter
+                    Spacer(minLength: 0)
+                }
+            }
         }
     }
 
