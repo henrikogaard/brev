@@ -253,11 +253,11 @@ enum ComposeDraftBodyRestoration {
                 .isHeader == true
             #if os(macOS)
             if let font = attributes[.font] as? NSFont {
-                let traits = NSFontManager.shared.traits(of: font)
+                let traits = font.fontDescriptor.symbolicTraits
                 semantic[NSAttributedString.Key("bold")] = (isHeading || isHeaderCell)
                     ? false
-                    : traits.contains(.boldFontMask)
-                semantic[NSAttributedString.Key("italic")] = traits.contains(.italicFontMask)
+                    : traits.contains(.bold)
+                semantic[NSAttributedString.Key("italic")] = traits.contains(.italic)
             }
             #else
             if let font = attributes[.font] as? UIFont {

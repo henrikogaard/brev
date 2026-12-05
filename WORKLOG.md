@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-05 — Agent — docs(agents): fix found bugs immediately instead of filing issues
+
+- Goal: align Brev's `AGENTS.md` with the global rule so agents fix bugs, review findings, and flaky tests immediately instead of filing backlog issues.
+- Changes:
+  - Added a found-bugs carve-out under `Implementation discipline` and clarified the `"while I was in here…"` note in `What good looks like` (non-bug cleanup stays out of diffs and in the handoff; real bugs are fixed on the branch or an immediate separate branch/PR with no GitHub issue required).
+  - Fixed a flaky CI failure hit on this PR (`ComposeRichTextHTMLSerializerTests`: `bold/italic/underline still serialize` returned unbolded HTML under parallel Swift Testing on macOS CI): switched macOS bold/italic trait checks in `ComposeRichTextHTMLSerializer` and `ComposeDraftBodyRestoration` from main-thread-only `NSFontManager.shared.traits(of:)` to `font.fontDescriptor.symbolicTraits` (matching iOS), and isolated `ComposeRichTextHTMLSerializerTests` to `@MainActor` where `NSFontManager.shared.convert` and `NSImage` are called.
+- Verification: `git diff --check`, focused `BrevMail` tests (`ComposeRichTextHTMLSerializer`, `ComposeDraftPreservation`, `ComposeBodyEditorAppearance`), and `scripts/lint.sh`.
+
 ## 2026-12-04 — Agent — flaky tracer handshake test; pre-release test drive; issue triage
 
 - Goal: Henrik asked to merge #409 and #410, test-drive `main` on the Mac mini and iOS Simulator, fix the flaky handshake test, check message bodies, and clear issues where recent work allows. No release yet.

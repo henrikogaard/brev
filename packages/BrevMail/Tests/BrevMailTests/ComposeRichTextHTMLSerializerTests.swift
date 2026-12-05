@@ -17,6 +17,7 @@ import Foundation
 import Testing
 
 @Suite("ComposeRichTextHTMLSerializer")
+@MainActor
 struct ComposeRichTextHTMLSerializerTests {
     @Test("bold/italic/underline still serialize")
     func basics() {
