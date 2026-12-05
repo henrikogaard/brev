@@ -475,7 +475,10 @@ enum ComposeRichTextHTMLSerializer {
     static func isBold(_ attributes: [NSAttributedString.Key: Any]) -> Bool {
         #if os(macOS)
         guard let font = attributes[.font] as? NSFont else { return false }
-        return NSFontManager.shared.traits(of: font).contains(.boldFontMask)
+        // Read the font descriptor's symbolic traits directly instead of
+        // `NSFontManager.shared.traits(of:)`, which is main-thread-only and
+        // races under parallel test runs on macOS CI.
+        return font.fontDescriptor.symbolicTraits.contains(.bold)
         #else
         guard let font = attributes[.font] as? UIFont else { return false }
         return font.fontDescriptor.symbolicTraits.contains(.traitBold)
@@ -486,7 +489,7 @@ enum ComposeRichTextHTMLSerializer {
     static func isItalic(_ attributes: [NSAttributedString.Key: Any]) -> Bool {
         #if os(macOS)
         guard let font = attributes[.font] as? NSFont else { return false }
-        return NSFontManager.shared.traits(of: font).contains(.italicFontMask)
+        return font.fontDescriptor.symbolicTraits.contains(.italic)
         #else
         guard let font = attributes[.font] as? UIFont else { return false }
         return font.fontDescriptor.symbolicTraits.contains(.traitItalic)
