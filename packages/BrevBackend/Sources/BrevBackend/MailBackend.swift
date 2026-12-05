@@ -398,6 +398,16 @@ public protocol MailBackend: AnyObject, Sendable {
         retentionDays: Int?,
         keepsBodies: Bool
     ) async throws
+    /// Pin-aware form of the source-scoped sweep (#268). Declared here, not only in the
+    /// extension, so a call through `any MailBackend` reaches a backend's own version
+    /// instead of the default that switches the active mailbox first (#281).
+    func applyRetention(
+        folderID: Folder.ID,
+        sourceID: MailSourceID,
+        retentionDays: Int?,
+        keepsBodies: Bool,
+        keepingMessageIDs: Set<MessageHeader.ID>
+    ) async throws
     func createFolder(
         name: String,
         parentID: Folder.ID?,

@@ -1028,8 +1028,10 @@ import Testing
     func backgroundSourceScopedWorkDoesNotSwitchActiveMailbox() async throws {
         // The launch retention sweep used to switch the mock to the work
         // mailbox, which cleared the user's selection and showed work mail
-        // under the private account.
-        let backend = MockBackend()
+        // under the private account. The app calls through `any MailBackend`,
+        // so a backend method that is not a protocol requirement is skipped.
+        let mock = MockBackend()
+        let backend: any MailBackend = mock
         let mailboxes = try await backend.mailboxes()
         let primary = try #require(mailboxes.first { $0.isPrimary })
         let secondary = try #require(mailboxes.first { !$0.isPrimary })
