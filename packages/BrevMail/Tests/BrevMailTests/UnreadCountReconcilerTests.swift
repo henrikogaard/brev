@@ -99,4 +99,69 @@ struct UnreadCountReconcilerTests {
         let hit = reconciler.adjust(folderID: "inbox", delta: -1, in: [inbox])
         #expect(hit?.unreadCount == 4)
     }
+
+    // MARK: - Which account a count change belongs to
+
+    private static let account = BrevAccount(
+        id: "account", displayName: "Henrik", emailAddress: "henrik@example.org",
+        backendIdentifier: BrevAccount.demoBackendIdentifier, backendDisplayName: "Demo"
+    )
+    private static let privateSource = MailSourceID(accountID: "account", mailboxID: "private")
+    private static let workSource = MailSourceID(accountID: "account", mailboxID: "work")
+
+    private func section(_ id: MailSourceID, folderIDs: [String]) -> MailSourceSection {
+        MailSourceSection(
+            id: id,
+            account: Self.account,
+            mailbox: Mailbox(id: id.mailboxID, email: "\(id.mailboxID)@example.org", displayName: id.mailboxID),
+            folders: folderIDs.map { makeFolder(id: $0) }
+        )
+    }
+
+    @Test("an explicit source wins over a folder-ID match in another account")
+    func explicitSourceWins() {
+        let sections = [section(Self.privateSource, folderIDs: ["inbox"]), section(Self.workSource, folderIDs: ["inbox"])]
+        let target = UnreadCountReconciler.targetSourceID(
+            folderID: "inbox", sourceID: Self.workSource, selectedSourceID: Self.privateSource, sections: sections
+        )
+        #expect(target == Self.workSource)
+    }
+
+    @Test("a change without a source goes to the selected account, not the first with that folder ID")
+    func missingSourceUsesSelectedAccount() {
+        // Both accounts have "inbox", as IMAP and Gmail accounts share INBOX.
+        let sections = [section(Self.privateSource, folderIDs: ["inbox"]), section(Self.workSource, folderIDs: ["inbox"])]
+        let target = UnreadCountReconciler.targetSourceID(
+            folderID: "inbox", sourceID: nil, selectedSourceID: Self.workSource, sections: sections
+        )
+        #expect(target == Self.workSource)
+    }
+
+    @Test("a change with no source and no selected account is not guessed when accounts share the folder ID")
+    func ambiguousFolderIDIsNotGuessed() {
+        let sections = [section(Self.privateSource, folderIDs: ["inbox"]), section(Self.workSource, folderIDs: ["inbox"])]
+        let target = UnreadCountReconciler.targetSourceID(
+            folderID: "inbox", sourceID: nil, selectedSourceID: nil, sections: sections
+        )
+        #expect(target == nil)
+    }
+
+    @Test("a change with no source still finds a folder ID that only one account has")
+    func uniqueFolderIDStillMatches() {
+        let sections = [section(Self.privateSource, folderIDs: ["inbox", "promotions"]),
+                        section(Self.workSource, folderIDs: ["inbox", "clients"])]
+        let target = UnreadCountReconciler.targetSourceID(
+            folderID: "clients", sourceID: nil, selectedSourceID: nil, sections: sections
+        )
+        #expect(target == Self.workSource)
+    }
+
+    @Test("a source that is no longer in the sidebar gets no change")
+    func unknownSourceIsIgnored() {
+        let sections = [section(Self.privateSource, folderIDs: ["inbox"])]
+        let target = UnreadCountReconciler.targetSourceID(
+            folderID: "inbox", sourceID: Self.workSource, selectedSourceID: nil, sections: sections
+        )
+        #expect(target == nil)
+    }
 }

@@ -45,6 +45,26 @@ struct UnreadCountReconciler: Sendable {
         )
     }
 
+    /// Picks the account section whose unread badge a count change belongs to.
+    ///
+    /// Folder IDs repeat across accounts (every IMAP and Gmail account has
+    /// INBOX), so a change that names no source belongs to the selected
+    /// source. Without either, the folder ID decides only when exactly one
+    /// section has it; otherwise the change is skipped and the next folder
+    /// refresh corrects the badge.
+    static func targetSourceID(
+        folderID: Folder.ID,
+        sourceID: MailSourceID?,
+        selectedSourceID: MailSourceID?,
+        sections: [MailSourceSection]
+    ) -> MailSourceID? {
+        if let owner = sourceID ?? selectedSourceID {
+            return sections.contains { $0.id == owner } ? owner : nil
+        }
+        let matches = sections.filter { section in section.folders.contains { $0.id == folderID } }
+        return matches.count == 1 ? matches[0].id : nil
+    }
+
     /// Returns a copy of `folders` with the matching folder's
     /// `unreadCount` adjusted by `delta` (clamped to `>= 0`). Folders
     /// that don't match the id are returned unchanged.

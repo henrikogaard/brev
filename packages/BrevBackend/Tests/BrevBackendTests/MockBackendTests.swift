@@ -1024,6 +1024,42 @@ import Testing
         })
     }
 
+    @Test("source-scoped background and per-message work does not switch the active mailbox")
+    func backgroundSourceScopedWorkDoesNotSwitchActiveMailbox() async throws {
+        // The launch retention sweep used to switch the mock to the work
+        // mailbox, which cleared the user's selection and showed work mail
+        // under the private account.
+        let backend = MockBackend()
+        let mailboxes = try await backend.mailboxes()
+        let primary = try #require(mailboxes.first { $0.isPrimary })
+        let secondary = try #require(mailboxes.first { !$0.isPrimary })
+        let secondarySource = backend.sourceID(for: secondary)
+        let secondaryInbox = try #require(
+            try await backend.folders(in: secondarySource).first { $0.role == .inbox }
+        )
+
+        try await backend.applyRetention(
+            folderID: secondaryInbox.id, sourceID: secondarySource, retentionDays: 30, keepsBodies: false
+        )
+        try await backend.applyRetention(
+            folderID: secondaryInbox.id, sourceID: secondarySource, retentionDays: 30, keepsBodies: false,
+            keepingMessageIDs: []
+        )
+        let (enumerated, _) = try await backend.enumerateMessages(
+            in: secondaryInbox, sourceID: secondarySource, pageToken: nil
+        )
+        // Save as EML and invite previews run on one message, often from All Inboxes.
+        let messageID = try #require(enumerated.first?.id)
+        _ = try? await backend.rawMessageData(for: messageID, sourceID: secondarySource)
+        _ = try await backend.calendarEvent(from: "invite", sourceID: secondarySource)
+
+        #expect(try await backend.currentMailbox().id == primary.id)
+        #expect(!enumerated.isEmpty)
+        #expect(enumerated.allSatisfy { header in
+            header.to.contains { $0.email == secondary.email }
+        })
+    }
+
     @Test("source-scoped mutations only affect the requested mailbox")
     func sourceScopedMutationsOnlyAffectRequestedMailbox() async throws {
         let backend = MockBackend()

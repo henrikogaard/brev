@@ -1,5 +1,16 @@
 # Worklog
 
+## 2026-12-05 — Agent — #281 account mismatch, unread counts, Favorites VoiceOver
+
+- Goal: fix the problems found in the 2026-12-05 Mac mini and iOS Simulator test drive of `main` `940b0bb8` (sample mail, 25,000 extra messages on the Mac).
+- Found: on macOS and iOS the sample mailbox opened on the work Inbox while the sidebar showed the private account, with no mailbox selected; reading there lowered the private account's count. A temporary hosted-launch trace showed the cause: the launch retention sweep called `applyRetention(folderID:sourceID:)` for the work source, `MockBackend` had no source-scoped override, and the `MailBackend` default switched the active mailbox. Its `.mailboxChanged` event made the root reset the selection and load the work folders without a source.
+- Fixed: `MockBackend` now validates the source without switching for `applyRetention` (both overloads), `enumerateMessages`, `rawMessageData` and `calendarEvent`. `applyUnreadCountChange` picks the section through `UnreadCountReconciler.targetSourceID`: the given source, else the selected source, else a folder ID only one account has. Before, list bulk mark read/unread and moves sent the change to the first account with that folder ID, which is wrong for any two IMAP or Gmail accounts (both have INBOX). Mac Favorites rows keep the Button's press action for VoiceOver (`FolderSidebar.swift`).
+- Verification: red then green for 5 new `UnreadCountReconciler` tests and the new `MockBackend` test; BrevBackend 1,297/1,297; `scripts/lint.sh` OK. BrevMail full run on this Mac: 3,074 tests, 99 issues, all in snapshot suites except a toast and an indexing timing test, which pass when run alone; the failing snapshot suites fail identically on `main` `940b0bb8` (host rendering drift).
+- Reviewer (sonnet, read-only): no defects; its note about `rawMessageData` switching mailboxes is fixed in this change.
+- iOS test drive (build 105 vs `main`, iPhone light/dark/Norwegian, iPad light/dark): no stalls or memory change (frame p95 16.7 ms, main-thread lateness under 7 ms, 51–56 MB). The run scrolled a short list, so it does not test large mailboxes.
+- Not done here: Mac large-mailbox stalls (Debug build: ↓ stepping p95 154 ms and up to 661 ms, folder switches up to 689 ms, search typing 1.15 s) belong to #269 and need an optimized-build measurement before any change.
+- Next: native check on macmini-devbox (launch lands on the private Inbox on macOS and iOS; VoiceOver press on All Inboxes) before the PR is opened.
+
 ## 2026-12-04 — Agent — flaky tracer handshake test; pre-release test drive; issue triage
 
 - Goal: Henrik asked to merge #409 and #410, test-drive `main` on the Mac mini and iOS Simulator, fix the flaky handshake test, check message bodies, and clear issues where recent work allows. No release yet.
