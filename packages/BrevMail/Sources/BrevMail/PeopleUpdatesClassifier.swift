@@ -20,7 +20,9 @@ import SwiftUI
 struct PeopleUpdatesObserverModifier: ViewModifier {
     let activeTab: InboxSplitTab
     let signalRefreshKey: String
-    let selectedMessageID: MessageHeader.ID?
+    /// Read in this modifier's body, not passed in, so opening a message does
+    /// not re-run the list that applies it (#269).
+    let navigation: MailNavigationState
     let onOverridesChanged: () -> Void
     let onTabChanged: () -> Void
     let onMessageOpened: (MessageHeader.ID) -> Void
@@ -34,7 +36,7 @@ struct PeopleUpdatesObserverModifier: ViewModifier {
             .onChange(of: activeTab) { _, _ in
                 onTabChanged()
             }
-            .onChange(of: selectedMessageID) { _, openedID in
+            .onChange(of: navigation.selectedMessageID) { _, openedID in
                 if let openedID {
                     onMessageOpened(openedID)
                 }

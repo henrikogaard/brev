@@ -201,10 +201,7 @@ public struct MessageListView: View {
     /// Fixed and moving ends of the current Shift range (see
     /// `MessageListSelectionMath`). Follow the selected row while no rows
     /// are checked.
-    @State private var rangeAnchorID: MessageHeader.ID?
-    @State private var rangeCursorID: MessageHeader.ID?
-    /// Avoids programmatic `scrollTo` jitter when the user directly clicked a visible row.
-    @State private var suppressNextSelectionScroll = false
+    @State private var rangeState = MessageListRangeState()
     #endif
 
     /// Whether the list pane currently owns the selection tint (focused
@@ -268,6 +265,8 @@ public struct MessageListView: View {
     @State private var threadCounts: [String: Int] = [:]
     @State private var pinnedMessageIDSet: Set<MessageHeader.ID> = []
     @State private var presentationSnapshotCache = MessageListPresentationSnapshotCache()
+    /// Per-row selection flags; see `ListRowSelection`.
+    @State private var rowSelection = ListRowSelection<MessageHeader.ID>()
     /// Buckets the last-week temporal invalidation scan so building the
     /// snapshot-cache key doesn't walk every header date per body evaluation.
     @State private var temporalInvalidationTracker = MailboxListTemporalInvalidationTracker()
@@ -437,7 +436,7 @@ public struct MessageListView: View {
                 PeopleUpdatesObserverModifier(
                     activeTab: activePeopleUpdatesTab,
                     signalRefreshKey: peopleUpdatesSignalRefreshKey,
-                    selectedMessageID: navigation.selectedMessageID,
+                    navigation: navigation,
                     onOverridesChanged: { inboxCategoryOverrideRevision += 1 },
                     onTabChanged: {
                         let selectable = renderedSelectableHeaders(in: presentationSnapshot)
@@ -458,6 +457,7 @@ public struct MessageListView: View {
                 )
             }
             .onChange(of: headers) {
+                rowSelection.prune(keeping: Set(headers.map(\.id)))
                 guard !searchProgress.isSearching else { return }
                 refreshPinnedMessageIDSet()
                 rebuildProactiveTriageThreadIndex()
@@ -934,7 +934,6 @@ public struct MessageListView: View {
     @ViewBuilder
     private func peopleUpdatesListRows(
         presentation: MessageListPresentationSnapshot,
-        selectedRowID: MessageHeader.ID?,
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
         if activePeopleUpdatesTab == .updates {
@@ -970,7 +969,6 @@ public struct MessageListView: View {
                                 for: childHeader,
                                 visibleIndex: presentation.visibleIndex(for: childHeader.id) ?? 0,
                                 visibleCount: presentation.headers.count,
-                                selectedRowID: selectedRowID,
                                 signInCodeSettings: signInCodeSettings,
                                 allowsInlineThreading: false
                             )
@@ -982,7 +980,6 @@ public struct MessageListView: View {
                         for: singleHeader,
                         visibleIndex: presentation.visibleIndex(for: singleHeader.id) ?? 0,
                         visibleCount: presentation.headers.count,
-                        selectedRowID: selectedRowID,
                         signInCodeSettings: signInCodeSettings,
                         allowsInlineThreading: false
                     )
@@ -996,14 +993,12 @@ public struct MessageListView: View {
             ForEach(presentation.dateSections) { section in
                 dateSectionHeaderRow(section)
                 messageRows(
-                    section.visibleHeaders, presentation: presentation, selectedRowID: selectedRowID,
-                    signInCodeSettings: signInCodeSettings
+                    section.visibleHeaders, presentation: presentation, signInCodeSettings: signInCodeSettings
                 )
             }
         } else {
             messageRows(
-                presentation.headers, presentation: presentation, selectedRowID: selectedRowID,
-                signInCodeSettings: signInCodeSettings
+                presentation.headers, presentation: presentation, signInCodeSettings: signInCodeSettings
             )
         }
         if hasMore,
@@ -1247,10 +1242,6 @@ public struct MessageListView: View {
 
     @ViewBuilder
     private func listContent(presentation: MessageListPresentationSnapshot) -> some View {
-        let selectedRowID = presentation.selectedRowID(
-            selectedMessageID: navigation.selectedMessageID, selectedSourceID: navigation.selectedSourceID,
-            expandedThreadIDs: expandedThreadIDs
-        )
         if let errorMessage {
             let status = MessageListPresentation.errorStatus(errorMessage)
             MessageListEmptyStateView(status: status) {
@@ -1299,20 +1290,19 @@ public struct MessageListView: View {
                         if showsPeopleUpdatesBar && activePeopleUpdatesTab != .all {
                             peopleUpdatesListRows(
                                 presentation: presentation,
-                                selectedRowID: selectedRowID,
                                 signInCodeSettings: signInCodeSettings
                             )
                         } else if groupByDate {
                             ForEach(presentation.dateSections) { section in
                                 dateSectionHeaderRow(section)
                                 messageRows(
-                                    section.visibleHeaders, presentation: presentation, selectedRowID: selectedRowID,
+                                    section.visibleHeaders, presentation: presentation,
                                     signInCodeSettings: signInCodeSettings
                                 )
                             }
                         } else {
                             messageRows(
-                                presentation.headers, presentation: presentation, selectedRowID: selectedRowID,
+                                presentation.headers, presentation: presentation,
                                 signInCodeSettings: signInCodeSettings
                             )
                         }
@@ -1341,20 +1331,37 @@ public struct MessageListView: View {
                         .refreshable { await pullToRefresh() }
                         .brevIOSSoftScrollEdge()
                         .brevBottomBarScrollInset()
-                    #if os(macOS)
-                        .onChange(of: [navigation.selectedMessageID, selectedRowID]) { _, _ in
-                            if suppressNextSelectionScroll {
-                                suppressNextSelectionScroll = false
-                                return
+                        // Reads the selection in its own body, so a selection step re-renders
+                        // the two rows whose flags change instead of this whole list (#269).
+                        .modifier(ListRowSelectionTracking(
+                            navigation: navigation,
+                            selection: rowSelection,
+                            resolveRowID: { messageID, sourceID in
+                                presentation.selectedRowID(
+                                    selectedMessageID: messageID, selectedSourceID: sourceID,
+                                    expandedThreadIDs: expandedThreadIDs
+                                )
+                            },
+                            onChange: { old, new in
+                                #if os(macOS)
+                                if old.messageID != new.messageID, navigation.bulkSelection.isEmpty {
+                                    resetRangeAnchor(to: new.messageID)
+                                }
+                                if rangeState.suppressNextSelectionScroll {
+                                    rangeState.suppressNextSelectionScroll = false
+                                    return
+                                }
+                                guard let selectedRowID = new.rowID else { return }
+                                proxy.scrollTo(selectedRowID)
+                                #endif
                             }
-                            guard let selectedRowID else { return }
-                            proxy.scrollTo(selectedRowID)
-                        }
-                        .onChange(of: rangeCursorID) { _, cursor in
+                        ))
+                    #if os(macOS)
+                        .modifier(MessageListRangeCursorScroll(range: rangeState) { cursor in
                             // Shift-arrow can run past the visible rows.
                             guard let cursor, !navigation.bulkSelection.isEmpty else { return }
                             proxy.scrollTo(cursor)
-                        }
+                        })
                     #endif
                 }
             }
@@ -1390,9 +1397,6 @@ public struct MessageListView: View {
                 return .handled
             }
             .focusedValue(\.mailListSelectAll, MailListSelectAllAction { selectAllVisibleMessages() })
-            .onChange(of: navigation.selectedMessageID) { _, selection in
-                if navigation.bulkSelection.isEmpty { resetRangeAnchor(to: selection) }
-            }
             .onChange(of: navigation.bulkSelection.isEmpty) { _, isEmpty in
                 if isEmpty { resetRangeAnchor(to: navigation.selectedMessageID) }
             }
@@ -1562,14 +1566,35 @@ public struct MessageListView: View {
         )
     }
 
-    @ViewBuilder
     private func parentMessageRow(
         for header: MessageHeader,
         visibleIndex: Int,
         visibleCount: Int,
-        selectedRowID: MessageHeader.ID?,
         signInCodeSettings: SignInCodeSettings,
         allowsInlineThreading: Bool = true
+    ) -> some View {
+        ListRowSelectionReader(flag: rowSelection.flag(for: header.id)) { isSelected in
+            parentMessageRowContent(
+                for: header,
+                isSelected: isSelected,
+                visibleIndex: visibleIndex,
+                visibleCount: visibleCount,
+                signInCodeSettings: signInCodeSettings,
+                allowsInlineThreading: allowsInlineThreading
+            )
+        }
+    }
+
+    /// Built inside the row's own body, so per-row lookups and the selection
+    /// read stay out of the list's body.
+    @ViewBuilder
+    private func parentMessageRowContent(
+        for header: MessageHeader,
+        isSelected: Bool,
+        visibleIndex: Int,
+        visibleCount: Int,
+        signInCodeSettings: SignInCodeSettings,
+        allowsInlineThreading: Bool
     ) -> some View {
         let followUpReminder = followUpReminderIndex.reminder(for: header.id, sourceID: sourceID)
         let rowThreadCount = allowsInlineThreading ? threadCount(for: header) : 1
@@ -1584,7 +1609,7 @@ public struct MessageListView: View {
         MessageListRow(
             header: header,
             threadCount: rowThreadCount,
-            isSelected: selectedRowID == header.id,
+            isSelected: isSelected,
             isFocusedPane: listSelectionIsFocused,
             isChecked: navigation.bulkSelection.contains(header.id),
             isInSelectionMode: navigation.isInSelectionMode,
@@ -1621,7 +1646,7 @@ public struct MessageListView: View {
                         )
                     }
                     #if os(macOS)
-                    suppressNextSelectionScroll = true
+                    rangeState.suppressNextSelectionScroll = true
                     listKeyboardFocus = true
                     #endif
                     selectMessage(header, expandsSelectedMessage: false)
@@ -1658,7 +1683,7 @@ public struct MessageListView: View {
         )
         .draggable(draggablePayload(for: header))
         .listRowInsets(EdgeInsets())
-        .listRowSeparator(selectedRowID == header.id ? .hidden : rowSeparatorVisibility)
+        .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
             .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
         #endif
@@ -2287,7 +2312,6 @@ public struct MessageListView: View {
     private func messageRows(
         _ items: [MessageHeader],
         presentation: MessageListPresentationSnapshot,
-        selectedRowID: MessageHeader.ID?,
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
         InlineThreadListRows(items: items, hasExpandedThreads: !expandedThreadIDs.isEmpty) { header in
@@ -2298,28 +2322,29 @@ public struct MessageListView: View {
                 for: header,
                 visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
                 visibleCount: presentation.headers.count,
-                selectedRowID: selectedRowID,
                 signInCodeSettings: signInCodeSettings
             )
         } childRow: { child in
-            ThreadInlineChildRow(
-                header: child,
-                isSelected: selectedRowID == child.id,
-                isFocusedPane: listSelectionIsFocused,
-                onSelect: {
-                    if !navigation.isInSelectionMode {
-                        selectMessage(child)
-                    } else {
-                        toggleSelection(for: child)
-                    }
-                },
-                fontFamily: mailboxFontFamily,
-                textSize: mailboxTextSize,
-                density: mailboxListDensity
-            )
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .messageListThemedRowBackground()
+            ListRowSelectionReader(flag: rowSelection.flag(for: child.id)) { isSelected in
+                ThreadInlineChildRow(
+                    header: child,
+                    isSelected: isSelected,
+                    isFocusedPane: listSelectionIsFocused,
+                    onSelect: {
+                        if !navigation.isInSelectionMode {
+                            selectMessage(child)
+                        } else {
+                            toggleSelection(for: child)
+                        }
+                    },
+                    fontFamily: mailboxFontFamily,
+                    textSize: mailboxTextSize,
+                    density: mailboxListDensity
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .messageListThemedRowBackground()
+            }
         }
     }
 
@@ -2891,13 +2916,13 @@ public struct MessageListView: View {
 
     private func applySelection(_ result: MessageListSelectionMath.Result) {
         navigation.bulkSelection = result.checkedIDs
-        rangeAnchorID = result.anchorID
-        rangeCursorID = result.cursorID
+        rangeState.anchorID = result.anchorID
+        rangeState.cursorID = result.cursorID
     }
 
     private func resetRangeAnchor(to id: MessageHeader.ID?) {
-        rangeAnchorID = id
-        rangeCursorID = id
+        rangeState.anchorID = id
+        rangeState.cursorID = id
     }
 
     /// Command-click toggles a row; Shift-click selects from the anchor.
@@ -2914,7 +2939,7 @@ public struct MessageListView: View {
         case .range:
             applySelection(MessageListSelectionMath.range(
                 to: header.id,
-                anchorID: rangeAnchorID,
+                anchorID: rangeState.anchorID,
                 selectedID: navigation.selectedMessageID,
                 order: visibleRowIDs
             ))
@@ -2926,8 +2951,8 @@ public struct MessageListView: View {
         guard !isPerformingMutation else { return }
         applySelection(MessageListSelectionMath.extending(
             by: delta,
-            anchorID: rangeAnchorID,
-            cursorID: rangeCursorID,
+            anchorID: rangeState.anchorID,
+            cursorID: rangeState.cursorID,
             selectedID: navigation.selectedMessageID,
             order: visibleRowIDs
         ))
@@ -2974,7 +2999,7 @@ public struct MessageListView: View {
     /// from the end of the range the user was last extending.
     private func collapseBulkSelectionToCursor() {
         guard !navigation.bulkSelection.isEmpty else { return }
-        let target = rangeCursorID
+        let target = rangeState.cursorID
         navigation.endSelection()
         if let target, navigation.currentFolderHeaders.contains(where: { $0.id == target }) {
             navigation.selectedMessageID = target
@@ -6486,6 +6511,33 @@ private struct MessageListRowThreadControlView: View {
         } else {
             EmptyView()
         }
+    }
+}
+#endif
+
+#if os(macOS)
+/// The Shift-range ends and the click-scroll guard of the macOS message list. They live in
+/// a class instead of `@State` values because every selection step moves the range ends,
+/// and a `@State` write re-ran the whole list body (#269).
+@Observable @MainActor
+final class MessageListRangeState {
+    /// Fixed end of the current Shift range.
+    var anchorID: MessageHeader.ID?
+    /// Moving end of the current Shift range.
+    var cursorID: MessageHeader.ID?
+    /// Skips the next programmatic scroll after the user clicked a visible row, which
+    /// avoids `scrollTo` jitter.
+    @ObservationIgnored var suppressNextSelectionScroll = false
+}
+
+/// Follows the Shift-arrow range cursor. It reads the cursor in its own body, so moving the
+/// cursor re-renders this modifier and not the list (#269).
+private struct MessageListRangeCursorScroll: ViewModifier {
+    let range: MessageListRangeState
+    let scroll: (MessageHeader.ID?) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: range.cursorID) { _, cursor in scroll(cursor) }
     }
 }
 #endif

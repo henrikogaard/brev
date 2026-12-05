@@ -1,5 +1,40 @@
 # Worklog
 
+## 2026-12-05 — Agent — #269 list selection redraws two rows
+
+- Goal: Henrik approved the fix found in the 2026-12-05 test drive: a ↓ step in the Mac message list rebuilt the whole list. Rows now observe the selection themselves, so a step redraws the two rows whose selection changed.
+- Found with temporary body-run counters in a hosted root window (plain step between read messages, `origin/main` `e27c417d`): `MessageListView` 4 runs per step, `FolderSidebar` 2, `MessageDetailView` 5. Causes:
+  - The list bodies computed `selectedRowID` from the selection.
+  - `.onChange(of: rangeCursorID)` read the Shift-range state, which every step writes.
+  - The reading pane and the AI inspector read the selection in the body that also builds the sidebar and the list.
+  - `PeopleUpdatesObserverModifier` received the selection as a value.
+- Changed:
+  - `ListRowSelection` keeps one observable flag per row. `ListRowSelectionTracking` reads the selection in its own modifier body and moves two flags. Rows read their flag through `ListRowSelectionReader`. The folder and unified lists prune flags along with their headers.
+  - On macOS, the Shift-range anchor and cursor and the click-scroll guard live in `MessageListRangeState`, and the cursor scroll has its own modifier.
+  - The reading pane sits in an `ObservationScope`, the inspector takes a header closure, and the People/Updates observer reads the selection itself.
+- Counters after the change:
+  - Plain step: list 0, sidebar 0, reader 5.
+  - All Inboxes, step within one account: list 1 (was 4), sidebar 0 (was 2).
+  - All Inboxes, step across accounts: the reader runs 13 times instead of 8, because the reading pane now has its own observation scope. Window, sidebar and list stay at 3, 6 and 11 runs.
+- Release probes. Setup: macmini-devbox, `swift test -c release`, main-thread CPU per step, two rounds each. Results, main → this change:
+  - Whole window, 9 rows: p50 73–76 → 51–52 ms, p95 136–138 → 110–113.
+  - List, 153 rows: p50 56–58 → 24–26 ms, p95 85 → 67.
+  - List, 1,533 rows: p50 65–67 → 31–35 ms, p95 120–126 → 91.
+  - All Inboxes, including the reader: p50 143–145 → 120–125 ms, p95 175–176 → 182–183. Steps across accounts went from about 168 to 173 ms.
+- Native check. Setup: macmini-devbox, Debug isolated content-QA app, 25,000 sample messages, 30 ↓ steps. The baseline is the #281 build, whose list code equals main.
+  - Steps blocking more than 100 ms: 30 → 5.
+  - Total lateness: 6.9 → 2.5 s.
+  - p95 168 → 11 ms, max 737 → 535 ms.
+  - The remaining long steps mark unread messages read, which changes the headers.
+  - Layout, toolbar and reader are unchanged in the screenshots.
+  - iPhone 17 Pro Simulator build: scrolling holds 16.7 ms frames with no main-thread lateness.
+- Verification:
+  - 8 new tests (5 for the flags, 3 for a hosted list); the flag tests went red, then green. 111 focused list and selection tests pass.
+  - BrevMail full run on macmini-devbox: 3,077 tests. Every failure also fails on `e27c417d` on the same host (50 shared: snapshot drift, and Keychain over ssh). The 81 failing snapshot images are byte-identical to main's.
+  - Format and strict lint OK. Reviewer (sonnet): no defects. Its unverified points were checked: the initial selection and a step both land within one layout pass; the column widths and the toolbar hold in the native build.
+  - A full local run on this Mac stalled every suite at once, 2 minutes in, most likely on a Keychain or Touch ID prompt, and was stopped. The same run on the devbox finished in 39 s.
+- Next: PR review. Still open: steps that mark a message read still rebuild the list, because the headers change, and steps across accounts in All Inboxes still re-run the window. The card move to In review is manual, because the GitHub credential has no Projects scope.
+
 ## 2026-12-05 — Agent — docs(agents): fix found bugs immediately instead of filing issues
 
 - Goal: align Brev's `AGENTS.md` with the global rule so agents fix bugs, review findings, and flaky tests immediately instead of filing backlog issues.
