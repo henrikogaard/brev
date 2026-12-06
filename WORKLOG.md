@@ -1,5 +1,22 @@
 # Worklog
 
+## 2026-12-06 — Agent — macOS full-window transparency fix
+
+- Goal: Henrik reported during macOS Nightly dogfooding that the mail list and reader stayed opaque even with **Full windows** selected and window opacity at 32%.
+- Found:
+  - Selecting **Full windows** from Off sets `window.translucencyMode = subtle` (`WindowAppearanceControls.swift`), and `WindowVisualEffectMaterialPolicy` mapped `.subtle` non-sidebar roles (`.mainWindow`, `.settings`, `.utility`, `.content`) to `NSVisualEffectView.Material.windowBackground`, which is opaque on macOS.
+  - `BrevMailRootView.mailContextWorkspace` applied `.background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())` on macOS in addition to each column's `.brevMailPaneSurface`, compounding `surfaceOpacity` twice over the mail list and reader.
+  - `BrevSplitViewColumnTransparencyFixer` only re-ran when column bounds changed, not when transparency mode or scope changed live in Settings.
+- Changed:
+  - `WindowVisualEffectMaterialPolicy.material(for: .subtle, role:)` now returns `.underWindowBackground` for non-sidebar roles while keeping `.sidebar` for sidebars and `.windowBackground` for `.solid`.
+  - Scoped `mailContextWorkspace`'s `.content` background to `#if !os(macOS)` so macOS relies on `BrevApp`'s `.mainWindow` container surface plus each pane's single `.brevMailPaneSurface`.
+  - Updated `BrevSplitViewColumnTransparencyFixer` to observe `window.translucencyMode` and `window.translucencyScope` via `@AppStorage` and trigger `SplitViewTransparencyProbe.updatePreferenceKey` without requiring a resize.
+- Verification:
+  - Red then green in `WindowAppearancePreferencesTests`; new `SplitViewTransparencyPassStateTests` probe preference-change test; new hosted `MailWindowTranslucencyTests` verifying behind-window materials, cleared split-view scroll/clip fills, and live pixel chroma transmission across mail list and reader (`subtle` vs `solid`).
+  - `swift test --package-path packages/BrevDesign` (full suite), `swift test --package-path packages/BrevMail --filter MailWindowTranslucencyTests`, `swift test --package-path packages/BrevSettings --filter "WindowTransparency|Appearance"`, isolated `--build-only --isolated-mock-content-qa` macOS build, `scripts/format.sh`, and `scripts/lint.sh`.
+- Skipped: full `BrevMail` snapshot suite on host (CI runs it on pinned runners); live `screencapture` of the standalone test app (terminal lacks Screen Recording permission; verified rendered pixels in-process via hosted `NSWindow` `cacheDisplay`).
+- Next: open PR targeting `main`, then implement A2 collapsible in-pane mail-list search bar on a separate branch.
+
 ## 2026-12-06 — Agent — flaky MCP approval test kept `main` red
 
 - Goal: the Build run on `main` `e27c417d` failed in `test (BrevMail)`, so the nightly kept shipping `940b0bb8`, the newest green commit. Fix the failing test.

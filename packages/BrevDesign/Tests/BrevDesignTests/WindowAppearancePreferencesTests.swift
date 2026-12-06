@@ -318,6 +318,12 @@ struct WindowAppearancePreferencesTests {
     #if os(macOS)
     @Test("translucent main window chrome uses a lighter system material")
     func translucentMainWindowChromeUsesLighterSystemMaterial() {
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .solid, role: .mainWindow) == .windowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .sidebar) == .sidebar)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .mainWindow) == .underWindowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .settings) == .underWindowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .utility) == .underWindowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .content) == .underWindowBackground)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .frosted, role: .mainWindow) == .sidebar)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .glass, role: .mainWindow) == .sidebar)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .frosted, role: .settings) == .sidebar)
