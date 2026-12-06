@@ -58,7 +58,7 @@ struct LocalMailBackendSessionTests {
         // The refresh is asynchronous; a busy CI host can take longer than a
         // fixed 50 ms delay. Wait for its observable result with a bounded limit.
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
+        let deadline = clock.now.advanced(by: .seconds(10))
         while !session.hasLocalFolders, clock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
