@@ -513,7 +513,9 @@ enum SenderContextPanelStatePolicy {
 struct MailContextInspectorModifier: ViewModifier {
     @Binding var isPresented: Bool
     let platform: MailPanePlatform
-    let selectedHeader: MessageHeader?
+    /// Called in this modifier's body, so the selection read invalidates the
+    /// modifier and not the window content it wraps (#269).
+    let selectedHeader: () -> MessageHeader?
     let sourceID: MailSourceID?
     let backend: (any MailBackend)?
     let aiBackend: (any AIBackend)?
@@ -562,7 +564,7 @@ struct MailContextInspectorModifier: ViewModifier {
             content
                 .inspector(isPresented: $isPresented) {
                     MailContextColumn(
-                        selectedHeader: selectedHeader,
+                        selectedHeader: selectedHeader(),
                         sourceID: sourceID,
                         backend: backend,
                         aiBackend: aiBackend,
