@@ -82,7 +82,26 @@ struct MailWindowTranslucencyTests {
         window.orderFront(nil)
         defer { window.close() }
 
-        await Self.settleLayout()
+        await Self.waitUntil(in: window) {
+            let views = Self.collectViews(in: host)
+            guard let split = views.first(where: { $0 is NSSplitView }) as? NSSplitView else {
+                return false
+            }
+            let descendants = Self.collectViews(in: split)
+            let scrollViews = descendants.compactMap { $0 as? NSScrollView }
+            let clipViews = descendants.compactMap { $0 as? NSClipView }
+            guard !scrollViews.isEmpty,
+                  scrollViews.allSatisfy({ !$0.drawsBackground }),
+                  clipViews.allSatisfy({ !$0.drawsBackground }) else {
+                return false
+            }
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                return true
+            }
+            let effects = views.compactMap { $0 as? NSVisualEffectView }
+            return !window.isOpaque
+                && effects.contains { $0.blendingMode == .behindWindow && $0.material == expectedMainMaterial }
+        }
 
         let allViews = Self.collectViews(in: host)
         let visualEffectViews = allViews.compactMap { $0 as? NSVisualEffectView }
@@ -195,15 +214,25 @@ struct MailWindowTranslucencyTests {
         )
     }
 
-    private static func settleLayout() async {
-        for _ in 0 ..< 15 {
-            pumpMainRunLoopStep()
-            await Task.yield()
+    private static func waitUntil(
+        in window: NSWindow,
+        maxSteps: Int = 80,
+        condition: () -> Bool
+    ) async {
+        for _ in 0 ..< maxSteps {
+            window.layoutIfNeeded()
+            if condition() {
+                return
+            }
+            // Flush one non-blocking RunLoop turn then suspend off @MainActor so
+            // sibling Swift Concurrency tests on @MainActor are never starved.
+            flushMainRunLoopOnce()
+            try? await Task.sleep(for: .milliseconds(20))
         }
     }
 
-    private static func pumpMainRunLoopStep() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    private static func flushMainRunLoopOnce() {
+        RunLoop.main.run(mode: .default, before: .distantPast)
     }
 
     private static func collectViews(in root: NSView) -> [NSView] {
