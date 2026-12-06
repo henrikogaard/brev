@@ -321,13 +321,6 @@ struct MailRootSettingsToolbarPolicyTests {
         #expect(!MailRootDetailToolbarPolicy.showsFilingActions(platform: .iOS, readerWidth: 2000))
     }
 
-    @Test("the full cluster plus a minimum search field fits the wide threshold")
-    func wideThresholdFitsFullClusterAndSearch() {
-        #expect(MailRootDetailToolbarPolicy.extendedActionsMinimumReaderWidth
-            >= MessageListSearchExpansionPolicy.reservedClusterWidth(isCondensed: false)
-            + MessageListSearchExpansionPolicy.minimumFieldWidth)
-    }
-
     @Test("the iOS sidebar owns Settings without a duplicate toolbar button")
     func settingsDoesNotDuplicateTheIOSSidebarEntryPoint() {
         #expect(!MailRootSettingsToolbarPolicy.showsSettingsButton(

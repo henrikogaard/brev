@@ -128,51 +128,30 @@ struct MessageListSearchDebouncePolicyTests {
         #expect(configuration.chromeHeight == 24)
     }
 
-    /// Clicking away always collapses the control, and the query survives so
-    /// reopening restores it. The collapsed button then has to read as active,
-    /// or the list looks filtered for no visible reason.
-    @Test("collapsed search button marks a retained query")
-    func collapsedSearchButtonMarksRetainedQuery() {
-        #expect(MessageListSearchExpansionPolicy.collapsesOnEndEditing())
+    /// The macOS search bar sits inside the message list column and opens from
+    /// the list toolbar's magnifying-glass button or ⌘F. It stays open while a
+    /// query is active (so clicking a result keeps the field editable above the
+    /// results) and collapses on end-editing only when empty.
+    @Test("in-pane list search stays open with an active query and collapses when empty")
+    func inPaneListSearchExpansionAndCollapseRules() {
+        #expect(!MessageListSearchExpansionPolicy.isSearchBarVisible(isToggledOpen: false, query: ""))
+        #expect(!MessageListSearchExpansionPolicy.isSearchBarVisible(isToggledOpen: false, query: "  \n "))
+        #expect(MessageListSearchExpansionPolicy.isSearchBarVisible(isToggledOpen: true, query: ""))
+        #expect(MessageListSearchExpansionPolicy.isSearchBarVisible(isToggledOpen: false, query: "peanuts"))
+        #expect(MessageListSearchExpansionPolicy.isSearchBarVisible(isToggledOpen: true, query: "peanuts"))
 
-        #expect(MessageListSearchExpansionPolicy.showsRetainedQuery(isToggledOpen: false, query: "budget"))
-        #expect(!MessageListSearchExpansionPolicy.showsRetainedQuery(isToggledOpen: false, query: ""))
-        #expect(!MessageListSearchExpansionPolicy.showsRetainedQuery(isToggledOpen: false, query: "  \n "))
-        // While open the field shows the query itself, so the button state is moot.
-        #expect(!MessageListSearchExpansionPolicy.showsRetainedQuery(isToggledOpen: true, query: "budget"))
-    }
+        #expect(MessageListSearchExpansionPolicy.shouldCollapseOnEndEditing(query: ""))
+        #expect(MessageListSearchExpansionPolicy.shouldCollapseOnEndEditing(query: " \t "))
+        #expect(!MessageListSearchExpansionPolicy.shouldCollapseOnEndEditing(query: "peanuts"))
 
-    /// An unbounded field takes its width from the reader's action icons, which
-    /// then spill back over the message list.
-    @Test("expanded search field is bounded by the reader it sits over")
-    func expandedSearchFieldIsBoundedByReaderItSitsOver() {
-        let onWideReader = MessageListSearchExpansionPolicy.expandedFieldWidth(readerWidth: 1200)
-        let onMediumReader = MessageListSearchExpansionPolicy.expandedFieldWidth(readerWidth: 560)
-        let onNarrowReader = MessageListSearchExpansionPolicy.expandedFieldWidth(readerWidth: 420)
+        #expect(!MessageListSearchExpansionPolicy.showsActiveButtonState(isToggledOpen: false, query: ""))
+        #expect(MessageListSearchExpansionPolicy.showsActiveButtonState(isToggledOpen: true, query: ""))
+        #expect(MessageListSearchExpansionPolicy.showsActiveButtonState(isToggledOpen: false, query: "peanuts"))
 
-        #expect(onWideReader == MessageListSearchExpansionPolicy.maximumFieldWidth)
-        // 560 - 380 reserved for the rest of the cluster.
-        #expect(onMediumReader == 180)
-        // Past the floor the field stops shrinking; the reader's own minimum
-        // width is what keeps this case rare.
-        #expect(onNarrowReader == MessageListSearchExpansionPolicy.minimumFieldWidth)
-    }
-
-    /// When the cluster condenses, four buttons leave the section, so the
-    /// expanded field may take that width back instead of overflowing.
-    @Test("condensed clusters reserve less width beside the expanded field")
-    func condensedClustersReserveLessWidth() {
-        let full = MessageListSearchExpansionPolicy.reservedClusterWidth(isCondensed: false)
-        let condensed = MessageListSearchExpansionPolicy.reservedClusterWidth(isCondensed: true)
-
-        #expect(full == 430)
-        #expect(condensed < full)
-
-        let fieldOnCondensedNarrowReader = MessageListSearchExpansionPolicy.expandedFieldWidth(
-            readerWidth: 480,
-            reservedClusterWidth: condensed
-        )
-        #expect(fieldOnCondensedNarrowReader > MessageListSearchExpansionPolicy.minimumFieldWidth)
+        #expect(MessageListSearchExpansionPolicy.toolbarButtonAction(isToggledOpen: false, query: "") == .openAndFocus)
+        #expect(MessageListSearchExpansionPolicy.toolbarButtonAction(isToggledOpen: true, query: "") == .collapse)
+        #expect(MessageListSearchExpansionPolicy.toolbarButtonAction(isToggledOpen: true, query: "peanuts") == .focus)
+        #expect(MessageListSearchExpansionPolicy.toolbarButtonAction(isToggledOpen: false, query: "peanuts") == .focus)
     }
 
     @MainActor

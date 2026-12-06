@@ -17,6 +17,20 @@
 - Skipped: full `BrevMail` snapshot suite on host (CI runs it on pinned runners); live `screencapture` of the standalone test app (terminal lacks Screen Recording permission; verified rendered pixels in-process via hosted `NSWindow` `cacheDisplay`).
 - Next: open PR targeting `main`, then implement A2 collapsible in-pane mail-list search bar on a separate branch.
 
+## 2026-12-06 — Agent — macOS collapsible in-pane message-list search bar (A2)
+
+- Goal: Henrik noticed during macOS Nightly dogfooding that the Search field sat in the reader toolbar while scope pills, filters, and results sat in the mail list column, creating spatial disconnect and a duplicate query/clear row. He chose Option A2 (collapsible in-pane search bar over the mail list triggered by `🔍` beside Filter or Option-Command-F).
+- Changed:
+  - Moved the macOS search trigger from `toolbarDetailChrome` into `toolbarList`, grouped compactly alongside `MailboxFilterMenu` in one flat `ToolbarItem` (`listTrailingToolbarControls`) so both icons stay strictly inside the list column's toolbar section even on narrow windows.
+  - Added `macListSearchBar` at the top of `messageListPane` on macOS, mounting a full-width `MessageListSearchField` whenever toggled open or holding a non-empty query (including programmatic searches such as "Show all from sender", without stealing list keyboard focus).
+  - Updated `MessageListSearchExpansionPolicy` and `MessageListSearchField` (`onBeginEditing`, `onEndEditing`, `onCancel` on Escape when empty): active queries stay open while clicking/reading results, while clicking away or pressing Escape on an empty bar collapses it back to a clean list at rest; removed reader-width search sizing math.
+  - Replaced `MessageListView`'s redundant query/clear summary row with a shared compact `MailSearchResultCountRow` beneath `MailSearchOptionsBar` in both `MessageListView` and `UnifiedInboxListView`.
+  - Updated `ReaderToolbarSnapshotTests` baselines (`wide` and `narrow`) and added `MacListSearchBarTests` covering Escape behavior, toolbar section placement, and in-pane list-column geometry.
+- Verification:
+  - Red → green in `MessageListSearchDebouncePolicyTests` (`48/48` across search policy, toolbar policy, and single-key shortcuts), `MacListSearchBarTests` (`2/2`), compare-mode `ReaderToolbarSnapshotTests` (`2/2`), visual inspection of rendered dark-mode active search + wide/narrow toolbars, isolated macOS app build (`--build-only --isolated-mock-content-qa`), `scripts/format.sh`, and `scripts/lint.sh`.
+- Skipped: iOS runtime tests (all UI edits are `#if os(macOS)` except removing the macOS-only duplicate summary row; CI verifies iOS builds and tests).
+- Next: open PR targeting `main` alongside PR #416 (full-window transparency fix).
+
 ## 2026-12-06 — Agent — flaky MCP approval test kept `main` red
 
 - Goal: the Build run on `main` `e27c417d` failed in `test (BrevMail)`, so the nightly kept shipping `940b0bb8`, the newest green commit. Fix the failing test.

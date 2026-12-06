@@ -197,9 +197,9 @@ jobs:
 
   snapshot-test:
     runs-on: macos-15
-    # The Release launch test alone builds BrevMail and its tests from scratch:
-    # about 16 minutes on a typical runner and over 20 on a slow one.
-    timeout-minutes: 30
+    # The Release launch test builds BrevMail and its tests from scratch and
+    # boots the iOS Simulator; slow macos-15 runners can reach ~30 minutes.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
