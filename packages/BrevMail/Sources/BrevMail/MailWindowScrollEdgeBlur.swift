@@ -123,18 +123,17 @@ private struct MailToolbarScrollUnderModifier: ViewModifier {
             .padding(.top, -toolbarHeight)
             .overlay(alignment: .top) {
                 if toolbarHeight > 0 {
-                    // Lightweight theme-colored scrim avoids a live `.withinWindow`
-                    // CABackdropLayer sampling the scrolling NSTableView/WKWebView
-                    // offscreen on every scroll frame.
-                    LinearGradient(
-                        stops: [
-                            .init(color: theme.bgPrimary.color, location: 0.0),
-                            .init(color: theme.bgPrimary.color.opacity(reduceTransparency ? 1.0 : 0.92), location: 0.72),
-                            .init(color: theme.bgPrimary.color.opacity(reduceTransparency ? 1.0 : 0.0), location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    Group {
+                        if reduceTransparency {
+                            theme.bgPrimary.color
+                        } else {
+                            // Blur only: a theme-colored gradient paints the top
+                            // toolbar band a different colour from translucent panes
+                            // (especially over bright backgrounds) and smudges light
+                            // HTML emails scrolling beneath the toolbar.
+                            MailWindowScrollEdgeBlur(fade: .bottom)
+                        }
+                    }
                     .frame(height: toolbarHeight)
                     .offset(y: -toolbarHeight)
                     .allowsHitTesting(false)
@@ -159,8 +158,13 @@ private struct MailListHeaderModifier<Header: View>: ViewModifier {
                 header
                     .frame(maxWidth: .infinity)
                     .background {
-                        theme.bgPrimary.color.opacity(reduceTransparency ? 1.0 : 0.94)
-                            .allowsHitTesting(false)
+                        if reduceTransparency {
+                            theme.bgPrimary.color
+                                .allowsHitTesting(false)
+                        } else {
+                            MailWindowScrollEdgeBlur(fade: .none)
+                                .allowsHitTesting(false)
+                        }
                     }
             }
             .mailToolbarScrollUnder()
@@ -226,17 +230,27 @@ struct MailListTitle: View {
 /// the window-server vibrancy under translucent panes; AppKit views injected
 /// as siblings into `window.contentView` never composite at all; and SwiftUI
 /// `scrollEdgeEffectStyle(.soft)` never engages with this window's chrome.
+/// Which edge of the scroll-edge blur band fades smoothly to clear.
+enum MailScrollEdgeBlurFade: Equatable {
+    /// Full blur at the top, fading smoothly to clear at the bottom (top toolbar band).
+    case bottom
+    /// Clear at the top, fading smoothly to full blur at the bottom (bottom floating bar).
+    case top
+    /// Uniform blur across the entire band (sticky headers behind controls).
+    case none
+}
+
 struct MailWindowScrollEdgeBlur: NSViewRepresentable {
-    var fadesAtBottom = true
+    var fade: MailScrollEdgeBlurFade = .bottom
 
     func makeNSView(context: Context) -> MailScrollEdgeBlurView {
         let view = MailScrollEdgeBlurView()
-        view.setFadesAtBottom(fadesAtBottom)
+        view.setFade(fade)
         return view
     }
 
     func updateNSView(_ nsView: MailScrollEdgeBlurView, context: Context) {
-        nsView.setFadesAtBottom(fadesAtBottom)
+        nsView.setFade(fade)
     }
 }
 
@@ -264,24 +278,31 @@ struct MailScrollEdgeBlurRetryState {
 final class MailScrollEdgeBlurView: NSView {
     /// Height of the band content visibly scrolls under.
     static let bandHeight: CGFloat = 52
-    /// Fraction of the band, from the top, at full strength before the fade.
+    /// Fraction of the band, from the anchored edge, at full strength before the fade.
     private static let fadeStart: CGFloat = 0.35
     /// Gaussian radius. Small on purpose: a large radius drags distant bright
     /// rows into the band, which reads as a glow.
     private static let blurRadius: CGFloat = 10
 
     private let effectView = NSVisualEffectView()
-    private var fadesAtBottom = true
+    private var fade: MailScrollEdgeBlurFade = .bottom
+
+    func setFade(_ newFade: MailScrollEdgeBlurFade) {
+        guard fade != newFade else { return }
+        fade = newFade
+        effectView.maskImage = Self.maskImage(for: newFade)
+    }
 
     func setFadesAtBottom(_ fades: Bool) {
-        guard fadesAtBottom != fades else { return }
-        fadesAtBottom = fades
-        effectView.maskImage = fades ? Self.fadeMaskImage() : nil
+        setFade(fades ? .bottom : .none)
     }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        // Stay hidden until the stock material's tint sublayers are stripped so
+        // an unreduced `.fullScreenUI` band never flashes dark on mount.
+        isHidden = true
 
         effectView.blendingMode = .withinWindow
         effectView.material = .fullScreenUI
@@ -295,12 +316,12 @@ final class MailScrollEdgeBlurView: NSView {
         // material machinery applies to the backdrop itself. The image is
         // resizable with fixed cap insets so AppKit does not re-request it on
         // every resize.
-        effectView.maskImage = Self.fadeMaskImage()
+        effectView.maskImage = Self.maskImage(for: fade)
     }
 
     /// A 1pt-wide gradient strip: opaque from the top through `fadeStart`,
     /// fading to clear at the bottom of the band.
-    private static let cachedFadeMaskImage: NSImage = {
+    private static let cachedBottomFadeMaskImage: NSImage = {
         let size = NSSize(width: 1, height: bandHeight)
         let image = NSImage(size: size, flipped: true) { rect in
             guard let gradient = NSGradient(
@@ -316,8 +337,30 @@ final class MailScrollEdgeBlurView: NSView {
         return image
     }()
 
-    private static func fadeMaskImage() -> NSImage {
-        cachedFadeMaskImage
+    /// A 1pt-wide gradient strip: clear at the top, fading to opaque at the
+    /// bottom of the band for floating bottom docks.
+    private static let cachedTopFadeMaskImage: NSImage = {
+        let size = NSSize(width: 1, height: bandHeight)
+        let image = NSImage(size: size, flipped: true) { rect in
+            guard let gradient = NSGradient(
+                colorsAndLocations:
+                (.black.withAlphaComponent(0), 0),
+                (.black, 1 - fadeStart),
+                (.black, 1)
+            ) else { return false }
+            gradient.draw(in: rect, angle: 90)
+            return true
+        }
+        image.resizingMode = .stretch
+        return image
+    }()
+
+    private static func maskImage(for fade: MailScrollEdgeBlurFade) -> NSImage? {
+        switch fade {
+        case .bottom: cachedBottomFadeMaskImage
+        case .top: cachedTopFadeMaskImage
+        case .none: nil
+        }
     }
 
     @available(*, unavailable)
