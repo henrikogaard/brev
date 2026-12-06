@@ -1463,8 +1463,9 @@ public struct FolderSidebar: View {
                 }
                 .buttonStyle(.plain)
                 .id(SidebarKeyboardItem.favorite(favorite.id))
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isButton)
+                // Label the Button itself, like folder rows: wrapping it in a
+                // new element (children: .ignore) dropped its press action, so
+                // VoiceOver could not open All Inboxes.
                 .accessibilityLabel([favorite.title, favorite.subtitle].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityValue(favorite.count > 0 ? favorite.countDescription : "")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])

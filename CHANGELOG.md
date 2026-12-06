@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: with more than one account, marking several messages read or unread, or moving them, could change the wrong account's unread count. Accounts share folders such as Inbox, and the change went to the first account that had the folder. It now goes to the account shown in the list, and is skipped rather than guessed when the account is unknown; the next refresh corrects it (#281).
+- Fixed: in sample-mail (demo) mode on macOS and iOS, Brev opened on the work Inbox while the sidebar showed the private account, with no mailbox selected. The background retention pass switched the sample mailbox and cleared the selection (#281).
+- Fixed: VoiceOver could not open All Inboxes and other Favorites in the Mac sidebar; the rows had a label but no press action (#281).
 - Brev has a new icon: a metal origami paper plane (#408). It shows a light version in light mode and a dark version in dark mode on macOS and iOS; tinted and clear modes show the plane alone, and macOS 14–15 and iOS 17 show the light plane. Nightly sets the same plane on an indigo background. The sign-in screen shows the same plane.
 - The app-icon picker (Frost, Smoke, Obsidian) is gone from Settings. An earlier choice, including an iOS alternate icon, falls back to the new icon, and settings backups that contain one still import.
 - macOS looks like Brev rather than Apple Mail (#405):

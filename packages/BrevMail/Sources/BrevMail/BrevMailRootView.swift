@@ -7712,12 +7712,13 @@ public struct BrevMailRootView: View {
                 didChange = true
             }
         }
-        let sectionIndex: Int? = if let sourceID {
-            sourceSections.firstIndex(where: { $0.id == sourceID })
-        } else {
-            sourceSections.firstIndex(where: { $0.folders.contains { $0.id == folderID } })
-        }
-        if let index = sectionIndex {
+        let targetSourceID = UnreadCountReconciler.targetSourceID(
+            folderID: folderID,
+            sourceID: sourceID,
+            selectedSourceID: navigation.selectedSourceID,
+            sections: sourceSections
+        )
+        if let targetSourceID, let index = sourceSections.firstIndex(where: { $0.id == targetSourceID }) {
             let section = sourceSections[index]
             let updatedSectionFolders = unreadCountReconciler.apply(
                 folderID: folderID,

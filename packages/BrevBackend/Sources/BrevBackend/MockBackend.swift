@@ -148,6 +148,52 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
         await store.emit(.folderRefreshed(folderID: folder.id))
     }
 
+    // Work for one source must not switch the active mailbox: the switch emits
+    // `.mailboxChanged`, which resets the user's selection. The mock keeps no
+    // body cache, so retention only validates the source.
+
+    /// Validates the source without switching mailboxes; the mock has no body cache to prune.
+    public func applyRetention(
+        folderID: Folder.ID,
+        sourceID: MailSourceID,
+        retentionDays: Int?,
+        keepsBodies: Bool
+    ) async throws {
+        _ = try await mailboxID(for: sourceID)
+    }
+
+    /// Validates the source without switching mailboxes; the mock has no body cache to prune.
+    public func applyRetention(
+        folderID: Folder.ID,
+        sourceID: MailSourceID,
+        retentionDays: Int?,
+        keepsBodies: Bool,
+        keepingMessageIDs: Set<MessageHeader.ID>
+    ) async throws {
+        _ = try await mailboxID(for: sourceID)
+    }
+
+    /// Lists one source's folder without switching the active mailbox.
+    public func enumerateMessages(
+        in folder: Folder,
+        sourceID: MailSourceID,
+        pageToken: String?
+    ) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await messages(in: folder, sourceID: sourceID, pageToken: pageToken)
+    }
+
+    /// Validates the source without switching mailboxes; the mock has no original bytes to export.
+    public func rawMessageData(for messageID: String, sourceID: MailSourceID) async throws -> Data {
+        _ = try await mailboxID(for: sourceID)
+        return try await rawMessageData(for: messageID)
+    }
+
+    /// Returns the sample invite for one source without switching mailboxes.
+    public func calendarEvent(from attachmentID: String, sourceID: MailSourceID) async throws -> CalendarEvent {
+        _ = try await mailboxID(for: sourceID)
+        return try await calendarEvent(from: attachmentID)
+    }
+
     public func refresh(folder: Folder) async throws {
         await store.emit(.folderRefreshed(folderID: folder.id))
     }
