@@ -796,7 +796,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         }
         if pageToken == nil || cacheOffset != nil {
             let offset = max(0, cacheOffset ?? 0)
-            let cached = try await store.messages(accountID: account.id, labelID: folder.id,
+            let queryLabelID = (folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL")
+                ? "ALL_MAIL"
+                : folder.id
+            let cached = try await store.messages(accountID: account.id, labelID: queryLabelID,
                                                   offset: offset, limit: Self.pageSize + 1)
             let complete = try await store.accountState(accountID: account.id)?.lastFullSyncAt != nil
             if !cached.isEmpty || complete {
@@ -1555,8 +1558,12 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         ].contains(error.code)
     }
 
-    private func applyStoreDelta(_ delta: GmailStoreDelta) async throws {
-        let shouldAdjustCatalogCounts = (!delta.upsertedMessages.isEmpty || !delta.removedMessageIDs.isEmpty)
+    private func applyStoreDelta(
+        _ delta: GmailStoreDelta,
+        adjustsServerLabelCounts: Bool = false
+    ) async throws {
+        let shouldAdjustCatalogCounts = adjustsServerLabelCounts
+            && (!delta.upsertedMessages.isEmpty || !delta.removedMessageIDs.isEmpty)
             && lock.withLock { labelCatalog.contains { $0.messagesUnread != nil || $0.messagesTotal != nil } }
         var previousLabelsByMessageID: [String: Set<String>] = [:]
         if shouldAdjustCatalogCounts {
@@ -2684,7 +2691,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                     throw MailBackendError.notSupported(.providerAPI)
                 }
                 try await client.deleteMessage(id: messageID)
-                try await applyStoreDelta(GmailStoreDelta(accountID: account.id, removedMessageIDs: [messageID]))
+                try await applyStoreDelta(
+                    GmailStoreDelta(accountID: account.id, removedMessageIDs: [messageID]),
+                    adjustsServerLabelCounts: true
+                )
                 evictCachedBodySearchText(messageIDs: [messageID])
             } else {
                 _ = try await client.trashMessage(id: messageID)
@@ -3323,7 +3333,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                     .union(add)
                 upserted.append(Self.message(current, labels: labels.sorted()))
             }
-            try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: upserted))
+            try await applyStoreDelta(
+                GmailStoreDelta(accountID: account.id, upsertedMessages: upserted),
+                adjustsServerLabelCounts: true
+            )
         }
     }
 
@@ -3339,7 +3352,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             ))
         }
         if !upserted.isEmpty {
-            try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: upserted))
+            try await applyStoreDelta(
+                GmailStoreDelta(accountID: account.id, upsertedMessages: upserted),
+                adjustsServerLabelCounts: true
+            )
         }
     }
 
@@ -3423,7 +3439,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         var unreadDeltas: [String: Int] = [:]
         var totalDeltas: [String: Int] = [:]
         for message in delta.upsertedMessages {
-            let oldLabels = previousLabelsByMessageID[message.id] ?? []
+            // Only adjust server totals for messages whose pre-mutation label
+            // set was already known locally; never treat a newly cached older
+            // server message as a newly delivered message.
+            guard let oldLabels = previousLabelsByMessageID[message.id] else { continue }
             let newLabels = Set(message.labelIDs)
             let wasUnread = oldLabels.contains("UNREAD")
             let isUnread = newLabels.contains("UNREAD")

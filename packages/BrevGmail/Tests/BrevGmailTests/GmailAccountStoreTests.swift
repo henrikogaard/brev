@@ -667,6 +667,13 @@ struct GmailAccountStoreTests {
             // ALL_MAIL excludes TRASH and SPAM messages.
             #expect(counts["ALL_MAIL"] == GmailLabelCount(unread: 0, total: 3))
             #expect(try await store.labelCounts(accountID: "other").isEmpty)
+
+            // Synthetic ALL_MAIL cached paging returns non-Trash/non-Spam messages in order.
+            let allMailPage1 = try await store.messages(accountID: "acct-1", labelID: "ALL_MAIL", offset: 0, limit: 2)
+            let allMailPage2 = try await store.messages(accountID: "acct-1", labelID: "ALL_MAIL", offset: 2, limit: 2)
+            #expect(Set((allMailPage1 + allMailPage2).map(\.id)) == ["m1", "m2", "m3"])
+            #expect(allMailPage1.count == 2)
+            #expect(allMailPage2.count == 1)
         }
     }
 

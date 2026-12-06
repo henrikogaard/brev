@@ -8,14 +8,28 @@
   - Across `BrevMail`, archive destination lookups searched only for `role == .archive` instead of falling back to `.allMail` on label-based providers (`capabilities.contains(.labels)`).
   - `GmailAPIBackend.remoteMessages(in:)` passed `labelID: "ALL_MAIL"`, which Gmail API rejects (unfiltered `labelID: nil` is required for All Mail).
 - Changed:
-  - `BrevGmail`: added `GmailLabelCount` + `GmailAccountStore.labelCounts(accountID:)` (indexed SQLite query on `gmail_message_labels` + `InMemoryGmailAccountStore`), added best-effort `labels.get` hydration for `INBOX`, `DRAFT`, `SPAM`, and `STARRED` in `GmailSyncReconciler` (preserving cached counts on no-op delta polls), synthesized `Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)` in `GmailAPIBackend.folders()`, passed `labelID: nil` for All Mail remote fetches, accepted `.archive` alongside `.allMail` in `moveLabelChanges`, and updated `labelCatalog` unread/total counts incrementally on local mutations (`applyStoreDelta`).
+  - `BrevGmail`: added `GmailLabelCount` + `GmailAccountStore.labelCounts(accountID:)` (indexed SQLite query on `gmail_message_labels` + `InMemoryGmailAccountStore`), added best-effort `labels.get` hydration for `INBOX`, `DRAFT`, `SPAM`, and `STARRED` in `GmailSyncReconciler` (preserving cached counts on no-op delta polls), synthesized `Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)` in `GmailAPIBackend.folders()`, handled synthetic `ALL_MAIL` in both cached (`SQLiteGmailAccountStore` + `GmailAccountStore` default `messages(...)` excluding `TRASH`/`SPAM`) and remote (`labelID: nil`) paging paths, accepted `.archive` alongside `.allMail` in `moveLabelChanges`, and scoped `labelCatalog` unread/total count adjustments strictly to confirmed local mutations (`adjustsServerLabelCounts: true`) so cache fills never inflate hydrated counts.
   - `BrevMail`: added `MailArchiveFolderPolicy.resolve(in:capabilities:)` (preferring `.archive`, falling back to `.allMail` for `.labels` providers or `[Gmail]/...` IMAP All Mail while continuing to reject ordinary IMAP `"All"` folders) and wired it across `BrevMailRootView`, `MessageListView`, `MessageDetailView`, `ThreadConversationView`, `UnifiedInboxListView`, `UnifiedInboxPagination`, `UnifiedInboxSearch`, `FocusedMailValues`, `MailboxActionAgentPlanner`, `SavedSearchMessageLoader`, and `SubscriptionsView`.
 - Verification:
-  - `swift test --package-path packages/BrevGmail` (229/229 passed, including new `labelCounts`, `getLabel` hydration/no-op preservation, synthetic `ALL_MAIL`, remote `labelID: nil`, and live `setRead` count tests).
+  - `swift test --package-path packages/BrevGmail` (including SQLite/in-memory `labelCounts`, cached `ALL_MAIL` paging after full sync, `getLabel` hydration/no-op preservation, synthetic `ALL_MAIL`, remote `labelID: nil`, live `setRead` count updates, and cache-fill non-inflation tests).
   - `swift test --package-path packages/BrevMail --filter "MailArchiveFolderPolicyTests|AssistantDestinationTests|MailMessageCommandActionsTests"`.
   - `scripts/format.sh` and `scripts/lint.sh`.
 - Skipped: live Google Workspace OAuth verification in CI (no credentials in sandbox); verified API request shapes and store counts via unit tests.
-- Next: open PR targeting `main`, then fix `AppSession.refreshLocalFolders` race on PR #419 and build PR B (sidebar Smart Views + polish) and PR C (scroll & search performance).
+- Next: merge once CI passes.
+
+## 2026-12-06 — Agent — right-sidebar recent-mail selection fix
+
+- Goal: Henrik reported during macOS Nightly dogfooding that selecting a message/thread and clicking an earlier mail from the right-hand Sender sidebar highlighted the target row in the list while blanking both the reader and the right sidebar to "No message selected".
+- Found: `BrevMailRootView.openMailContextMessage(_:)` unconditionally called `navigation.selectFolder(item.folderID, in: sourceID)`, which cleared `navigation.currentFolderHeaders = []`. When the clicked message belonged to the already-open folder (e.g. Inbox), `(selectedSourceID, selectedFolderID)` did not change, so `MessageListView`'s `.task(id:)` never reloaded and `navigation.selectedHeader` stayed `nil`.
+- Changed:
+  - Carried the full `header: MessageHeader?` on `SenderContextRecentItem` (populated by `SenderContextSnapshotBuilder.make`).
+  - Added `MailNavigationState.openContextMessage(folderID:in:messageID:resolvedHeader:)` to keep `currentFolderHeaders` intact on same-folder selections, append off-page headers via `restoreMovedSelection`, stay in virtual collections (`All Inboxes`) when already loaded, preserve `resolvedHeader` across cross-folder reloads, and force a reload on uncached same-folder fallbacks.
+  - Updated `BrevMailRootView.openMailContextMessage(_:)` to resolve existing/item/cached headers before calling `navigation.openContextMessage(...)` (and open the compact reader on iOS).
+- Verification:
+  - Red → green in `SenderContextModelTests` (`builderRetainsFullHeaderOnRecentItems`, `openContextMessagePreservesReaderAndHeaders`), plus `SenderContextLoaderTests`, `SenderContextRecentPolicyTests`, and `BrevHandoffActivityTests`.
+  - `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check`.
+- Skipped: `MailContextColumnSnapshotTests` on host (macOS 27.2 host differs from macOS 26.x pinned snapshot baselines; CI verifies `snapshot-macos`).
+- Next: open PR targeting `main`, then fix the macOS toolbar scroll-edge gradient on translucent / white-backed windows.
 
 ## 2026-12-06 — Agent — macOS full-window transparency fix
 

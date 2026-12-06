@@ -9120,14 +9120,55 @@ public struct BrevMailRootView: View {
     }
 
     private func openMailContextMessage(_ item: SenderContextRecentItem) {
-        if let sourceID = item.sourceID ?? navigation.selectedSourceID {
-            navigation.selectFolder(item.folderID, in: sourceID)
-        } else {
-            navigation.selectFolder(item.folderID, in: nil)
-            navigation.currentFolderHeaders = []
+        let targetSourceID = item.sourceID ?? navigation.selectedSourceID
+        let existingHeader = navigation.selectedSourceID == targetSourceID
+            ? navigation.currentFolderHeaders.first(where: { $0.id == item.id && $0.folderID == item.folderID })
+            : nil
+
+        if let resolvedHeader = existingHeader ?? item.header {
+            navigation.openContextMessage(
+                folderID: item.folderID,
+                in: targetSourceID,
+                messageID: item.id,
+                resolvedHeader: resolvedHeader
+            )
+            #if os(iOS)
+            if horizontalSizeClass == .compact {
+                openCompactReader(resolvedHeader)
+            }
+            #endif
+            return
         }
-        navigation.selectedMessageID = item.id
-        navigation.endSelection()
+
+        let targetBackend = targetSourceID.map { backend(for: $0) } ?? selectedBackend
+        let initialSourceID = navigation.selectedSourceID
+        let initialFolderID = navigation.selectedFolderID
+        let initialMessageID = navigation.selectedMessageID
+        let initialSelectionRevision = navigation.readerSelectionRevision
+
+        Task { @MainActor in
+            let cachedHeader = await targetBackend
+                .extensionService(CachedMessageHeaderProviding.self)?
+                .cachedMessageHeader(messageID: item.id, folderID: item.folderID)
+            guard navigation.selectedSourceID == initialSourceID,
+                  navigation.selectedFolderID == initialFolderID,
+                  navigation.selectedMessageID == initialMessageID,
+                  navigation.readerSelectionRevision == initialSelectionRevision
+            else {
+                return
+            }
+            navigation.openContextMessage(
+                folderID: item.folderID,
+                in: targetSourceID,
+                messageID: item.id,
+                resolvedHeader: cachedHeader
+            )
+            #if os(iOS)
+            if horizontalSizeClass == .compact, let cachedHeader {
+                openCompactReader(cachedHeader)
+            }
+            #endif
+        }
     }
 
     private func showAllMailFromSender(_ email: String) {

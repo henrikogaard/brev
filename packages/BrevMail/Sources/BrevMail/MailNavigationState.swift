@@ -786,6 +786,69 @@ public final class MailNavigationState {
         }
     }
 
+    /// Opens a message selected from the right-hand Sender / Mailbox Chat sidebar
+    /// without wiping already-loaded headers for the visible folder or leaving the
+    /// reading pane empty while a folder reloads.
+    func openContextMessage(
+        folderID: Folder.ID,
+        in sourceID: MailSourceID?,
+        messageID: MessageHeader.ID,
+        resolvedHeader: MessageHeader?
+    ) {
+        let isUnfiltered = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && mailboxFilter == .none
+
+        // If the user is browsing a virtual collection (e.g. All Inboxes) and the
+        // clicked message is already loaded in the current source's header buffer,
+        // switch directly without leaving the collection.
+        if let resolvedHeader,
+           let sourceID,
+           selectedCollectionFolderID != nil,
+           isUnfiltered,
+           selectedSourceID == sourceID,
+           selectedFolderID == folderID,
+           currentFolderHeaders.contains(where: { $0.id == resolvedHeader.id }) {
+            endSelection()
+            presentedSheet = nil
+            restoreMovedSelection(resolvedHeader, in: sourceID, headers: currentFolderHeaders)
+            return
+        }
+
+        let wasSameVisibleFolder = selectedSourceID == sourceID
+            && selectedFolderID == folderID
+            && selectedCollectionFolderID == nil
+            && isUnfiltered
+
+        endSelection()
+        searchText = ""
+        presentedSheet = nil
+        mailboxFilter = .none
+        selectedCollectionFolderID = nil
+        searchOriginSourceFolderID = nil
+
+        if let resolvedHeader {
+            if wasSameVisibleFolder, !currentFolderHeaders.isEmpty {
+                var headers = currentFolderHeaders
+                if !headers.contains(where: { $0.id == resolvedHeader.id }) {
+                    headers.append(resolvedHeader)
+                }
+                restoreMovedSelection(resolvedHeader, in: sourceID, headers: headers)
+            } else {
+                selectedSourceID = sourceID
+                selectedFolderID = folderID
+                restoreMovedSelection(resolvedHeader, in: sourceID, headers: [resolvedHeader])
+                requestReload()
+            }
+            return
+        }
+
+        selectFolder(folderID, in: sourceID)
+        selectedMessageID = messageID
+        if wasSameVisibleFolder {
+            requestReload()
+        }
+    }
+
     /// Mutate a header in `currentFolderHeaders` in place. Used by
     /// optimistic updates (mark read, toggle flag) so the list
     /// reflects the change without re-fetching.

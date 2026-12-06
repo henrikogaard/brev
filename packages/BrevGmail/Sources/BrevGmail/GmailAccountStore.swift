@@ -935,8 +935,14 @@ public extension GmailAccountStore {
     /// Default projection for in-memory/custom stores; SQLite overrides with an indexed query.
     func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
         guard limit > 0 else { return [] }
+        let isAllMail = labelID.uppercased() == "ALL_MAIL"
         return try await Array(messages(accountID: accountID)
-            .filter { $0.labelIDs.contains(labelID) }
+            .filter { message in
+                if isAllMail {
+                    return !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
+                }
+                return message.labelIDs.contains(labelID)
+            }
             .sorted(by: GmailMessageDateOrdering.isOrderedBefore)
             .dropFirst(max(0, offset))
             .prefix(limit))

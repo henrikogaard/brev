@@ -193,18 +193,29 @@ struct GmailAPIMutationTests {
         let afterArchiveLabels = try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1")
         #expect(Set(afterArchiveLabels) == ["UNREAD", "label-work"])
 
-        // When hydrated server counts are present in the label catalog, marking read decrements unread immediately.
+        // When hydrated server counts are present in the label catalog, marking read decrements unread immediately,
+        // while hydrating an uncached older message into the local cache must NOT inflate hydrated counts.
+        let uncachedOlder = GmailMessage(
+            id: "m-older",
+            threadID: "t-older",
+            labelIDs: ["INBOX", "UNREAD", "label-work"],
+            snippet: "Older server message"
+        )
         let hydratedStore = InMemoryGmailAccountStore()
         try await hydratedStore.replaceSnapshot(GmailAccountSnapshot(
             accountID: Self.account.id,
-            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            state: GmailAccountState(
+                accountID: Self.account.id,
+                emailAddress: Self.account.emailAddress,
+                lastFullSyncAt: Date()
+            ),
             labels: [
                 GmailLabel(id: "INBOX", name: "Inbox", type: "system", messagesTotal: 50, messagesUnread: 12),
                 GmailLabel(id: "label-work", name: "Work", type: "user", messagesTotal: 10, messagesUnread: 4)
             ],
             messages: [m1]
         ))
-        let hydratedClient = MutationClient(messages: [m1])
+        let hydratedClient = MutationClient(messages: [m1, uncachedOlder])
         let hydratedBackend = GmailAPIBackend(
             account: Self.account,
             transport: hydratedClient,
@@ -213,6 +224,21 @@ struct GmailAPIMutationTests {
             grantedScopes: ["https://mail.google.com/"]
         )
         try await hydratedBackend.connect()
+
+        // Completed full sync serves synthetic ALL_MAIL from cache without requiring a literal ALL_MAIL label.
+        let cachedAllMailPage = try await hydratedBackend.messages(
+            in: Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail),
+            pageToken: nil
+        )
+        #expect(cachedAllMailPage.headers.map(\.id) == ["m1"])
+
+        // Hydrating an uncached older message via body / remote read must not inflate hydrated counts.
+        _ = try await hydratedBackend.body(for: uncachedOlder.id)
+        let afterCacheFillFolders = try await hydratedBackend.folders()
+        #expect(afterCacheFillFolders.first { $0.id == "INBOX" }?.unreadCount == 12)
+        #expect(afterCacheFillFolders.first { $0.id == "INBOX" }?.totalCount == 50)
+        #expect(afterCacheFillFolders.first { $0.id == "label-work" }?.unreadCount == 4)
+
         try await hydratedBackend.setRead(true, for: ["m1"])
         let hydratedFolders = try await hydratedBackend.folders()
         #expect(hydratedFolders.first { $0.id == "INBOX" }?.unreadCount == 11)

@@ -232,6 +232,162 @@ struct SenderContextModelTests {
     }
     #endif
 
+    @Test("builder retains the full header on recent items for zero-flash navigation")
+    func builderRetainsFullHeaderOnRecentItems() {
+        let selected = Self.makeHeader(
+            id: "m-2",
+            fromName: "GitHub",
+            fromEmail: "noreply@github.com",
+            subject: "Repository transfer (divetools)",
+            date: Self.date(day: 2),
+            folderID: "INBOX"
+        )
+        let earlier = Self.makeHeader(
+            id: "m-1",
+            fromName: "GitHub",
+            fromEmail: "noreply@github.com",
+            subject: "Repository transfer (catchlog)",
+            date: Self.date(day: 1),
+            folderID: "INBOX"
+        )
+
+        let snapshot = SenderContextSnapshotBuilder.make(
+            from: selected,
+            matchingHeaders: [selected, earlier],
+            contactDisplayName: nil,
+            folderNameByID: ["INBOX": "Inbox"]
+        )
+
+        #expect(snapshot.recent.first { $0.id == earlier.id }?.header == earlier)
+    }
+
+    @Test("opening an earlier mail from the right sidebar preserves headers and reader selection")
+    @MainActor
+    func openContextMessagePreservesReaderAndHeaders() {
+        let sourceID = MailSourceID(accountID: "acct-1", mailboxID: "primary")
+        let latest = MessageHeader(
+            id: "m-latest",
+            threadID: "thread-shared",
+            folderID: "INBOX",
+            from: Correspondent(name: "GitHub", email: "noreply@github.com"),
+            subject: "Repository transfer (divetools)",
+            snippet: "Latest message",
+            date: Self.date(day: 5)
+        )
+        let earlierInSameFolder = MessageHeader(
+            id: "m-earlier",
+            threadID: "thread-shared",
+            folderID: "INBOX",
+            from: Correspondent(name: "GitHub", email: "noreply@github.com"),
+            subject: "Repository transfer (catchlog)",
+            snippet: "Earlier message in same folder",
+            date: Self.date(day: 4)
+        )
+        let offPageInSameFolder = Self.makeHeader(
+            id: "m-old-inbox",
+            fromName: "GitHub",
+            fromEmail: "noreply@github.com",
+            subject: "Old inbox alert",
+            date: Self.date(day: 1),
+            folderID: "INBOX"
+        )
+        let archived = Self.makeHeader(
+            id: "m-archived",
+            fromName: "GitHub",
+            fromEmail: "noreply@github.com",
+            subject: "Archived notification",
+            date: Self.date(day: 2),
+            folderID: "Archive"
+        )
+
+        // 1. Same physical folder: clicking an earlier mail keeps headers intact and updates reader.
+        let sameFolderNav = MailNavigationState()
+        sameFolderNav.selectMessage(latest, in: sourceID, headers: [latest, earlierInSameFolder])
+        let initialReload = sameFolderNav.reloadRequestID
+        sameFolderNav.openContextMessage(
+            folderID: earlierInSameFolder.folderID,
+            in: sourceID,
+            messageID: earlierInSameFolder.id,
+            resolvedHeader: earlierInSameFolder
+        )
+        #expect(sameFolderNav.selectedFolderID == "INBOX")
+        #expect(sameFolderNav.selectedMessageID == earlierInSameFolder.id)
+        #expect(sameFolderNav.readerExpansionSelectionID == earlierInSameFolder.id)
+        #expect(sameFolderNav.selectedHeader == earlierInSameFolder)
+        #expect(sameFolderNav.currentFolderHeaders.count == 2)
+        #expect(sameFolderNav.reloadRequestID == initialReload)
+
+        // 2. Same physical folder, off-page older mail: appends header without wiping visible list.
+        sameFolderNav.openContextMessage(
+            folderID: offPageInSameFolder.folderID,
+            in: sourceID,
+            messageID: offPageInSameFolder.id,
+            resolvedHeader: offPageInSameFolder
+        )
+        #expect(sameFolderNav.selectedMessageID == offPageInSameFolder.id)
+        #expect(sameFolderNav.selectedHeader == offPageInSameFolder)
+        #expect(sameFolderNav.currentFolderHeaders.count == 3)
+        sameFolderNav.replaceCurrentFolderHeaders([latest, earlierInSameFolder], selectFirstIfNeeded: true)
+        #expect(sameFolderNav.selectedHeader == offPageInSameFolder)
+
+        // 3. Different folder (Inbox -> Archive): switches folder, keeps header immediately & across reload.
+        sameFolderNav.openContextMessage(
+            folderID: archived.folderID,
+            in: sourceID,
+            messageID: archived.id,
+            resolvedHeader: archived
+        )
+        #expect(sameFolderNav.selectedFolderID == "Archive")
+        #expect(sameFolderNav.selectedMessageID == archived.id)
+        #expect(sameFolderNav.selectedHeader == archived)
+        #expect(sameFolderNav.reloadRequestID == initialReload + 1)
+        sameFolderNav.replaceCurrentFolderHeaders([offPageInSameFolder], selectFirstIfNeeded: true)
+        #expect(sameFolderNav.selectedHeader == archived)
+
+        // 4. All Inboxes: clicking another already-loaded Inbox message stays in All Inboxes.
+        let unifiedNav = MailNavigationState()
+        unifiedNav.selectUnifiedInbox()
+        unifiedNav.selectMessage(latest, in: sourceID, headers: [latest, earlierInSameFolder])
+        #expect(unifiedNav.isUnifiedInboxSelected)
+        unifiedNav.openContextMessage(
+            folderID: earlierInSameFolder.folderID,
+            in: sourceID,
+            messageID: earlierInSameFolder.id,
+            resolvedHeader: earlierInSameFolder
+        )
+        #expect(unifiedNav.isUnifiedInboxSelected)
+        #expect(unifiedNav.selectedHeader == earlierInSameFolder)
+
+        // 5. Single-account mode (sourceID == nil) switching folders updates selectedFolderID.
+        let singleAccountNav = MailNavigationState(
+            selectedSourceID: nil,
+            selectedFolderID: "INBOX",
+            selectedMessageID: latest.id,
+            currentFolderHeaders: [latest]
+        )
+        singleAccountNav.openContextMessage(
+            folderID: archived.folderID,
+            in: nil,
+            messageID: archived.id,
+            resolvedHeader: archived
+        )
+        #expect(singleAccountNav.selectedFolderID == "Archive")
+        #expect(singleAccountNav.selectedHeader == archived)
+
+        // 6. Uncached fallback on the same folder forces a reload instead of stalling empty.
+        let uncachedNav = MailNavigationState()
+        uncachedNav.selectMessage(latest, in: sourceID, headers: [latest])
+        let beforeUncachedReload = uncachedNav.reloadRequestID
+        uncachedNav.openContextMessage(
+            folderID: "INBOX",
+            in: sourceID,
+            messageID: "m-uncached",
+            resolvedHeader: nil
+        )
+        #expect(uncachedNav.selectedMessageID == "m-uncached")
+        #expect(uncachedNav.reloadRequestID == beforeUncachedReload + 1)
+    }
+
     private static func makeHeader(
         id: String,
         fromName: String,

@@ -342,8 +342,26 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func messages(accountID: String, labelID: String, offset: Int, limit: Int) async throws -> [GmailMessage] {
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
+        let isAllMail = labelID.uppercased() == "ALL_MAIL"
         let blobs: [Data] = try withReadConnection { connection in
-            let statement = try prepare("""
+            let statement: OpaquePointer
+            if isAllMail {
+                statement = try prepare("""
+                SELECT m.message_json FROM gmail_messages AS m
+                WHERE m.account_id = ? AND NOT EXISTS (
+                    SELECT 1 FROM gmail_message_labels AS l
+                    WHERE l.account_id = m.account_id AND l.message_id = m.message_id AND l.label_id IN ('TRASH', 'SPAM')
+                )
+                ORDER BY m.internal_date DESC, m.message_id
+                LIMIT ? OFFSET ?;
+                """, on: connection)
+                defer { sqlite3_finalize(statement) }
+                bind(accountID, to: statement, at: 1)
+                sqlite3_bind_int64(statement, 2, Int64(limit))
+                sqlite3_bind_int64(statement, 3, Int64(max(0, offset)))
+                return try collectBlobRows(from: statement)
+            }
+            statement = try prepare("""
             SELECT m.message_json FROM gmail_messages AS m
             WHERE m.account_id = ? AND EXISTS (
                 SELECT 1 FROM gmail_message_labels AS l
