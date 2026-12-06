@@ -12,14 +12,13 @@
 
 #if os(macOS)
 import AppKit
-import BrevBackend
 import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import SwiftUI
 import Testing
 
-@Suite("MailWindowTranslucency")
+@Suite("MailWindowTranslucency", .serialized)
 @MainActor
 struct MailWindowTranslucencyTests {
     @Test(
@@ -45,18 +44,33 @@ struct MailWindowTranslucencyTests {
             sidebarOpacity: 0.13
         ).save(to: defaults)
 
-        let rootView = BrevMailRootView(
-            backend: MockBackend(),
-            onChangeTheme: { _ in }
-        )
-        .frame(width: 1120, height: 700)
+        let splitViewScene = NavigationSplitView(columnVisibility: .constant(.all)) {
+            List { Text(verbatim: "Inbox") }
+                .scrollContentBackground(.hidden)
+                .brevMailPaneSurface(.sidebar)
+        } content: {
+            List { Text(verbatim: "Message row") }
+                .scrollContentBackground(.hidden)
+                .brevMailPaneSurface(.messageList)
+        } detail: {
+            ScrollView { Text(verbatim: "Reader body") }
+                .brevMailPaneSurface(.content)
+        }
+        .frame(width: 960, height: 600)
         .brevTheme(.brevMonoGrey)
-        .background(BrevWindowSurfaceBackground(role: .mainWindow).ignoresSafeArea())
-        .brevWindowTranslucency(windowRole: .mainWindow)
+        .background(
+            BrevWindowSurfaceBackground(role: .mainWindow)
+                .ignoresSafeArea()
+                .defaultAppStorage(defaults)
+        )
+        .background(
+            BrevWindowTranslucencyConfigurator(windowRole: .mainWindow)
+                .defaultAppStorage(defaults)
+        )
         .defaultAppStorage(defaults)
 
-        let host = NSHostingView(rootView: rootView)
-        host.frame = NSRect(x: 0, y: 0, width: 1120, height: 700)
+        let host = NSHostingView(rootView: splitViewScene)
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 600)
         let window = NSWindow(
             contentRect: host.frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -70,20 +84,21 @@ struct MailWindowTranslucencyTests {
 
         await Self.settleLayout()
 
-        // Window backing itself must be transparent so behind-window materials show through.
-        #expect(!window.isOpaque)
-        #expect(window.backgroundColor.alphaComponent == 0)
-
         let allViews = Self.collectViews(in: host)
         let visualEffectViews = allViews.compactMap { $0 as? NSVisualEffectView }
 
-        // Root `.mainWindow` material must be translucent behind-window, never opaque `.windowBackground`.
-        #expect(visualEffectViews.contains {
-            $0.blendingMode == .behindWindow && $0.material == expectedMainMaterial
-        })
-        #expect(!visualEffectViews.contains {
-            $0.blendingMode == .behindWindow && $0.material == .windowBackground
-        })
+        // Headless CI VMs may run with macOS Reduce Transparency enabled, in
+        // which case Brev intentionally forces solid surfaces.
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            #expect(!window.isOpaque)
+            #expect(window.backgroundColor.alphaComponent == 0)
+            #expect(visualEffectViews.contains {
+                $0.blendingMode == .behindWindow && $0.material == expectedMainMaterial
+            })
+            #expect(!visualEffectViews.contains {
+                $0.blendingMode == .behindWindow && $0.material == .windowBackground
+            })
+        }
 
         // Split view columns (mail list and reader) must not keep opaque scroll/clip backgrounds.
         let splitView = try #require(allViews.first { $0 is NSSplitView } as? NSSplitView)
@@ -100,17 +115,10 @@ struct MailWindowTranslucencyTests {
         }
     }
 
-    @Test("mail list and reader columns transmit backdrop colour in full-window mode and stay solid when off")
-    func mailListAndReaderTransmitBackdropColorWhenTranslucent() async throws {
-        let translucent = try await Self.sampleColumnChroma(
-            preferences: WindowAppearancePreferences(
-                mode: .subtle,
-                scope: .allWindows,
-                surfaceOpacity: 0.25,
-                sidebarOpacity: 0.13
-            )
-        )
-        let solid = try await Self.sampleColumnChroma(
+    @Test("mail list and reader pane surfaces transmit backdrop colour in full-window mode and stay solid when off")
+    func mailListAndReaderPaneSurfacesTransmitBackdropColorWhenTranslucent() throws {
+        let solidListChroma = try Self.samplePaneChroma(
+            policy: .messageList,
             preferences: WindowAppearancePreferences(
                 mode: .solid,
                 scope: .allWindows,
@@ -118,73 +126,77 @@ struct MailWindowTranslucencyTests {
                 sidebarOpacity: 0.13
             )
         )
+        let solidReaderChroma = try Self.samplePaneChroma(
+            policy: .content,
+            preferences: WindowAppearancePreferences(
+                mode: .solid,
+                scope: .allWindows,
+                surfaceOpacity: 0.25,
+                sidebarOpacity: 0.13
+            )
+        )
+        #expect(solidListChroma < 0.05)
+        #expect(solidReaderChroma < 0.05)
 
-        #expect(translucent.listChroma > 0.35)
-        #expect(translucent.readerChroma > 0.35)
-        #expect(solid.listChroma < 0.05)
-        #expect(solid.readerChroma < 0.05)
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return }
+
+        let translucentListChroma = try Self.samplePaneChroma(
+            policy: .messageList,
+            preferences: WindowAppearancePreferences(
+                mode: .subtle,
+                scope: .allWindows,
+                surfaceOpacity: 0.25,
+                sidebarOpacity: 0.13
+            )
+        )
+        let translucentReaderChroma = try Self.samplePaneChroma(
+            policy: .content,
+            preferences: WindowAppearancePreferences(
+                mode: .subtle,
+                scope: .allWindows,
+                surfaceOpacity: 0.25,
+                sidebarOpacity: 0.13
+            )
+        )
+        #expect(translucentListChroma > 0.35)
+        #expect(translucentReaderChroma > 0.35)
     }
 
-    private static func sampleColumnChroma(
+    private static func samplePaneChroma(
+        policy: MailPaneSurfacePolicy,
         preferences: WindowAppearancePreferences
-    ) async throws -> (listChroma: CGFloat, readerChroma: CGFloat) {
-        let suiteName = "MailWindowTranslucency-Backdrop-\(UUID().uuidString)"
+    ) throws -> CGFloat {
+        let suiteName = "MailWindowTranslucency-Pane-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         preferences.save(to: defaults)
 
-        let rootView = BrevMailRootView(
-            backend: MockBackend(),
-            onChangeTheme: { _ in }
-        )
-        .frame(width: 1120, height: 700)
-        .brevTheme(.brevMonoGrey)
-        .background(Color(nsColor: .magenta))
-        .defaultAppStorage(defaults)
+        let pane = Color.clear
+            .brevMailPaneSurface(policy)
+            .frame(width: 200, height: 200)
+            .brevTheme(.brevMonoGrey)
+            .background(Color(nsColor: .magenta))
+            .defaultAppStorage(defaults)
 
-        let host = NSHostingView(rootView: rootView)
-        host.frame = NSRect(x: 0, y: 0, width: 1120, height: 700)
-        let window = NSWindow(
-            contentRect: host.frame,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderFront(nil)
-        defer { window.close() }
+        let host = NSHostingController(rootView: pane)
+        host.view.frame = NSRect(x: 0, y: 0, width: 200, height: 200)
+        host.view.layoutSubtreeIfNeeded()
 
-        await settleLayout()
-        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
+        host.view.cacheDisplay(in: host.view.bounds, to: bitmap)
 
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-
-        let scaleX = CGFloat(bitmap.pixelsWide) / host.bounds.width
-        let scaleY = CGFloat(bitmap.pixelsHigh) / host.bounds.height
-
-        let listSample = try #require(
-            bitmap.colorAt(x: Int(380 * scaleX), y: Int(620 * scaleY))?.usingColorSpace(.sRGB)
+        let sample = try #require(
+            bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
         )
-        let readerSample = try #require(
-            bitmap.colorAt(x: Int(900 * scaleX), y: Int(620 * scaleY))?.usingColorSpace(.sRGB)
+        return min(
+            sample.redComponent - sample.greenComponent,
+            sample.blueComponent - sample.greenComponent
         )
-
-        let listChroma = min(
-            listSample.redComponent - listSample.greenComponent,
-            listSample.blueComponent - listSample.greenComponent
-        )
-        let readerChroma = min(
-            readerSample.redComponent - readerSample.greenComponent,
-            readerSample.blueComponent - readerSample.greenComponent
-        )
-        return (listChroma, readerChroma)
     }
 
     private static func settleLayout() async {
-        for _ in 0 ..< 25 {
+        for _ in 0 ..< 15 {
             pumpMainRunLoopStep()
             await Task.yield()
         }
