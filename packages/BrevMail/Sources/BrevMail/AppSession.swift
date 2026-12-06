@@ -449,6 +449,8 @@ public final class AppSession {
     public private(set) var localFolders: [Folder] = []
     /// Whether the local account has folders — drives `visibleBackends`.
     public private(set) var hasLocalFolders = false
+    private var localFoldersRefreshTask: Task<Void, Never>?
+    private var localFoldersRefreshGeneration: UInt64 = 0
 
     public var isSigningOut: Bool {
         !signingOutAccountIDs.isEmpty
@@ -1275,9 +1277,16 @@ public final class AppSession {
     /// Call after local folder create/rename/delete and after imports.
     public func refreshLocalFolders() {
         guard let localBackend else { return }
-        Task {
-            localFolders = await (try? localBackend.folders()) ?? []
-            hasLocalFolders = !localFolders.isEmpty
+        localFoldersRefreshTask?.cancel()
+        localFoldersRefreshGeneration &+= 1
+        let generation = localFoldersRefreshGeneration
+        localFoldersRefreshTask = Task { [weak self] in
+            let refreshed = await (try? localBackend.folders()) ?? []
+            guard let self,
+                  !Task.isCancelled,
+                  localFoldersRefreshGeneration == generation else { return }
+            localFolders = refreshed
+            hasLocalFolders = !refreshed.isEmpty
         }
     }
 
