@@ -13195,7 +13195,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vis snarveismappen for stjernemerket."
+            "value": "Vis snarveismappen for flagget e-post."
           }
         }
       }
@@ -13818,7 +13818,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stjernemerket"
+            "value": "Flagget"
           }
         }
       }

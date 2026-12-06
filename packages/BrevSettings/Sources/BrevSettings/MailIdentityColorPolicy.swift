@@ -38,6 +38,23 @@ public enum MailIdentityColorPolicy {
         }
     }
 
+    /// The colour of a built-in Smart View icon on macOS; nil keeps custom
+    /// saved searches neutral so built-in views and mailbox folders share one
+    /// scannable colour language while reserving red exclusively for deletion.
+    public static func smartViewCategory(for id: String) -> BrevCategoryColor? {
+        switch id {
+        case "today": .blue
+        case "flagged": .yellow
+        case "snoozed": .pink
+        case "done": .green
+        case "vip": .orange
+        case "subscriptions": .purple
+        case "waiting": .teal
+        case "all-attachments": .blue
+        default: nil
+        }
+    }
+
     /// A label's colour, fixed by its lowercased name.
     ///
     /// FNV-1a rather than `hashValue`, whose seed changes on every launch;

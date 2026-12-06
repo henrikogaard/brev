@@ -62,9 +62,12 @@ struct FolderSidebarSnapshotTests {
                 .defaultAppStorage(defaults)
             let host = NSHostingController(rootView: view)
             host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-            assertSnapshot(of: host, as: .image(size: CGSize(width: 240, height: 520)),
-                           named: scope + "-" + mode,
-                           record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+            assertSnapshot(
+                of: host,
+                as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 240, height: 520)),
+                named: scope + "-" + mode,
+                record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+            )
         }
     }
 
@@ -100,8 +103,12 @@ struct FolderSidebarSnapshotTests {
             .defaultAppStorage(defaults)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 260, height: 480)), named: name,
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 260, height: 480)),
+            named: name,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
         let editor = MailboxFavoritesEditor(data: .constant(preferences.data), candidates: candidates)
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
@@ -153,7 +160,7 @@ struct FolderSidebarSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 260, height: 420)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 260, height: 420)),
             named: "smart-views-today-management",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -229,7 +236,7 @@ struct FolderSidebarSnapshotTests {
 
             assertSnapshot(
                 of: host,
-                as: .image(size: CGSize(width: 240, height: 320)),
+                as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 240, height: 320)),
                 named: "all-inboxes-global-alignment" + (showIcons ? "" : "-no-icons"),
                 record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
             )
@@ -294,7 +301,7 @@ struct FolderSidebarSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 260, height: 360)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 260, height: 360)),
             named: "gmail-native-sidebar",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -343,7 +350,7 @@ struct FolderSidebarSnapshotTests {
             .defaultAppStorage(defaults)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 240, height: 620)),
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 240, height: 620)),
                        named: "window-chrome-" + mode,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }

@@ -320,11 +320,18 @@ struct SenderContextPanel: View {
                         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             Text(item.subject)
                                 .brevFont(.body)
+                                .fontWeight(item.isUnread ? .semibold : .regular)
                                 .foregroundStyle(theme.textPrimary.color)
                                 .multilineTextAlignment(.leading)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: BrevSpacing.xs) {
+                                if item.isUnread {
+                                    Circle()
+                                        .fill(MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color)
+                                        .frame(width: 6, height: 6)
+                                        .accessibilityHidden(true)
+                                }
                                 Text(formattedDate(item.date))
                                 if let folderName = item.folderName {
                                     Text(verbatim: "•")
@@ -361,6 +368,7 @@ struct SenderContextPanel: View {
                 .onHover { isHovering in
                     hoveredRecentItemID = isHovering ? item.id : nil
                 }
+                .accessibilityValue(item.isUnread ? String(localized: "Unread", bundle: .module) : "")
                 .accessibilityHint(String(localized: "Opens this message.", bundle: .module))
             }
         }

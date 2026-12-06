@@ -113,6 +113,16 @@ enum FolderSidebarIconTint: Equatable, Sendable {
         return theme.categoryColor(category).color
     }
 
+    /// macOS sidebar icon colour for a Smart View: built-in views take their
+    /// semantic category colour (matching mailbox roles and passing 3:1 across
+    /// every theme), while custom saved searches keep the neutral tint.
+    static func macOSSmartViewColor(for smartViewID: String, isSelected: Bool, in theme: BrevTheme) -> Color {
+        guard let category = MailIdentityColorPolicy.smartViewCategory(for: smartViewID) else {
+            return macOSRowColor(isSelected: isSelected, in: theme)
+        }
+        return theme.categoryColor(category).color
+    }
+
     /// Semantic accent-tinted SF Symbol colour for iOS/iPadOS sidebar rows,
     /// lifting monochrome themes to their Nordic `info` accent while keeping
     /// chromatic themes on `theme.accent` (#398).
@@ -320,6 +330,46 @@ enum FolderSidebarSectionHeaderActionVisibility {
             return 1
         }
         return isExpanded ? 0 : 0.72
+    }
+
+    /// Disclosure chevron opacity for the macOS `Smart Views` section header:
+    /// stays subtly visible (`0.52`) when expanded so users can discover
+    /// collapsing Smart Views without hovering first, lifting to `0.72` when
+    /// collapsed and `1.0` on hover or keyboard focus.
+    static func smartViewsDisclosureChevronOpacity(
+        isHovered: Bool,
+        isFocused: Bool = false,
+        isExpanded: Bool = true
+    ) -> Double {
+        if isHovered || isFocused {
+            return 1
+        }
+        return isExpanded ? 0.52 : 0.72
+    }
+}
+
+/// Decides when the macOS Favorites section should render.
+///
+/// With a single account and uncustomized default Favorites (`All Inboxes` only),
+/// hiding the section avoids showing a redundant shortcut directly above that
+/// account's own Inbox. Multi-account workspaces, customized Favorites, and an
+/// active All Inboxes selection always keep the section visible.
+enum FolderSidebarDesktopFavoritesPolicy {
+    static func showsSection(
+        sourceCount: Int,
+        favorites: MailboxFavorites,
+        visibleFavorites: [MailboxFavorite],
+        isUnifiedInboxSelected: Bool
+    ) -> Bool {
+        guard sourceCount > 0, !visibleFavorites.isEmpty else { return false }
+        if sourceCount > 1 || isUnifiedInboxSelected {
+            return true
+        }
+        let isDefaultAllInboxesOnly = favorites.added.isEmpty
+            && favorites.hidden.isEmpty
+            && favorites.order.isEmpty
+            && visibleFavorites.map(\.id) == [.allInboxes]
+        return !isDefaultAllInboxesOnly
     }
 }
 

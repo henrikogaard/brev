@@ -312,6 +312,73 @@ struct FolderSidebarChromePresentationTests {
             .accountDisclosureChevronOpacity(isHovered: false, isFocused: true) == 1)
         #expect(FolderSidebarSectionHeaderActionVisibility
             .accountDisclosureChevronOpacity(isHovered: false, isFocused: false, isExpanded: false) > 0)
+        // Smart Views stays subtly discoverable even while expanded.
+        let smartExpanded = FolderSidebarSectionHeaderActionVisibility
+            .smartViewsDisclosureChevronOpacity(isHovered: false, isFocused: false, isExpanded: true)
+        let smartCollapsed = FolderSidebarSectionHeaderActionVisibility
+            .smartViewsDisclosureChevronOpacity(isHovered: false, isFocused: false, isExpanded: false)
+        #expect(smartExpanded > 0 && smartExpanded < smartCollapsed)
+        #expect(FolderSidebarSectionHeaderActionVisibility
+            .smartViewsDisclosureChevronOpacity(isHovered: true, isFocused: false, isExpanded: true) == 1)
+    }
+
+    @Test("desktop Favorites auto-hides redundant single-account All Inboxes unless customized or active")
+    func desktopFavoritesSingleAccountPolicy() {
+        let allInboxes = MailboxFavorite(
+            id: .allInboxes,
+            title: "All Inboxes",
+            subtitle: nil,
+            symbol: "tray.2",
+            role: .inbox,
+            count: 3,
+            countDescription: "3 unread",
+            isDefault: true
+        )
+        let drafts = MailboxFavorite(
+            id: .folder(SourceFolderID(
+                sourceID: MailSourceID(accountID: "acct", mailboxID: "primary"),
+                folderID: "drafts"
+            )),
+            title: "Drafts",
+            subtitle: "Work",
+            symbol: "doc.text",
+            role: .drafts,
+            count: 1,
+            countDescription: "1 drafts",
+            isDefault: false
+        )
+        let defaults = MailboxFavorites(data: Data())
+
+        // Single account with uncustomized All Inboxes hides the redundant section.
+        #expect(!FolderSidebarDesktopFavoritesPolicy.showsSection(
+            sourceCount: 1,
+            favorites: defaults,
+            visibleFavorites: [allInboxes],
+            isUnifiedInboxSelected: false
+        ))
+        // Multi-account workspaces always show Favorites.
+        #expect(FolderSidebarDesktopFavoritesPolicy.showsSection(
+            sourceCount: 2,
+            favorites: defaults,
+            visibleFavorites: [allInboxes],
+            isUnifiedInboxSelected: false
+        ))
+        // Active All Inboxes selection keeps the section visible even with one account.
+        #expect(FolderSidebarDesktopFavoritesPolicy.showsSection(
+            sourceCount: 1,
+            favorites: defaults,
+            visibleFavorites: [allInboxes],
+            isUnifiedInboxSelected: true
+        ))
+        // Customized Favorites stay visible even with one account.
+        var customized = MailboxFavorites(data: Data())
+        customized.setVisible(true, id: drafts.id)
+        #expect(FolderSidebarDesktopFavoritesPolicy.showsSection(
+            sourceCount: 1,
+            favorites: customized,
+            visibleFavorites: [allInboxes, drafts],
+            isUnifiedInboxSelected: false
+        ))
     }
 
     @Test("account header Account Settings action prefers dedicated Accounts-pane callback and falls back cleanly")

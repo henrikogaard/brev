@@ -388,6 +388,59 @@ struct SenderContextModelTests {
         #expect(uncachedNav.reloadRequestID == beforeUncachedReload + 1)
     }
 
+    @Test("recent items expose unread state from their attached header")
+    func recentItemsExposeUnreadState() {
+        let unreadHeader = MessageHeader(
+            id: "u1",
+            threadID: "t1",
+            folderID: "INBOX",
+            from: Correspondent(email: "ada@example.com"),
+            subject: "Unread update",
+            snippet: "Hello",
+            date: Self.date(day: 2),
+            isRead: false
+        )
+        let readHeader = MessageHeader(
+            id: "r1",
+            threadID: "t2",
+            folderID: "INBOX",
+            from: Correspondent(email: "ada@example.com"),
+            subject: "Read update",
+            snippet: "Hello",
+            date: Self.date(day: 1),
+            isRead: true
+        )
+        let unreadItem = SenderContextRecentItem(
+            id: unreadHeader.id,
+            folderID: unreadHeader.folderID,
+            subject: unreadHeader.subject,
+            date: unreadHeader.date,
+            folderName: "Inbox",
+            sourceID: nil,
+            header: unreadHeader
+        )
+        let readItem = SenderContextRecentItem(
+            id: readHeader.id,
+            folderID: readHeader.folderID,
+            subject: readHeader.subject,
+            date: readHeader.date,
+            folderName: "Inbox",
+            sourceID: nil,
+            header: readHeader
+        )
+        let headerlessItem = SenderContextRecentItem(
+            id: "h0",
+            folderID: "INBOX",
+            subject: "Legacy",
+            date: Self.date(day: 1),
+            folderName: "Inbox",
+            sourceID: nil
+        )
+        #expect(unreadItem.isUnread)
+        #expect(!readItem.isUnread)
+        #expect(!headerlessItem.isUnread)
+    }
+
     private static func makeHeader(
         id: String,
         fromName: String,
