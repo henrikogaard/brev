@@ -144,6 +144,18 @@ public enum GmailAccountStoreError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
+/// Cached local unread and total message counts for a Gmail label.
+public struct GmailLabelCount: Equatable, Sendable {
+    public let unread: Int
+    public let total: Int
+
+    /// Creates a local count summary for one Gmail label.
+    public init(unread: Int, total: Int) {
+        self.unread = unread
+        self.total = total
+    }
+}
+
 /// Canonical account-wide storage seam used by future Gmail sync and backend
 /// slices.
 public protocol GmailAccountStore: Sendable {
@@ -176,6 +188,14 @@ public protocol GmailAccountStore: Sendable {
     func labels(accountID: String) async throws -> [GmailLabel]
     /// Returns the many-to-many label IDs attached to one message.
     func messageLabelIDs(accountID: String, messageID: String) async throws -> [String]
+    /// Returns cached per-label unread and total message counts from the local store.
+    func labelCounts(accountID: String) async throws -> [String: GmailLabelCount]
+}
+
+public extension GmailAccountStore {
+    func labelCounts(accountID: String) async throws -> [String: GmailLabelCount] {
+        [:]
+    }
 }
 
 /// Optional content-cache surface used by read backends.
@@ -522,6 +542,37 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
         try validate(accountID: accountID)
         try validate(messageID: messageID)
         return snapshots[accountID]?.messages.first { $0.id == messageID }?.labelIDs ?? []
+    }
+
+    /// Computes per-label unread and total counts from the in-memory message snapshot.
+    public func labelCounts(accountID: String) async throws -> [String: GmailLabelCount] {
+        try validate(accountID: accountID)
+        let messages = snapshots[accountID]?.messages ?? []
+        var totals: [String: Int] = [:]
+        var unreads: [String: Int] = [:]
+        var allMailTotal = 0
+        for message in messages {
+            let labelSet = Set(message.labelIDs)
+            let isUnread = labelSet.contains("UNREAD")
+            if !labelSet.contains("TRASH"), !labelSet.contains("SPAM") {
+                allMailTotal += 1
+            }
+            for labelID in labelSet {
+                totals[labelID, default: 0] += 1
+                if isUnread {
+                    unreads[labelID, default: 0] += 1
+                }
+            }
+        }
+        var result: [String: GmailLabelCount] = [:]
+        result.reserveCapacity(totals.count + 1)
+        for (labelID, total) in totals {
+            result[labelID] = GmailLabelCount(unread: unreads[labelID] ?? 0, total: total)
+        }
+        if allMailTotal > 0 {
+            result["ALL_MAIL"] = GmailLabelCount(unread: 0, total: allMailTotal)
+        }
+        return result
     }
 
     public func cachedBody(accountID: String, messageID: String) async throws -> MessageBody? {

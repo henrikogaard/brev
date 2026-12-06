@@ -571,6 +571,55 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return try readMessageLabelIDs(accountID: accountID, messageID: messageID)
     }
 
+    /// Computes per-label unread and total counts directly from the SQLite label index.
+    public func labelCounts(accountID: String) async throws -> [String: GmailLabelCount] {
+        try validate(accountID: accountID)
+        return try withReadConnection { connection in
+            let statement = try prepare("""
+            SELECT ml.label_id,
+                   COUNT(*) AS total_count,
+                   SUM(CASE WHEN u.message_id IS NOT NULL THEN 1 ELSE 0 END) AS unread_count
+            FROM gmail_message_labels ml
+            LEFT JOIN gmail_message_labels u
+              ON u.account_id = ml.account_id
+             AND u.message_id = ml.message_id
+             AND u.label_id = 'UNREAD'
+            WHERE ml.account_id = ?
+            GROUP BY ml.label_id;
+            """, on: connection)
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            var result: [String: GmailLabelCount] = [:]
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let labelID = string(statement, column: 0) else { continue }
+                let total = Int(sqlite3_column_int64(statement, 1))
+                let unread = Int(sqlite3_column_int64(statement, 2))
+                result[labelID] = GmailLabelCount(unread: unread, total: total)
+            }
+
+            let allMailStatement = try prepare("""
+            SELECT COUNT(*)
+            FROM gmail_messages m
+            WHERE m.account_id = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM gmail_message_labels ex
+                  WHERE ex.account_id = m.account_id
+                    AND ex.message_id = m.message_id
+                    AND ex.label_id IN ('TRASH', 'SPAM')
+              );
+            """, on: connection)
+            defer { sqlite3_finalize(allMailStatement) }
+            bind(accountID, to: allMailStatement, at: 1)
+            if sqlite3_step(allMailStatement) == SQLITE_ROW {
+                let total = Int(sqlite3_column_int64(allMailStatement, 0))
+                if total > 0 {
+                    result["ALL_MAIL"] = GmailLabelCount(unread: 0, total: total)
+                }
+            }
+            return result
+        }
+    }
+
     public func cachedBody(accountID: String, messageID: String) async throws -> MessageBody? {
         try validate(accountID: accountID)
         try validate(messageID: messageID)

@@ -24,14 +24,18 @@ struct UnifiedInboxPageCursor: Equatable, Sendable {
     init?(
         section: MailSourceSection,
         inbox: Folder,
-        nextPageToken: String?
+        nextPageToken: String?,
+        supportsAllMailArchive: Bool = false
     ) {
         guard let nextPageToken else { return nil }
         sourceID = section.id
         self.inbox = inbox
         sourceTitle = section.title
         sourceSubtitle = section.subtitle
-        archiveFolder = section.folders.first { $0.role == .archive }
+        archiveFolder = MailArchiveFolderPolicy.resolve(
+            in: section.folders,
+            supportsAllMailArchive: supportsAllMailArchive
+        )
         self.nextPageToken = nextPageToken
     }
 
