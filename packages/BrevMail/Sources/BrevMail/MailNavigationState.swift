@@ -95,6 +95,7 @@ public final class MailNavigationState {
         didSet {
             readerSelectionRevision &+= 1
             if oldValue != selectedMessageID { restoredSelectionHeader = nil }
+            syncSelectedHeader()
         }
     }
 
@@ -124,12 +125,30 @@ public final class MailNavigationState {
 
     /// The text in the search field, without the token phrases.
     var searchFreeText: String {
-        didSet { if oldValue != searchFreeText { restoredSelectionHeader = nil } }
+        didSet {
+            if oldValue != searchFreeText { restoredSelectionHeader = nil }
+            syncHasActiveSearch()
+        }
     }
 
     /// Predicate tokens in the iOS search field. They compose into `searchText`.
     var searchTokens: [MailSearchToken] = [] {
-        didSet { if oldValue != searchTokens { restoredSelectionHeader = nil } }
+        didSet {
+            if oldValue != searchTokens { restoredSelectionHeader = nil }
+            syncHasActiveSearch()
+        }
+    }
+
+    /// Lightweight presence flag updated only on empty↔non-empty query transitions
+    /// so `BrevMailRootView` and list rows do not invalidate on every keystroke.
+    public private(set) var hasActiveSearch = false
+
+    private func syncHasActiveSearch() {
+        let active = !searchTokens.isEmpty
+            || !searchFreeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if active != hasActiveSearch {
+            hasActiveSearch = active
+        }
     }
 
     /// Field scope chosen in the search options menu (shared across folder and
@@ -286,6 +305,7 @@ public final class MailNavigationState {
             if nonEmpty != hasCurrentFolderHeaders {
                 hasCurrentFolderHeaders = nonEmpty
             }
+            syncSelectedHeader()
         }
     }
 
@@ -432,6 +452,7 @@ public final class MailNavigationState {
         self.selectedMessageID = selectedMessageID
         readerExpansionSelectionID = selectedMessageID
         searchFreeText = searchText
+        hasActiveSearch = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         self.searchExecution = searchExecution
         self.hasUserSelectedSearchExecution = hasUserSelectedSearchExecution
         self.presentedSheet = presentedSheet
@@ -442,12 +463,23 @@ public final class MailNavigationState {
         hasCurrentFolderHeaders = !currentFolderHeaders.isEmpty
         self.bulkSelection = bulkSelection
         self.reloadRequestID = reloadRequestID
+        syncSelectedHeader()
     }
 
-    /// Convenience lookup used by the detail pane.
-    public var selectedHeader: MessageHeader? {
-        guard let id = selectedMessageID, let index = currentFolderIndex(of: id) else { return nil }
-        return currentFolderHeaders[index]
+    /// Cached lookup of the currently selected message's header. Stored rather
+    /// than computed from `currentFolderHeaders` so appending scroll pages in
+    /// `loadMore()` never invalidates the reader pane, toolbar, or AI Sidebar.
+    public private(set) var selectedHeader: MessageHeader?
+
+    private func syncSelectedHeader() {
+        let next: MessageHeader? = if let id = selectedMessageID, let index = currentFolderIndex(of: id) {
+            currentFolderHeaders[index]
+        } else {
+            nil
+        }
+        if selectedHeader != next {
+            selectedHeader = next
+        }
     }
 
     /// The virtual collection being browsed while the reader targets a physical source.

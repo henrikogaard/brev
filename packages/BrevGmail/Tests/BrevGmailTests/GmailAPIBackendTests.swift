@@ -1047,6 +1047,31 @@ struct GmailAPIBackendTests {
         #expect(maximum <= 4)
     }
 
+    @Test("page-1 progressive search streams the lead viewport batch before hydrating remaining hits")
+    func progressiveSearchStreamsLeadViewportBatchFirst() async throws {
+        let messages = (0 ..< 24).map { Self.message(id: "m\($0)", threadID: "t\($0)", labels: ["INBOX"]) }
+        let transport = StubGmailTransport(
+            pages: [GmailMessagePage(messages: messages.map { .init(id: $0.id) })],
+            messages: messages
+        )
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: InMemoryGmailAccountStore())
+        try await backend.connect()
+        defer { Task { await backend.disconnect() } }
+        let service = try #require(backend.extensionService(ProgressiveMailSearching.self))
+        let progress = GmailSearchProgressRecorder()
+        let result = try await service.searchWithProgress(
+            SearchQuery(folderID: "INBOX", execution: .serverOnly),
+            sourceID: MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        ) { update in
+            await progress.record(update)
+        }
+        #expect(result.count == 24)
+        let serverBatches = await progress.updates.filter { $0.coverage == .server && !$0.headers.isEmpty }
+        #expect(serverBatches.count == 2)
+        #expect(serverBatches[0].headers.count == 16)
+        #expect(serverBatches[1].headers.count == 8)
+    }
+
     @Test("cached search works disconnected and respects secondary label membership")
     func cachedSearchUsesMembershipOffline() async throws {
         let store = InMemoryGmailAccountStore()

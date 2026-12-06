@@ -179,7 +179,6 @@ public struct BrevAvatarView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: size, height: size)
-                        .clipShape(Circle())
                 }
             } else {
                 initialsLayer
@@ -192,14 +191,10 @@ public struct BrevAvatarView: View {
                 .strokeBorder(theme.border.color, lineWidth: 0.5)
         )
         .task(id: taskRequest) {
-            if let existing = AvatarDisplayImageCache.shared.entry(for: cacheKey) {
-                if let image = existing.image,
-                   decodedEntry?.key != cacheKey
-                   || decodedEntry?.generation != cacheGeneration
-                   || decodedEntry?.expiresAt != existing.expiresAt
-                   || decodedEntry?.image !== image {
-                    decodedEntry = (cacheKey, cacheGeneration, existing.expiresAt, image)
-                }
+            // `body` already reads `AvatarDisplayImageCache.shared` synchronously on
+            // frame 0, so a warm cache hit needs no `@State` write (which would force
+            // a redundant second body render on every newly scrolled row).
+            if AvatarDisplayImageCache.shared.entry(for: cacheKey) != nil {
                 return
             }
             await preferencesObserver.syncPreferencesIfNeeded(preferences, to: resolver)

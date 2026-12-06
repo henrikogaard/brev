@@ -18,6 +18,13 @@ import Foundation
 struct MessageLabelRowChips: Equatable, Sendable {
     let visible: [String]
     let overflowCount: Int
+    let all: [String]
+
+    init(visible: [String], overflowCount: Int, all: [String]? = nil) {
+        self.visible = visible
+        self.overflowCount = overflowCount
+        self.all = all ?? visible
+    }
 }
 
 /// Pure presentation rules for provider labels (`MessageHeader.labels`).
@@ -66,7 +73,7 @@ enum MessageLabelPresentation {
     static func rowChips(from labels: [String], limit: Int = rowChipLimit) -> MessageLabelRowChips {
         let display = displayLabels(from: labels)
         let visible = Array(display.prefix(max(limit, 0)))
-        return MessageLabelRowChips(visible: visible, overflowCount: display.count - visible.count)
+        return MessageLabelRowChips(visible: visible, overflowCount: display.count - visible.count, all: display)
     }
 
     /// Labels a user can apply, derived from the folder list: Gmail exposes

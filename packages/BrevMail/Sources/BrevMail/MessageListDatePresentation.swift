@@ -155,6 +155,75 @@ enum MessageListDatePresentation {
         date != Date.distantPast
     }
 
+    private struct FormattedDateCacheKey: Hashable {
+        let dateMinute: Int64
+        let referenceDayStart: Int64
+        let isAbsolute: Bool
+        let localeIdentifier: String
+        let timeZoneIdentifier: String
+        let calendarIdentifier: Calendar.Identifier
+    }
+
+    private struct CalendarDayWindow {
+        let referenceDayStart: Int64
+        let startOfToday: TimeInterval
+        let startOfYesterday: TimeInterval
+        let startOfWeekWindow: TimeInterval
+        let startOfYear: TimeInterval
+        let startOfNextYear: TimeInterval
+    }
+
+    private struct CalendarDayWindowKey: Hashable {
+        let referenceMinute: Int64
+        let timeZoneIdentifier: String
+        let calendarIdentifier: Calendar.Identifier
+    }
+
+    private static func calendarDayWindow(
+        for referenceDate: Date,
+        calendar: Calendar,
+        timeZone: TimeZone
+    ) -> CalendarDayWindow {
+        let key = CalendarDayWindowKey(
+            referenceMinute: Int64(floor(referenceDate.timeIntervalSinceReferenceDate / 60)),
+            timeZoneIdentifier: timeZone.identifier,
+            calendarIdentifier: calendar.identifier
+        )
+        formatterLock.lock()
+        if let cached = calendarDayWindowCache[key] {
+            formatterLock.unlock()
+            return cached
+        }
+        formatterLock.unlock()
+
+        var zoned = calendar
+        zoned.timeZone = timeZone
+        let startOfTodayDate = zoned.startOfDay(for: referenceDate)
+        let startOfYesterdayDate = zoned.date(byAdding: .day, value: -1, to: startOfTodayDate)
+            ?? startOfTodayDate.addingTimeInterval(-86400)
+        let startOfWeekWindowDate = zoned.date(byAdding: .day, value: -6, to: startOfTodayDate)
+            ?? startOfTodayDate.addingTimeInterval(-6 * 86400)
+        let yearInterval = zoned.dateInterval(of: .year, for: referenceDate)
+        let startOfYear = yearInterval?.start.timeIntervalSinceReferenceDate ?? -.infinity
+        let startOfNextYear = yearInterval?.end.timeIntervalSinceReferenceDate ?? .infinity
+        let window = CalendarDayWindow(
+            referenceDayStart: Int64(startOfTodayDate.timeIntervalSinceReferenceDate.rounded(.down)),
+            startOfToday: startOfTodayDate.timeIntervalSinceReferenceDate,
+            startOfYesterday: startOfYesterdayDate.timeIntervalSinceReferenceDate,
+            startOfWeekWindow: startOfWeekWindowDate.timeIntervalSinceReferenceDate,
+            startOfYear: startOfYear,
+            startOfNextYear: startOfNextYear
+        )
+
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        if calendarDayWindowCache.count >= 64 {
+            calendarDayWindowCache.removeAll(keepingCapacity: true)
+        }
+        calendarDayWindowCache[key] = window
+        return window
+    }
+
     private static func absoluteLabel(
         for date: Date,
         referenceDate: Date,
@@ -162,14 +231,48 @@ enum MessageListDatePresentation {
         locale: Locale,
         timeZone: TimeZone
     ) -> String {
-        let time = formatted(date, template: "jm", calendar: calendar, locale: locale, timeZone: timeZone)
-        guard !calendar.isDate(date, inSameDayAs: referenceDate) else { return time }
+        let window = calendarDayWindow(for: referenceDate, calendar: calendar, timeZone: timeZone)
+        let key = FormattedDateCacheKey(
+            dateMinute: Int64(floor(date.timeIntervalSinceReferenceDate / 60)),
+            referenceDayStart: window.referenceDayStart,
+            isAbsolute: true,
+            localeIdentifier: locale.identifier,
+            timeZoneIdentifier: timeZone.identifier,
+            calendarIdentifier: calendar.identifier
+        )
+        formatterLock.lock()
+        if let cached = formattedDateLabelCache[key] {
+            #if DEBUG
+            formattedDateLabelCacheHitCountsForTesting[key, default: 0] += 1
+            #endif
+            formatterLock.unlock()
+            return cached
+        }
+        formatterLock.unlock()
 
-        let dateTemplate = calendar.isDate(date, equalTo: referenceDate, toGranularity: .year)
-            ? "MMM d"
-            : "MMM d y"
-        let day = formatted(date, template: dateTemplate, calendar: calendar, locale: locale, timeZone: timeZone)
-        return "\(day), \(time)"
+        let timestamp = date.timeIntervalSinceReferenceDate
+        let label: String
+        let time = formatted(date, template: "jm", calendar: calendar, locale: locale, timeZone: timeZone)
+        if timestamp >= window.startOfToday, timestamp < window.startOfToday + 86400,
+           calendar.isDate(date, inSameDayAs: referenceDate) {
+            label = time
+        } else {
+            let isSameYear = timestamp >= window.startOfYear && timestamp < window.startOfNextYear
+            let dateTemplate = isSameYear ? "MMM d" : "MMM d y"
+            let day = formatted(date, template: dateTemplate, calendar: calendar, locale: locale, timeZone: timeZone)
+            label = "\(day), \(time)"
+        }
+
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        if formattedDateLabelCache.count >= 2048 {
+            formattedDateLabelCache.removeAll(keepingCapacity: true)
+            #if DEBUG
+            formattedDateLabelCacheHitCountsForTesting.removeAll(keepingCapacity: true)
+            #endif
+        }
+        formattedDateLabelCache[key] = label
+        return label
     }
 
     private static func calendarLabel(
@@ -179,27 +282,60 @@ enum MessageListDatePresentation {
         locale: Locale,
         timeZone: TimeZone
     ) -> String {
-        var zoned = calendar
-        zoned.timeZone = timeZone
+        let window = calendarDayWindow(for: referenceDate, calendar: calendar, timeZone: timeZone)
+        let key = FormattedDateCacheKey(
+            dateMinute: Int64(floor(date.timeIntervalSinceReferenceDate / 60)),
+            referenceDayStart: window.referenceDayStart,
+            isAbsolute: false,
+            localeIdentifier: locale.identifier,
+            timeZoneIdentifier: timeZone.identifier,
+            calendarIdentifier: calendar.identifier
+        )
+        formatterLock.lock()
+        if let cached = formattedDateLabelCache[key] {
+            #if DEBUG
+            formattedDateLabelCacheHitCountsForTesting[key, default: 0] += 1
+            #endif
+            formatterLock.unlock()
+            return cached
+        }
+        formatterLock.unlock()
+
+        let timestamp = date.timeIntervalSinceReferenceDate
         func format(_ template: String) -> String {
             formatted(date, template: template, calendar: calendar, locale: locale, timeZone: timeZone)
         }
-        if zoned.isDate(date, inSameDayAs: referenceDate) {
-            return format("jm")
+        let label: String
+        if timestamp >= window.startOfToday {
+            var zoned = calendar
+            zoned.timeZone = timeZone
+            if zoned.isDate(date, inSameDayAs: referenceDate) {
+                label = format("jm")
+            } else if timestamp >= window.startOfYear, timestamp < window.startOfNextYear {
+                label = format("MMMd")
+            } else {
+                label = format("yyMd")
+            }
+        } else if timestamp >= window.startOfYesterday {
+            label = String(localized: "Yesterday", bundle: .module)
+        } else if timestamp >= window.startOfWeekWindow {
+            label = format("EEE")
+        } else if timestamp >= window.startOfYear, timestamp < window.startOfNextYear {
+            label = format("MMMd")
+        } else {
+            label = format("yyMd")
         }
-        let startOfToday = zoned.startOfDay(for: referenceDate)
-        if let startOfYesterday = zoned.date(byAdding: .day, value: -1, to: startOfToday),
-           date >= startOfYesterday, date < startOfToday {
-            return String(localized: "Yesterday", bundle: .module)
+
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        if formattedDateLabelCache.count >= 2048 {
+            formattedDateLabelCache.removeAll(keepingCapacity: true)
+            #if DEBUG
+            formattedDateLabelCacheHitCountsForTesting.removeAll(keepingCapacity: true)
+            #endif
         }
-        if let startOfWeekWindow = zoned.date(byAdding: .day, value: -6, to: startOfToday),
-           date >= startOfWeekWindow, date < startOfToday {
-            return format("EEE")
-        }
-        if zoned.isDate(date, equalTo: referenceDate, toGranularity: .year) {
-            return format("MMMd")
-        }
-        return format("yyMd")
+        formattedDateLabelCache[key] = label
+        return label
     }
 
     private static func formatted(
@@ -422,9 +558,36 @@ enum MessageListDatePresentation {
         )
     }
 
+    #if DEBUG
+    static func calendarLabelCacheHitCountForTesting(
+        for date: Date,
+        referenceDate: Date,
+        calendar: Calendar,
+        locale: Locale,
+        timeZone: TimeZone,
+        isAbsolute: Bool = false
+    ) -> Int {
+        let window = calendarDayWindow(for: referenceDate, calendar: calendar, timeZone: timeZone)
+        let key = FormattedDateCacheKey(
+            dateMinute: Int64(floor(date.timeIntervalSinceReferenceDate / 60)),
+            referenceDayStart: window.referenceDayStart,
+            isAbsolute: isAbsolute,
+            localeIdentifier: locale.identifier,
+            timeZoneIdentifier: timeZone.identifier,
+            calendarIdentifier: calendar.identifier
+        )
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return formattedDateLabelCacheHitCountsForTesting[key, default: 0]
+    }
+    #endif
+
+    private nonisolated(unsafe) static var calendarDayWindowCache: [CalendarDayWindowKey: CalendarDayWindow] = [:]
+    private nonisolated(unsafe) static var formattedDateLabelCache: [FormattedDateCacheKey: String] = [:]
     private nonisolated(unsafe) static var compactRelativeLabelCache: [RelativeLabelCacheKey: String] = [:]
     private nonisolated(unsafe) static var spokenRelativeLabelCache: [RelativeLabelCacheKey: String] = [:]
     #if DEBUG
+    private nonisolated(unsafe) static var formattedDateLabelCacheHitCountsForTesting: [FormattedDateCacheKey: Int] = [:]
     private nonisolated(unsafe) static var compactRelativeLabelCacheHitCountsForTesting: [RelativeLabelCacheKey: Int] = [:]
     private nonisolated(unsafe) static var spokenRelativeLabelCacheHitCountsForTesting: [RelativeLabelCacheKey: Int] = [:]
     #endif

@@ -311,6 +311,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     private static let bodySearchBatchSize = 200
 
     private var cachedHeaderIndex: CachedHeaderIndex?
+    private var headerIndexWarmTask: (version: UInt64, task: Task<CachedHeaderIndex, Error>)?
     private var cachedBodySearchText: [String: String] = [:]
     private var cachedBodySearchTextOrder: [String] = []
     private var searchMetadataCache: [String: GmailMessage] = [:]
@@ -609,7 +610,9 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String] {
-        await localSearchIndex?.matchedAttachmentNames(
+        let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard shouldQueryLocalAttachmentIndex(trimmedText: trimmedText) else { return [:] }
+        return await localSearchIndex?.matchedAttachmentNames(
             matching: query, account: account, messageIDs: messageIDs
         ) ?? [:]
     }
@@ -676,6 +679,8 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             cachedFolderRefreshTasks.removeAll()
             refreshedCachedFolders.removeAll()
             cachedHeaderIndex = nil
+            headerIndexWarmTask?.task.cancel()
+            headerIndexWarmTask = nil
             cachedBodySearchText.removeAll(keepingCapacity: false)
             cachedBodySearchTextOrder.removeAll(keepingCapacity: false)
             searchMetadataCache.removeAll(keepingCapacity: false)
@@ -1218,7 +1223,12 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     private func performSearch(_ query: SearchQuery, onUpdate: MailSearchProgressHandler?) async throws -> [MessageHeader] {
         try Task.checkCancellation()
         let generation = lock.withLock { connectionGeneration }
-        let labels = try await store.labels(accountID: account.id)
+        let cachedCatalog = lock.withLock { labelCatalog }
+        let labels: [GmailLabel] = if !cachedCatalog.isEmpty {
+            cachedCatalog
+        } else {
+            try await store.labels(accountID: account.id)
+        }
         let labelNameByID = Self.labelNameMap(from: labels)
         try requireConnectionGeneration(generation)
         let localOnly = query.execution == .cacheOnly || (query.execution == .cacheThenServer && !lock.withLock { isConnected })
@@ -1236,12 +1246,25 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         }
         try requireConnected()
         let scope = Self.searchScope(for: query)
+        let trimmedFreeText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldPaceShortPrefixRemote = onUpdate != nil
+            && query.execution == .cacheThenServer
+            && !trimmedFreeText.isEmpty
+            && trimmedFreeText.count < 3
+            && query.from == nil
+            && query.to == nil
+            && query.subject == nil
         // Fire the first Gmail server search page concurrently with local cache preview so
         // network round-trip latency overlaps with local matching instead of waiting on it.
+        // For 1-2 character free-text prefixes during interactive typing, pause briefly so
+        // rapid mid-word keystrokes avoid launching doomed remote Workspace quota bursts.
         let firstServerPageTask: Task<GmailMessagePage, Error>? = query.execution == .serverOnly
             ? nil
-            : Task { [transport, scope] in
-                try await transport.listMessages(
+            : Task { [transport, scope, shouldPaceShortPrefixRemote] in
+                if shouldPaceShortPrefixRemote {
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                }
+                return try await transport.listMessages(
                     labelID: scope.labelID,
                     query: scope.query,
                     pageToken: nil,
@@ -1274,8 +1297,9 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                 try Task.checkCancellation()
                 try requireConnectionGeneration(generation)
                 guard visited.insert(pageToken).inserted else { throw Self.incompleteSearchError }
+                let isFirstPage = pageToken == nil
                 let page: GmailMessagePage
-                if !usedPrefetchedFirstPage, pageToken == nil, let firstServerPageTask {
+                if !usedPrefetchedFirstPage, isFirstPage, let firstServerPageTask {
                     usedPrefetchedFirstPage = true
                     page = try await firstServerPageTask.value
                 } else {
@@ -1291,16 +1315,45 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                 try requireConnectionGeneration(generation)
                 receivedPage = true
                 let references = page.messages.filter { seen.insert($0.id).inserted }
-                let batch = try await searchHeaders(
-                    references,
-                    folderID: query.folderID,
-                    labels: labels,
-                    labelNameByID: labelNameByID,
-                    generation: generation
-                )
-                result.append(contentsOf: batch)
-                try checkSearch(generation)
-                await onUpdate?(MailSearchUpdate(headers: batch, coverage: .server))
+                let leadStreamingCount = 16
+                if isFirstPage, onUpdate != nil, references.count > leadStreamingCount {
+                    // Hydrate and emit the visible viewport batch first so the first server
+                    // results appear in ~1/3 the time instead of waiting for all 50 hits.
+                    let leadBatch = try await searchHeaders(
+                        Array(references.prefix(leadStreamingCount)),
+                        folderID: query.folderID,
+                        labels: labels,
+                        labelNameByID: labelNameByID,
+                        generation: generation
+                    )
+                    result.append(contentsOf: leadBatch)
+                    try checkSearch(generation)
+                    await onUpdate?(MailSearchUpdate(headers: leadBatch, coverage: .server))
+                    try Task.checkCancellation()
+                    try requireConnectionGeneration(generation)
+
+                    let tailBatch = try await searchHeaders(
+                        Array(references.dropFirst(leadStreamingCount)),
+                        folderID: query.folderID,
+                        labels: labels,
+                        labelNameByID: labelNameByID,
+                        generation: generation
+                    )
+                    result.append(contentsOf: tailBatch)
+                    try checkSearch(generation)
+                    await onUpdate?(MailSearchUpdate(headers: tailBatch, coverage: .server))
+                } else {
+                    let batch = try await searchHeaders(
+                        references,
+                        folderID: query.folderID,
+                        labels: labels,
+                        labelNameByID: labelNameByID,
+                        generation: generation
+                    )
+                    result.append(contentsOf: batch)
+                    try checkSearch(generation)
+                    await onUpdate?(MailSearchUpdate(headers: batch, coverage: .server))
+                }
                 try Task.checkCancellation()
                 try requireConnectionGeneration(generation)
                 pageToken = page.nextPageToken
@@ -1570,16 +1623,52 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         }
     }
 
-    private func warmCachedHeaderIndex(
+    private func startSingleFlightHeaderIndexWarm(
         acceleratedStore: any GmailStoreAcceleratedRead,
+        version: UInt64,
+        labels: [GmailLabel],
+        labelNameByID: [String: String],
+        generation: UUID
+    ) -> Task<CachedHeaderIndex, Error> {
+        lock.withLock {
+            if let existing = headerIndexWarmTask, existing.version == version {
+                return existing.task
+            }
+            headerIndexWarmTask?.task.cancel()
+            let task = Task<CachedHeaderIndex, Error> { [self] in
+                defer {
+                    lock.withLock {
+                        if headerIndexWarmTask?.version == version {
+                            headerIndexWarmTask = nil
+                        }
+                    }
+                }
+                let built = try await buildCachedHeaderIndex(
+                    acceleratedStore: acceleratedStore,
+                    version: version,
+                    labels: labels,
+                    labelNameByID: labelNameByID,
+                    generation: generation
+                )
+                lock.withLock {
+                    if connectionGeneration == generation {
+                        cachedHeaderIndex = built
+                    }
+                }
+                return built
+            }
+            headerIndexWarmTask = (version, task)
+            return task
+        }
+    }
+
+    private func buildCachedHeaderIndex(
+        acceleratedStore: any GmailStoreAcceleratedRead,
+        version: UInt64,
         labels: [GmailLabel],
         labelNameByID: [String: String],
         generation: UUID
     ) async throws -> CachedHeaderIndex {
-        let version = await acceleratedStore.currentMutationVersion()
-        if let existing = lock.withLock({ cachedHeaderIndex }), existing.version == version {
-            return existing
-        }
         try checkSearch(generation)
         let limit = Self.maxIndexedHeaders
         let messages = try await acceleratedStore.newestCachedMessages(accountID: account.id, limit: limit + 1)
@@ -1619,7 +1708,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             }
         }
         let oldest = capped.last
-        let built = CachedHeaderIndex(
+        return CachedHeaderIndex(
             version: version,
             isComplete: isComplete,
             oldestHeaderDate: oldest.map(GmailMessageDateOrdering.projectedDate(of:)),
@@ -1629,12 +1718,73 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             senderBuckets: senderBuckets,
             bucketIndexBySender: bucketIndexBySender
         )
-        lock.withLock {
-            if connectionGeneration == generation {
-                cachedHeaderIndex = built
+    }
+
+    private func warmCachedHeaderIndex(
+        acceleratedStore: any GmailStoreAcceleratedRead,
+        labels: [GmailLabel],
+        labelNameByID: [String: String],
+        generation: UUID
+    ) async throws -> CachedHeaderIndex {
+        let version = await acceleratedStore.currentMutationVersion()
+        if let existing = lock.withLock({ cachedHeaderIndex }), existing.version == version {
+            return existing
+        }
+        let task = startSingleFlightHeaderIndexWarm(
+            acceleratedStore: acceleratedStore,
+            version: version,
+            labels: labels,
+            labelNameByID: labelNameByID,
+            generation: generation
+        )
+        let built = try await task.value
+        try checkSearch(generation)
+        return built
+    }
+
+    /// Scans only the newest 500 cached rows when a `.cacheThenServer` preview arrives
+    /// before the full 25k header index has warmed, preventing local preview from
+    /// stalling both the UI and page-1 Gmail server hydration.
+    private func fastColdPreviewSearch(
+        _ query: SearchQuery,
+        prepared: PreparedSearchQuery,
+        acceleratedStore: any GmailStoreAcceleratedRead,
+        labels: [GmailLabel],
+        labelNameByID: [String: String],
+        generation: UUID,
+        onUpdate: MailSearchProgressHandler?
+    ) async throws -> [MessageHeader] {
+        try checkSearch(generation)
+        let newest = try await acceleratedStore.newestCachedMessages(accountID: account.id, limit: 500)
+        try checkSearch(generation)
+        var results: [MessageHeader] = []
+        for message in newest {
+            try Task.checkCancellation()
+            let entry = CachedHeaderIndexEntry.make(
+                from: message,
+                labels: labels,
+                labelNameByID: labelNameByID
+            )
+            if let folderID = query.folderID {
+                if folderID == "ALL_MAIL" {
+                    guard !entry.labelIDs.contains("SPAM"), !entry.labelIDs.contains("TRASH") else { continue }
+                } else if !entry.labelIDs.contains(folderID) {
+                    continue
+                }
+            }
+            let effectiveFolderID = query.folderID ?? entry.header.folderID
+            if entry.matches(prepared, effectiveFolderID: effectiveFolderID) {
+                let header = effectiveFolderID == entry.header.folderID
+                    ? entry.header
+                    : Self.copyHeader(entry.header, folderID: effectiveFolderID)
+                results.append(header)
             }
         }
-        return built
+        try checkSearch(generation)
+        if !results.isEmpty {
+            await onUpdate?(MailSearchUpdate(headers: results, coverage: .cached, replacesResults: true))
+        }
+        return results
     }
 
     private func cachedSearch(
@@ -1661,6 +1811,28 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         // header index: serves sender lookups, mailbox chat, and text search in
         // milliseconds without re-normalizing fields or discarding the index on writes.
         if let acceleratedStore = store as? any GmailStoreAcceleratedRead {
+            if previewOnly {
+                let version = await acceleratedStore.currentMutationVersion()
+                let isWarm = lock.withLock { cachedHeaderIndex?.version == version }
+                if !isWarm {
+                    _ = startSingleFlightHeaderIndexWarm(
+                        acceleratedStore: acceleratedStore,
+                        version: version,
+                        labels: labels,
+                        labelNameByID: labelNameByID,
+                        generation: generation
+                    )
+                    return try await fastColdPreviewSearch(
+                        query,
+                        prepared: prepared,
+                        acceleratedStore: acceleratedStore,
+                        labels: labels,
+                        labelNameByID: labelNameByID,
+                        generation: generation,
+                        onUpdate: onUpdate
+                    )
+                }
+            }
             let index = try await warmCachedHeaderIndex(
                 acceleratedStore: acceleratedStore,
                 labels: labels,

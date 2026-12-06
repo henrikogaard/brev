@@ -278,6 +278,92 @@ struct MessageListDatePresentationTests {
         ) == "Unknown date")
     }
 
+    @Test("calendar and absolute row labels hit the bounded cache on repeat renders")
+    func calendarAndAbsoluteLabelsHitCache() {
+        let referenceDate = Self.date(year: 2033, month: 6, day: 15, hour: 14, minute: 30)
+        let messageDate = Self.date(year: 2033, month: 6, day: 12, hour: 9, minute: 45)
+
+        let firstCalendar = MessageListDatePresentation.label(
+            for: messageDate,
+            showsAbsoluteArrivalTime: false,
+            relativeStyle: .calendar,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone
+        )
+        #if DEBUG
+        let calendarHitsBefore = MessageListDatePresentation.calendarLabelCacheHitCountForTesting(
+            for: messageDate,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone,
+            isAbsolute: false
+        )
+        #endif
+        let secondCalendar = MessageListDatePresentation.label(
+            for: messageDate,
+            showsAbsoluteArrivalTime: false,
+            relativeStyle: .calendar,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone
+        )
+        #expect(firstCalendar == secondCalendar)
+        #if DEBUG
+        #expect(MessageListDatePresentation.calendarLabelCacheHitCountForTesting(
+            for: messageDate,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone,
+            isAbsolute: false
+        ) == calendarHitsBefore + 1)
+        #endif
+
+        let firstAbsolute = MessageListDatePresentation.accessibilityLabel(
+            for: messageDate,
+            showsAbsoluteArrivalTime: false,
+            relativeStyle: .calendar,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone
+        )
+        #if DEBUG
+        let absoluteHitsBefore = MessageListDatePresentation.calendarLabelCacheHitCountForTesting(
+            for: messageDate,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone,
+            isAbsolute: true
+        )
+        #endif
+        let secondAbsolute = MessageListDatePresentation.accessibilityLabel(
+            for: messageDate,
+            showsAbsoluteArrivalTime: false,
+            relativeStyle: .calendar,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone
+        )
+        #expect(firstAbsolute == secondAbsolute)
+        #if DEBUG
+        #expect(MessageListDatePresentation.calendarLabelCacheHitCountForTesting(
+            for: messageDate,
+            referenceDate: referenceDate,
+            calendar: Self.calendar,
+            locale: Self.locale,
+            timeZone: Self.timeZone,
+            isAbsolute: true
+        ) == absoluteHitsBefore + 1)
+        #endif
+    }
+
     @Test("spoken and compact relative labels hit quantized age-bucket caches across seconds")
     func relativeLabelCachesHitAcrossQuantizedAgeBuckets() {
         let baseRef = Self.date(year: 2033, month: 4, day: 10, hour: 12, minute: 0)
