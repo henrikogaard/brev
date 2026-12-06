@@ -100,33 +100,44 @@ struct MacListSearchBarTests {
         defer { window.close() }
 
         await Self.waitUntil {
-            Self.splitViewSeparatorIndices(in: window.toolbar?.items ?? []).count >= 2
+            !Self.splitViewSeparatorIndices(in: window.toolbar?.items ?? []).isEmpty
                 && Self.sortedMailColumns(in: host.view).count >= 3
         }
 
         // At rest (no query, not toggled open): no NSSearchField is mounted in the window.
         #expect(Self.firstView(of: NSSearchField.self, in: host.view) == nil)
 
-        // Verify Search lives in the mail list toolbar section (between the
-        // sidebar|list divider and the list|reader divider) and never in the
-        // reader toolbar section.
+        // Verify Search lives in the mail list toolbar section (strictly to the
+        // left of the list|reader divider and physically over the list column)
+        // and never in the reader toolbar section. Note that macOS 15 omits the
+        // leading sidebar tracking separator from toolbar.items when hosted in
+        // NSHostingController, while macOS 26 includes it; matching the first
+        // separator after the list controls and checking column geometry covers both.
         let toolbarItems = window.toolbar?.items ?? []
         let separatorIndices = Self.splitViewSeparatorIndices(in: toolbarItems)
-        #expect(separatorIndices.count >= 2)
         let listControlsIndex = try #require(toolbarItems.firstIndex { item in
             Self.containsSearchAccessibilityElement(in: item.view)
                 || item.label.localizedCaseInsensitiveContains("search")
                 || (item.toolTip ?? "").localizedCaseInsensitiveContains("search")
         })
-        if separatorIndices.count >= 2 {
-            #expect(listControlsIndex > separatorIndices[0])
-            #expect(listControlsIndex < separatorIndices[1])
-            // Ensure no Search item remains in the reader toolbar section.
-            let readerItems = toolbarItems[(separatorIndices[1] + 1)...]
-            #expect(!readerItems.contains { item in
-                item.label.localizedCaseInsensitiveContains("search")
-                    || (item.toolTip ?? "").localizedCaseInsensitiveContains("search")
-            })
+        let listReaderSeparatorIndex = try #require(separatorIndices.first { $0 > listControlsIndex })
+        let readerAndInspectorItems = toolbarItems[(listReaderSeparatorIndex + 1)...]
+        #expect(!readerAndInspectorItems.contains { item in
+            Self.containsSearchAccessibilityElement(in: item.view)
+                || item.label.localizedCaseInsensitiveContains("search")
+                || (item.toolTip ?? "").localizedCaseInsensitiveContains("search")
+        })
+
+        let sortedColumns = Self.sortedMailColumns(in: host.view)
+        #expect(sortedColumns.count >= 3)
+        if sortedColumns.count >= 3,
+           let searchButtonView = toolbarItems[listControlsIndex].view,
+           searchButtonView.window != nil {
+            let sidebarFrame = sortedColumns[0].convert(sortedColumns[0].bounds, to: nil)
+            let readerColumnFrame = sortedColumns[2].convert(sortedColumns[2].bounds, to: nil)
+            let searchButtonFrame = searchButtonView.convert(searchButtonView.bounds, to: nil)
+            #expect(searchButtonFrame.minX >= sidebarFrame.maxX - 4)
+            #expect(searchButtonFrame.maxX <= readerColumnFrame.minX + 4)
         }
 
         // Open the collapsible bar through the Edit > Search Mail command path
@@ -140,12 +151,12 @@ struct MacListSearchBarTests {
 
         let searchField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
         let fieldFrameInWindow = searchField.convert(searchField.bounds, to: nil)
-        let sortedColumns = Self.sortedMailColumns(in: host.view)
-        #expect(sortedColumns.count >= 3)
-        if sortedColumns.count >= 3 {
-            let sidebarFrame = sortedColumns[0].convert(sortedColumns[0].bounds, to: nil)
-            let listColumnFrame = sortedColumns[1].convert(sortedColumns[1].bounds, to: nil)
-            let readerColumnFrame = sortedColumns[2].convert(sortedColumns[2].bounds, to: nil)
+        let columnsAfterOpen = Self.sortedMailColumns(in: host.view)
+        #expect(columnsAfterOpen.count >= 3)
+        if columnsAfterOpen.count >= 3 {
+            let sidebarFrame = columnsAfterOpen[0].convert(columnsAfterOpen[0].bounds, to: nil)
+            let listColumnFrame = columnsAfterOpen[1].convert(columnsAfterOpen[1].bounds, to: nil)
+            let readerColumnFrame = columnsAfterOpen[2].convert(columnsAfterOpen[2].bounds, to: nil)
             #expect(fieldFrameInWindow.minX >= sidebarFrame.maxX - 2)
             #expect(fieldFrameInWindow.maxX <= listColumnFrame.maxX + 2)
             #expect(fieldFrameInWindow.maxX <= readerColumnFrame.minX + 2)
