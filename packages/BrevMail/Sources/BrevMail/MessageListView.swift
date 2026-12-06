@@ -2493,7 +2493,6 @@ public struct MessageListView: View {
 
     private func searchScopeBar(resultCount: Int) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            searchResultsSummaryRow(resultCount: resultCount)
             MailSearchOptionsBar(
                 execution: searchExecutionSelection,
                 availableExecutions: MessageListSearchExecutionPolicy.availableExecutions(
@@ -2521,60 +2520,10 @@ public struct MessageListView: View {
                 ServerSearchSyntaxHint(description: searchSyntaxDescription)
                     .padding(.horizontal, BrevSpacing.md)
             }
-        }
-    }
-
-    private func searchResultsSummaryRow(resultCount: Int) -> some View {
-        HStack(spacing: BrevSpacing.xs) {
-            Image(systemName: "magnifyingglass")
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityHidden(true)
-            Text(verbatim: "“\(trimmedSearchText)”")
-                .brevFont(.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: BrevSpacing.xs)
-            if searchProgress.isSearching || isLoading {
-                ProgressView()
-                    .controlSize(.mini)
-                if resultCount > 0 {
-                    Text(Self.searchResultCountLabel(resultCount))
-                        .brevFont(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(theme.textSecondary.color)
-                }
-            } else {
-                Text(Self.searchResultCountLabel(resultCount))
-                    .brevFont(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.textSecondary.color)
-            }
-            Button {
-                navigation.searchText = ""
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Clear search", bundle: .module))
-            .help(String(localized: "Clear search", bundle: .module))
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.top, BrevSpacing.xs)
-    }
-
-    private static func searchResultCountLabel(_ count: Int) -> String {
-        switch count {
-        case 0:
-            String(localized: "No results", bundle: .module)
-        case 1:
-            String(localized: "1 result", bundle: .module)
-        default:
-            String(localized: "\(count) results", bundle: .module)
+            MailSearchResultCountRow(
+                resultCount: resultCount,
+                isSearching: searchProgress.isSearching || isLoading
+            )
         }
     }
 

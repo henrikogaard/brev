@@ -518,7 +518,7 @@ struct UnifiedInboxListView: View {
             // footnote under the results (audit Q2); macOS keeps its bands.
             #if os(macOS)
             if !trimmedSearchText.isEmpty {
-                unifiedSearchExecutionBar
+                unifiedSearchExecutionBar(resultCount: presentation.visibleItems.count)
             }
             if !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                searchProgress.hasPartialResults {
@@ -1544,7 +1544,7 @@ struct UnifiedInboxListView: View {
         }
     }
 
-    private var unifiedSearchExecutionBar: some View {
+    private func unifiedSearchExecutionBar(resultCount: Int) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             MailSearchOptionsBar(
                 execution: unifiedSearchExecutionSelection,
@@ -1566,6 +1566,10 @@ struct UnifiedInboxListView: View {
                 .scrollIndicators(.hidden)
                 .padding(.horizontal, BrevSpacing.md)
             }
+            MailSearchResultCountRow(
+                resultCount: resultCount,
+                isSearching: searchProgress.isSearching || isLoading
+            )
         }
     }
 

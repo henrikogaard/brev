@@ -253,9 +253,16 @@ public struct BrevMailRootView: View {
     /// restored window frame (see `brevRestoresWindowFrame`).
     @AppStorage("mail.aiSidebar.presented")
     private var isMailContextColumnPresented = false
-    /// User's explicit open/close of the toolbar search control. The rendered
-    /// state also accounts for an active query, via `isSearchFieldExpanded`.
+    /// User's explicit open/close of the in-pane macOS list search bar. The
+    /// rendered state also accounts for an active query via
+    /// `MessageListSearchExpansionPolicy.isSearchBarVisible`.
     @State private var isSearchFieldToggledOpen = false
+    #if os(macOS)
+    /// Timestamp of the most recent empty-bar collapse caused by clicking outside
+    /// the field, preventing a click on the list toolbar's magnifying-glass button
+    /// from collapsing on mouse-down and immediately reopening on mouse-up.
+    @State private var lastEmptySearchAutoCollapseAt: Date?
+    #endif
     #if os(macOS)
     /// Measured width of the reader column, which sizes the toolbar's search
     /// field. Seeded from the last session's measurement so the first toolbar
@@ -2927,75 +2934,44 @@ public struct BrevMailRootView: View {
 
     @ViewBuilder
     private var messageListPane: some View {
-        Group {
-            if navigation.isSubscriptionsSelected {
-                subscriptionsPane
-            } else if navigation.isAllAttachmentsSelected {
-                AllAttachmentsView(
-                    provider: CachedAttachmentSearchRecordProvider(
-                        enumerator: BackendCachedAttachmentEnumerator(
-                            backends: backends,
-                            sourceSections: visibleSourceSections
+        VStack(spacing: 0) {
+            #if os(macOS)
+            if showsMailboxSearchControl, isSearchBarVisible {
+                macListSearchBar
+            }
+            #endif
+            Group {
+                if navigation.isSubscriptionsSelected {
+                    subscriptionsPane
+                } else if navigation.isAllAttachmentsSelected {
+                    AllAttachmentsView(
+                        provider: CachedAttachmentSearchRecordProvider(
+                            enumerator: BackendCachedAttachmentEnumerator(
+                                backends: backends,
+                                sourceSections: visibleSourceSections
+                            ),
+                            contentMatcher: attachmentContentMatcher()
                         ),
-                        contentMatcher: attachmentContentMatcher()
-                    ),
-                    navigation: navigation,
-                    onOpen: { route in openAttachmentRoute(route) }
-                )
-            } else if let savedSearch = selectedSavedSearch {
-                savedSearchPane(savedSearch)
-            } else if navigation.isUnifiedInboxSelected || navigation.isSmartViewSelected || isCrossAccountFolderSearchActive {
-                UnifiedInboxListView(
-                    navigation: navigation,
-                    backends: backends,
-                    sourceSections: visibleSourceSections,
-                    currentSourceSectionsProvider: { visibleSourceSections },
-                    followUpSettingsProvider: { settingsStore.followUpSettings() },
-                    sourceSectionsRevision: sourceSectionsRevision,
-                    currentSourceSectionsRevisionProvider: { sourceSectionsRevision },
-                    canFileLocally: localBackend != nil,
-                    accountOwnedMailboxEmailsByAccountID: accountOwnedMailboxEmailsByAccountID,
-                    smartView: isCrossAccountFolderSearchActive ? nil : selectedSmartView,
-                    isCrossAccountFolderSearch: isCrossAccountFolderSearchActive,
-                    paneTitle: selectedMessageDestinationTitle,
-                    localMessageWorkflowState: localMessageWorkflowStateBinding,
-                    currentWorkflowStateProvider: { currentLocalMessageWorkflowState() },
-                    isWorkBlocked: isMessageWorkBlocked,
-                    isMutationWorkBlocked: isCommandMutationBlocked,
-                    composeActions: composePresentationActions,
-                    onSelectMessage: { header in
-                        #if os(iOS)
-                        openSelectedMessageOnCompact(header: header)
-                        #endif
-                    },
-                    onOpenInNewWindow: canDetachReaderWindow ? { item in
-                        openMessageInNewWindow(item.header, sourceID: item.sourceID)
-                    } : nil,
-                    onMutation: { event in
-                        await handleMessageListMutation(event)
-                    },
-                    onRefresh: listPullToRefresh,
-                    currentBackendsProvider: { currentBackendsProvider() },
-                    sourceSectionsRevisionProvider: { sourceSectionsRevision },
-                    isSourceAvailable: { sourceID in sourceSections.contains { $0.id == sourceID } },
-                    aiBackendsByAccountID: aiBackends,
-                    triageStore: onDeviceThreadTriageStore
-                )
-            } else {
-                Group {
-                    MessageListView(
                         navigation: navigation,
-                        backend: selectedBackend,
-                        sourceID: navigation.selectedSourceID,
+                        onOpen: { route in openAttachmentRoute(route) }
+                    )
+                } else if let savedSearch = selectedSavedSearch {
+                    savedSearchPane(savedSearch)
+                } else if navigation.isUnifiedInboxSelected || navigation
+                    .isSmartViewSelected || isCrossAccountFolderSearchActive {
+                    UnifiedInboxListView(
+                        navigation: navigation,
+                        backends: backends,
+                        sourceSections: visibleSourceSections,
+                        currentSourceSectionsProvider: { visibleSourceSections },
+                        followUpSettingsProvider: { settingsStore.followUpSettings() },
+                        sourceSectionsRevision: sourceSectionsRevision,
+                        currentSourceSectionsRevisionProvider: { sourceSectionsRevision },
                         canFileLocally: localBackend != nil,
-                        accountOwnedMailboxEmails: accountOwnedMailboxEmailsByAccountID[
-                            selectedBackend.account.id
-                        ] ?? [],
-                        folder: selectedFolder,
+                        accountOwnedMailboxEmailsByAccountID: accountOwnedMailboxEmailsByAccountID,
+                        smartView: isCrossAccountFolderSearchActive ? nil : selectedSmartView,
+                        isCrossAccountFolderSearch: isCrossAccountFolderSearchActive,
                         paneTitle: selectedMessageDestinationTitle,
-                        paneContext: selectedMessageDestinationContext,
-                        allFolders: folders,
-                        searchSyntaxDescription: selectedSearchSyntaxDescription,
                         localMessageWorkflowState: localMessageWorkflowStateBinding,
                         currentWorkflowStateProvider: { currentLocalMessageWorkflowState() },
                         isWorkBlocked: isMessageWorkBlocked,
@@ -3006,22 +2982,61 @@ public struct BrevMailRootView: View {
                             openSelectedMessageOnCompact(header: header)
                             #endif
                         },
+                        onOpenInNewWindow: canDetachReaderWindow ? { item in
+                            openMessageInNewWindow(item.header, sourceID: item.sourceID)
+                        } : nil,
                         onMutation: { event in
                             await handleMessageListMutation(event)
                         },
-                        onUnreadCountChanged: { folderID, delta in
-                            applyUnreadCountChange(folderID: folderID, delta: delta)
-                        },
-                        onOpenInNewWindow: canDetachReaderWindow ? { header in
-                            openMessageInNewWindow(header, sourceID: navigation.selectedSourceID)
-                        } : nil,
                         onRefresh: listPullToRefresh,
                         currentBackendsProvider: { currentBackendsProvider() },
                         sourceSectionsRevisionProvider: { sourceSectionsRevision },
                         isSourceAvailable: { sourceID in sourceSections.contains { $0.id == sourceID } },
-                        aiBackend: selectedAIBackend,
+                        aiBackendsByAccountID: aiBackends,
                         triageStore: onDeviceThreadTriageStore
                     )
+                } else {
+                    Group {
+                        MessageListView(
+                            navigation: navigation,
+                            backend: selectedBackend,
+                            sourceID: navigation.selectedSourceID,
+                            canFileLocally: localBackend != nil,
+                            accountOwnedMailboxEmails: accountOwnedMailboxEmailsByAccountID[
+                                selectedBackend.account.id
+                            ] ?? [],
+                            folder: selectedFolder,
+                            paneTitle: selectedMessageDestinationTitle,
+                            paneContext: selectedMessageDestinationContext,
+                            allFolders: folders,
+                            searchSyntaxDescription: selectedSearchSyntaxDescription,
+                            localMessageWorkflowState: localMessageWorkflowStateBinding,
+                            currentWorkflowStateProvider: { currentLocalMessageWorkflowState() },
+                            isWorkBlocked: isMessageWorkBlocked,
+                            isMutationWorkBlocked: isCommandMutationBlocked,
+                            composeActions: composePresentationActions,
+                            onSelectMessage: { header in
+                                #if os(iOS)
+                                openSelectedMessageOnCompact(header: header)
+                                #endif
+                            },
+                            onMutation: { event in
+                                await handleMessageListMutation(event)
+                            },
+                            onUnreadCountChanged: { folderID, delta in
+                                applyUnreadCountChange(folderID: folderID, delta: delta)
+                            },
+                            onOpenInNewWindow: canDetachReaderWindow ? { header in
+                                openMessageInNewWindow(header, sourceID: navigation.selectedSourceID)
+                            } : nil,
+                            onRefresh: listPullToRefresh,
+                            currentBackendsProvider: { currentBackendsProvider() },
+                            sourceSectionsRevisionProvider: { sourceSectionsRevision },
+                            isSourceAvailable: { sourceID in sourceSections.contains { $0.id == sourceID } },
+                            aiBackend: selectedAIBackend,
+                            triageStore: onDeviceThreadTriageStore
+                        )
+                    }
                 }
             }
         }
@@ -3033,10 +3048,10 @@ public struct BrevMailRootView: View {
         // iOS uses the system search field (`.searchable`) with a scope bar, tokens and
         // local suggestions, placed in the bottom bar next to Compose (see
         // `toolbarList`), so the navigation bar keeps only the back button and the
-        // mailbox actions. macOS puts its own `NSSearchField` in this column's toolbar
-        // section (see `toolbarList`), not via `.searchable`, whose
-        // window-level item re-lays out and collapses to a magnifying glass on
-        // its own whenever the AI Sidebar column appears.
+        // mailbox actions. macOS places a collapsible magnifying-glass button in this
+        // column's toolbar section (see `toolbarList`) that reveals an in-pane
+        // `NSSearchField` directly above the list, keeping search input, scope
+        // controls, and results together without crowding the reader toolbar.
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
             .navigationTitle(Text(verbatim: selectedMessageDestinationTitle))
@@ -3054,10 +3069,12 @@ public struct BrevMailRootView: View {
         // Each list owns its header inset and blur, keeping the footer outside
         // the scroll viewport and the controls above the passing rows.
         #if os(macOS)
-            // Edit > Search Mail has to open the collapsed control, not just
+            // Edit > Search Mail has to open the collapsed bar, not just
             // ask an unrendered field for focus.
             .onChange(of: navigation.searchFocusRequestID) {
-                isSearchFieldToggledOpen = true
+                if showsMailboxSearchControl {
+                    isSearchFieldToggledOpen = true
+                }
             }
         #endif
             // Outermost, for the same reason as the folder sidebar's bounds.
@@ -3449,22 +3466,21 @@ public struct BrevMailRootView: View {
         ToolbarItem(placement: .primaryAction) {
             Spacer()
         }
-        if MailboxFilterControlPolicy.usesToolbarControl(platform: toolbarPlatform),
-           showsMailboxFilterControl {
+        if showsListTrailingToolbarControls {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .primaryAction) {
-                    mailboxFilterToolbarControl
+                    listTrailingToolbarControls
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .primaryAction) {
-                    mailboxFilterToolbarControl
+                    listTrailingToolbarControls
                 }
             }
             #else
             ToolbarItem(placement: .primaryAction) {
-                mailboxFilterToolbarControl
+                listTrailingToolbarControls
             }
             #endif
         }
@@ -3617,69 +3633,133 @@ public struct BrevMailRootView: View {
     }
 
     #if os(macOS)
-    /// The search field while open, otherwise the button that opens it.
-    @ViewBuilder
-    private var searchToolbarControl: some View {
-        if isSearchFieldToggledOpen {
-            MessageListSearchField(
-                text: $navigation.searchText,
-                prompt: String(localized: "Search, like “from Maya last week”", bundle: .module),
-                focusRequestID: navigation.searchFocusRequestID,
-                onEndEditing: { isSearchFieldToggledOpen = false }
-            )
-            // Sized to the reader, not free-growing: the field shares the
-            // reader's toolbar section with its action cluster, and a field
-            // that takes its full 240pt on a narrow reader takes that width
-            // from the icons — which then spill back over the message list.
-            .frame(width: expandedSearchFieldWidth)
-        } else {
-            Button(action: expandSearchField) {
-                // The filled glyph marks a query the collapsed control still
-                // holds, so a filtered list never looks unexplained.
-                Image(
-                    systemName: showsRetainedSearchQuery
-                        ? "magnifyingglass.circle.fill"
-                        : "magnifyingglass"
-                )
-            }
-            .accessibilityLabel(showsRetainedSearchQuery
-                ? String(localized: "Search messages, filter active", bundle: .module)
-                : String(localized: "Search messages", bundle: .module))
-            .help(showsRetainedSearchQuery
-                ? String(localized: "Search Mail (filter active)", bundle: .module)
-                : String(localized: "Search Mail", bundle: .module))
-        }
+    /// Whether the visible list column accepts the message-list search bar.
+    private var showsMailboxSearchControl: Bool {
+        !navigation.isSubscriptionsSelected
+            && !navigation.isAllAttachmentsSelected
+            && selectedSavedSearch?.kind != .attachmentSearch
     }
 
-    /// Whether the reader is too narrow for the full action cluster, in which
-    /// case Reply All, Forward, Move, and Snooze fold into the overflow menu instead
-    /// of spilling left across the divider into the message list.
-    private var usesCondensedDetailActions: Bool {
-        !MailRootDetailToolbarPolicy.showsExtendedResponseActions(
-            platform: toolbarPlatform,
-            readerWidth: readerPaneWidth
-        ) && toolbarPlatform == .macOS
-    }
-
-    private var expandedSearchFieldWidth: CGFloat {
-        MessageListSearchExpansionPolicy.expandedFieldWidth(
-            readerWidth: readerPaneWidth,
-            reservedClusterWidth: MessageListSearchExpansionPolicy.reservedClusterWidth(
-                isCondensed: usesCondensedDetailActions
-            )
-        )
-    }
-
-    private var showsRetainedSearchQuery: Bool {
-        MessageListSearchExpansionPolicy.showsRetainedQuery(
+    private var isSearchBarVisible: Bool {
+        MessageListSearchExpansionPolicy.isSearchBarVisible(
             isToggledOpen: isSearchFieldToggledOpen,
             query: navigation.searchText
         )
     }
 
-    private func expandSearchField() {
-        isSearchFieldToggledOpen = true
-        navigation.requestSearchFocus()
+    private var isSearchButtonActive: Bool {
+        MessageListSearchExpansionPolicy.showsActiveButtonState(
+            isToggledOpen: isSearchFieldToggledOpen,
+            query: navigation.searchText
+        )
+    }
+
+    private var showsListTrailingToolbarControls: Bool {
+        showsMailboxSearchControl
+            || (MailboxFilterControlPolicy.usesToolbarControl(platform: toolbarPlatform)
+                && showsMailboxFilterControl)
+    }
+
+    /// Compact Search + Filter cluster hosted in a single list-column toolbar item
+    /// so both controls stay strictly to the left of the list/reader divider even
+    /// when the list column is narrow.
+    private var listTrailingToolbarControls: some View {
+        HStack(spacing: BrevSpacing.xs) {
+            if showsMailboxSearchControl {
+                searchToolbarButton
+            }
+            if MailboxFilterControlPolicy.usesToolbarControl(platform: toolbarPlatform),
+               showsMailboxFilterControl {
+                mailboxFilterToolbarControl
+            }
+        }
+    }
+
+    /// Magnifying-glass trigger in the list column's toolbar, paired beside Filter.
+    private var searchToolbarButton: some View {
+        Button(action: handleSearchToolbarButtonTap) {
+            Label(
+                isSearchButtonActive
+                    ? String(localized: "Search messages, filter active", bundle: .module)
+                    : String(localized: "Search messages", bundle: .module),
+                systemImage: isSearchButtonActive ? "magnifyingglass.circle.fill" : "magnifyingglass"
+            )
+            .labelStyle(.iconOnly)
+            .foregroundStyle(isSearchButtonActive ? theme.accent.color : theme.textPrimary.color)
+            .frame(minWidth: 24, minHeight: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .tint(isSearchButtonActive ? theme.accent.color : nil)
+        .accessibilityLabel(isSearchButtonActive
+            ? String(localized: "Search messages, filter active", bundle: .module)
+            : String(localized: "Search messages", bundle: .module))
+        .help(isSearchButtonActive
+            ? String(localized: "Search Mail (filter active)", bundle: .module)
+            : String(localized: "Search Mail", bundle: .module))
+    }
+
+    /// Full-width recessed search field pinned directly at the top of the mail list.
+    private var macListSearchBar: some View {
+        let hasActiveQuery = !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return MessageListSearchField(
+            text: $navigation.searchText,
+            prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS),
+            // Programmatic queries (e.g. "Show all from sender") reveal the bar
+            // without stealing keyboard focus from the result list unless the
+            // user explicitly opened or focused search.
+            focusRequestID: isSearchFieldToggledOpen ? navigation.searchFocusRequestID : 0,
+            onBeginEditing: {
+                isSearchFieldToggledOpen = true
+            },
+            onEndEditing: {
+                if MessageListSearchExpansionPolicy.shouldCollapseOnEndEditing(query: navigation.searchText) {
+                    if isSearchFieldToggledOpen {
+                        lastEmptySearchAutoCollapseAt = Date()
+                    }
+                    isSearchFieldToggledOpen = false
+                }
+            },
+            onCancel: {
+                isSearchFieldToggledOpen = false
+            }
+        )
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.top, BrevSpacing.xs)
+        .padding(.bottom, hasActiveQuery ? BrevSpacing.xxs : BrevSpacing.xs)
+        .overlay(alignment: .bottom) {
+            // When a query is active, MailSearchOptionsBar immediately below
+            // draws the shared bottom hairline so input and scope read as one header.
+            if !hasActiveQuery {
+                Rectangle()
+                    .fill(BrevSeparator.color(for: theme))
+                    .frame(height: 0.5)
+            }
+        }
+    }
+
+    private func handleSearchToolbarButtonTap() {
+        switch MessageListSearchExpansionPolicy.toolbarButtonAction(
+            isToggledOpen: isSearchFieldToggledOpen,
+            query: navigation.searchText
+        ) {
+        case .openAndFocus:
+            if let collapsedAt = lastEmptySearchAutoCollapseAt,
+               Date().timeIntervalSince(collapsedAt) < 0.25 {
+                lastEmptySearchAutoCollapseAt = nil
+                return
+            }
+            lastEmptySearchAutoCollapseAt = nil
+            isSearchFieldToggledOpen = true
+            navigation.requestSearchFocus()
+        case .focus:
+            lastEmptySearchAutoCollapseAt = nil
+            isSearchFieldToggledOpen = true
+            navigation.requestSearchFocus()
+        case .collapse:
+            lastEmptySearchAutoCollapseAt = nil
+            isSearchFieldToggledOpen = false
+        }
     }
     #endif
 
@@ -4218,19 +4298,6 @@ public struct BrevMailRootView: View {
                 settingsToolbarButton
             }
         }
-
-        #if os(macOS)
-        // Keep Search anchored at the trailing edge of the reader's own toolbar
-        // section (to the left of the inspector divider). The inspector's own
-        // `.brevMailFallbackToolbar` owns the single AI Sidebar toggle for both
-        // open and closed states so no reader action ever crosses the divider.
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
-        #endif
-        ToolbarItem(placement: .primaryAction) {
-            searchToolbarControl
-        }
-        #endif
     }
 
     #if os(iOS)

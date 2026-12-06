@@ -206,19 +206,23 @@ import SwiftUI
 /// Wraps `NSSearchField` rather than drawing a SwiftUI approximation so the
 /// field gets the platform's search idiom for free: the recessed bezel, the
 /// magnifying glass, the cancel button, Escape-to-clear, and the standard
-/// focus ring. It is placed as a plain toolbar item in the message list
-/// column's own section rather than via `.searchable`, whose window-level
-/// `NSSearchToolbarItem` shifts and collapses to an icon when the AI Sidebar
-/// column appears.
+/// focus ring. Mounted inside the message list column rather than via
+/// `.searchable`, whose window-level `NSSearchToolbarItem` shifts and collapses
+/// to an icon when the AI Sidebar column appears.
 struct MessageListSearchField: View {
     @Binding var text: String
     let prompt: String
     /// Changes to this value pull focus into the field. Supplied by
     /// `MailNavigationState.searchFocusRequestID`.
     var focusRequestID = 0
-    /// Called when the field stops editing, so the toolbar can collapse it back
-    /// to a magnifying-glass button when it holds no query.
+    /// Called when the field begins editing so an active programmatic query
+    /// stays open if the user clears it to type a replacement.
+    var onBeginEditing: (() -> Void)?
+    /// Called when the field stops editing, allowing the host to collapse an
+    /// empty bar while keeping an active query visible above the results.
     var onEndEditing: (() -> Void)?
+    /// Called when Escape is pressed while the field is already empty.
+    var onCancel: (() -> Void)?
     private let configuration = MessageListSearchFieldPolicy.configuration(platform: .macOS)
 
     var body: some View {
@@ -226,7 +230,9 @@ struct MessageListSearchField: View {
             text: $text,
             prompt: prompt,
             focusRequestID: focusRequestID,
-            onEndEditing: onEndEditing
+            onBeginEditing: onBeginEditing,
+            onEndEditing: onEndEditing,
+            onCancel: onCancel
         )
         .frame(height: configuration.chromeHeight ?? 24)
         .dynamicTypeSize(MailDenseChromeDynamicType.compactRange)
@@ -237,7 +243,9 @@ private struct NativeSearchField: NSViewRepresentable {
     @Binding var text: String
     let prompt: String
     let focusRequestID: Int
+    let onBeginEditing: (() -> Void)?
     let onEndEditing: (() -> Void)?
+    let onCancel: (() -> Void)?
 
     func makeNSView(context: Context) -> NSSearchField {
         let searchField = NSSearchField()
@@ -259,7 +267,9 @@ private struct NativeSearchField: NSViewRepresentable {
             searchField.stringValue = text
         }
         searchField.placeholderString = prompt
+        context.coordinator.onBeginEditing = onBeginEditing
         context.coordinator.onEndEditing = onEndEditing
+        context.coordinator.onCancel = onCancel
         guard focusRequestID != context.coordinator.lastHandledFocusRequestID else { return }
         context.coordinator.lastHandledFocusRequestID = focusRequestID
         guard focusRequestID > 0 else { return }
@@ -271,7 +281,12 @@ private struct NativeSearchField: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onEndEditing: onEndEditing)
+        Coordinator(
+            text: $text,
+            onBeginEditing: onBeginEditing,
+            onEndEditing: onEndEditing,
+            onCancel: onCancel
+        )
     }
 
     static func dismantleNSView(_: NSSearchField, coordinator: Coordinator) {
@@ -281,16 +296,44 @@ private struct NativeSearchField: NSViewRepresentable {
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         @Binding private var text: String
         var lastHandledFocusRequestID = 0
+        var onBeginEditing: (() -> Void)?
         var onEndEditing: (() -> Void)?
+        var onCancel: (() -> Void)?
         private var outsideClickMonitor: Any?
 
-        init(text: Binding<String>, onEndEditing: (() -> Void)?) {
+        init(
+            text: Binding<String>,
+            onBeginEditing: (() -> Void)?,
+            onEndEditing: (() -> Void)?,
+            onCancel: (() -> Void)?
+        ) {
             _text = text
+            self.onBeginEditing = onBeginEditing
             self.onEndEditing = onEndEditing
+            self.onCancel = onCancel
+        }
+
+        func controlTextDidBeginEditing(_: Notification) {
+            onBeginEditing?()
         }
 
         func controlTextDidEndEditing(_: Notification) {
             onEndEditing?()
+        }
+
+        func control(
+            _ control: NSControl,
+            textView _: NSTextView,
+            doCommandBy commandSelector: Selector
+        ) -> Bool {
+            guard commandSelector == #selector(NSResponder.cancelOperation(_:)),
+                  let searchField = control as? NSSearchField,
+                  searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return false
+            }
+            searchField.window?.makeFirstResponder(nil)
+            onCancel?()
+            return true
         }
 
         /// Clicking a message row does not resign first responder from the
@@ -298,9 +341,8 @@ private struct NativeSearchField: NSViewRepresentable {
         /// click elsewhere needs an explicit monitor rather than the delegate
         /// callback alone.
         ///
-        /// The hit test runs in screen coordinates because a macOS 26 toolbar
-        /// hosts its item views in a window of its own, so the click and the
-        /// field routinely belong to different windows.
+        /// The hit test runs in screen coordinates so clicks in toolbar windows
+        /// and split columns compare reliably against the field's bounds.
         func startMonitoringOutsideClicks(of searchField: NSSearchField) {
             stopMonitoringOutsideClicks()
             outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
@@ -311,10 +353,11 @@ private struct NativeSearchField: NSViewRepresentable {
                     ?? NSEvent.mouseLocation
                 let fieldFrame = window.convertToScreen(searchField.convert(searchField.bounds, to: nil))
                 guard !fieldFrame.contains(screenPoint) else { return event }
-                window.makeFirstResponder(nil)
-                // Collapse here rather than relying on `controlTextDidEndEditing`
-                // alone: the field is not always the first responder when the
-                // click lands, and the control still has to close.
+                if let editor = searchField.currentEditor(), window.firstResponder === editor {
+                    window.makeFirstResponder(nil)
+                }
+                // Notify the host so an empty bar still collapses even if the
+                // field was not currently first responder when clicked away.
                 onEndEditing?()
                 return event
             }

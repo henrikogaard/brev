@@ -117,6 +117,50 @@ struct MailSearchOptionsBar: View {
     }
 }
 
+/// Compact search hit-count line displayed beneath the macOS search options bar.
+///
+/// The in-pane search field directly above already displays the query and clear
+/// control, so this strip reports only live search progress and the hit tally.
+struct MailSearchResultCountRow: View {
+    @Environment(\.brevTheme) private var theme
+    let resultCount: Int
+    let isSearching: Bool
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.xs) {
+            if isSearching {
+                ProgressView()
+                    .controlSize(.mini)
+                if resultCount > 0 {
+                    Text(Self.label(for: resultCount))
+                        .brevFont(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textSecondary.color)
+                }
+            } else {
+                Text(Self.label(for: resultCount))
+                    .brevFont(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.top, BrevSpacing.xxs)
+    }
+
+    static func label(for count: Int) -> String {
+        switch count {
+        case 0:
+            String(localized: "No results", bundle: .module)
+        case 1:
+            String(localized: "1 result", bundle: .module)
+        default:
+            String(localized: "\(count) results", bundle: .module)
+        }
+    }
+}
+
 private extension View {
     func searchOptionsTouchTarget() -> some View {
         #if os(iOS)
