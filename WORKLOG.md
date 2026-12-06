@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-06 — Agent — right-sidebar recent-mail selection fix
+
+- Goal: Henrik reported during macOS Nightly dogfooding that selecting a message/thread and clicking an earlier mail from the right-hand Sender sidebar highlighted the target row in the list while blanking both the reader and the right sidebar to "No message selected".
+- Found: `BrevMailRootView.openMailContextMessage(_:)` unconditionally called `navigation.selectFolder(item.folderID, in: sourceID)`, which cleared `navigation.currentFolderHeaders = []`. When the clicked message belonged to the already-open folder (e.g. Inbox), `(selectedSourceID, selectedFolderID)` did not change, so `MessageListView`'s `.task(id:)` never reloaded and `navigation.selectedHeader` stayed `nil`.
+- Changed:
+  - Carried the full `header: MessageHeader?` on `SenderContextRecentItem` (populated by `SenderContextSnapshotBuilder.make`).
+  - Added `MailNavigationState.openContextMessage(folderID:in:messageID:resolvedHeader:)` to keep `currentFolderHeaders` intact on same-folder selections, append off-page headers via `restoreMovedSelection`, stay in virtual collections (`All Inboxes`) when already loaded, preserve `resolvedHeader` across cross-folder reloads, and force a reload on uncached same-folder fallbacks.
+  - Updated `BrevMailRootView.openMailContextMessage(_:)` to resolve existing/item/cached headers before calling `navigation.openContextMessage(...)` (and open the compact reader on iOS).
+- Verification:
+  - Red → green in `SenderContextModelTests` (`builderRetainsFullHeaderOnRecentItems`, `openContextMessagePreservesReaderAndHeaders`), plus `SenderContextLoaderTests`, `SenderContextRecentPolicyTests`, and `BrevHandoffActivityTests`.
+  - `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check`.
+- Skipped: `MailContextColumnSnapshotTests` on host (macOS 27.2 host differs from macOS 26.x pinned snapshot baselines; CI verifies `snapshot-macos`).
+- Next: open PR targeting `main`, then fix the macOS toolbar scroll-edge gradient on translucent / white-backed windows.
+
 ## 2026-12-06 — Agent — macOS full-window transparency fix
 
 - Goal: Henrik reported during macOS Nightly dogfooding that the mail list and reader stayed opaque even with **Full windows** selected and window opacity at 32%.
