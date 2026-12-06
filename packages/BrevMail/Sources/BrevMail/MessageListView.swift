@@ -5913,16 +5913,6 @@ struct MessageListRow: View {
                 stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
             }
         } else if !showsAbsoluteArrivalTime {
-            #if os(macOS)
-            // macOS message list enforces a 260 pt column floor, so the standard
-            // horizontal sender+date row always fits without running `ViewThatFits`
-            // double-measurement passes on every realized table cell.
-            senderMetadataRow(
-                dateLabel: compactDate,
-                spokenDateLabel: spokenDate,
-                senderMinimumWidth: MessageListSenderPresentation.minimumWidth
-            )
-            #else
             // In default relative-time mode, `primaryDate` and `compactDate`
             // are identical; skipping the redundant third ViewThatFits branch
             // avoids an extra measurement pass on every scrolled row while still
@@ -5935,7 +5925,6 @@ struct MessageListRow: View {
                 )
                 stackedSenderMetadata(dateLabel: compactDate, spokenDateLabel: spokenDate)
             }
-            #endif
         } else {
             let primaryDate = MessageListDatePresentation.label(
                 for: header.date,
@@ -6363,7 +6352,7 @@ final class MailLiveScrollMonitor {
     private var isWheelScrolling = false
     private var startObserver: NSObjectProtocol?
     private var endObserver: NSObjectProtocol?
-    private var boundsObserver: NSObjectProtocol?
+    private var wheelEventMonitor: Any?
 
     private init() {
         startObserver = NotificationCenter.default.addObserver(
@@ -6390,15 +6379,16 @@ final class MailLiveScrollMonitor {
                 self?.updateScrollingState()
             }
         }
-        boundsObserver = NotificationCenter.default.addObserver(
-            forName: NSView.boundsDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard notification.object is NSClipView else { return }
-            MainActor.assumeIsolated {
-                self?.recordDiscreteScrollTick()
+        // Discrete mouse-wheel ticks (`phase == [] && momentumPhase == []`) do not post
+        // AppKit's live-scroll notifications, unlike trackpad gestures. Filtering strictly on
+        // real scroll-wheel events avoids false positives from clip-view layout or resizing.
+        wheelEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            if event.phase.isEmpty, event.momentumPhase.isEmpty {
+                MainActor.assumeIsolated {
+                    self?.recordDiscreteScrollTick()
+                }
             }
+            return event
         }
     }
 
