@@ -290,11 +290,16 @@ struct LocalMCPServerTests {
             settingsProvider: { settings },
             auditStore: auditStore,
             approvalCoordinator: coordinator,
-            approvalTimeoutSeconds: 2.0
+            // The test approves or denies each prompt itself, so this only bounds
+            // a hang. At 2 s, a loaded parallel CI run let the first prompt time
+            // out before the concurrent request arrived. The timeout path has its
+            // own 0.15 s broker below.
+            approvalTimeoutSeconds: 30
         )
 
         func waitForActiveRequest() async throws {
-            for _ in 0 ..< 100 where coordinator.activeRequest == nil {
+            let deadline = ContinuousClock.now + .seconds(30)
+            while coordinator.activeRequest == nil, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(5))
             }
         }
