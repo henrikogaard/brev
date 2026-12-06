@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-06 — Agent — flaky MCP approval test kept `main` red
+
+- Goal: the Build run on `main` `e27c417d` failed in `test (BrevMail)`, so the nightly kept shipping `940b0bb8`, the newest green commit. Fix the failing test.
+- Found: "change tools enforce per-call approval, denial, timeout, concurrent rate-limit, and exclude send/delete/trash" (`LocalMCPServerTests.swift`) gave its broker a 2 s approval timeout. In that CI run the test took 15 s under the parallel suite, the first archive prompt timed out before the concurrent request arrived, and the concurrent request then waited and timed out too (-32011 and `.timedOut` instead of -32012 and `.rateLimited`). It failed in 1 of the last 40 failed Build runs.
+- Fixed: the broker's approval timeout is 30 s, since the test approves or denies every prompt itself (the timeout path keeps its own 0.15 s broker), and `waitForActiveRequest` waits up to 30 s by the clock instead of 100 polls.
+- Verification (macmini-devbox, `swift test --filter LocalMCPServerTests`): red with a temporary 2.5 s stall before the concurrent request and the old 2 s timeout, with the same three issues as CI (lines 357, 358 and 34); green with the stall and the fix (12/12); green without the stall (12/12, 0.19 s). SwiftLint and SwiftFormat clean on the changed file. Test-only change, so no CHANGELOG entry.
+- Not changed: five other tests in this file use 2 s approval timeouts but approve or deny right after the prompt appears; none failed in the sampled runs.
+- Next: PR review; after merge, `main`'s Build can go green and the nightly can move past `940b0bb8`.
+
 ## 2026-12-05 — Agent — #269 list selection redraws two rows
 
 - Goal: Henrik approved the fix found in the 2026-12-05 test drive: a ↓ step in the Mac message list rebuilt the whole list. Rows now observe the selection themselves, so a step redraws the two rows whose selection changed.
