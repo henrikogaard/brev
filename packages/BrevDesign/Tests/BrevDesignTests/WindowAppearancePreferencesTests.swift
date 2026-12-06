@@ -318,12 +318,57 @@ struct WindowAppearancePreferencesTests {
     #if os(macOS)
     @Test("translucent main window chrome uses a lighter system material")
     func translucentMainWindowChromeUsesLighterSystemMaterial() {
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .solid, role: .mainWindow) == .windowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .sidebar) == .sidebar)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .mainWindow) == .underWindowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .settings) == .underWindowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .utility) == .underWindowBackground)
+        #expect(WindowVisualEffectMaterialPolicy.material(for: .subtle, role: .content) == .underWindowBackground)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .frosted, role: .mainWindow) == .sidebar)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .glass, role: .mainWindow) == .sidebar)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .frosted, role: .settings) == .sidebar)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .glass, role: .settings) == .sidebar)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .glass, role: .sidebar) == .sidebar)
         #expect(WindowVisualEffectMaterialPolicy.material(for: .glass, role: .content) == .hudWindow)
+    }
+
+    @MainActor
+    @Test("window chrome applier clears window backing in subtle full-window mode and respects Reduce Transparency")
+    func windowChromeApplierAppliesSubtleFullWindowTransparency() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let subtleAllWindows = WindowAppearancePreferences(
+            mode: .subtle,
+            scope: .allWindows,
+            surfaceOpacity: 0.32,
+            sidebarOpacity: 0.13
+        )
+        BrevWindowChromeApplier.apply(
+            preferences: subtleAllWindows,
+            to: window,
+            for: .mainWindow,
+            reduceTransparency: false,
+            transparentMainTitlebar: true
+        )
+        #expect(!window.isOpaque)
+        #expect(window.backgroundColor.alphaComponent == 0)
+
+        BrevWindowChromeApplier.apply(
+            preferences: subtleAllWindows,
+            to: window,
+            for: .mainWindow,
+            reduceTransparency: true,
+            transparentMainTitlebar: true
+        )
+        #expect(window.isOpaque)
+        #expect(window.backgroundColor.alphaComponent == 1)
     }
     #endif
 

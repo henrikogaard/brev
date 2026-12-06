@@ -107,5 +107,40 @@ struct SplitViewTransparencyPassStateTests {
         let grantedAfterTrigger = state.requestSettledReArm()
         #expect(grantedAfterTrigger)
     }
+
+    @Test("probe requests a fresh pass when transparency preferences change without resizing")
+    @MainActor
+    func probeRequestsPassWhenTransparencyPreferencesChange() async throws {
+        let splitView = NSSplitView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let column = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        var applyCount = 0
+        let coordinator = SplitViewTransparencyPassCoordinator(
+            settledDelay: .milliseconds(20)
+        ) { appliedSplitView in
+            #expect(appliedSplitView === splitView)
+            applyCount += 1
+            return false
+        }
+        let probe = SplitViewTransparencyProbe(coordinator: coordinator)
+        probe.frame = column.bounds
+        column.addSubview(probe)
+        splitView.addSubview(column)
+
+        probe.updatePreferenceKey("solid|mainWindow")
+        try await Task.sleep(for: .milliseconds(80))
+        let countAfterInitial = applyCount
+        #expect(countAfterInitial >= 1)
+
+        // Same key and same bounds should not trigger another pass.
+        probe.updatePreferenceKey("solid|mainWindow")
+        probe.clearOpaqueColumnFillsIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(applyCount == countAfterInitial)
+
+        // Switching transparency mode/scope must force a pass without a resize.
+        probe.updatePreferenceKey("subtle|allWindows")
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(applyCount > countAfterInitial)
+    }
 }
 #endif
