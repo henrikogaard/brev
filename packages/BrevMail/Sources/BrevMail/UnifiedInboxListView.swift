@@ -162,6 +162,8 @@ struct UnifiedInboxListView: View {
     @State private var inboxCategoryOverrideRevision = 0
     @State private var inboxCategoryOverrideStore = InboxCategoryOverrideStore()
     @State private var presentationSnapshotCache = UnifiedInboxPresentationSnapshotCache()
+    /// Per-row selection flags; see `ListRowSelection`.
+    @State private var rowSelection = ListRowSelection<UnifiedInboxItem.ID>()
     @State private var collapsedDateSectionIDs: Set<MessageListDateSection.ID> = []
     /// Expanded threads, keyed by `UnifiedInboxThreadGrouping.key(for:)` —
     /// a raw `threadID` would collide across accounts.
@@ -444,6 +446,7 @@ struct UnifiedInboxListView: View {
                 }
             }
             .onChange(of: items) { _, _ in
+                rowSelection.prune(keeping: Set(items.map(\.id)))
                 rebuildUnifiedProactiveTriageThreadIndex()
             }
             .task(id: unifiedProactiveTriageTaskKey) {
@@ -473,10 +476,6 @@ struct UnifiedInboxListView: View {
     @ViewBuilder
     private var workflowObservedContent: some View {
         let presentation = presentationSnapshot
-        let selectedRowID = presentation.selectedRowID(
-            selectedMessageID: navigation.selectedMessageID, selectedSourceID: navigation.selectedSourceID,
-            expandedThreadIDs: expandedThreadKeys
-        )
         VStack(spacing: 0) {
             LegacyPinNotice()
             #if os(macOS)
@@ -572,14 +571,14 @@ struct UnifiedInboxListView: View {
                                     ForEach(presentation.dateSections) { section in
                                         dateSectionHeaderRow(section)
                                         messageRows(
-                                            section.visibleItems, presentation: presentation, selectedRowID: selectedRowID,
+                                            section.visibleItems, presentation: presentation,
                                             accountDotColorsBySourceID: accountDotColorsBySourceID,
                                             signInCodeSettings: signInCodeSettings
                                         )
                                     }
                                 } else {
                                     messageRows(
-                                        presentation.visibleItems, presentation: presentation, selectedRowID: selectedRowID,
+                                        presentation.visibleItems, presentation: presentation,
                                         accountDotColorsBySourceID: accountDotColorsBySourceID,
                                         signInCodeSettings: signInCodeSettings
                                     )
@@ -608,12 +607,24 @@ struct UnifiedInboxListView: View {
                                 .refreshable { await pullToRefresh() }
                                 .brevIOSSoftScrollEdge()
                                 .brevBottomBarScrollInset()
-                            #if os(macOS)
-                                .onChange(of: [navigation.selectedMessageID, selectedRowID]) { _, _ in
-                                    guard let selectedRowID else { return }
-                                    proxy.scrollTo(selectedRowID)
-                                }
-                            #endif
+                                // A selection step re-renders the two rows whose flags
+                                // change, not this list (#269).
+                                .modifier(ListRowSelectionTracking(
+                                    navigation: navigation,
+                                    selection: rowSelection,
+                                    resolveRowID: { messageID, sourceID in
+                                        presentation.selectedRowID(
+                                            selectedMessageID: messageID, selectedSourceID: sourceID,
+                                            expandedThreadIDs: expandedThreadKeys
+                                        )
+                                    },
+                                    onChange: { _, new in
+                                        #if os(macOS)
+                                        guard let selectedRowID = new.rowID else { return }
+                                        proxy.scrollTo(selectedRowID)
+                                        #endif
+                                    }
+                                ))
                         }
                     }
                     #if os(macOS)
@@ -1782,7 +1793,6 @@ struct UnifiedInboxListView: View {
     private func messageRows(
         _ items: [UnifiedInboxItem],
         presentation: UnifiedInboxPresentationSnapshot,
-        selectedRowID: UnifiedInboxItem.ID?,
         accountDotColorsBySourceID: [MailSourceID: Color],
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
@@ -1799,33 +1809,33 @@ struct UnifiedInboxListView: View {
                 pinnedMessageIDs: presentation.pinnedMessageIDs,
                 threadKey: key,
                 threadCount: presentation.threadCounts[key] ?? 1,
-                selectedRowID: selectedRowID,
                 accountDotColor: accountDotColorsBySourceID[item.sourceID],
                 signInCodeSettings: signInCodeSettings
             )
         } childRow: { child in
-            ThreadInlineChildRow(
-                header: child.header,
-                isSelected: selectedRowID == child.id,
-                isFocusedPane: listSelectionIsFocused,
-                onSelect: {
-                    if !isInSelectionMode {
-                        selectMessage(child)
-                    } else {
-                        toggleSelection(for: child)
-                    }
-                },
-                fontFamily: mailboxFontFamily,
-                textSize: mailboxTextSize,
-                density: mailboxListDensity
-            )
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .messageListThemedRowBackground()
+            ListRowSelectionReader(flag: rowSelection.flag(for: child.id)) { isSelected in
+                ThreadInlineChildRow(
+                    header: child.header,
+                    isSelected: isSelected,
+                    isFocusedPane: listSelectionIsFocused,
+                    onSelect: {
+                        if !isInSelectionMode {
+                            selectMessage(child)
+                        } else {
+                            toggleSelection(for: child)
+                        }
+                    },
+                    fontFamily: mailboxFontFamily,
+                    textSize: mailboxTextSize,
+                    density: mailboxListDensity
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .messageListThemedRowBackground()
+            }
         }
     }
 
-    @ViewBuilder
     private func parentMessageRow(
         for item: UnifiedInboxItem,
         visibleIndex: Int,
@@ -1833,7 +1843,35 @@ struct UnifiedInboxListView: View {
         pinnedMessageIDs: Set<MessageHeader.ID>,
         threadKey: String,
         threadCount: Int,
-        selectedRowID: UnifiedInboxItem.ID?,
+        accountDotColor: Color?,
+        signInCodeSettings: SignInCodeSettings
+    ) -> some View {
+        ListRowSelectionReader(flag: rowSelection.flag(for: item.id)) { isSelected in
+            parentMessageRowContent(
+                for: item,
+                isSelected: isSelected,
+                visibleIndex: visibleIndex,
+                visibleCount: visibleCount,
+                pinnedMessageIDs: pinnedMessageIDs,
+                threadKey: threadKey,
+                threadCount: threadCount,
+                accountDotColor: accountDotColor,
+                signInCodeSettings: signInCodeSettings
+            )
+        }
+    }
+
+    /// Built inside the row's own body, so per-row lookups and the selection
+    /// read stay out of the list's body.
+    @ViewBuilder
+    private func parentMessageRowContent(
+        for item: UnifiedInboxItem,
+        isSelected: Bool,
+        visibleIndex: Int,
+        visibleCount: Int,
+        pinnedMessageIDs: Set<MessageHeader.ID>,
+        threadKey: String,
+        threadCount: Int,
         accountDotColor: Color?,
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
@@ -1849,7 +1887,7 @@ struct UnifiedInboxListView: View {
         MessageListRow(
             header: item.header,
             threadCount: threadCount,
-            isSelected: selectedRowID == item.id,
+            isSelected: isSelected,
             isFocusedPane: listSelectionIsFocused,
             isChecked: selectedItemIDs.contains(item.id),
             isInSelectionMode: isInSelectionMode,
@@ -1908,7 +1946,7 @@ struct UnifiedInboxListView: View {
         .messageListRowContent()
         .draggable(item.dragRepresentation)
         .listRowInsets(EdgeInsets())
-        .listRowSeparator(selectedRowID == item.id ? .hidden : rowSeparatorVisibility)
+        .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
             .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
         #endif

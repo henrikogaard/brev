@@ -124,7 +124,7 @@ struct MailContextColumnSnapshotTests {
                 .modifier(MailContextInspectorModifier(
                     isPresented: .constant(true),
                     platform: .macOS,
-                    selectedHeader: nil,
+                    selectedHeader: { nil },
                     sourceID: nil,
                     backend: nil,
                     aiBackend: nil,
@@ -475,7 +475,7 @@ private struct SidebarWorkspaceHarness: View {
         .modifier(MailContextInspectorModifier(
             isPresented: $presentation.isPresented,
             platform: .macOS,
-            selectedHeader: nil,
+            selectedHeader: { nil },
             sourceID: nil,
             backend: nil,
             aiBackend: nil,

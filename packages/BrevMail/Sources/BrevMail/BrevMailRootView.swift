@@ -1970,7 +1970,7 @@ public struct BrevMailRootView: View {
                     .modifier(MailContextInspectorModifier(
                         isPresented: $isMailContextColumnPresented,
                         platform: mailPanePlatform,
-                        selectedHeader: navigation.selectedHeader,
+                        selectedHeader: { navigation.selectedHeader },
                         sourceID: navigation.selectedSourceID,
                         backend: selectedBackend,
                         aiBackend: selectedAIBackend,
@@ -2348,7 +2348,14 @@ public struct BrevMailRootView: View {
             }
     }
 
+    /// The reader and its toolbar read the selection. Reading it in their own
+    /// body keeps a selection step from rebuilding the sidebar and message list
+    /// that share the split view with them (#269).
     private var readingPaneDetailPane: some View {
+        ObservationScope { readingPaneDetailPaneContent }
+    }
+
+    private var readingPaneDetailPaneContent: some View {
         VStack(spacing: 0) {
             backgroundReadingPaneContent
             #if os(macOS)

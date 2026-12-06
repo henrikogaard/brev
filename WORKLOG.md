@@ -1,5 +1,49 @@
 # Worklog
 
+## 2026-12-06 — Agent — flaky MCP approval test kept `main` red
+
+- Goal: the Build run on `main` `e27c417d` failed in `test (BrevMail)`, so the nightly kept shipping `940b0bb8`, the newest green commit. Fix the failing test.
+- Found: "change tools enforce per-call approval, denial, timeout, concurrent rate-limit, and exclude send/delete/trash" (`LocalMCPServerTests.swift`) gave its broker a 2 s approval timeout. In that CI run the test took 15 s under the parallel suite, the first archive prompt timed out before the concurrent request arrived, and the concurrent request then waited and timed out too (-32011 and `.timedOut` instead of -32012 and `.rateLimited`). It failed in 1 of the last 40 failed Build runs.
+- Fixed: the broker's approval timeout is 30 s, since the test approves or denies every prompt itself (the timeout path keeps its own 0.15 s broker), and `waitForActiveRequest` waits up to 30 s by the clock instead of 100 polls.
+- Verification (macmini-devbox, `swift test --filter LocalMCPServerTests`): red with a temporary 2.5 s stall before the concurrent request and the old 2 s timeout, with the same three issues as CI (lines 357, 358 and 34); green with the stall and the fix (12/12); green without the stall (12/12, 0.19 s). SwiftLint and SwiftFormat clean on the changed file. Test-only change, so no CHANGELOG entry.
+- Not changed: five other tests in this file use 2 s approval timeouts but approve or deny right after the prompt appears; none failed in the sampled runs.
+- Next: PR review; after merge, `main`'s Build can go green and the nightly can move past `940b0bb8`.
+
+## 2026-12-05 — Agent — #269 list selection redraws two rows
+
+- Goal: Henrik approved the fix found in the 2026-12-05 test drive: a ↓ step in the Mac message list rebuilt the whole list. Rows now observe the selection themselves, so a step redraws the two rows whose selection changed.
+- Found with temporary body-run counters in a hosted root window (plain step between read messages, `origin/main` `e27c417d`): `MessageListView` 4 runs per step, `FolderSidebar` 2, `MessageDetailView` 5. Causes:
+  - The list bodies computed `selectedRowID` from the selection.
+  - `.onChange(of: rangeCursorID)` read the Shift-range state, which every step writes.
+  - The reading pane and the AI inspector read the selection in the body that also builds the sidebar and the list.
+  - `PeopleUpdatesObserverModifier` received the selection as a value.
+- Changed:
+  - `ListRowSelection` keeps one observable flag per row. `ListRowSelectionTracking` reads the selection in its own modifier body and moves two flags. Rows read their flag through `ListRowSelectionReader`. The folder and unified lists prune flags along with their headers.
+  - On macOS, the Shift-range anchor and cursor and the click-scroll guard live in `MessageListRangeState`, and the cursor scroll has its own modifier.
+  - The reading pane sits in an `ObservationScope`, the inspector takes a header closure, and the People/Updates observer reads the selection itself.
+- Counters after the change:
+  - Plain step: list 0, sidebar 0, reader 5.
+  - All Inboxes, step within one account: list 1 (was 4), sidebar 0 (was 2).
+  - All Inboxes, step across accounts: the reader runs 13 times instead of 8, because the reading pane now has its own observation scope. Window, sidebar and list stay at 3, 6 and 11 runs.
+- Release probes. Setup: macmini-devbox, `swift test -c release`, main-thread CPU per step, two rounds each. Results, main → this change:
+  - Whole window, 9 rows: p50 73–76 → 51–52 ms, p95 136–138 → 110–113.
+  - List, 153 rows: p50 56–58 → 24–26 ms, p95 85 → 67.
+  - List, 1,533 rows: p50 65–67 → 31–35 ms, p95 120–126 → 91.
+  - All Inboxes, including the reader: p50 143–145 → 120–125 ms, p95 175–176 → 182–183. Steps across accounts went from about 168 to 173 ms.
+- Native check. Setup: macmini-devbox, Debug isolated content-QA app, 25,000 sample messages, 30 ↓ steps. The baseline is the #281 build, whose list code equals main.
+  - Steps blocking more than 100 ms: 30 → 5.
+  - Total lateness: 6.9 → 2.5 s.
+  - p95 168 → 11 ms, max 737 → 535 ms.
+  - The remaining long steps mark unread messages read, which changes the headers.
+  - Layout, toolbar and reader are unchanged in the screenshots.
+  - iPhone 17 Pro Simulator build: scrolling holds 16.7 ms frames with no main-thread lateness.
+- Verification:
+  - 8 new tests (5 for the flags, 3 for a hosted list); the flag tests went red, then green. 111 focused list and selection tests pass.
+  - BrevMail full run on macmini-devbox: 3,077 tests. Every failure also fails on `e27c417d` on the same host (50 shared: snapshot drift, and Keychain over ssh). The 81 failing snapshot images are byte-identical to main's.
+  - Format and strict lint OK. Reviewer (sonnet): no defects. Its unverified points were checked: the initial selection and a step both land within one layout pass; the column widths and the toolbar hold in the native build.
+  - A full local run on this Mac stalled every suite at once, 2 minutes in, most likely on a Keychain or Touch ID prompt, and was stopped. The same run on the devbox finished in 39 s.
+- Next: PR review. Still open: steps that mark a message read still rebuild the list, because the headers change, and steps across accounts in All Inboxes still re-run the window. The card move to In review is manual, because the GitHub credential has no Projects scope.
+
 ## 2026-12-05 — Agent — #281 account mismatch, unread counts, Favorites VoiceOver
 
 - Goal: fix the problems found in the 2026-12-05 Mac mini and iOS Simulator test drive of `main` `940b0bb8` (sample mail, 25,000 extra messages on the Mac).
