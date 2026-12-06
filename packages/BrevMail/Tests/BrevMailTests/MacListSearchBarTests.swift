@@ -1,0 +1,266 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+#if os(macOS)
+import AppKit
+import BrevBackend
+import BrevDesign
+@testable import BrevMail
+import BrevSettings
+import BrevThemes
+import SwiftUI
+import Testing
+
+@Suite("MacListSearchBar", .serialized)
+@MainActor
+struct MacListSearchBarTests {
+    @Test("Escape invokes onCancel only when the macOS search field is already empty")
+    func escapeCancelsOnlyWhenEmpty() throws {
+        var text = "peanuts"
+        var cancelCount = 0
+        let view = MessageListSearchField(
+            text: Binding(get: { text }, set: { text = $0 }),
+            prompt: "Search",
+            onCancel: { cancelCount += 1 }
+        )
+        .frame(width: 280, height: 28)
+
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 280, height: 28)
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+
+        let field = try #require(Self.firstView(of: NSSearchField.self, in: host))
+        let delegate = try #require(field.delegate)
+        let dummyTextView = NSTextView()
+
+        // Non-empty field: leave Escape to AppKit's native clear behavior.
+        let handledNonEmpty = delegate.control?(
+            field,
+            textView: dummyTextView,
+            doCommandBy: #selector(NSResponder.cancelOperation(_:))
+        ) ?? false
+        #expect(!handledNonEmpty)
+        #expect(cancelCount == 0)
+
+        // Empty field: Escape collapses the in-pane search bar.
+        field.stringValue = ""
+        let handledEmpty = delegate.control?(
+            field,
+            textView: dummyTextView,
+            doCommandBy: #selector(NSResponder.cancelOperation(_:))
+        ) ?? false
+        #expect(handledEmpty)
+        #expect(cancelCount == 1)
+    }
+
+    @Test("in-pane search bar stays hidden at rest and mounts inside the mail list column when active")
+    func inPaneSearchBarMountsOverMailListColumn() async throws {
+        let suiteName = "MacListSearchBar-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let navigation = MailNavigationState()
+        let rootView = BrevMailRootView(
+            testingBackend: MockBackend(),
+            navigation: navigation,
+            settingsStore: SettingsPersistenceStore(defaults: defaults),
+            onChangeTheme: { _ in }
+        )
+        .brevTheme(.brevMonoDark)
+        .defaultAppStorage(defaults)
+
+        let host = NSHostingController(rootView: rootView)
+        host.sceneBridgingOptions = [.toolbars]
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.setContentSize(NSSize(width: 1200, height: 740))
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        defer { window.close() }
+
+        await Self.waitUntil {
+            !Self.splitViewSeparatorIndices(in: window.toolbar?.items ?? []).isEmpty
+                && Self.sortedMailColumns(in: host.view).count >= 3
+        }
+
+        // At rest (no query, not toggled open): no NSSearchField is mounted in the window.
+        #expect(Self.firstView(of: NSSearchField.self, in: host.view) == nil)
+
+        // Verify Search lives in the mail list toolbar section (strictly to the
+        // left of the list|reader divider and physically over the list column)
+        // and never in the reader toolbar section. Note that macOS 15 omits the
+        // leading sidebar tracking separator from toolbar.items when hosted in
+        // NSHostingController, while macOS 26 includes it; matching the first
+        // separator after the list controls and checking column geometry covers both.
+        let toolbarItems = window.toolbar?.items ?? []
+        let separatorIndices = Self.splitViewSeparatorIndices(in: toolbarItems)
+        let listControlsIndex = try #require(toolbarItems.firstIndex { item in
+            Self.containsSearchAccessibilityElement(in: item.view)
+                || item.label.localizedCaseInsensitiveContains("search")
+                || (item.toolTip ?? "").localizedCaseInsensitiveContains("search")
+        })
+        let listReaderSeparatorIndex = try #require(separatorIndices.first { $0 > listControlsIndex })
+        let readerAndInspectorItems = toolbarItems[(listReaderSeparatorIndex + 1)...]
+        #expect(!readerAndInspectorItems.contains { item in
+            Self.containsSearchAccessibilityElement(in: item.view)
+                || item.label.localizedCaseInsensitiveContains("search")
+                || (item.toolTip ?? "").localizedCaseInsensitiveContains("search")
+        })
+
+        let sortedColumns = Self.sortedMailColumns(in: host.view)
+        #expect(sortedColumns.count >= 3)
+        if sortedColumns.count >= 3,
+           let searchButtonView = toolbarItems[listControlsIndex].view,
+           searchButtonView.window != nil {
+            let sidebarFrame = sortedColumns[0].convert(sortedColumns[0].bounds, to: nil)
+            let readerColumnFrame = sortedColumns[2].convert(sortedColumns[2].bounds, to: nil)
+            let searchButtonFrame = searchButtonView.convert(searchButtonView.bounds, to: nil)
+            #expect(searchButtonFrame.minX >= sidebarFrame.maxX - 4)
+            #expect(searchButtonFrame.maxX <= readerColumnFrame.minX + 4)
+        }
+
+        // Open the collapsible bar through the Edit > Search Mail command path
+        // (avoiding synthetic NSEvent mouse clicks that enter modal AppKit tracking
+        // loops on headless macOS CI runners).
+        navigation.requestSearchFocus()
+
+        await Self.waitUntil {
+            Self.firstView(of: NSSearchField.self, in: host.view) != nil
+        }
+
+        let searchField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        let fieldFrameInWindow = searchField.convert(searchField.bounds, to: nil)
+        let columnsAfterOpen = Self.sortedMailColumns(in: host.view)
+        #expect(columnsAfterOpen.count >= 3)
+        if columnsAfterOpen.count >= 3 {
+            let sidebarFrame = columnsAfterOpen[0].convert(columnsAfterOpen[0].bounds, to: nil)
+            let listColumnFrame = columnsAfterOpen[1].convert(columnsAfterOpen[1].bounds, to: nil)
+            let readerColumnFrame = columnsAfterOpen[2].convert(columnsAfterOpen[2].bounds, to: nil)
+            #expect(fieldFrameInWindow.minX >= sidebarFrame.maxX - 2)
+            #expect(fieldFrameInWindow.maxX <= listColumnFrame.maxX + 2)
+            #expect(fieldFrameInWindow.maxX <= readerColumnFrame.minX + 2)
+        }
+
+        // Type a query into the field and verify the bar stays open and updates state.
+        searchField.stringValue = "Hemsedal"
+        searchField.delegate?.controlTextDidChange?(
+            Notification(name: NSControl.textDidChangeNotification, object: searchField)
+        )
+        await Self.waitUntil {
+            navigation.searchText == "Hemsedal"
+        }
+
+        #expect(navigation.searchText == "Hemsedal")
+        #expect(Self.firstView(of: NSSearchField.self, in: host.view) != nil)
+    }
+
+    private static func waitUntil(maxSteps: Int = 80, condition: () -> Bool) async {
+        for _ in 0 ..< maxSteps {
+            if condition() {
+                return
+            }
+            pumpMainRunLoopStep()
+            await Task.yield()
+        }
+    }
+
+    private static func pumpMainRunLoopStep() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+
+    private static func splitViewSeparatorIndices(in items: [NSToolbarItem]) -> [Int] {
+        items.enumerated().compactMap { index, item in
+            let raw = item.itemIdentifier.rawValue
+            let isSeparator = item is NSTrackingSeparatorToolbarItem
+                || raw.localizedCaseInsensitiveContains("splitViewSeparator")
+                || raw.localizedCaseInsensitiveContains("trackingSeparator")
+            return isSeparator ? index : nil
+        }
+    }
+
+    private static func sortedMailColumns(in root: NSView?) -> [NSView] {
+        guard let splitView = mailColumnsSplitView(in: root) else { return [] }
+        // Sort by trailing edge because macOS 26 floats the sidebar wrapper at
+        // minX = 0 over the list column wrapper whose frame also begins at 0.
+        return splitView.subviews
+            .filter { $0.frame.width > 120 && $0.frame.height > 400 }
+            .sorted { $0.frame.maxX < $1.frame.maxX }
+    }
+
+    private static func firstView<T: NSView>(of type: T.Type, in root: NSView?) -> T? {
+        guard let root else { return nil }
+        if let match = root as? T { return match }
+        for subview in root.subviews {
+            if let found = firstView(of: type, in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private static func mailColumnsSplitView(in root: NSView?) -> NSSplitView? {
+        guard let root else { return nil }
+        var candidates: [NSSplitView] = []
+        func walk(_ view: NSView) {
+            if let split = view as? NSSplitView {
+                candidates.append(split)
+            }
+            for child in view.subviews {
+                walk(child)
+            }
+        }
+        walk(root)
+        return candidates.max { lhs, rhs in
+            let lhsCount = lhs.subviews.filter { $0.frame.width > 120 && $0.frame.height > 400 }.count
+            let rhsCount = rhs.subviews.filter { $0.frame.width > 120 && $0.frame.height > 400 }.count
+            return lhsCount < rhsCount
+        }
+    }
+
+    private static func containsSearchAccessibilityElement(in root: NSView?) -> Bool {
+        guard let root else { return false }
+        var queue: [AnyObject] = [root]
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            if let element = current as? NSAccessibilityProtocol {
+                let label = element.accessibilityLabel() ?? ""
+                let title = element.accessibilityTitle() ?? ""
+                let help = element.accessibilityHelp() ?? ""
+                if label.localizedCaseInsensitiveContains("search")
+                    || title.localizedCaseInsensitiveContains("search")
+                    || help.localizedCaseInsensitiveContains("search") {
+                    return true
+                }
+                if let children = element.accessibilityChildren() {
+                    queue.append(contentsOf: children.compactMap { $0 as AnyObject })
+                }
+            }
+            if let view = current as? NSView {
+                queue.append(contentsOf: view.subviews)
+            }
+        }
+        return false
+    }
+}
+#endif

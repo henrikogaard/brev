@@ -19,10 +19,11 @@ import SnapshotTesting
 import SwiftUI
 import Testing
 
-/// The macOS reader toolbar (#306 slice 3), rendered in a real window so the
-/// system draws its capsules: Reply / Reply All / Forward, then Archive /
-/// Delete / Move / Snooze / More, then the AI Sidebar toggle, then search.
-/// A narrow window folds the extra actions into More.
+/// The macOS mail window toolbar (#306 slice 3, #405), rendered in a real window:
+/// the list column hosts the mailbox title plus the Search and Filter buttons;
+/// the reader column hosts Compose, Reply / Reply All / Forward, Archive /
+/// Delete / Move / Snooze / More, and the AI Sidebar toggle.
+/// A narrow window folds overflow actions into AppKit's overflow control.
 @Suite("Reader toolbar snapshots", .serialized)
 @MainActor
 struct ReaderToolbarSnapshotTests {

@@ -4,6 +4,7 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Moved macOS mail search from the reader toolbar to a collapsible in-pane search bar at the top of the message list column. Click the magnifying glass beside Filter (or press Option-Command-F) to open a full-width search field directly above the scope bar and results; active queries stay open while reading messages and collapse cleanly when cleared or dismissed with Escape, eliminating the duplicate query summary row and leaving the reader toolbar dedicated to message actions.
 - Fixed: with more than one account, marking several messages read or unread, or moving them, could change the wrong account's unread count. Accounts share folders such as Inbox, and the change went to the first account that had the folder. It now goes to the account shown in the list, and is skipped rather than guessed when the account is unknown; the next refresh corrects it (#281).
 - Fixed: in sample-mail (demo) mode on macOS and iOS, Brev opened on the work Inbox while the sidebar showed the private account, with no mailbox selected. The background retention pass switched the sample mailbox and cleared the selection (#281).
 - Fixed: VoiceOver could not open All Inboxes and other Favorites in the Mac sidebar; the rows had a label but no press action (#281).
