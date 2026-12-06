@@ -58,12 +58,11 @@ enum MessageListSearchFieldPolicy {
                 chromeHeight: nil
             )
         case .macOS:
-            // A plain toolbar item in the message list column's own section,
-            // not `.searchable`. SwiftUI hosts the latter as a window-level
-            // `NSSearchToolbarItem` that re-lays out and collapses to a
-            // magnifying glass whenever another column such as the AI Sidebar
-            // appears, and it reads as scoped to the window rather than to the
-            // list it actually filters.
+            // An in-pane `NSSearchField` pinned at the top of the message list
+            // column (revealed from the list toolbar's magnifying-glass button
+            // or ⌘F), not `.searchable`. Keeping the field inside the list
+            // column places input, scope controls, and results together without
+            // crowding the reader toolbar or collapsing when the AI Sidebar opens.
             MessageListSearchFieldConfiguration(
                 placement: .inPaneField,
                 disablesAutocorrection: false,
@@ -83,50 +82,51 @@ enum InboxCategoryBarPresentation {
     }
 }
 
-/// Drives the macOS toolbar search control, which is a magnifying-glass button
-/// until the user opens it.
+/// Action taken when the user clicks the macOS message-list search button.
+enum MessageListSearchToolbarAction: Equatable, Sendable {
+    case openAndFocus
+    case focus
+    case collapse
+}
+
+/// Drives the macOS collapsible in-pane message-list search bar.
 ///
-/// Collapsing is user-initiated rather than layout-driven: `.searchable`'s
-/// `NSSearchToolbarItem` collapsed on its own whenever a column appeared, which
-/// hid the control at the moment the window got busier.
+/// The list toolbar shows a magnifying-glass button next to Filter. Opening
+/// search (or setting a query programmatically, e.g. "Show all from sender")
+/// reveals the full-width search field directly at the top of the message list
+/// column. The bar stays open while a query is active so clicking results keeps
+/// the field editable above them, and collapses back when empty.
 enum MessageListSearchExpansionPolicy {
-    /// Clicking away collapses the field whatever it holds, and the query is
-    /// kept rather than cleared so reopening restores what was typed.
-    static func collapsesOnEndEditing() -> Bool {
-        true
+    /// Whether the in-pane search bar should be visible above the message list.
+    static func isSearchBarVisible(isToggledOpen: Bool, query: String) -> Bool {
+        isToggledOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Whether the collapsed button should read as active. A retained query
-    /// still filters the list, so the control has to say so — otherwise the
-    /// list looks filtered for no visible reason.
-    static func showsRetainedQuery(isToggledOpen: Bool, query: String) -> Bool {
-        !isToggledOpen && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// Ending editing collapses the search bar only when the query is empty,
+    /// keeping active searches visible and editable while browsing results.
+    static func shouldCollapseOnEndEditing(query: String) -> Bool {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Widest the expanded macOS field may draw, given the reader it sits over.
-    ///
-    /// The field shares the reader's trailing toolbar section with the message
-    /// actions, so an unbounded field takes its extra width from those icons —
-    /// which then spill back over the message list. `reservedClusterWidth` is
-    /// what the rest of that section measures with the field collapsed; only
-    /// what is left over past it belongs to the field.
-    static func expandedFieldWidth(
-        readerWidth: CGFloat,
-        reservedClusterWidth: CGFloat = 380
-    ) -> CGFloat {
-        min(maximumFieldWidth, max(minimumFieldWidth, readerWidth - reservedClusterWidth))
+    /// Whether the list toolbar search button should display its active tint.
+    static func showsActiveButtonState(isToggledOpen: Bool, query: String) -> Bool {
+        isSearchBarVisible(isToggledOpen: isToggledOpen, query: query)
     }
 
-    /// What the rest of the section measures with the field collapsed. A
-    /// condensed cluster (`MailRootDetailToolbarPolicy` folded Reply All,
-    /// Forward, Move, and Snooze into the overflow menu) is four buttons
-    /// lighter, and the expanded field may take that width back.
-    static func reservedClusterWidth(isCondensed: Bool) -> CGFloat {
-        isCondensed ? 290 : 430
+    /// Resolves clicking the list toolbar search button: closed opens and
+    /// focuses; open and empty collapses; open with an active query refocuses
+    /// without discarding the query.
+    static func toolbarButtonAction(
+        isToggledOpen: Bool,
+        query: String
+    ) -> MessageListSearchToolbarAction {
+        guard isSearchBarVisible(isToggledOpen: isToggledOpen, query: query) else {
+            return .openAndFocus
+        }
+        return query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? .collapse
+            : .focus
     }
-
-    static let minimumFieldWidth: CGFloat = 140
-    static let maximumFieldWidth: CGFloat = 240
 }
 
 struct MessageListSearchRequest: Equatable, Sendable {
