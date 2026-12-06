@@ -198,7 +198,15 @@ adapted from the Karpathy-style agent guidelines:
 - Keep changes surgical. Touch only files that trace directly to the
   task, match local style, and avoid drive-by formatting or refactors.
   If unrelated dead code or design debt is noticed, mention it in the
-  handoff instead of editing it.
+  handoff instead of editing it or filing an issue.
+- Fix bugs you find along the way; don't file issues for them. Fold a
+  small bug, review finding, or flaky test into the current branch when
+  it sits in touched code or breaks CI; otherwise start fixing it
+  immediately on its own branch and PR (or delegate a subagent) without
+  creating a GitHub issue first. Default is zero new issues: file an
+  issue only when Henrik asks, or after asking him in chat when work is
+  genuinely blocked on an unresolved decision. Never park found bugs in
+  Backlog.
 - Remove unused imports, helpers, fixtures, or code paths introduced
   by your own changes. Do not remove pre-existing unused code unless
   the user asked for cleanup.
@@ -490,8 +498,10 @@ A model PR:
 - Updates the matching doc in `docs/design/` when architecture, privacy, or
   protocols change.
 - Passes all CI gates.
-- Doesn't bundle unrelated changes ("while I was in here…" is the
-  enemy of reviewable PRs).
+- Doesn't bundle unrelated non-bug cleanup ("while I was in here…"
+  style churn is the enemy of reviewable PRs; real bugs and flaky tests
+  found while working are still fixed immediately per `Implementation
+  discipline`).
 
 ## Reference
 
