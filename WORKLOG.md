@@ -1,5 +1,23 @@
 # Worklog
 
+## 2026-12-06 — Agent — macOS luminance-neutral toolbar scroll-edge fade
+
+- Goal: Henrik reported during macOS Nightly dogfooding that the top fade bar over the mail list and reader rendered as an opaque dark gradient band that clashed with translucent panes over a white background.
+- Found:
+  - Commit `910fb9d5` replaced the blur-only `MailWindowScrollEdgeBlur` in `MailToolbarScrollUnderModifier` with a `100% -> 92% -> 0%` `theme.bgPrimary` `LinearGradient`, and in `MailListHeaderModifier` with `theme.bgPrimary.opacity(0.94)`. Once PR #416 made Full-window transparency real, that opaque dark gradient sat directly on top of the 32% translucent panes (`delta = 1.65` in sRGB over a white backdrop).
+  - `ReaderQuickReplyBottomFade` used a similar `theme.bgPrimary.opacity(0.85)` bottom gradient on macOS.
+  - Also fixed a race in `AppSession.refreshLocalFolders()` where concurrent unstructured tasks allowed an earlier empty read from `init()` to overwrite a newer refresh after `createFolder`, which caused `LocalMailBackendSessionTests` to flake under heavy CI load.
+- Changed:
+  - Restored `MailWindowScrollEdgeBlur` in `MailToolbarScrollUnderModifier` (`fade: .bottom`) and `MailListHeaderModifier` (`fade: .none`) when Reduce Transparency is off, keeping solid `theme.bgPrimary.color` when Reduce Transparency is on.
+  - Added `MailScrollEdgeBlurFade` (`.bottom`, `.top`, `.none`) and initialized `MailScrollEdgeBlurView.isHidden = true` so the unreduced `.fullScreenUI` material never flashes dark before `reduceToBareBackdrop()` strips its tint sublayers (`fill`, `tone`, `Chameleon`) and leaves pure `gaussianBlur`.
+  - Updated `ReaderQuickReplyBottomFade` on macOS to use `MailWindowScrollEdgeBlur(fade: .top)` when Reduce Transparency is off.
+  - Cancelled superseded `localFoldersRefreshTask`s and guarded writes by generation in `AppSession.refreshLocalFolders()`.
+- Verification:
+  - Red → green in `MailWindowScrollEdgeBlurTests` (`delta` over a white backdrop dropped from `1.6507` to `< 0.08`, verified active backdrop reduction `!blurView.isHidden` on macOS 27.2, verified top/bottom mask alpha orientation), plus `ReaderQuickReplyBarTests` (`7/7` passed in `0.69 s`) and `LocalMailBackendSessionTests` (`15/15` combined).
+  - `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check`.
+- Skipped: full macOS snapshot suite on host (macOS 27.2 host differs from macOS 26.x pinned baselines; CI runs `snapshot-macos`).
+- Next: merge once green on CI.
+
 ## 2026-12-06 — Agent — right-sidebar recent-mail selection fix
 
 - Goal: Henrik reported during macOS Nightly dogfooding that selecting a message/thread and clicking an earlier mail from the right-hand Sender sidebar highlighted the target row in the list while blanking both the reader and the right sidebar to "No message selected".
