@@ -26,6 +26,25 @@ struct SenderContextRecentItem: Equatable, Identifiable, Sendable {
     var date: Date
     var folderName: String?
     var sourceID: MailSourceID?
+    var header: MessageHeader?
+
+    init(
+        id: String,
+        folderID: String,
+        subject: String,
+        date: Date,
+        folderName: String?,
+        sourceID: MailSourceID?,
+        header: MessageHeader? = nil
+    ) {
+        self.id = id
+        self.folderID = folderID
+        self.subject = subject
+        self.date = date
+        self.folderName = folderName
+        self.sourceID = sourceID
+        self.header = header
+    }
 }
 
 struct SenderContextSnapshot: Equatable, Sendable {
@@ -75,7 +94,8 @@ enum SenderContextSnapshotBuilder {
                 subject: normalizedSubject(header.subject),
                 date: header.date,
                 folderName: folderNameByID[header.folderID],
-                sourceID: nil
+                sourceID: nil,
+                header: header
             )
         }
 

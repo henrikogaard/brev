@@ -6,15 +6,31 @@
 - Found:
   - Commit `910fb9d5` replaced the blur-only `MailWindowScrollEdgeBlur` in `MailToolbarScrollUnderModifier` with a `100% -> 92% -> 0%` `theme.bgPrimary` `LinearGradient`, and in `MailListHeaderModifier` with `theme.bgPrimary.opacity(0.94)`. Once PR #416 made Full-window transparency real, that opaque dark gradient sat directly on top of the 32% translucent panes (`delta = 1.65` in sRGB over a white backdrop).
   - `ReaderQuickReplyBottomFade` used a similar `theme.bgPrimary.opacity(0.85)` bottom gradient on macOS.
+  - Also fixed a race in `AppSession.refreshLocalFolders()` where concurrent unstructured tasks allowed an earlier empty read from `init()` to overwrite a newer refresh after `createFolder`, which caused `LocalMailBackendSessionTests` to flake under heavy CI load.
 - Changed:
   - Restored `MailWindowScrollEdgeBlur` in `MailToolbarScrollUnderModifier` (`fade: .bottom`) and `MailListHeaderModifier` (`fade: .none`) when Reduce Transparency is off, keeping solid `theme.bgPrimary.color` when Reduce Transparency is on.
   - Added `MailScrollEdgeBlurFade` (`.bottom`, `.top`, `.none`) and initialized `MailScrollEdgeBlurView.isHidden = true` so the unreduced `.fullScreenUI` material never flashes dark before `reduceToBareBackdrop()` strips its tint sublayers (`fill`, `tone`, `Chameleon`) and leaves pure `gaussianBlur`.
   - Updated `ReaderQuickReplyBottomFade` on macOS to use `MailWindowScrollEdgeBlur(fade: .top)` when Reduce Transparency is off.
+  - Cancelled superseded `localFoldersRefreshTask`s and guarded writes by generation in `AppSession.refreshLocalFolders()`.
 - Verification:
-  - Red → green in `MailWindowScrollEdgeBlurTests` (`delta` over a white backdrop dropped from `1.6507` to `< 0.08`, verified active backdrop reduction `!blurView.isHidden` on macOS 27.2, verified top/bottom mask alpha orientation), plus `ReaderQuickReplyBarTests` (`7/7` passed in `0.69 s`).
+  - Red → green in `MailWindowScrollEdgeBlurTests` (`delta` over a white backdrop dropped from `1.6507` to `< 0.08`, verified active backdrop reduction `!blurView.isHidden` on macOS 27.2, verified top/bottom mask alpha orientation), plus `ReaderQuickReplyBarTests` (`7/7` passed in `0.69 s`) and `LocalMailBackendSessionTests` (`15/15` combined).
   - `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check`.
 - Skipped: full macOS snapshot suite on host (macOS 27.2 host differs from macOS 26.x pinned baselines; CI runs `snapshot-macos`).
-- Next: open PR targeting `main` alongside PR #418 (right-sidebar recent-mail selection fix).
+- Next: merge once green on CI.
+
+## 2026-12-06 — Agent — right-sidebar recent-mail selection fix
+
+- Goal: Henrik reported during macOS Nightly dogfooding that selecting a message/thread and clicking an earlier mail from the right-hand Sender sidebar highlighted the target row in the list while blanking both the reader and the right sidebar to "No message selected".
+- Found: `BrevMailRootView.openMailContextMessage(_:)` unconditionally called `navigation.selectFolder(item.folderID, in: sourceID)`, which cleared `navigation.currentFolderHeaders = []`. When the clicked message belonged to the already-open folder (e.g. Inbox), `(selectedSourceID, selectedFolderID)` did not change, so `MessageListView`'s `.task(id:)` never reloaded and `navigation.selectedHeader` stayed `nil`.
+- Changed:
+  - Carried the full `header: MessageHeader?` on `SenderContextRecentItem` (populated by `SenderContextSnapshotBuilder.make`).
+  - Added `MailNavigationState.openContextMessage(folderID:in:messageID:resolvedHeader:)` to keep `currentFolderHeaders` intact on same-folder selections, append off-page headers via `restoreMovedSelection`, stay in virtual collections (`All Inboxes`) when already loaded, preserve `resolvedHeader` across cross-folder reloads, and force a reload on uncached same-folder fallbacks.
+  - Updated `BrevMailRootView.openMailContextMessage(_:)` to resolve existing/item/cached headers before calling `navigation.openContextMessage(...)` (and open the compact reader on iOS).
+- Verification:
+  - Red → green in `SenderContextModelTests` (`builderRetainsFullHeaderOnRecentItems`, `openContextMessagePreservesReaderAndHeaders`), plus `SenderContextLoaderTests`, `SenderContextRecentPolicyTests`, and `BrevHandoffActivityTests`.
+  - `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check`.
+- Skipped: `MailContextColumnSnapshotTests` on host (macOS 27.2 host differs from macOS 26.x pinned snapshot baselines; CI verifies `snapshot-macos`).
+- Next: open PR targeting `main`, then fix the macOS toolbar scroll-edge gradient on translucent / white-backed windows.
 
 ## 2026-12-06 — Agent — macOS full-window transparency fix
 
