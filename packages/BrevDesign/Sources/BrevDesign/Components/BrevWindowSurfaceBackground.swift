@@ -272,17 +272,30 @@ public struct BrevVisualEffectBackground: NSViewRepresentable {
 /// SwiftUI's `containerBackground(for: .navigationSplitView)` is unavailable
 /// on macOS, so we walk to the enclosing `NSSplitView` and clear solid layer
 /// fills on its column subviews while leaving `NSVisualEffectView` alone.
-public struct BrevSplitViewColumnTransparencyFixer: NSViewRepresentable {
+public struct BrevSplitViewColumnTransparencyFixer: View {
+    @AppStorage(WindowAppearancePreferenceKey.mode) private var modeRaw = WindowTranslucencyMode.solid.rawValue
+    @AppStorage(WindowAppearancePreferenceKey.scope) private var scopeRaw = WindowTranslucencyScope.mainWindow.rawValue
+
     public init() {}
 
-    public func makeNSView(context: Context) -> NSView {
+    public var body: some View {
+        SplitViewColumnTransparencyProbeView(preferenceKey: "\(modeRaw)|\(scopeRaw)")
+    }
+}
+
+private struct SplitViewColumnTransparencyProbeView: NSViewRepresentable {
+    let preferenceKey: String
+
+    func makeNSView(context: Context) -> SplitViewTransparencyProbe {
         let view = SplitViewTransparencyProbe()
+        view.updatePreferenceKey(preferenceKey)
         view.clearOpaqueColumnFills(force: true)
         return view
     }
 
-    public func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? SplitViewTransparencyProbe)?.clearOpaqueColumnFillsIfNeeded()
+    func updateNSView(_ nsView: SplitViewTransparencyProbe, context: Context) {
+        nsView.updatePreferenceKey(preferenceKey)
+        nsView.clearOpaqueColumnFillsIfNeeded()
     }
 }
 
@@ -328,9 +341,21 @@ struct SplitViewTransparencyPassState {
     }
 }
 
-private final class SplitViewTransparencyProbe: NSView {
+final class SplitViewTransparencyProbe: NSView {
+    private let coordinator: SplitViewTransparencyPassCoordinator
     private weak var lastSplitView: NSSplitView?
     private var lastLayoutSize: CGSize = .zero
+    private var lastPreferenceKey: String?
+
+    init(coordinator: SplitViewTransparencyPassCoordinator = .shared) {
+        self.coordinator = coordinator
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -347,13 +372,19 @@ private final class SplitViewTransparencyProbe: NSView {
         clearOpaqueColumnFillsIfNeeded()
     }
 
+    func updatePreferenceKey(_ key: String) {
+        guard key != lastPreferenceKey else { return }
+        lastPreferenceKey = key
+        clearOpaqueColumnFills(force: true)
+    }
+
     func clearOpaqueColumnFillsIfNeeded() {
         guard let splitView = Self.enclosingSplitView(from: self) else { return }
         let currentSize = bounds.size
         guard splitView !== lastSplitView || currentSize != lastLayoutSize else { return }
         lastSplitView = splitView
         lastLayoutSize = currentSize
-        SplitViewTransparencyPassCoordinator.shared.requestPass(for: splitView)
+        coordinator.requestPass(for: splitView)
     }
 
     func clearOpaqueColumnFills(force: Bool = false) {
@@ -363,7 +394,7 @@ private final class SplitViewTransparencyProbe: NSView {
         }
         lastSplitView = splitView
         lastLayoutSize = bounds.size
-        SplitViewTransparencyPassCoordinator.shared.requestPass(for: splitView)
+        coordinator.requestPass(for: splitView)
     }
 
     private static func enclosingSplitView(from view: NSView) -> NSSplitView? {
@@ -791,7 +822,9 @@ enum WindowVisualEffectMaterialPolicy {
         case .solid:
             return .windowBackground
         case .subtle:
-            return role == .sidebar ? .sidebar : .windowBackground
+            // `.windowBackground` is opaque on macOS; `.underWindowBackground`
+            // provides a subtle behind-window backdrop for non-sidebar panes.
+            return role == .sidebar ? .sidebar : .underWindowBackground
         case .frosted:
             return role == .sidebar || role == .mainWindow || role == .settings ? .sidebar : .hudWindow
         case .glass:

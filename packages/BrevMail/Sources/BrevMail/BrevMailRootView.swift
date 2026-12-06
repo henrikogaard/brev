@@ -2015,7 +2015,12 @@ public struct BrevMailRootView: View {
                 #endif
             }
         }
+        #if !os(macOS)
+        // macOS hosts `.mainWindow` in `BrevApp` and each split column owns its
+        // own `.brevMailPaneSurface`; adding a `.content` fill here compounded
+        // `surfaceOpacity` twice over the mail list and reader.
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+        #endif
     }
 
     private var sidebarPane: some View {
