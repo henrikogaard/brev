@@ -639,8 +639,9 @@ struct LocalModelDownloadAndBackendTests {
             name: "slow-model.sh",
             body: """
             #!/bin/sh
-            sleep 30
-            echo "STALE_OUTPUT_SHOULD_NEVER_RETURN"
+            # `exec` replaces /bin/sh with sleep so SIGTERM terminates it directly
+            # instead of leaving an orphan child holding stdout/stderr pipe FDs open.
+            exec sleep 30
             """
         )
 

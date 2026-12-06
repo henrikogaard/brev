@@ -213,6 +213,9 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
                     try? stdoutPipe.fileHandleForWriting.close()
                     try? stderrPipe.fileHandleForWriting.close()
 
+                    // Handle cancellation that arrived in the window between registerBeforeLaunch and process.run().
+                    cancellationBox.markLaunchedAndTerminateIfCancelled()
+
                     // Drain stdout and stderr concurrently while the subprocess runs so large diagnostics
                     // or generated replies cannot fill either pipe buffer and deadlock waitUntilExit().
                     let readGroup = DispatchGroup()
@@ -232,7 +235,8 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
                         readGroup.leave()
                     }
 
-                    readGroup.wait()
+                    // Wait for the subprocess to exit before joining pipe readers so a cancelled task
+                    // returns promptly even if a terminated shell left an orphan grandchild holding FDs.
                     process.waitUntilExit()
                     LocalModelPromptTempStorage.detachProcess(for: promptFiles.sessionID)
                     cancellationBox.clearProcess()
@@ -241,6 +245,8 @@ public struct DefaultLocalModelInferenceRuntime: LocalModelInferenceRuntime {
                         continuation.resume(throwing: CancellationError())
                         return
                     }
+
+                    readGroup.wait()
 
                     guard process.terminationStatus == 0 else {
                         let stderrText = String(data: outputBox.stderrData, encoding: .utf8)?
@@ -549,6 +555,17 @@ private final class SubprocessCancellationBox: @unchecked Sendable {
         guard !_isCancelled else { return false }
         runningProcess = process
         return true
+    }
+
+    func markLaunchedAndTerminateIfCancelled() {
+        lock.lock()
+        let shouldTerminate = _isCancelled
+        let process = runningProcess
+        lock.unlock()
+
+        if shouldTerminate, let process, process.isRunning {
+            process.terminate()
+        }
     }
 
     func clearProcess() {
