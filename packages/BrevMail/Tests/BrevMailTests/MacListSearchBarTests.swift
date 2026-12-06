@@ -78,8 +78,10 @@ struct MacListSearchBarTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
+        let navigation = MailNavigationState()
         let rootView = BrevMailRootView(
-            backend: MockBackend(),
+            testingBackend: MockBackend(),
+            navigation: navigation,
             settingsStore: SettingsPersistenceStore(defaults: defaults),
             onChangeTheme: { _ in }
         )
@@ -97,7 +99,10 @@ struct MacListSearchBarTests {
         window.orderFront(nil)
         defer { window.close() }
 
-        await Self.settleLayout()
+        await Self.waitUntil {
+            Self.splitViewSeparatorIndices(in: window.toolbar?.items ?? []).count >= 2
+                && Self.sortedMailColumns(in: host.view).count >= 3
+        }
 
         // At rest (no query, not toggled open): no NSSearchField is mounted in the window.
         #expect(Self.firstView(of: NSSearchField.self, in: host.view) == nil)
@@ -106,9 +111,7 @@ struct MacListSearchBarTests {
         // sidebar|list divider and the list|reader divider) and never in the
         // reader toolbar section.
         let toolbarItems = window.toolbar?.items ?? []
-        let separatorIndices = toolbarItems.enumerated().compactMap { index, item in
-            item.itemIdentifier.rawValue.contains("splitViewSeparator") ? index : nil
-        }
+        let separatorIndices = Self.splitViewSeparatorIndices(in: toolbarItems)
         #expect(separatorIndices.count >= 2)
         let listControlsIndex = try #require(toolbarItems.firstIndex { item in
             Self.containsSearchAccessibilityElement(in: item.view)
@@ -126,21 +129,18 @@ struct MacListSearchBarTests {
             })
         }
 
-        // Click the leading half of the Search + Filter cluster (where Search sits).
-        let searchItem = toolbarItems[listControlsIndex]
-        let pressed = Self.clickToolbarItemView(searchItem.view, xFraction: 0.25)
-        #expect(pressed)
+        // Open the collapsible bar through the Edit > Search Mail command path
+        // (avoiding synthetic NSEvent mouse clicks that enter modal AppKit tracking
+        // loops on headless macOS CI runners).
+        navigation.requestSearchFocus()
 
-        await Self.settleLayout()
+        await Self.waitUntil {
+            Self.firstView(of: NSSearchField.self, in: host.view) != nil
+        }
 
         let searchField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
         let fieldFrameInWindow = searchField.convert(searchField.bounds, to: nil)
-        let splitView = try #require(Self.mailColumnsSplitView(in: host.view))
-        // Sort by trailing edge because macOS 26 floats the sidebar wrapper at
-        // minX = 0 over the list column wrapper whose frame also begins at 0.
-        let sortedColumns = splitView.subviews
-            .filter { $0.frame.width > 120 && $0.frame.height > 400 }
-            .sorted { $0.frame.maxX < $1.frame.maxX }
+        let sortedColumns = Self.sortedMailColumns(in: host.view)
         #expect(sortedColumns.count >= 3)
         if sortedColumns.count >= 3 {
             let sidebarFrame = sortedColumns[0].convert(sortedColumns[0].bounds, to: nil)
@@ -151,18 +151,24 @@ struct MacListSearchBarTests {
             #expect(fieldFrameInWindow.maxX <= readerColumnFrame.minX + 2)
         }
 
-        // Type a query into the field and verify the bar stays open and displays results.
+        // Type a query into the field and verify the bar stays open and updates state.
         searchField.stringValue = "Hemsedal"
         searchField.delegate?.controlTextDidChange?(
             Notification(name: NSControl.textDidChangeNotification, object: searchField)
         )
-        await Self.settleLayout(steps: 35)
+        await Self.waitUntil {
+            navigation.searchText == "Hemsedal"
+        }
 
+        #expect(navigation.searchText == "Hemsedal")
         #expect(Self.firstView(of: NSSearchField.self, in: host.view) != nil)
     }
 
-    private static func settleLayout(steps: Int = 25) async {
-        for _ in 0 ..< steps {
+    private static func waitUntil(maxSteps: Int = 80, condition: () -> Bool) async {
+        for _ in 0 ..< maxSteps {
+            if condition() {
+                return
+            }
             pumpMainRunLoopStep()
             await Task.yield()
         }
@@ -170,6 +176,25 @@ struct MacListSearchBarTests {
 
     private static func pumpMainRunLoopStep() {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+
+    private static func splitViewSeparatorIndices(in items: [NSToolbarItem]) -> [Int] {
+        items.enumerated().compactMap { index, item in
+            let raw = item.itemIdentifier.rawValue
+            let isSeparator = item is NSTrackingSeparatorToolbarItem
+                || raw.localizedCaseInsensitiveContains("splitViewSeparator")
+                || raw.localizedCaseInsensitiveContains("trackingSeparator")
+            return isSeparator ? index : nil
+        }
+    }
+
+    private static func sortedMailColumns(in root: NSView?) -> [NSView] {
+        guard let splitView = mailColumnsSplitView(in: root) else { return [] }
+        // Sort by trailing edge because macOS 26 floats the sidebar wrapper at
+        // minX = 0 over the list column wrapper whose frame also begins at 0.
+        return splitView.subviews
+            .filter { $0.frame.width > 120 && $0.frame.height > 400 }
+            .sorted { $0.frame.maxX < $1.frame.maxX }
     }
 
     private static func firstView<T: NSView>(of type: T.Type, in root: NSView?) -> T? {
@@ -225,39 +250,6 @@ struct MacListSearchBarTests {
             }
         }
         return false
-    }
-
-    private static func clickToolbarItemView(_ view: NSView?, xFraction: CGFloat = 0.5) -> Bool {
-        guard let view, let targetWindow = view.window else { return false }
-        let point = NSPoint(x: view.bounds.minX + view.bounds.width * xFraction, y: view.bounds.midY)
-        let centerInWindow = view.convert(point, to: nil)
-        guard let down = NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: centerInWindow,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: targetWindow.windowNumber,
-            context: nil,
-            eventNumber: 1,
-            clickCount: 1,
-            pressure: 1
-        ),
-            let up = NSEvent.mouseEvent(
-                with: .leftMouseUp,
-                location: centerInWindow,
-                modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime + 0.01,
-                windowNumber: targetWindow.windowNumber,
-                context: nil,
-                eventNumber: 2,
-                clickCount: 1,
-                pressure: 0
-            ) else {
-            return false
-        }
-        targetWindow.sendEvent(down)
-        targetWindow.sendEvent(up)
-        return true
     }
 }
 #endif

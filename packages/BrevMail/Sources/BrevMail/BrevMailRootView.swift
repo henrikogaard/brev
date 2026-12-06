@@ -743,6 +743,22 @@ public struct BrevMailRootView: View {
         self.spotlightIndexer = spotlightIndexer
     }
 
+    /// Internal test seam allowing unit tests to drive navigation state
+    /// (for example `requestSearchFocus()`) without synthetic AppKit mouse events.
+    init(
+        testingBackend backend: any MailBackend,
+        navigation: MailNavigationState,
+        settingsStore: SettingsPersistenceStore = .standard,
+        onChangeTheme: @escaping (BrevTheme) -> Void = { _ in }
+    ) {
+        self.init(
+            backend: backend,
+            settingsStore: settingsStore,
+            onChangeTheme: onChangeTheme
+        )
+        _navigation = State(initialValue: navigation)
+    }
+
     public var body: some View {
         // Size each pane's content before attaching its toolbar. Inheriting
         // compact controls at the split-view root squeezes native toolbar pills.
