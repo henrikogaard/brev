@@ -830,8 +830,10 @@ enum BrevBackgroundRefreshCoordinator {
                 return
             }
             // Also flushes overdue "send later" drafts (`ScheduledSendManaging`),
-            // since a suspended app's 30s scheduled-send poller does not run.
-            await MailFetchScheduler.performBackgroundRefresh(backends: backends)
+            // diffs newly arrived unread Inbox mail for local alerts, dismisses
+            // alerts read elsewhere, and refreshes the app-icon unread badge.
+            await BrevIOSAppDelegate.sharedSession.notificationCoordinator
+                .performBackgroundRefreshWithNotifications(backends: backends)
             completion.complete(success: true)
         }
 

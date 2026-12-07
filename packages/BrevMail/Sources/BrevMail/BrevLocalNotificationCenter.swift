@@ -80,7 +80,7 @@ public final class BrevLocalNotificationCenter {
         return providedCenter ?? .current()
     }
 
-    static var canUseSystemNotificationCenterInCurrentProcess: Bool {
+    nonisolated static var canUseSystemNotificationCenterInCurrentProcess: Bool {
         let path = Bundle.main.bundleURL.path
         // SPM `swift test` and Xcode's iOS test agent both lack a real app
         // bundle proxy — calling UNUserNotificationCenter.current() crashes.
@@ -209,6 +209,29 @@ public final class BrevLocalNotificationCenter {
         center.removeAllDeliveredNotifications()
     }
 
+    /// Returns a deterministic notification identifier for one incoming message
+    /// so duplicate arrivals coalesce cleanly and read/archived messages can be
+    /// auto-dismissed from Notification Center across devices.
+    public nonisolated static func newMailNotificationIdentifier(
+        accountID: String,
+        messageID: String
+    ) -> String {
+        "brev.newMail.v2.\(encodedIdentifierPart(accountID)).\(encodedIdentifierPart(messageID))"
+    }
+
+    /// Removes already-delivered new-mail notifications for messages that were
+    /// read, archived, trashed, or deleted locally or on another device.
+    public func dismissDeliveredNewMailNotifications(
+        accountID: String,
+        messageIDs: [String]
+    ) {
+        guard let center, !messageIDs.isEmpty else { return }
+        let identifiers = messageIDs.map {
+            Self.newMailNotificationIdentifier(accountID: accountID, messageID: $0)
+        }
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
     /// Schedule a local "new mail" notification for a single message.
     ///
     /// Honours `NotificationSettings.showPreviews`: when off, the
@@ -220,6 +243,7 @@ public final class BrevLocalNotificationCenter {
         snippet: String = "",
         receivedAt: Date = Date(),
         messageID: String,
+        threadID: String? = nil,
         accountID: String,
         folderID: String? = nil,
         sourceID: MailSourceID? = nil,
@@ -257,6 +281,7 @@ public final class BrevLocalNotificationCenter {
             snippet: snippet,
             receivedAt: receivedAt,
             messageID: messageID,
+            threadID: threadID,
             accountID: accountID,
             folderID: folderID,
             sourceID: sourceID,
@@ -275,7 +300,7 @@ public final class BrevLocalNotificationCenter {
         content.sound = payload.playSound ? .default : nil
 
         let request = UNNotificationRequest(
-            identifier: "brev.newMail.\(accountID).\(messageID).\(UUID().uuidString)",
+            identifier: Self.newMailNotificationIdentifier(accountID: accountID, messageID: messageID),
             content: content,
             trigger: nil
         )

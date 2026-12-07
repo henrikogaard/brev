@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-07 — Agent — Notifications ON by default, scene-less delivery, alert filters, and cross-device auto-dismiss
+
+- Goal: Make macOS and iOS notifications reliable out of the box (Phase 1B of Henrik's push/notification parity request): default local notifications on with post-first-account OS permission prompt, fix windowless macOS and cold iOS `BGAppRefreshTask` notification/badge delivery, add VIP/People alert filters, group alerts by thread, auto-dismiss stale delivered notifications on cross-device read/archive, and remove the stray macOS `"Checking for new mail…"` reminder.
+- Changed:
+  - `BrevSettings`: flipped `NotificationSettings.defaults.notificationsEnabled` to `true`, added `NotificationAlertFilter` (`.allInbox`, `.primaryAndVIPs`, `.vipsOnly`) with `SettingsBackupCodec` round-trip and Norwegian (`nb`) localization, and added the **Alert for** picker in `NotificationSection`.
+  - `BrevMail`: added `NotificationPermissionPromptPolicy`, `NewMailNotificationPolicy.matchesAlertFilter`, thread-grouped `threadIdentifier`, deterministic per-message `BrevLocalNotificationCenter.newMailNotificationIdentifier` + `dismissDeliveredNewMailNotifications`, and session-owned `NewMailNotificationCoordinator` wired into `AppSession`, `BrevMailRootView`, and `PushWakeCoordinator`.
+  - `apps/macOS` & `apps/iOS`: wired `NewMailNotificationCoordinator.performBackgroundRefreshWithNotifications` into macOS `NSBackgroundActivityScheduler` and iOS `BrevBackgroundRefreshCoordinator` (`BGAppRefreshTask`), and removed `scheduleInboxRefreshReminder()` from `BrevMacOSNotificationLifecycle.handleAppDidEnterBackground()`.
+  - Docs: updated `PRIVACY.md`, `docs/design/platform-release-and-qa.md`, and `CHANGELOG.md`.
+- Verification:
+  - `swift test --package-path packages/BrevSettings --filter "NotificationSettingsTests|NotificationPanePresentationTests|NotificationDeliveryExpectationTests|BackupTests"`.
+  - `swift test --package-path packages/BrevMail --filter "NewMailNotificationCoordinatorTests|NewMailNotificationPolicyTests|BrevLocalNotificationCenterTests|PushWakeCoordinatorTests|NewMailDropDownPanelSnapshotTests"`.
+  - `scripts/format.sh` and `scripts/lint.sh`.
+- Skipped: live iOS Simulator `BGAppRefreshTask` trigger locally (CI runs `build (BrevIOS)` + `BrevIOSTests` + full package suites).
+- Next: open PR 2, then implement PR 3 (Phase 2 iOS APNs wiring + Phase 3 Gmail `users.watch` / self-hostable Zero-Content Wake Relay).
+
 ## 2026-12-06 — Agent — macOS scroll and Gmail/list search speedups
 
 - Goal: Address Henrik's report during live macOS Nightly dogfooding ("I still feel the app is a bit slow on scrolling and search") with targeted, low-risk hot-path optimizations identified by codebase audits across `BrevAvatars`, `BrevGmail`, and `BrevMail`.

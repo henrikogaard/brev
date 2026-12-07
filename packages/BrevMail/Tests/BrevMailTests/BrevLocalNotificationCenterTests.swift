@@ -153,6 +153,26 @@ struct BrevLocalNotificationCenterTests {
         #expect(all.contains(.ephemeral))
     }
 
+    @Test("new-mail notification identifiers are deterministic per account and message")
+    func newMailNotificationIdentifiersAreDeterministic() {
+        let idA = BrevLocalNotificationCenter.newMailNotificationIdentifier(
+            accountID: "gmail-api:123",
+            messageID: "msg-abc"
+        )
+        let idB = BrevLocalNotificationCenter.newMailNotificationIdentifier(
+            accountID: "gmail-api:123",
+            messageID: "msg-abc"
+        )
+        let idOther = BrevLocalNotificationCenter.newMailNotificationIdentifier(
+            accountID: "gmail-api:456",
+            messageID: "msg-abc"
+        )
+
+        #expect(idA == idB)
+        #expect(idA != idOther)
+        #expect(idA.hasPrefix("brev.newMail.v2."))
+    }
+
     @Test("every auth status has a non-empty display title and subtitle")
     func authStatusDisplayStrings() {
         for status in BrevNotificationAuthStatus.allCases {

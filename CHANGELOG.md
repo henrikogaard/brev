@@ -4,6 +4,12 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Improved macOS and iOS mail notifications to match daily-driver mail clients out of the box:
+  - Enabled local new-mail notifications by default on macOS and iOS, prompting OS notification permission automatically once after you add your first real account (skipped in demo/mock mode).
+  - Added scene-less `NewMailNotificationCoordinator` on `AppSession` so standard notification banners and unread badge updates now fire reliably both when all macOS windows are closed (with Background Mail enabled) and during cold iOS `BGAppRefreshTask` background wakes.
+  - Added **Alert for** notification filters in **Settings → Notifications** (**All Inbox mail**, **People & VIPs**, and **VIPs only**), conversation thread grouping for notification banners, and automatic cross-device dismissal of delivered notifications when messages are read, archived, or deleted elsewhere.
+  - Removed the stray passive `"Checking for new mail…"` reminder banner that macOS previously scheduled on backgrounding.
+
 - Improved macOS message-list scrolling and Gmail/list search responsiveness:
   - Eliminated per-row macOS scroll stalls: cached macOS `calendar` and `absolute` row date labels in `MessageListDatePresentation` (avoiding 3 uncached ICU `DateFormatter` + `Calendar` calls per cell), removed duplicate Gmail label chip scans in `MessageListRow`, stopped `BrevAvatarView` from triggering a redundant `@State` second render on warm avatar cache hits, decoupled `MailNavigationState.selectedHeader` from `currentFolderHeaders` scroll-pagination appends so `loadMore()` no longer invalidates the reader pane or open AI Sidebar, and extended `MailLiveScrollMonitor` to suppress hover repaints during discrete mouse-wheel scrolling.
   - Accelerated Gmail and list search: hydrated and streamed the first 16 visible page-1 Gmail server hits before fetching the remainder of the page, added a fast 500-row cold local-preview path with single-flight background `CachedHeaderIndex` warming, paced 1–2 character mid-word remote Gmail prefixes, reused in-memory `labelCatalog` and gated `matchedAttachmentNames` behind attachment-index consent, hoisted all `NaturalLanguageSearchPlanner` regexes to precompiled statics, isolated macOS search keystrokes via `MailNavigationState.hasActiveSearch` and `MacListSearchBarLeaf`, fixed the per-keystroke `UnifiedInboxPresentationSnapshotCache` miss, and throttled multi-account partial search updates.

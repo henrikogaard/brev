@@ -912,8 +912,11 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             Task { @MainActor in
-                let backends = BrevMacOSAppDelegate.currentSession?.visibleBackends ?? []
-                await MailFetchScheduler.performBackgroundRefresh(backends: backends)
+                if let session = BrevMacOSAppDelegate.currentSession {
+                    await session.notificationCoordinator.performBackgroundRefreshWithNotifications(
+                        backends: session.visibleBackends
+                    )
+                }
                 completion(.finished)
             }
         }
@@ -935,10 +938,11 @@ enum BrevMacOSNotificationLifecycle {
     }
 
     static func handleAppDidEnterBackground() async {
-        let settings = NotificationSettings.load()
-        guard settings.notificationsEnabled else { return }
+        // Real new-mail alerts are delivered directly by live sync and
+        // `NewMailNotificationCoordinator`; avoid scheduling synthetic
+        // "Checking for new mail…" banners on focus loss.
         let center = BrevLocalNotificationCenter()
-        await center.scheduleInboxRefreshReminder()
+        center.cancelInboxRefreshReminder()
     }
 }
 

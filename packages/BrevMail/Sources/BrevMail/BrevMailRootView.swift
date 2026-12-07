@@ -423,6 +423,7 @@ public struct BrevMailRootView: View {
     @State private var lastOpenInNewWindowRequest: DetachedReaderActionTarget?
     @State private var folderNameDraft = ""
     @State private var notificationCenter = BrevLocalNotificationCenter()
+    @State private var hasPromptedNotificationAuthorization = false
     @State private var badgeUpdater = UnreadBadgeUpdater()
     @State private var widgetSnapshotPublisher = WidgetSnapshotPublisher()
     @State private var widgetSnapshotPublishTask: Task<Void, Never>?
@@ -7987,6 +7988,21 @@ public struct BrevMailRootView: View {
 
         notificationCenter.setupNotificationCategories()
         await notificationCenter.currentAuthorizationStatus()
+        let hasRealAccounts = backends.contains {
+            $0.account.backendIdentifier != BrevAccount.demoBackendIdentifier
+        }
+        let isMockMode = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
+            || ProcessInfo.processInfo.environment["BREV_ISOLATED_MOCK"] == "1"
+        if NotificationPermissionPromptPolicy.shouldRequestAuthorization(
+            notificationsEnabled: NotificationSettings.load().notificationsEnabled,
+            authorizationStatus: notificationCenter.authorizationStatus,
+            hasRealAccounts: hasRealAccounts,
+            isMockMode: isMockMode,
+            hasPromptedThisSession: hasPromptedNotificationAuthorization
+        ) {
+            hasPromptedNotificationAuthorization = true
+            _ = await notificationCenter.requestAuthorization()
+        }
         await notificationCenter.cancelInactiveFollowUpReminders(
             settingsProvider: { settingsStore.followUpSettings() }
         )
@@ -9928,6 +9944,16 @@ public struct BrevMailRootView: View {
             preview = nil
         }
 
+        let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
+        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
+        let matchesFilter = NewMailNotificationPolicy.matchesAlertFilter(
+            settings.alertFilter,
+            header: preview,
+            sourceID: sourceID,
+            vipSettings: settingsStore.vipSenderSettings()
+        )
+        guard matchesFilter else { return }
+
         if decision.shouldDeliver {
             let allowsInlineReply = supportsCachedHeaders
                 && backend.capabilities.contains(.smtpOAuth)
@@ -9941,6 +9967,7 @@ public struct BrevMailRootView: View {
                 snippet: preview?.snippet ?? "",
                 receivedAt: preview?.date ?? Date(),
                 messageID: messageID,
+                threadID: preview?.threadID,
                 accountID: backend.account.id,
                 folderID: folderID,
                 folderName: folderName,
@@ -10076,6 +10103,32 @@ public struct BrevMailRootView: View {
                     folderID: folderID,
                     messageIDs: messageIDs
                 )
+            }
+            if case .messagesRemoved(_, let removedIDs) = event, !removedIDs.isEmpty {
+                notificationCenter.dismissDeliveredNewMailNotifications(
+                    accountID: backend.account.id,
+                    messageIDs: removedIDs
+                )
+            }
+            if case .messagesUpdated(let updatedFolderID, let updatedIDs) = event,
+               !updatedIDs.isEmpty,
+               backend.extendedCapabilities.contains(.cachedMessageHeaders),
+               let provider = backend.extensionService(CachedMessageHeaderProviding.self) {
+                var readIDs: [String] = []
+                for messageID in updatedIDs {
+                    if let cached = await provider.cachedMessageHeader(
+                        messageID: messageID,
+                        folderID: updatedFolderID
+                    ), cached.isRead {
+                        readIDs.append(messageID)
+                    }
+                }
+                if !readIDs.isEmpty {
+                    notificationCenter.dismissDeliveredNewMailNotifications(
+                        accountID: backend.account.id,
+                        messageIDs: readIDs
+                    )
+                }
             }
             if case .messagesUpdated = event,
                navigation.consumeMatchingLocalReadEcho(for: event, accountID: backend.account.id) {

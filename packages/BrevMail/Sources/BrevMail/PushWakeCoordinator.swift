@@ -82,6 +82,8 @@ public enum PushWakeHandlingResult: Equatable, Sendable {
 public struct PushWakeArrivedMessage: Equatable, Sendable {
     /// Local message identifier.
     public let messageID: String
+    /// Conversation/thread identifier used for notification grouping, when available.
+    public let threadID: String?
     /// Sender address metadata.
     public let from: Correspondent
     /// Message subject line.
@@ -104,6 +106,7 @@ public struct PushWakeArrivedMessage: Equatable, Sendable {
     /// Creates an arrived-message notification payload.
     public init(
         messageID: String,
+        threadID: String? = nil,
         from: Correspondent,
         subject: String,
         snippet: String,
@@ -115,6 +118,7 @@ public struct PushWakeArrivedMessage: Equatable, Sendable {
         playSound: Bool
     ) {
         self.messageID = messageID
+        self.threadID = threadID
         self.from = from
         self.subject = subject
         self.snippet = snippet
@@ -155,9 +159,11 @@ public final class PushWakeCoordinator {
 
     private let settingsProvider: () -> PushRelaySettings
     private let notificationSettingsProvider: () -> NotificationSettings
+    private let vipSettingsProvider: () -> VIPSenderSettings
     private let refreshBackends: @Sendable ([any MailBackend]) async -> String?
     private let customNotifyArrivedMail: (@MainActor (any MailBackend, PushWakePayload) async -> Void)?
     private let deliverNotification: @MainActor (PushWakeArrivedMessage) async -> Void
+    private let dismissNotifications: @MainActor (_ accountID: String, _ messageIDs: [String]) -> Void
     private let now: @Sendable () -> Date
 
     /// Creates a wake coordinator with injectable settings, backend, refresh, clock, and notification seams.
@@ -165,24 +171,29 @@ public final class PushWakeCoordinator {
     /// - Parameters:
     ///   - settingsProvider: Reads the current device-local `PushRelaySettings`.
     ///   - notificationSettingsProvider: Reads the current device-local `NotificationSettings`.
+    ///   - vipSettingsProvider: Reads the local VIP sender list used for alert filtering.
     ///   - backendsProvider: Returns currently connected mail backends.
     ///   - ensureAccountsRestored: Restores accounts on a cold background wake when needed.
     ///   - refreshBackends: Performs a bounded refresh for the matched backend.
     ///   - notifyArrivedMail: Optional override replacing the default scene-less arrival diff pipeline.
     ///   - deliverNotification: Injectable delivery sink used by the real arrival-diff pipeline.
+    ///   - dismissNotifications: Injectable dismissal sink for messages read or archived elsewhere.
     ///   - now: Clock used for empty-cache wake arrival window filtering.
     public init(
         settingsProvider: @escaping () -> PushRelaySettings = { PushRelaySettings.load() },
         notificationSettingsProvider: @escaping () -> NotificationSettings = { NotificationSettings.load() },
+        vipSettingsProvider: @escaping () -> VIPSenderSettings = { VIPSenderSettings.load() },
         backendsProvider: @escaping @MainActor () -> [any MailBackend] = { [] },
         ensureAccountsRestored: (@MainActor () async -> Void)? = nil,
         refreshBackends: (@Sendable ([any MailBackend]) async -> String?)? = nil,
         notifyArrivedMail: (@MainActor (any MailBackend, PushWakePayload) async -> Void)? = nil,
         deliverNotification: (@MainActor (PushWakeArrivedMessage) async -> Void)? = nil,
+        dismissNotifications: (@MainActor (_ accountID: String, _ messageIDs: [String]) -> Void)? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.settingsProvider = settingsProvider
         self.notificationSettingsProvider = notificationSettingsProvider
+        self.vipSettingsProvider = vipSettingsProvider
         self.backendsProvider = backendsProvider
         self.ensureAccountsRestored = ensureAccountsRestored
         self.refreshBackends = refreshBackends ?? { backends in
@@ -197,11 +208,19 @@ public final class PushWakeCoordinator {
                 snippet: arrived.snippet,
                 receivedAt: arrived.receivedAt,
                 messageID: arrived.messageID,
+                threadID: arrived.threadID,
                 accountID: arrived.accountID,
                 folderID: arrived.folderID,
                 folderName: arrived.folderName,
                 showPreviews: arrived.showPreviews,
                 playSound: arrived.playSound
+            )
+        }
+        self.dismissNotifications = dismissNotifications ?? { accountID, messageIDs in
+            let notificationCenter = BrevLocalNotificationCenter()
+            notificationCenter.dismissDeliveredNewMailNotifications(
+                accountID: accountID,
+                messageIDs: messageIDs
             )
         }
         self.now = now
@@ -518,6 +537,17 @@ public final class PushWakeCoordinator {
         }
         let didObserveNewData = hasGenuineAddition || hasFlagOrMetadataMutation || hasRemoval
 
+        // Auto-dismiss delivered notifications for previously unread Inbox mail that was
+        // read, archived, or deleted elsewhere before this wake.
+        let dismissedIDs = baseline.headerStates.compactMap { id, prior -> String? in
+            guard !prior.isRead else { return nil }
+            guard let post = postStates[id] else { return id }
+            return post.isRead ? id : nil
+        }
+        if !dismissedIDs.isEmpty {
+            dismissNotifications(backend.account.id, dismissedIDs)
+        }
+
         if payload.eventKind == .newMail {
             let newlyArrivedUnread = postHeaders
                 .filter { header in
@@ -537,9 +567,21 @@ public final class PushWakeCoordinator {
                     accountID: backend.account.id
                 )
                 if decision.shouldDeliver {
+                    let vipSettings = vipSettingsProvider()
+                    let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
+                    let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
                     for header in newlyArrivedUnread.prefix(5) {
+                        guard NewMailNotificationPolicy.matchesAlertFilter(
+                            notificationSettings.alertFilter,
+                            header: header,
+                            sourceID: sourceID,
+                            vipSettings: vipSettings
+                        ) else {
+                            continue
+                        }
                         let arrived = PushWakeArrivedMessage(
                             messageID: header.id,
+                            threadID: header.threadID,
                             from: header.from,
                             subject: header.subject,
                             snippet: header.snippet,
