@@ -1,0 +1,21 @@
+name = "brev-push-wake-relay"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+
+# Create with: npx wrangler kv namespace create WAKE_KV
+[[kv_namespaces]]
+binding = "WAKE_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[vars]
+# Use "production" for TestFlight/App Store builds or "sandbox" for Xcode debug builds.
+APNS_ENVIRONMENT = "production"
+APNS_BUNDLE_ID = "eu.brevmail.brev.ios"
+
+# Required secrets (set via `npx wrangler secret put <NAME>` — never commit!):
+#   RELAY_BEARER_TOKEN    - random secret pasted into Brev Settings → Notifications → Closed-App Push
+#   PUBSUB_WEBHOOK_SECRET - random secret added to your GCP Pub/Sub push subscription URL (?secret=...)
+#   EMAIL_HASH_SALT       - random salt used when mapping Gmail Pub/Sub emailAddress -> opaque acct-* token
+#   APNS_KEY_ID           - 10-character Apple Developer APNs Auth Key ID
+#   APNS_TEAM_ID          - 10-character Apple Developer Team ID
+#   APNS_PRIVATE_KEY_PEM  - contents of your AuthKey_<KEYID>.p8 file

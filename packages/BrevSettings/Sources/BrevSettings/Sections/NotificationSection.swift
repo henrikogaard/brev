@@ -42,6 +42,7 @@ struct NotificationSection: View {
     /// pending work and dismisses any visible panel (ADR-0088 §5).
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
     private let authorizationStatusProvider: () async -> BrevSettingsNotificationAuthStatus
+    private let pushWatchProvider: @MainActor (BrevAccount.ID) -> (any PushWatchManaging)?
     private let showPushRelaySection: Bool
 
     /// - Parameter authorizationStatus: Reads the system permission; tests inject a fixed status
@@ -55,6 +56,7 @@ struct NotificationSection: View {
             let systemSettings = await UNUserNotificationCenter.current().notificationSettings()
             return BrevSettingsNotificationAuthStatus.map(systemSettings.authorizationStatus)
         },
+        pushWatchProvider: @MainActor @escaping (BrevAccount.ID) -> (any PushWatchManaging)? = { _ in nil },
         showPushRelaySection: Bool = true
     ) {
         self.settingsStore = settingsStore
@@ -62,6 +64,7 @@ struct NotificationSection: View {
         self.signInAssessmentAvailable = signInAssessmentAvailable
         self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
         authorizationStatusProvider = authorizationStatus
+        self.pushWatchProvider = pushWatchProvider
         self.showPushRelaySection = showPushRelaySection
         _settings = State(initialValue: settingsStore.notificationSettings())
     }
@@ -88,7 +91,8 @@ struct NotificationSection: View {
                 if showPushRelaySection {
                     PushRelaySettingsGroup(
                         settingsStore: settingsStore,
-                        accounts: accounts
+                        accounts: accounts,
+                        pushWatchProvider: pushWatchProvider
                     )
                 }
             }

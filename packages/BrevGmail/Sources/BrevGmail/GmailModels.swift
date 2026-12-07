@@ -807,3 +807,57 @@ public struct GmailHistoryLabelChange: Codable, Sendable, Equatable {
         labelIDs = try container.decodeIfPresent([String].self, forKey: .labelIDs) ?? []
     }
 }
+
+/// Request payload for Gmail `POST /users/me/watch`.
+public struct GmailWatchRequest: Codable, Sendable, Equatable {
+    /// Full Google Cloud Pub/Sub topic resource name (`projects/<id>/topics/<name>`).
+    public let topicName: String
+    /// Gmail label identifiers included in the watch (defaults to `["INBOX"]`).
+    public let labelIDs: [String]
+    /// Gmail label filter behavior (`"include"` limits push notices to `labelIDs`).
+    public let labelFilterBehavior: String
+
+    /// Creates a Gmail mailbox watch request.
+    public init(
+        topicName: String,
+        labelIDs: [String] = ["INBOX"],
+        labelFilterBehavior: String = "include"
+    ) {
+        self.topicName = topicName
+        self.labelIDs = labelIDs
+        self.labelFilterBehavior = labelFilterBehavior
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case topicName
+        case labelIDs = "labelIds"
+        case labelFilterBehavior
+    }
+}
+
+/// Response returned by Gmail `POST /users/me/watch`.
+public struct GmailWatchResponse: Codable, Sendable, Equatable {
+    /// Current mailbox history cursor at the moment the watch was registered.
+    public let historyID: String
+    /// Millisecond Unix epoch timestamp string when Google will expire the watch (~7 days).
+    public let expiration: String
+
+    /// Creates a Gmail mailbox watch response.
+    public init(historyID: String, expiration: String) {
+        self.historyID = historyID
+        self.expiration = expiration
+    }
+
+    /// Parsed watch expiration date from Gmail's millisecond epoch string.
+    public var expirationDate: Date? {
+        guard let milliseconds = Double(expiration.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return nil
+        }
+        return Date(timeIntervalSince1970: milliseconds / 1000.0)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case historyID = "historyId"
+        case expiration
+    }
+}

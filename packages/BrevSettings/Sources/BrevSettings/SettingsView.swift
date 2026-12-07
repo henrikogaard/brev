@@ -772,7 +772,10 @@ public struct SettingsView: View {
                     backendProvider(accountID)?.extendedCapabilities
                         .contains(.trustedSignInAssessment) ?? false
                 },
-                onSignInCodeConsentChanged: onSignInCodeConsentChanged
+                onSignInCodeConsentChanged: onSignInCodeConsentChanged,
+                pushWatchProvider: { accountID in
+                    backendProvider(accountID)?.extensionService(PushWatchManaging.self)
+                }
             )
         case .updates:
             UpdatesSection(

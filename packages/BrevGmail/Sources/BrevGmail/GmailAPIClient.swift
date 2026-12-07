@@ -117,6 +117,24 @@ public protocol GmailAPIClientProtocol: Sendable {
     func sendMessage(rawMIME: String, threadID: String?) async throws -> GmailMessage
     /// Lists configured send-as identities and signature/default metadata.
     func listSendAs() async throws -> [GmailSendAs]
+    /// Registers or renews a Gmail push watch (`POST /users/me/watch`) against a user-owned Pub/Sub topic.
+    func watchMailbox(topicName: String, labelIDs: [String]) async throws -> GmailWatchResponse
+    /// Cancels an active Gmail push watch (`POST /users/me/stop`).
+    func stopWatch() async throws
+}
+
+public extension GmailAPIClientProtocol {
+    /// Default watch fallback for test doubles that do not exercise push watches.
+    func watchMailbox(topicName: String, labelIDs: [String]) async throws -> GmailWatchResponse {
+        _ = topicName
+        _ = labelIDs
+        throw GmailAPIError.invalidRequest
+    }
+
+    /// Default stop-watch fallback for test doubles that do not exercise push watches.
+    func stopWatch() async throws {
+        throw GmailAPIError.invalidRequest
+    }
 }
 
 public extension GmailAPIClientProtocol {
@@ -505,6 +523,37 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
             decoding: GmailSendAsListResponse.self
         )
         return response.sendAs
+    }
+
+    /// Registers or renews a Gmail push watch (`POST /users/me/watch`) for opt-in zero-content wake relays.
+    public func watchMailbox(topicName: String, labelIDs: [String] = ["INBOX"]) async throws -> GmailWatchResponse {
+        let sanitizedTopic = topicName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sanitizedTopic.isEmpty else { throw GmailAPIError.invalidRequest }
+        let normalizedLabels = labelIDs
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let request = GmailWatchRequest(
+            topicName: sanitizedTopic,
+            labelIDs: normalizedLabels.isEmpty ? ["INBOX"] : normalizedLabels
+        )
+        return try await transport.send(
+            GmailAPIRequest(
+                method: .post,
+                path: "/users/\(Self.pathComponent(userID))/watch",
+                body: Self.encode(request)
+            ),
+            decoding: GmailWatchResponse.self
+        )
+    }
+
+    /// Cancels any active Gmail mailbox push watch (`POST /users/me/stop`).
+    public func stopWatch() async throws {
+        try await transport.send(
+            GmailAPIRequest(
+                method: .post,
+                path: "/users/\(Self.pathComponent(userID))/stop"
+            )
+        )
     }
 
     private func messageAction(id: String, action: String) async throws -> GmailMessage {
