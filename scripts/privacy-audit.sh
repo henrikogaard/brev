@@ -212,9 +212,9 @@ check_has_match \
   packages/BrevAI/Sources/BrevAI/AIWriterSettings.swift
 
 check_has_match \
-  "Notification settings keep local notifications off by default" \
-  'notificationsEnabled: false' \
-  packages/BrevSettings/Sources/BrevSettings/NotificationSettings.swift
+  "Closed-app push relay stays off by default" \
+  'isEnabled: false,' \
+  packages/BrevSettings/Sources/BrevSettings/PushRelaySettings.swift
 
 check_has_match \
   "AI Writer storage key remains stable" \
