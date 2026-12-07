@@ -44,16 +44,31 @@ enum ReaderQuickReplyLayoutPolicy {
 /// quick-reply dock so scrolled reader copy glides smoothly beneath it.
 struct ReaderQuickReplyBottomFade: View {
     @Environment(\.brevTheme) private var theme
+    #if os(macOS)
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    #endif
 
     var body: some View {
-        LinearGradient(
-            colors: [
-                Color.clear,
-                theme.bgPrimary.color.opacity(0.85)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        Group {
+            #if os(macOS)
+            if reduceTransparency {
+                theme.bgPrimary.color
+            } else {
+                // Blur-only backdrop stays luminance-neutral over translucent
+                // panes and bright backdrops instead of painting a dark scrim.
+                MailWindowScrollEdgeBlur(fade: .top)
+            }
+            #else
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    theme.bgPrimary.color.opacity(0.85)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            #endif
+        }
         .padding(.top, -BrevSpacing.md)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

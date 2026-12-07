@@ -150,6 +150,101 @@ struct GmailAPIMutationTests {
         #expect(Set(labels) == ["ALL_MAIL", "IMPORTANT", "label-work", "label-projects"])
     }
 
+    @Test("folders synthesize ALL_MAIL, expose unread counts from cache, and update hydrated counts on read toggle")
+    func foldersSynthesizeAllMailAndTrackUnreadCounts() async throws {
+        let m1 = GmailMessage(id: "m1", threadID: "t1", labelIDs: ["INBOX", "UNREAD", "label-work"], snippet: "")
+        let m2 = GmailMessage(id: "m2", threadID: "t2", labelIDs: ["INBOX", "label-work"], snippet: "")
+        let client = MutationClient(messages: [m1, m2])
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: client.labelCatalog,
+            messages: [m1, m2]
+        ))
+        let backend = GmailAPIBackend(
+            account: Self.account,
+            transport: client,
+            store: store,
+            client: client,
+            grantedScopes: ["https://mail.google.com/"]
+        )
+        try await backend.connect()
+
+        // listLabels() omits ALL_MAIL and messagesUnread, so folders() synthesizes ALL_MAIL
+        // and falls back to local store counts.
+        let folders = try await backend.folders()
+        let allMail = try #require(folders.first { $0.role == FolderRole.allMail })
+        #expect(allMail.id == "ALL_MAIL")
+        #expect(allMail.totalCount == 2)
+        #expect(folders.first { $0.id == "INBOX" }?.unreadCount == 1)
+        #expect(folders.first { $0.id == "INBOX" }?.totalCount == 2)
+        #expect(folders.first { $0.id == "label-work" }?.unreadCount == 1)
+
+        // Remote fetch for ALL_MAIL omits labelID so Gmail API returns all mail instead of failing.
+        _ = try await backend.messages(in: allMail, pageToken: "remote-1")
+        #expect(await client.recordedListLabelIDs().contains(where: { $0 == nil }))
+
+        // Archiving to a folder with .archive role removes INBOX without adding an invalid label.
+        try await backend.move(
+            messageIDs: ["m1"],
+            to: Folder(id: "ALL_MAIL", name: "All Mail", role: .archive)
+        )
+        let afterArchiveLabels = try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1")
+        #expect(Set(afterArchiveLabels) == ["UNREAD", "label-work"])
+
+        // When hydrated server counts are present in the label catalog, marking read decrements unread immediately,
+        // while hydrating an uncached older message into the local cache must NOT inflate hydrated counts.
+        let uncachedOlder = GmailMessage(
+            id: "m-older",
+            threadID: "t-older",
+            labelIDs: ["INBOX", "UNREAD", "label-work"],
+            snippet: "Older server message"
+        )
+        let hydratedStore = InMemoryGmailAccountStore()
+        try await hydratedStore.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(
+                accountID: Self.account.id,
+                emailAddress: Self.account.emailAddress,
+                lastFullSyncAt: Date()
+            ),
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox", type: "system", messagesTotal: 50, messagesUnread: 12),
+                GmailLabel(id: "label-work", name: "Work", type: "user", messagesTotal: 10, messagesUnread: 4)
+            ],
+            messages: [m1]
+        ))
+        let hydratedClient = MutationClient(messages: [m1, uncachedOlder])
+        let hydratedBackend = GmailAPIBackend(
+            account: Self.account,
+            transport: hydratedClient,
+            store: hydratedStore,
+            client: hydratedClient,
+            grantedScopes: ["https://mail.google.com/"]
+        )
+        try await hydratedBackend.connect()
+
+        // Completed full sync serves synthetic ALL_MAIL from cache without requiring a literal ALL_MAIL label.
+        let cachedAllMailPage = try await hydratedBackend.messages(
+            in: Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail),
+            pageToken: nil
+        )
+        #expect(cachedAllMailPage.headers.map(\.id) == ["m1"])
+
+        // Hydrating an uncached older message via body / remote read must not inflate hydrated counts.
+        _ = try await hydratedBackend.body(for: uncachedOlder.id)
+        let afterCacheFillFolders = try await hydratedBackend.folders()
+        #expect(afterCacheFillFolders.first { $0.id == "INBOX" }?.unreadCount == 12)
+        #expect(afterCacheFillFolders.first { $0.id == "INBOX" }?.totalCount == 50)
+        #expect(afterCacheFillFolders.first { $0.id == "label-work" }?.unreadCount == 4)
+
+        try await hydratedBackend.setRead(true, for: ["m1"])
+        let hydratedFolders = try await hydratedBackend.folders()
+        #expect(hydratedFolders.first { $0.id == "INBOX" }?.unreadCount == 11)
+        #expect(hydratedFolders.first { $0.id == "label-work" }?.unreadCount == 3)
+    }
+
     @Test("move Undo restores label changes without dropping pre-existing labels")
     func moveUndoRestoresLabels() async throws {
         let original = ["INBOX", "ALL_MAIL", "IMPORTANT", "label-work"]
@@ -367,9 +462,11 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     private var createdNames: [String] = []
     private var failedModifyID: String?
     private var modifiedIDs: [String] = []
+    private var listLabelIDs: [String?] = []
 
     func failNextModify(id: String) { failedModifyID = id; modifiedIDs = [] }
     func modifiedMessageIDs() -> [String] { modifiedIDs }
+    func recordedListLabelIDs() -> [String?] { listLabelIDs }
 
     init(messages: [GmailMessage], shouldFailWrites: Bool = false) {
         self.messages = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
@@ -384,7 +481,11 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     func listMessages(maxResults: Int, pageToken: String?, labelIDs: [String], query: String?,
                       includeSpamTrash: Bool) async throws -> GmailMessagePage { GmailMessagePage() }
     func listMessages(labelID: String?, query: String?, pageToken: String?,
-                      maxResults: Int) async throws -> GmailMessagePage { GmailMessagePage() }
+                      maxResults: Int) async throws -> GmailMessagePage {
+        listLabelIDs.append(labelID)
+        return GmailMessagePage()
+    }
+
     func getMessage(id: String, format: GmailMessageFormat,
                     metadataHeaders: [String]) async throws -> GmailMessage { try message(id: id) }
     func getMessage(messageID: String, format: GmailMessageFormat) async throws -> GmailMessage { try message(id: messageID) }
@@ -547,6 +648,10 @@ private actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcce
     }
 
     func labels(accountID: String) async throws -> [GmailLabel] { try await base.labels(accountID: accountID) }
+    func labelCounts(accountID: String) async throws -> [String: GmailLabelCount] {
+        try await base.labelCounts(accountID: accountID)
+    }
+
     func messageLabelIDs(accountID: String, messageID: String) async throws -> [String] {
         try await base.messageLabelIDs(accountID: accountID, messageID: messageID)
     }

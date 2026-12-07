@@ -1216,8 +1216,18 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private var sourceTree: some View {
         let activeFavoriteID = activeSelectedFavoriteID
-        if !sourceSections.isEmpty {
+        if showsDesktopFavoritesSection {
             desktopFavoritesSection(activeFavoriteID: activeFavoriteID)
+        }
+        // Keep Smart Views directly beneath Favorites and above accounts so
+        // cross-account triage views stay one click away without scrolling past
+        // expanded folder trees.
+        if showsSmartViews,
+           smartViewSettings.showInSidebar,
+           smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
+            VStack(alignment: .leading, spacing: 0) {
+                smartViewsSection
+            }
         }
         outboxButton
 
@@ -1255,16 +1265,6 @@ public struct FolderSidebar: View {
                         activeFavoriteID: activeFavoriteID
                     )
                 }
-            }
-        }
-        // Keep Smart Views below the user's real accounts (matching Apple Mail's
-        // Smart Mailboxes placement) so Favorites flows directly into accounts
-        // without a stranded collapsed header sitting in between.
-        if showsSmartViews,
-           smartViewSettings.showInSidebar,
-           smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
-            VStack(alignment: .leading, spacing: 0) {
-                smartViewsSection
             }
         }
         // Plugin-contributed sidebar panels live at the bottom, after the user's
@@ -1356,6 +1356,17 @@ public struct FolderSidebar: View {
     private var visibleFavorites: [MailboxFavorite] {
         MailboxFavorites(data: favoritesData).ordered(favoriteCandidates, visibleOnly: true)
     }
+
+    #if os(macOS)
+    private var showsDesktopFavoritesSection: Bool {
+        FolderSidebarDesktopFavoritesPolicy.showsSection(
+            sourceCount: sourceSections.count,
+            favorites: MailboxFavorites(data: favoritesData),
+            visibleFavorites: visibleFavorites,
+            isUnifiedInboxSelected: navigation.isUnifiedInboxSelected
+        )
+    }
+    #endif
 
     private func isFavoriteSelected(_ id: MailboxFavoriteID) -> Bool {
         switch id {
@@ -1784,7 +1795,7 @@ public struct FolderSidebar: View {
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(theme.textTertiary.color)
                             .opacity(
-                                FolderSidebarSectionHeaderActionVisibility.accountDisclosureChevronOpacity(
+                                FolderSidebarSectionHeaderActionVisibility.smartViewsDisclosureChevronOpacity(
                                     isHovered: isHovered,
                                     isFocused: isHeaderFocused,
                                     isExpanded: isExpanded
@@ -1848,6 +1859,12 @@ public struct FolderSidebar: View {
             Button(String(localized: "Manage Smart Views", bundle: .module)) {
                 showsSmartViewSettings = true
             }
+            if !showsDesktopFavoritesSection {
+                Divider()
+                Button(String(localized: "Edit Favorites", bundle: .module)) {
+                    showsFavoritesEditor = true
+                }
+            }
         }
 
         if isExpanded {
@@ -1899,7 +1916,13 @@ public struct FolderSidebar: View {
                 isSelected: isSelected,
                 leading: {
                     Image(systemName: smartView.symbolName)
-                        .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
+                        .foregroundStyle(
+                            FolderSidebarIconTint.macOSSmartViewColor(
+                                for: smartView.id,
+                                isSelected: isSelected,
+                                in: theme
+                            )
+                        )
                         .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
@@ -1956,7 +1979,13 @@ public struct FolderSidebar: View {
                 isSelected: isSelected,
                 leading: {
                     Image(systemName: "newspaper")
-                        .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
+                        .foregroundStyle(
+                            FolderSidebarIconTint.macOSSmartViewColor(
+                                for: Self.subscriptionsSmartViewVisibilityID,
+                                isSelected: isSelected,
+                                in: theme
+                            )
+                        )
                         .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
@@ -1981,7 +2010,13 @@ public struct FolderSidebar: View {
                 isSelected: isSelected,
                 leading: {
                     Image(systemName: "paperclip")
-                        .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
+                        .foregroundStyle(
+                            FolderSidebarIconTint.macOSSmartViewColor(
+                                for: Self.allAttachmentsSmartViewVisibilityID,
+                                isSelected: isSelected,
+                                in: theme
+                            )
+                        )
                         .brevFont(.body)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
@@ -2976,9 +3011,17 @@ public struct FolderSidebar: View {
     /// lays out so arrow keys walk the same sequence the eye scans.
     private var sidebarKeyboardTargets: [SidebarKeyboardTarget] {
         var targets: [SidebarKeyboardTarget] = []
+        #if os(macOS)
+        if showsDesktopFavoritesSection {
+            targets += visibleFavorites.map {
+                SidebarKeyboardTarget(item: .favorite($0.id), row: nil, sourceID: nil)
+            }
+        }
+        #else
         targets += visibleFavorites.map {
             SidebarKeyboardTarget(item: .favorite($0.id), row: nil, sourceID: nil)
         }
+        #endif
         if showsSmartViews, smartViewSettings.showInSidebar,
            FolderSidebarSmartViewPresentation.isExpanded(
                userExpanded: smartViewsUserExpanded,

@@ -1328,7 +1328,10 @@ struct UnifiedInboxListView: View {
                         header: $0,
                         sourceTitle: section.title,
                         sourceSubtitle: section.subtitle,
-                        archiveFolder: section.folders.first { $0.role == FolderRole.archive }
+                        archiveFolder: MailArchiveFolderPolicy.resolve(
+                            in: section.folders,
+                            capabilities: backend.capabilities
+                        )
                     )
                 })
             } catch is CancellationError {
@@ -2562,13 +2565,17 @@ struct UnifiedInboxListView: View {
                         header: $0,
                         sourceTitle: section.title,
                         sourceSubtitle: section.subtitle,
-                        archiveFolder: section.folders.first { $0.role == FolderRole.archive }
+                        archiveFolder: MailArchiveFolderPolicy.resolve(
+                            in: section.folders,
+                            capabilities: backend.capabilities
+                        )
                     )
                 })
                 if let cursor = UnifiedInboxPageCursor(
                     section: section,
                     inbox: inbox,
-                    nextPageToken: nextPageToken
+                    nextPageToken: nextPageToken,
+                    supportsAllMailArchive: backend.capabilities.contains(.labels)
                 ) {
                     nextCursors[section.id] = cursor
                 }
@@ -2637,7 +2644,10 @@ struct UnifiedInboxListView: View {
                         header: $0,
                         sourceTitle: section.title,
                         sourceSubtitle: section.subtitle,
-                        archiveFolder: section.folders.first { $0.role == FolderRole.archive }
+                        archiveFolder: MailArchiveFolderPolicy.resolve(
+                            in: section.folders,
+                            capabilities: backend.capabilities
+                        )
                     )
                 })
             } catch is CancellationError {
@@ -2821,7 +2831,10 @@ struct UnifiedInboxListView: View {
                 header: candidate.header,
                 sourceTitle: section.title,
                 sourceSubtitle: section.subtitle,
-                archiveFolder: section.folders.first { $0.role == .archive }
+                archiveFolder: MailArchiveFolderPolicy.resolve(
+                    in: section.folders,
+                    capabilities: backend(for: section.id)?.capabilities ?? []
+                )
             )
         }
         let currentState = freshWorkflowState()
@@ -3007,7 +3020,10 @@ struct UnifiedInboxListView: View {
                     header: header,
                     sourceTitle: section.title,
                     sourceSubtitle: section.subtitle,
-                    archiveFolder: section.folders.first { $0.role == .archive }
+                    archiveFolder: MailArchiveFolderPolicy.resolve(
+                        in: section.folders,
+                        capabilities: backend.capabilities
+                    )
                 )
             }
             let filteredSentItems: [UnifiedInboxItem]

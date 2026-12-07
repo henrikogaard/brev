@@ -631,6 +631,52 @@ struct GmailAccountStoreTests {
         #expect(await store.currentMutationVersion() == versionBeforeNoOp)
     }
 
+    @Test("SQLite and in-memory stores compute per-label unread and total counts including All Mail")
+    func labelCountsComputeUnreadAndTotal() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-label-counts-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sqliteStore: any GmailAccountStore = try SQLiteGmailAccountStore(databaseURL: url)
+        let memoryStore: any GmailAccountStore = InMemoryGmailAccountStore()
+        let snapshot = Self.snapshot(
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox"),
+                GmailLabel(id: "UNREAD", name: "Unread"),
+                GmailLabel(id: "STARRED", name: "Starred"),
+                GmailLabel(id: "TRASH", name: "Trash"),
+                GmailLabel(id: "SPAM", name: "Spam"),
+                GmailLabel(id: "label-work", name: "Work", type: "user")
+            ],
+            messages: [
+                Self.message(id: "m1", labels: ["INBOX", "UNREAD", "STARRED"]),
+                Self.message(id: "m2", labels: ["INBOX", "label-work"]),
+                Self.message(id: "m3", labels: ["UNREAD", "label-work"]),
+                Self.message(id: "m4", labels: ["TRASH", "UNREAD"]),
+                Self.message(id: "m5", labels: ["SPAM", "UNREAD"])
+            ]
+        )
+
+        for store in [sqliteStore, memoryStore] {
+            try await store.replaceSnapshot(snapshot)
+            let counts = try await store.labelCounts(accountID: "acct-1")
+            #expect(counts["INBOX"] == GmailLabelCount(unread: 1, total: 2))
+            #expect(counts["STARRED"] == GmailLabelCount(unread: 1, total: 1))
+            #expect(counts["label-work"] == GmailLabelCount(unread: 1, total: 2))
+            #expect(counts["TRASH"] == GmailLabelCount(unread: 1, total: 1))
+            #expect(counts["SPAM"] == GmailLabelCount(unread: 1, total: 1))
+            // ALL_MAIL excludes TRASH and SPAM messages.
+            #expect(counts["ALL_MAIL"] == GmailLabelCount(unread: 0, total: 3))
+            #expect(try await store.labelCounts(accountID: "other").isEmpty)
+
+            // Synthetic ALL_MAIL cached paging returns non-Trash/non-Spam messages in order.
+            let allMailPage1 = try await store.messages(accountID: "acct-1", labelID: "ALL_MAIL", offset: 0, limit: 2)
+            let allMailPage2 = try await store.messages(accountID: "acct-1", labelID: "ALL_MAIL", offset: 2, limit: 2)
+            #expect(Set((allMailPage1 + allMailPage2).map(\.id)) == ["m1", "m2", "m3"])
+            #expect(allMailPage1.count == 2)
+            #expect(allMailPage2.count == 1)
+        }
+    }
+
     private static func snapshot(
         accountID: String = "acct-1",
         state: GmailAccountState? = nil,

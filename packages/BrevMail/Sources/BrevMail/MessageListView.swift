@@ -720,7 +720,7 @@ public struct MessageListView: View {
     }
 
     private var archiveFolder: Folder? {
-        allFolders.first { $0.role == .archive }
+        MailArchiveFolderPolicy.resolve(in: allFolders, capabilities: backend.capabilities)
     }
 
     private var mailboxTextSize: MailboxTextSize {
@@ -3421,7 +3421,7 @@ public struct MessageListView: View {
         let rules = settings.rules.filter(\.isEnabled)
         guard !rules.isEmpty else { return headers }
 
-        let archiveFolderID = allFolders.first(where: { $0.role == .archive })?.id
+        let archiveFolderID = archiveFolder?.id
         let trashFolderID = allFolders.first(where: { $0.role == .trash })?.id
         let plan = LocalRulesRuntime.plan(
             rules: rules,

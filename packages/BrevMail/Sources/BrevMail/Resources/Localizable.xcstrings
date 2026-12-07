@@ -15060,7 +15060,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stjernemerket"
+            "value": "Flagget"
           }
         }
       }
@@ -15071,7 +15071,7 @@
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kun stjernemerket"
+            "value": "Kun flagget"
           }
         }
       }

@@ -11,10 +11,60 @@
 - Verification:
   - `swift test --package-path packages/BrevAvatars` (47/47 passed).
   - `swift test --package-path packages/BrevGmail` (all tests passed including new progressive lead-batch streaming test).
+  - `swift test --package-path packages/BrevAI` (96/96 passed + 5/5 stress runs on subprocess cancellation).
   - `swift test --package-path packages/BrevMail --filter "MessageListDatePresentationTests|MailNavigationStateTests|NaturalLanguageSearchPlannerTests|MessageLabelPresentationTests|MacListSearchBarTests|MessageListSearchDebouncePolicyTests"` (including new date cache-hit and `withObservationTracking` decoupling tests).
   - `scripts/format.sh` and `scripts/lint.sh`.
 - Skipped: full macOS snapshot suite locally (no visual changes intended; CI verifies `snapshot-macos` and `snapshot-test`).
-- Next: open PR targeting `main`, wait for CI on PRs #419, #420, #421, and PR C, merge all into `main`, verify `main` `Build`, and cut a fresh Nightly.
+- Next: merge once green on CI, verify `main` `Build`, and cut a fresh Nightly.
+
+## 2026-12-06 — Agent — macOS sidebar Smart Views placement, icon palette, and polish
+
+- Goal: Address Henrik's approved sidebar and right-inspector polish items from live macOS Nightly dogfooding: move Smart Views above accounts on macOS, color-code built-in Smart View icons, unify Norwegian `Flagget` / `Stjernemerket` copy, auto-hide redundant default single-account `Favorites -> All Inboxes`, keep a subtle disclosure chevron on expanded Smart Views, and show unread dots in right-sidebar Recent mail.
+- Changed:
+  - `BrevSettings`: added `MailIdentityColorPolicy.smartViewCategory(for:)` mapping all 8 built-in Smart Views to theme category colors (never `.red`, custom saved searches stay neutral); unified Norwegian `Starred` copy in `BrevSettings/Resources/Localizable.xcstrings`.
+  - `BrevMail`: moved `smartViewsSection` above `ForEach(sourceSections)` in `FolderSidebar.sourceTree` (aligning with `sidebarKeyboardTargets`), added `FolderSidebarIconTint.macOSSmartViewColor`, added `FolderSidebarSectionHeaderActionVisibility.smartViewsDisclosureChevronOpacity` (`0.52` expanded, `0.72` collapsed, `1.0` hover/focus), added `FolderSidebarDesktopFavoritesPolicy.showsSection` to hide uncustomized single-account default `All Inboxes` (retaining `"Edit Favorites"` in context menu and keeping Favorites visible for 2+ sources, customized favorites, or active All Inboxes selection), unified Norwegian `Starred` / `Starred only` strings in `BrevMail/Resources/Localizable.xcstrings`, and added `SenderContextRecentItem.isUnread` + semantic accent unread dot & semibold subject emphasis in `SenderContextPanel`.
+  - Updated `FolderSidebarSnapshotTests` baselines for the new Smart Views placement, colored icons, expanded chevron, and single-account default Favorites auto-hide.
+- Verification:
+  - `swift test --package-path packages/BrevSettings --filter MailIdentityColorPolicyTests`.
+  - `swift test --package-path packages/BrevMail --filter "FolderSidebarChromePresentationTests|FolderSidebarPresentationTests|MailboxFavoritesTests|SenderContextModelTests"` and `FolderSidebarSnapshotTests` (visually inspected rendered baselines).
+  - `scripts/format.sh` and `scripts/lint.sh`.
+- Skipped: `MailboxFavoritesEditor` (`editor-*`) snapshot re-recording (editor untouched; macOS 27.2 sheet chrome differs slightly from macOS 26 CI baselines).
+- Next: open PR targeting `main`, address Codex review findings on PR #420, and implement PR C (macOS scroll & Gmail/list search speedups).
+
+## 2026-12-06 — Agent — Gmail Archive activation and sidebar unread counts
+
+- Goal: Fix two live Gmail dogfooding defects reported by Henrik: the reader Archive button / `E` shortcut was disabled on Gmail accounts (even though Gmail archives by removing `INBOX`), and Gmail sidebar folders showed no unread counts.
+- Found:
+  - Gmail's `labels.list` endpoint never returns an `ALL_MAIL` label and omits `messagesUnread`/`messagesTotal`, so `GmailAPIBackend.folders()` emitted neither `.archive` nor `.allMail` and defaulted every folder's `unreadCount` and `totalCount` to `0`.
+  - Across `BrevMail`, archive destination lookups searched only for `role == .archive` instead of falling back to `.allMail` on label-based providers (`capabilities.contains(.labels)`).
+  - `GmailAPIBackend.remoteMessages(in:)` passed `labelID: "ALL_MAIL"`, which Gmail API rejects (unfiltered `labelID: nil` is required for All Mail).
+- Changed:
+  - `BrevGmail`: added `GmailLabelCount` + `GmailAccountStore.labelCounts(accountID:)` (indexed SQLite query on `gmail_message_labels` + `InMemoryGmailAccountStore`), added best-effort `labels.get` hydration for `INBOX`, `DRAFT`, `SPAM`, and `STARRED` in `GmailSyncReconciler` (preserving cached counts on no-op delta polls), synthesized `Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)` in `GmailAPIBackend.folders()`, handled synthetic `ALL_MAIL` in both cached (`SQLiteGmailAccountStore` + `GmailAccountStore` default `messages(...)` excluding `TRASH`/`SPAM`) and remote (`labelID: nil`) paging paths, accepted `.archive` alongside `.allMail` in `moveLabelChanges`, and scoped `labelCatalog` unread/total count adjustments strictly to confirmed local mutations (`adjustsServerLabelCounts: true`) so cache fills never inflate hydrated counts.
+  - `BrevMail`: added `MailArchiveFolderPolicy.resolve(in:capabilities:)` (preferring `.archive`, falling back to `.allMail` for `.labels` providers or `[Gmail]/...` IMAP All Mail while continuing to reject ordinary IMAP `"All"` folders) and wired it across `BrevMailRootView`, `MessageListView`, `MessageDetailView`, `ThreadConversationView`, `UnifiedInboxListView`, `UnifiedInboxPagination`, `UnifiedInboxSearch`, `FocusedMailValues`, `MailboxActionAgentPlanner`, `SavedSearchMessageLoader`, and `SubscriptionsView`.
+- Verification:
+  - `swift test --package-path packages/BrevGmail` (including SQLite/in-memory `labelCounts`, cached `ALL_MAIL` paging after full sync, `getLabel` hydration/no-op preservation, synthetic `ALL_MAIL`, remote `labelID: nil`, live `setRead` count updates, and cache-fill non-inflation tests).
+  - `swift test --package-path packages/BrevMail --filter "MailArchiveFolderPolicyTests|AssistantDestinationTests|MailMessageCommandActionsTests"`.
+  - `scripts/format.sh` and `scripts/lint.sh`.
+- Skipped: live Google Workspace OAuth verification in CI (no credentials in sandbox); verified API request shapes and store counts via unit tests.
+- Next: merge once CI passes.
+
+## 2026-12-06 — Agent — macOS luminance-neutral toolbar scroll-edge fade
+
+- Goal: Henrik reported during macOS Nightly dogfooding that the top fade bar over the mail list and reader rendered as an opaque dark gradient band that clashed with translucent panes over a white background.
+- Found:
+  - Commit `910fb9d5` replaced the blur-only `MailWindowScrollEdgeBlur` in `MailToolbarScrollUnderModifier` with a `100% -> 92% -> 0%` `theme.bgPrimary` `LinearGradient`, and in `MailListHeaderModifier` with `theme.bgPrimary.opacity(0.94)`. Once PR #416 made Full-window transparency real, that opaque dark gradient sat directly on top of the 32% translucent panes (`delta = 1.65` in sRGB over a white backdrop).
+  - `ReaderQuickReplyBottomFade` used a similar `theme.bgPrimary.opacity(0.85)` bottom gradient on macOS.
+  - Also fixed a race in `AppSession.refreshLocalFolders()` where concurrent unstructured tasks allowed an earlier empty read from `init()` to overwrite a newer refresh after `createFolder`, which caused `LocalMailBackendSessionTests` to flake under heavy CI load.
+- Changed:
+  - Restored `MailWindowScrollEdgeBlur` in `MailToolbarScrollUnderModifier` (`fade: .bottom`) and `MailListHeaderModifier` (`fade: .none`) when Reduce Transparency is off, keeping solid `theme.bgPrimary.color` when Reduce Transparency is on.
+  - Added `MailScrollEdgeBlurFade` (`.bottom`, `.top`, `.none`) and initialized `MailScrollEdgeBlurView.isHidden = true` so the unreduced `.fullScreenUI` material never flashes dark before `reduceToBareBackdrop()` strips its tint sublayers (`fill`, `tone`, `Chameleon`) and leaves pure `gaussianBlur`.
+  - Updated `ReaderQuickReplyBottomFade` on macOS to use `MailWindowScrollEdgeBlur(fade: .top)` when Reduce Transparency is off.
+  - Cancelled superseded `localFoldersRefreshTask`s and guarded writes by generation in `AppSession.refreshLocalFolders()`.
+- Verification:
+  - Red → green in `MailWindowScrollEdgeBlurTests` (`delta` over a white backdrop dropped from `1.6507` to `< 0.08`, verified active backdrop reduction `!blurView.isHidden` on macOS 27.2, verified top/bottom mask alpha orientation), plus `ReaderQuickReplyBarTests` (`7/7` passed in `0.69 s`) and `LocalMailBackendSessionTests` (`15/15` combined).
+  - `scripts/format.sh`, `scripts/lint.sh`, and `git diff --check`.
+- Skipped: full macOS snapshot suite on host (macOS 27.2 host differs from macOS 26.x pinned baselines; CI runs `snapshot-macos`).
+- Next: merge once green on CI.
 
 ## 2026-12-06 — Agent — right-sidebar recent-mail selection fix
 

@@ -148,7 +148,9 @@ public enum MailMessageCommandStatePolicy {
         composePresentationAvailable: Bool
     ) -> MailMessageCommandState {
         let hasSelection = selectedHeader != nil
-        let hasArchiveFolder = folders?.contains { $0.role == .archive } == true
+        let hasArchiveFolder = folders.flatMap {
+            MailArchiveFolderPolicy.resolve(in: $0, capabilities: backendCapabilities)
+        } != nil
         let currentFolder = folders?.first { $0.id == selectedHeader?.folderID }
         let junkActionTitle = selectedHeader.map { _ in
             MessageCommandPresentation.junkActionTitle(
