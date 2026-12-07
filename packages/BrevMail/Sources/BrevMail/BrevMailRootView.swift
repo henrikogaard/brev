@@ -467,7 +467,7 @@ public struct BrevMailRootView: View {
     @AppStorage("folders.showArchive") private var showArchiveFolders = true
     @AppStorage("folders.showIcons") private var showSidebarIcons = true
     @AppStorage(FetchScheduleSettings.Key.interval) private var fetchIntervalRaw =
-        FetchInterval.manual.rawValue
+        FetchScheduleSettings.defaults.interval.rawValue
 
     private let backend: any MailBackend
     private let backends: [any MailBackend]
@@ -8648,7 +8648,7 @@ public struct BrevMailRootView: View {
     /// mid-session hands the cadence over without waiting for an
     /// interval-change restart.
     private func runPeriodicFetchScheduler() async {
-        let interval = FetchInterval(rawValue: fetchIntervalRaw) ?? .manual
+        let interval = FetchInterval(rawValue: fetchIntervalRaw) ?? FetchScheduleSettings.defaults.interval
         // Hand the session-owned PIM loop the current interval on every
         // task restart, including manual (which parks its ticks). The
         // scheduler keeps running after this view disappears — that is

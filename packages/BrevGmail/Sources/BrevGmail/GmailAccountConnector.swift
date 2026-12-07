@@ -481,6 +481,14 @@ public struct GmailAccountConnector: Sendable {
             GmailSyncReconciler(client: $0, store: store, accountID: accountID)
         }
         let mutationStores = mutationQueueFactory?(accountID)
+        let liveSyncConfiguration: GmailLiveSyncConfiguration = if reconciler != nil {
+            .live(
+                emailAddress: emailAddress,
+                accessTokenProvider: accessTokenProvider
+            )
+        } else {
+            .disabled
+        }
         let backend = GmailAPIBackend(
             account: account,
             transport: transport,
@@ -492,7 +500,8 @@ public struct GmailAccountConnector: Sendable {
             offlineMutationConflictStore: mutationStores?.conflicts,
             relatedConversationConsent: relatedConversationConsent,
             localSearchIndex: localSearchIndexFactory?(accountID),
-            attachmentIndexConsent: attachmentIndexConsent
+            attachmentIndexConsent: attachmentIndexConsent,
+            liveSyncConfiguration: liveSyncConfiguration
         )
         try await backend.connect()
         return GmailConnectedAccount(account: account, backend: backend)

@@ -53,6 +53,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     private let client: (any GmailAPIClientProtocol)?
     private let grantedScopes: Set<String>
     private let syncReconciler: GmailSyncReconciler?
+    private let liveSyncConfiguration: GmailLiveSyncConfiguration
+    private var liveSyncTask: Task<Void, Never>?
+    private var liveSyncActiveMode: (automatic: Bool, instantPush: Bool)?
+    private var liveSyncPreferenceObservers: [NSObjectProtocol] = []
     private let draftStaging: any GmailDraftStagingStore
     private let draftOperations = GmailDraftOperationCoordinator()
     private let scheduledDelivery = GmailScheduledDeliveryDriver()
@@ -335,6 +339,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         relatedConversationConsent: (any RelatedConversationConsenting)? = nil,
         localSearchIndex: (any MailLocalSearchIndex)? = nil,
         attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
+        liveSyncConfiguration: GmailLiveSyncConfiguration = .disabled,
         signInTrustNow: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.account = account
@@ -343,6 +348,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         self.client = client
         self.grantedScopes = grantedScopes
         self.syncReconciler = syncReconciler
+        self.liveSyncConfiguration = liveSyncConfiguration
         self.draftStaging = draftStaging ?? (store as? any GmailDraftStagingStore) ?? InMemoryGmailDraftStagingStore()
         self.offlineMutationQueue = offlineMutationQueue
         self.offlineMutationConflictStore = offlineMutationConflictStore
@@ -376,6 +382,23 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                 }
             }
         }
+        if liveSyncConfiguration.isEnabled {
+            liveSyncPreferenceObservers = liveSyncConfiguration.preferenceChangeNotificationNames.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    self?.refreshLiveSyncLoop()
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let attachmentConsentObserver {
+            NotificationCenter.default.removeObserver(attachmentConsentObserver)
+        }
+        for observer in liveSyncPreferenceObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        liveSyncTask?.cancel()
     }
 
     /// Creates a backend using a typed client for Gmail write operations.
@@ -491,8 +514,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             // still rolls the sign-in back.
             guard hasCachedSnapshot else {
                 try await performConnectSync(generation: generation, draftGeneration: draftGeneration)
+                refreshLiveSyncLoop()
                 return
             }
+            refreshLiveSyncLoop()
             // Draft writes only need the connection generation, not the
             // reconcile result — activate before the background pass so
             // compose works while the first sync is still running.
@@ -689,6 +714,9 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             scheduledSession = nil
             initialSyncTask?.cancel()
             initialSyncTask = nil
+            liveSyncTask?.cancel()
+            liveSyncTask = nil
+            liveSyncActiveMode = nil
             reconcileTask?.cancel()
             reconcileTask = nil
             cachedFolderRefreshTasks.values.forEach { $0.cancel() }
@@ -2977,8 +3005,101 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         let id = UUID()
         return AsyncStream { continuation in
             lock.withLock { subscribers[id] = continuation }
+            refreshLiveSyncLoop()
             continuation.onTermination = { [weak self] _ in
-                _ = self?.lock.withLock { self?.subscribers.removeValue(forKey: id) }
+                guard let self else { return }
+                _ = lock.withLock { self.subscribers.removeValue(forKey: id) }
+                refreshLiveSyncLoop()
+            }
+        }
+    }
+
+    private func refreshLiveSyncLoop() {
+        guard liveSyncConfiguration.isEnabled, syncReconciler != nil else { return }
+        let automatic = liveSyncConfiguration.isAutomaticModeEnabled()
+        let instantPush = automatic && liveSyncConfiguration.isInstantPushEnabled()
+        let desiredMode: (automatic: Bool, instantPush: Bool)? = automatic
+            ? (automatic: true, instantPush: instantPush)
+            : nil
+
+        let taskToCancel: Task<Void, Never>? = lock.withLock {
+            guard isConnected, !subscribers.isEmpty, let desiredMode else {
+                let existing = liveSyncTask
+                liveSyncTask = nil
+                liveSyncActiveMode = nil
+                return existing
+            }
+            if let current = liveSyncActiveMode,
+               current.automatic == desiredMode.automatic,
+               current.instantPush == desiredMode.instantPush,
+               liveSyncTask != nil {
+                return nil
+            }
+            let existing = liveSyncTask
+            let generation = connectionGeneration
+            liveSyncActiveMode = desiredMode
+            liveSyncTask = Task { [weak self] in
+                await self?.runLiveSyncLoop(generation: generation, instantPush: desiredMode.instantPush)
+            }
+            return existing
+        }
+        taskToCancel?.cancel()
+    }
+
+    private func runLiveSyncLoop(generation: UUID, instantPush: Bool) async {
+        guard let reconciler = syncReconciler else { return }
+        let config = liveSyncConfiguration
+
+        var doorbellTask: Task<Void, Never>?
+        let doorbellActive = LiveSyncFlagBox(false)
+        if instantPush, let doorbell = config.doorbellFactory?() {
+            doorbellActive.set(true)
+            doorbellTask = Task { [weak self] in
+                defer { doorbellActive.set(false) }
+                for await _ in doorbell.wakeEvents() {
+                    guard !Task.isCancelled, let self else { break }
+                    if config.wakeCoalesceDelay > 0 {
+                        try? await Task.sleep(
+                            nanoseconds: UInt64(config.wakeCoalesceDelay * 1_000_000_000)
+                        )
+                    }
+                    guard !Task.isCancelled else { break }
+                    guard lock.withLock({ self.isConnected && self.connectionGeneration == generation }) else {
+                        break
+                    }
+                    _ = try? await reconcileExclusive(reconciler)
+                }
+            }
+        }
+        defer { doorbellTask?.cancel() }
+
+        func currentBaseInterval() -> TimeInterval {
+            max(0.05, doorbellActive.value ? config.doorbellCompanionInterval : config.activePollInterval)
+        }
+
+        var currentDelay = currentBaseInterval()
+
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(nanoseconds: UInt64(currentDelay * 1_000_000_000))
+            } catch {
+                break
+            }
+            guard !Task.isCancelled else { break }
+            let stillActive = lock.withLock {
+                isConnected && connectionGeneration == generation && !subscribers.isEmpty
+            }
+            guard stillActive else { break }
+
+            do {
+                try await reconcileExclusive(reconciler)
+                currentDelay = currentBaseInterval()
+            } catch {
+                if error is CancellationError { break }
+                let requiresReauth = lock.withLock { lastSyncRequiresReauthentication }
+                if requiresReauth { break }
+                let baseInterval = currentBaseInterval()
+                currentDelay = min(currentDelay * 2, max(baseInterval, config.maxBackoffInterval))
             }
         }
     }
