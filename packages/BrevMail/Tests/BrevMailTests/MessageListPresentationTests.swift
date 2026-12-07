@@ -324,10 +324,39 @@ struct MessageListPresentationTests {
         ) == "We weren't able to charge the credit card you provided.")
     }
 
-    @Test("expanded thread selections match the parent row radius and inset")
-    func expandedThreadSelectionsMatchParentRowRadiusAndInset() {
+    @Test("expanded thread selections indent past the vertical connector rail")
+    func expandedThreadSelectionsIndentPastConnectorRail() {
         #expect(ThreadInlineChildRowPresentation.selectionCornerRadius == BrevRadius.md)
-        #expect(ThreadInlineChildRowPresentation.selectionHorizontalInset == BrevSpacing.xxs)
+        #expect(ThreadInlineChildRowPresentation.selectionTrailingInset == BrevSpacing.xs)
+        let avatarRail = ThreadInlineChildRowPresentation.railX(
+            showAvatar: true,
+            textSize: .medium,
+            density: .compact,
+            platform: .macOS
+        )
+        let avatarCardInset = ThreadInlineChildRowPresentation.cardLeadingInset(
+            showAvatar: true,
+            textSize: .medium,
+            density: .compact,
+            platform: .macOS
+        )
+        #expect(avatarCardInset > avatarRail)
+        #expect(avatarCardInset > BrevSpacing.xl)
+
+        let textOnlyRail = ThreadInlineChildRowPresentation.railX(
+            showAvatar: false,
+            textSize: .medium,
+            density: .compact,
+            platform: .macOS
+        )
+        let textOnlyCardInset = ThreadInlineChildRowPresentation.cardLeadingInset(
+            showAvatar: false,
+            textSize: .medium,
+            density: .compact,
+            platform: .macOS
+        )
+        #expect(textOnlyCardInset > textOnlyRail)
+        #expect(avatarRail > textOnlyRail)
     }
 
     @Test("list chrome avoids system row backgrounds")

@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Polished expanded inline mail thread lists on macOS and iOS so nested replies read unmistakably as grouped conversation items:
+  - Added a continuous curved vertical thread connector rail descending from the expanded parent row's avatar (or unread-dot axis when avatars are hidden) with rounded `├─` / `╰─` branches into each nested child.
+  - Indented nested child rows—including their unread indicator dots, smaller avatars, hover highlights, and rounded selection tiles—inside a unified subtly recessed container to the right of the connector rail, removing the legacy full-width leading selection bar on child rows.
+  - Kept the macOS collapse disclosure chevron and a compact pill count visible on expanded parent rows even while a child reply is selected, omitted the hairline divider between an expanded parent and its first child, and added clean closing spacing and a bottom separator after the final child before the next top-level thread.
+  - Propagated `showSenderAvatars` and selection-mode alignment into `ThreadInlineChildRow` across both folder lists and All Inboxes while preserving flat lazy `InlineThreadListRows` construction (#269).
 - Improved macOS and iOS mail notifications to match daily-driver mail clients out of the box:
   - Enabled local new-mail notifications by default on macOS and iOS, prompting OS notification permission automatically once after you add your first real account (skipped in demo/mock mode).
   - Added scene-less `NewMailNotificationCoordinator` on `AppSession` so standard notification banners and unread badge updates now fire reliably both when all macOS windows are closed (with Background Mail enabled) and during cold iOS `BGAppRefreshTask` background wakes.

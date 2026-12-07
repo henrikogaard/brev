@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import Foundation
 import Testing
@@ -54,6 +55,41 @@ struct ThreadInlineChildRowTests {
         // The same message must label differently when the injected "now"
         // differs — proof the label cannot drift with the wall clock.
         #expect(labelAMinuteLater != labelAtThirty)
+    }
+
+    @Test("connector rail aligns beneath parent avatar and steps the child card clearly inward")
+    func connectorRailAlignment() {
+        for density in MailboxListDensity.allCases {
+            let railWithAvatar = ThreadInlineChildRowPresentation.railX(
+                showAvatar: true,
+                textSize: .medium,
+                density: density,
+                platform: .macOS
+            )
+            let cardWithAvatar = ThreadInlineChildRowPresentation.cardLeadingInset(
+                showAvatar: true,
+                textSize: .medium,
+                density: density,
+                platform: .macOS
+            )
+            let railWithoutAvatar = ThreadInlineChildRowPresentation.railX(
+                showAvatar: false,
+                textSize: .medium,
+                density: density,
+                platform: .macOS
+            )
+            let cardWithoutAvatar = ThreadInlineChildRowPresentation.cardLeadingInset(
+                showAvatar: false,
+                textSize: .medium,
+                density: density,
+                platform: .macOS
+            )
+
+            #expect(railWithAvatar > railWithoutAvatar)
+            #expect(cardWithAvatar > railWithAvatar)
+            #expect(cardWithoutAvatar > railWithoutAvatar)
+            #expect(ThreadInlineChildRowPresentation.childAvatarSize(density: density) < density.avatarSize)
+        }
     }
 
     private static let locale = Locale(identifier: "en_US")

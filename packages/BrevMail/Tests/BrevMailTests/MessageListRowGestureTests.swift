@@ -22,26 +22,26 @@ import Testing
 @Suite("Message list row gesture delivery", .serialized)
 @MainActor
 struct MessageListRowGestureTests {
-    @Test("hover-only disclosure preserves child selection", arguments: [600.0, 340.0, 190.0])
+    @Test("collapsed hover-only disclosure preserves selection", arguments: [600.0, 340.0, 190.0])
     func hoverDelivery(width: Double) async throws {
-        let fixture = HostedGestureRow(selected: false, width: width)
+        let fixture = HostedGestureRow(selected: false, expanded: false, width: width)
         defer { fixture.close() }
         try await fixture.waitForRow()
         #expect(fixture.toggleFrame == .zero)
         try await fixture.hover()
         let point = try fixture.chevronCenter()
         fixture.click(point)
-        try await fixture.waitUntil("collapse callback") { fixture.toggles == 1 }
+        try await fixture.waitUntil("expand callback") { fixture.toggles == 1 }
         #expect(fixture.toggles == 1)
         #expect(fixture.activations == 0)
-        #expect(!fixture.state.expanded)
+        #expect(fixture.state.expanded)
         #expect(fixture.state.selectedID == "child")
         try await fixture.waitForChevron()
         try fixture.click(fixture.chevronCenter())
-        try await fixture.waitUntil("reexpand callback") { fixture.toggles == 2 }
+        try await fixture.waitUntil("collapse callback") { fixture.toggles == 2 }
         #expect(fixture.toggles == 2)
         #expect(fixture.activations == 0)
-        #expect(fixture.state.expanded)
+        #expect(!fixture.state.expanded)
         #expect(fixture.state.selectedID == "child")
         try await fixture.hover(entered: false)
         #expect(fixture.toggleFrame == .zero)
@@ -51,9 +51,22 @@ struct MessageListRowGestureTests {
         #expect(fixture.activations == 1)
     }
 
+    @Test("expanded thread keeps collapse disclosure visible when a child is selected")
+    func expandedDisclosureRemainsVisibleWhenChildSelected() async throws {
+        let fixture = HostedGestureRow(selected: false, expanded: true, width: 340)
+        defer { fixture.close() }
+        try await fixture.waitForChevron()
+        let point = try fixture.chevronCenter()
+        fixture.click(point)
+        try await fixture.waitUntil("collapse callback without hover") { fixture.toggles == 1 }
+        #expect(fixture.activations == 0)
+        #expect(!fixture.state.expanded)
+        #expect(fixture.state.selectedID == "child")
+    }
+
     @Test("hover waits for deferred row geometry and tracking registration")
     func deferredRowHover() async throws {
-        let fixture = HostedGestureRow(selected: false, width: 600, deferRow: true)
+        let fixture = HostedGestureRow(selected: false, expanded: false, width: 600, deferRow: true)
         defer { fixture.close() }
         let render = Task { @MainActor in
             // Keep real row rendering beyond the former fixed 150 ms wait.
@@ -161,11 +174,12 @@ private final class HostedGestureRow {
     var host: NSHostingView<AnyView>!
     let window: GestureTestWindow
 
-    init(selected: Bool = true, width: CGFloat = 340, compact: Bool = false, inList: Bool = false,
+    init(selected: Bool = true, expanded: Bool = true, width: CGFloat = 340, compact: Bool = false, inList: Bool = false,
          deferRow: Bool = false) {
         self.compact = compact
         self.inList = inList
         state.width = width
+        state.expanded = expanded
         state.selectedID = selected ? "parent" : "child"
         window = GestureTestWindow(contentRect: CGRect(x: -10000, y: -10000, width: 800, height: 700),
                                    styleMask: [.borderless], backing: .buffered, defer: false)
@@ -187,7 +201,7 @@ private final class HostedGestureRow {
         MessageListRow(
             header: Self.header(sibling ? "sibling" : "parent"),
             threadCount: sibling ? 2 : state.threadCount,
-            isSelected: sibling || state.selectedID == "parent" || !state.expanded, isChecked: false,
+            isSelected: sibling || state.selectedID == "parent", isChecked: false,
             isInSelectionMode: false, isPinned: false, isThreadExpanded: state.expanded,
             showAvatar: false, previewLineCount: 1, isCompactWidth: compact,
             fontFamily: .system, textSize: .medium,
