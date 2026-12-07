@@ -701,13 +701,7 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
     /// dropped. `BrevMailRootView.setupNotifications()` detects this instance
     /// and wires its callbacks onto it rather than replacing it.
     let notificationDelegate = BrevNotificationDelegate()
-    private var pushRelayObserver: NSObjectProtocol?
-
-    deinit {
-        if let pushRelayObserver {
-            NotificationCenter.default.removeObserver(pushRelayObserver)
-        }
-    }
+    private var pushRelayObserver: PushRelayObserverToken?
 
     func application(
         _ application: UIApplication,
@@ -725,7 +719,7 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
         }
         BrevBackgroundRefreshCoordinator.register()
         syncOptInRemotePushRegistration(for: application)
-        pushRelayObserver = NotificationCenter.default.addObserver(
+        let rawObserver = NotificationCenter.default.addObserver(
             forName: .brevPushRelaySettingsDidChange,
             object: nil,
             queue: .main
@@ -735,6 +729,7 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
                 self.syncOptInRemotePushRegistration(for: application)
             }
         }
+        pushRelayObserver = PushRelayObserverToken(rawObserver)
         return true
     }
 
@@ -802,6 +797,18 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
                 completionHandler(.failed)
             }
         }
+    }
+}
+
+private final class PushRelayObserverToken: @unchecked Sendable {
+    private let token: NSObjectProtocol
+
+    init(_ token: NSObjectProtocol) {
+        self.token = token
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(token)
     }
 }
 
