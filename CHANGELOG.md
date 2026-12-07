@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Improved macOS sidebar hierarchy and inspector clarity:
+  - Moved **Smart Views** directly beneath Favorites and above accounts on macOS (matching keyboard arrow navigation order), color-coded built-in Smart View icons with each theme's category palette (reserving red exclusively for deletion), and kept a subtle muted disclosure chevron visible when Smart Views is expanded.
+  - Auto-hid the redundant default single-entry **Favorites → All Inboxes** section when only one account is active and Favorites hasn't been customized (keeping Favorites visible for multi-account workspaces, customized shortcuts, and active All Inboxes selection, with **Edit Favorites** still reachable via context menu).
+  - Unified Norwegian sidebar and Settings copy for flagged/starred mail (`Flagget` / `Kun flagget`) so the yellow flag icon matches consistently across Gmail folders and Smart Views.
+  - Added a subtle unread indicator dot and semibold subject emphasis to unread rows in the right-hand Sender sidebar's **Recent mail** list.
 - Fixed: Gmail accounts now enable **Archive** (`archivebox`, `E` shortcut, swipe/context menu, Triage, Subscriptions, Unified Inbox, and local rules) by exposing a synthetic `ALL_MAIL` (`.allMail`) destination alongside capability-driven archive resolution, and now display accurate sidebar unread counts hydrated from Gmail's `labels.get` endpoint and local SQLite cache fallback (updating live on read/archive mutations).
 - Fixed: replaced the opaque theme-coloured top toolbar gradient in the macOS mail list and message reader (plus sticky list headers and the reader bottom quick-reply fade) with Brev's luminance-neutral blur-only `MailWindowScrollEdgeBlur`, eliminating the dark gradient stripe across translucent windows over bright backgrounds and light HTML emails.
 - Fixed: clicking an earlier message in the right-hand Sender sidebar (or a Mailbox Chat citation) no longer wipes `currentFolderHeaders` and blanks the reader and sidebar to "No message selected". Same-folder selections now switch directly without dropping loaded headers, off-page and cross-folder selections preserve the clicked message header across folder reload, and All Inboxes stays in place when the clicked message is already loaded.

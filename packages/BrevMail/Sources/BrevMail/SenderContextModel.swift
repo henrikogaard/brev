@@ -28,6 +28,11 @@ struct SenderContextRecentItem: Equatable, Identifiable, Sendable {
     var sourceID: MailSourceID?
     var header: MessageHeader?
 
+    /// Whether the underlying message header is known to be unread.
+    var isUnread: Bool {
+        header.map { !$0.isRead } ?? false
+    }
+
     init(
         id: String,
         folderID: String,

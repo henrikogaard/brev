@@ -30,6 +30,19 @@ struct MailIdentityColorPolicyTests {
         #expect(MailIdentityColorPolicy.category(for: .custom) == nil)
     }
 
+    @Test("built-in Smart Views take semantic category colours and reserve red for deletion")
+    func smartViewColours() {
+        let builtInIDs = ["today", "flagged", "snoozed", "done", "vip", "subscriptions", "waiting", "all-attachments"]
+        for id in builtInIDs {
+            let category = MailIdentityColorPolicy.smartViewCategory(for: id)
+            #expect(category != nil)
+            #expect(category != .red)
+        }
+        #expect(MailIdentityColorPolicy.smartViewCategory(for: "flagged") == .yellow)
+        #expect(MailIdentityColorPolicy.smartViewCategory(for: "snoozed") == .pink)
+        #expect(MailIdentityColorPolicy.smartViewCategory(for: "custom-saved-search") == nil)
+    }
+
     @Test("a label keeps its colour across rows, launches and letter case")
     func labelColoursAreStable() {
         let work = MailIdentityColorPolicy.labelCategory(for: "Work")

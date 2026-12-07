@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-06 — Agent — macOS sidebar Smart Views placement, icon palette, and polish
+
+- Goal: Address Henrik's approved sidebar and right-inspector polish items from live macOS Nightly dogfooding: move Smart Views above accounts on macOS, color-code built-in Smart View icons, unify Norwegian `Flagget` / `Stjernemerket` copy, auto-hide redundant default single-account `Favorites -> All Inboxes`, keep a subtle disclosure chevron on expanded Smart Views, and show unread dots in right-sidebar Recent mail.
+- Changed:
+  - `BrevSettings`: added `MailIdentityColorPolicy.smartViewCategory(for:)` mapping all 8 built-in Smart Views to theme category colors (never `.red`, custom saved searches stay neutral); unified Norwegian `Starred` copy in `BrevSettings/Resources/Localizable.xcstrings`.
+  - `BrevMail`: moved `smartViewsSection` above `ForEach(sourceSections)` in `FolderSidebar.sourceTree` (aligning with `sidebarKeyboardTargets`), added `FolderSidebarIconTint.macOSSmartViewColor`, added `FolderSidebarSectionHeaderActionVisibility.smartViewsDisclosureChevronOpacity` (`0.52` expanded, `0.72` collapsed, `1.0` hover/focus), added `FolderSidebarDesktopFavoritesPolicy.showsSection` to hide uncustomized single-account default `All Inboxes` (retaining `"Edit Favorites"` in context menu and keeping Favorites visible for 2+ sources, customized favorites, or active All Inboxes selection), unified Norwegian `Starred` / `Starred only` strings in `BrevMail/Resources/Localizable.xcstrings`, and added `SenderContextRecentItem.isUnread` + semantic accent unread dot & semibold subject emphasis in `SenderContextPanel`.
+  - Updated `FolderSidebarSnapshotTests` baselines for the new Smart Views placement, colored icons, expanded chevron, and single-account default Favorites auto-hide.
+- Verification:
+  - `swift test --package-path packages/BrevSettings --filter MailIdentityColorPolicyTests`.
+  - `swift test --package-path packages/BrevMail --filter "FolderSidebarChromePresentationTests|FolderSidebarPresentationTests|MailboxFavoritesTests|SenderContextModelTests"` and `FolderSidebarSnapshotTests` (visually inspected rendered baselines).
+  - `scripts/format.sh` and `scripts/lint.sh`.
+- Skipped: `MailboxFavoritesEditor` (`editor-*`) snapshot re-recording (editor untouched; macOS 27.2 sheet chrome differs slightly from macOS 26 CI baselines).
+- Next: open PR targeting `main`, address Codex review findings on PR #420, and implement PR C (macOS scroll & Gmail/list search speedups).
+
 ## 2026-12-06 — Agent — Gmail Archive activation and sidebar unread counts
 
 - Goal: Fix two live Gmail dogfooding defects reported by Henrik: the reader Archive button / `E` shortcut was disabled on Gmail accounts (even though Gmail archives by removing `INBOX`), and Gmail sidebar folders showed no unread counts.
