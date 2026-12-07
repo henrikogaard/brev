@@ -117,6 +117,25 @@ local presentation settings.
 Defaults to on (local on-device alerts only, zero external network calls; OS
 notification permission is requested only after you add your first real account).
 
+### Instant Gmail push (IMAP IDLE)
+
+By default, native Gmail API accounts sync automatically against
+`gmail.googleapis.com` using lightweight `history.list` delta checks while Brev
+is active (every 20 seconds in **Automatic** fetch mode).
+
+If you explicitly opt in under Settings → Accounts → **Instant Gmail push (IMAP IDLE)**,
+Brev also opens a direct, strictly read-only TLS connection to `imap.gmail.com:993`
+authenticated with your existing Google OAuth token (`AUTHENTICATE XOAUTH2`),
+selects `INBOX` read-only (`EXAMINE INBOX`), and waits in RFC 2177 `IDLE` for
+mailbox-change signals (`EXISTS` / `EXPUNGE` / `FETCH`) so new mail triggers an
+immediate `history.list` sync within ~1–2 seconds with no intermediary server.
+No message bodies are downloaded over IMAP and no mailbox flags are modified.
+This toggle is device-local and excluded from iCloud preference sync and
+`.brevbackup` exports.
+
+**How to disable:** Settings → Accounts → **Instant Gmail push (IMAP IDLE)**.
+Defaults to off.
+
 ### Closed-app push relay (self-hosted / JMAP WebPush)
 
 Brev never operates a Brev-hosted mail proxy or push relay and never sends your

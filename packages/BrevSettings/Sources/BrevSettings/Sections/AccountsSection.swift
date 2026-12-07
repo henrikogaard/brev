@@ -240,6 +240,7 @@ struct AccountsSection: View {
     private let pendingRestoredStore: PendingRestoredAccountsStore
     @State private var pendingRestoredEntries: [AccountBackupEntry] = []
     @State private var fetchSettings: FetchScheduleSettings
+    @State private var gmailInstantPushEnabled: Bool
     @State private var mailboxPreferences: MailboxSourcePreferences
     @State private var mailboxesByAccountID: [BrevAccount.ID: [Mailbox]] = [:]
     @State private var mailboxLoadErrorsByAccountID: [BrevAccount.ID: String] = [:]
@@ -286,6 +287,9 @@ struct AccountsSection: View {
         self.pendingRestoredStore = pendingRestoredStore
         self.onSignInRestoredAccount = onSignInRestoredAccount
         _fetchSettings = State(initialValue: settingsStore.fetchScheduleSettings())
+        _gmailInstantPushEnabled = State(
+            initialValue: GmailInstantPushPreference.isEnabled(in: settingsStore.defaults)
+        )
         _mailboxPreferences = State(initialValue: settingsStore.mailboxSourcePreferences())
     }
 
@@ -773,23 +777,52 @@ struct AccountsSection: View {
         pendingRestoredEntries = pendingRestoredStore.entries()
     }
 
+    private var hasNativeGmailAccount: Bool {
+        accounts.contains { $0.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier }
+    }
+
     private var fetchScheduleGroup: some View {
         SettingsGroup(
             title: String(localized: "Fetch schedule", bundle: .module),
             subtitle: String(localized: "Applies to all accounts. Choose how often Brev checks for new mail.", bundle: .module),
             symbolName: "envelope.arrow.triangle.branch"
         ) {
-            SettingsPickerRow(
-                symbolName: "clock",
-                title: String(localized: "Check for mail", bundle: .module),
-                subtitle: FetchSchedulePresentation.intervalSubtitle(fetchSettings.interval),
-                selection: fetchIntervalBinding
-            ) {
-                ForEach(FetchInterval.allCases) { interval in
-                    Text(interval.title).tag(interval)
+            SettingsRowStack {
+                SettingsPickerRow(
+                    symbolName: "clock",
+                    title: String(localized: "Check for mail", bundle: .module),
+                    subtitle: FetchSchedulePresentation.intervalSubtitle(fetchSettings.interval),
+                    selection: fetchIntervalBinding
+                ) {
+                    ForEach(FetchInterval.allCases) { interval in
+                        Text(interval.title).tag(interval)
+                    }
+                }
+
+                if hasNativeGmailAccount {
+                    SettingsToggleRow(
+                        symbolName: "bolt.horizontal.circle",
+                        title: String(localized: "Instant Gmail push (IMAP IDLE)", bundle: .module),
+                        subtitle: String(
+                            localized: "Opens a direct read-only IDLE connection to imap.gmail.com using your Google sign-in for ~1–2 second delivery instead of 20-second API checks.",
+                            bundle: .module
+                        ),
+                        isOn: gmailInstantPushBinding,
+                        isEnabled: fetchSettings.interval == .automatic
+                    )
                 }
             }
         }
+    }
+
+    private var gmailInstantPushBinding: Binding<Bool> {
+        Binding(
+            get: { gmailInstantPushEnabled },
+            set: { newValue in
+                gmailInstantPushEnabled = newValue
+                GmailInstantPushPreference.setEnabled(newValue, in: settingsStore.defaults)
+            }
+        )
     }
 
     private var fetchIntervalBinding: Binding<FetchInterval> {

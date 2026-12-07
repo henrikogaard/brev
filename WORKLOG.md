@@ -15,6 +15,23 @@
 - Skipped: live iOS Simulator `BGAppRefreshTask` trigger locally (CI runs `build (BrevIOS)` + `BrevIOSTests` + full package suites).
 - Next: open PR 2, then implement PR 3 (Phase 2 iOS APNs wiring + Phase 3 Gmail `users.watch` / self-hostable Zero-Content Wake Relay).
 
+## 2026-12-07 — Agent — Automatic fetch default, fast Gmail/Graph live delta sync, and opt-in Gmail IMAP IDLE doorbell
+
+- Goal: Deliver Mimestream-speed (and faster, opt-in) Gmail and Microsoft 365 live mail arrival out of the box without any intermediary server (Phase 1A of Henrik's push/notification parity request).
+- Changed:
+  - `BrevBackend`: added device-local `GmailInstantPushPreference` (`fetch.gmailInstantIdlePushEnabled.v1`, default off, excluded from iCloud sync and `.brevbackup`).
+  - `BrevSettings`: added `FetchInterval.automatic` (5-minute periodic safety tick + live provider delta/push) as the new default in `FetchScheduleSettings`, added the opt-in **Instant Gmail push (IMAP IDLE)** toggle in `AccountsSection` for native Gmail accounts, and localized new strings in Norwegian (`nb`).
+  - `BrevGmail`: added `GmailIMAPIdleDoorbell` (pure `Network.framework` TLS + `AUTHENTICATE XOAUTH2` + read-only `EXAMINE INBOX` + RFC 2177 `IDLE` with 14-minute refresh, permanent IMAP-disabled detection, and exponential backoff) and wired `GmailLiveSyncConfiguration` into `GmailAPIBackend` and `GmailAccountConnector` (20 s active `history.list` delta polling in `Automatic` mode, immediate doorbell wake reconciliation with 120 s companion sweep when opted in, and clean stop on `disconnect()` / unsubscribe / `Manually`).
+  - `BrevMicrosoftGraph`: added `MicrosoftGraphLiveSyncConfiguration` (45 s active `messages/delta` live loop in `Automatic` mode) in `MicrosoftGraphBackend` and `MicrosoftGraphAccountConnector`.
+  - `BrevMail`: updated `BrevMailRootView` default `@AppStorage(FetchScheduleSettings.Key.interval)` to `FetchScheduleSettings.defaults.interval`.
+  - Docs: updated `PRIVACY.md`, `docs/design/privacy-and-security.md` External Network Calls Ledger, `docs/design/providers.md`, and `CHANGELOG.md`.
+- Verification:
+  - `swift test --package-path packages/BrevSettings --filter "FetchScheduleSettingsTests|FetchSchedulePresentationTests|BackupTests"` and re-recorded `AIWriterSectionMacSnapshotTests/accountsSurface`.
+  - `swift test --package-path packages/BrevGmail` and `swift test --package-path packages/BrevMicrosoftGraph`.
+  - `scripts/format.sh`, `scripts/lint.sh`, and `scripts/privacy-audit.sh`.
+- Skipped: live `imap.gmail.com:993` integration test in CI (no Google OAuth credentials in sandbox; verified XOAUTH2 encoding, IMAP `IDLE` line parsing, and stubbed wake delivery via unit tests).
+- Next: open PR 1, then start PR 2 (Notifications ON by default, scene-less `AppSession` & iOS `BGAppRefreshTask` notification delivery, alert filters, cross-device auto-dismiss, and removing the stray `"Checking for new mail…"` reminder).
+
 ## 2026-12-06 — Agent — macOS scroll and Gmail/list search speedups
 
 - Goal: Address Henrik's report during live macOS Nightly dogfooding ("I still feel the app is a bit slow on scrolling and search") with targeted, low-risk hot-path optimizations identified by codebase audits across `BrevAvatars`, `BrevGmail`, and `BrevMail`.

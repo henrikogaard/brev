@@ -979,6 +979,46 @@ struct MicrosoftGraphBackendTests {
         )
         #expect(persistedLink?.contains("d2") == true)
     }
+
+    @Test("live delta sync polls automatically while subscribed and stops on disconnect")
+    func liveDeltaSyncPollsWhileSubscribedAndStopsOnDisconnect() async throws {
+        let account = Self.makeAccount()
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let client = MockGraphClient()
+        let liveConfig = MicrosoftGraphLiveSyncConfiguration(
+            isEnabled: true,
+            activePollInterval: 0.05,
+            isAutomaticModeEnabled: { true }
+        )
+        let backend = MicrosoftGraphBackend(
+            account: account,
+            client: client,
+            store: store,
+            liveSyncConfiguration: liveConfig
+        )
+        try await backend.connect()
+        await client.resetRecordedCalls()
+
+        let stream = backend.subscribeToChanges()
+        let consumer = Task {
+            for await _ in stream {}
+        }
+        var didPoll = false
+        for _ in 0 ..< 100 {
+            if await client.recordedCalls.contains(where: { $0.contains("deltaMessages") }) {
+                didPoll = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(didPoll)
+
+        await backend.disconnect()
+        consumer.cancel()
+        await client.resetRecordedCalls()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await client.recordedCalls.isEmpty)
+    }
 }
 
 private extension MockTokenStore {

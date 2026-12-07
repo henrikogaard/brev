@@ -14,7 +14,8 @@ import Foundation
 
 /// User preferences for automatic mail-fetch scheduling.
 ///
-/// Defaults to manual-only mode so new installs do not poll unexpectedly.
+/// Defaults to `automatic` mode so live providers stream immediately while
+/// Gmail and Outlook run lightweight delta checks out of the box.
 public struct FetchScheduleSettings: Equatable, Sendable, Codable {
     /// `UserDefaults` key constants shared between `BrevSettings` and
     /// `BrevMail` so both packages write and read from the same store.
@@ -22,12 +23,12 @@ public struct FetchScheduleSettings: Equatable, Sendable, Codable {
         public static let interval = "fetch.interval"
     }
 
-    /// How often Brev polls the backend for new messages.
+    /// How often Brev checks the backend for new messages.
     public var interval: FetchInterval
 
-    /// Sensible out-of-the-box default: manual-only mode, so a new
-    /// install never polls until the user asks for it.
-    public static let defaults = FetchScheduleSettings(interval: .manual)
+    /// Out-of-the-box default: automatic live sync on active accounts with
+    /// periodic safety checks.
+    public static let defaults = FetchScheduleSettings(interval: .automatic)
 
     public init(interval: FetchInterval) {
         self.interval = interval
@@ -66,6 +67,7 @@ public struct FetchScheduleSettings: Equatable, Sendable, Codable {
 
 /// Polling cadence advertised to the user in Settings → Accounts.
 public enum FetchInterval: String, CaseIterable, Sendable, Identifiable, Codable {
+    case automatic
     case manual
     case fiveMinutes
     case fifteenMinutes
@@ -77,6 +79,7 @@ public enum FetchInterval: String, CaseIterable, Sendable, Identifiable, Codable
     /// Display title for the Settings picker.
     public var title: String {
         switch self {
+        case .automatic: return String(localized: "Automatic", bundle: .module)
         case .manual: return String(localized: "Manually", bundle: .module)
         case .fiveMinutes: return String(localized: "Every 5 minutes", bundle: .module)
         case .fifteenMinutes: return String(localized: "Every 15 minutes", bundle: .module)
@@ -88,6 +91,11 @@ public enum FetchInterval: String, CaseIterable, Sendable, Identifiable, Codable
     /// One-line description shown beneath the picker selection.
     public var subtitle: String {
         switch self {
+        case .automatic:
+            return String(
+                localized: "Instant on live providers, with fast updates for Gmail and Outlook.",
+                bundle: .module
+            )
         case .manual: return String(localized: "Only check when you pull to refresh.", bundle: .module)
         case .fiveMinutes: return String(localized: "Frequent checks. Higher battery usage.", bundle: .module)
         case .fifteenMinutes: return String(localized: "Balanced frequency and battery usage.", bundle: .module)
@@ -96,10 +104,13 @@ public enum FetchInterval: String, CaseIterable, Sendable, Identifiable, Codable
         }
     }
 
-    /// Wall-clock polling interval in seconds.
+    /// Wall-clock periodic safety interval in seconds.
     /// Returns `nil` for `.manual` (no automatic polling).
+    /// In `.automatic` mode, live providers also push or delta-sync immediately
+    /// while active, and the 5-minute tick acts as a safety reconcile.
     public var intervalSeconds: TimeInterval? {
         switch self {
+        case .automatic: return 300
         case .manual: return nil
         case .fiveMinutes: return 300
         case .fifteenMinutes: return 900

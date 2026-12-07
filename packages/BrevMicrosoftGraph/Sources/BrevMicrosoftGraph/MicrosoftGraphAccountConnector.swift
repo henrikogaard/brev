@@ -401,7 +401,8 @@ public struct MicrosoftGraphAccountConnector: Sendable {
             account: account,
             client: client,
             store: store,
-            grantedScopes: configuration.grantedScopes
+            grantedScopes: configuration.grantedScopes,
+            liveSyncConfiguration: .live()
         )
         try await backend.connect()
         return MicrosoftGraphConnectedAccount(account: account, backend: backend)
