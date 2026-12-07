@@ -1,5 +1,22 @@
 # Worklog
 
+## 2026-12-06 — Agent — Gmail Archive activation and sidebar unread counts
+
+- Goal: Fix two live Gmail dogfooding defects reported by Henrik: the reader Archive button / `E` shortcut was disabled on Gmail accounts (even though Gmail archives by removing `INBOX`), and Gmail sidebar folders showed no unread counts.
+- Found:
+  - Gmail's `labels.list` endpoint never returns an `ALL_MAIL` label and omits `messagesUnread`/`messagesTotal`, so `GmailAPIBackend.folders()` emitted neither `.archive` nor `.allMail` and defaulted every folder's `unreadCount` and `totalCount` to `0`.
+  - Across `BrevMail`, archive destination lookups searched only for `role == .archive` instead of falling back to `.allMail` on label-based providers (`capabilities.contains(.labels)`).
+  - `GmailAPIBackend.remoteMessages(in:)` passed `labelID: "ALL_MAIL"`, which Gmail API rejects (unfiltered `labelID: nil` is required for All Mail).
+- Changed:
+  - `BrevGmail`: added `GmailLabelCount` + `GmailAccountStore.labelCounts(accountID:)` (indexed SQLite query on `gmail_message_labels` + `InMemoryGmailAccountStore`), added best-effort `labels.get` hydration for `INBOX`, `DRAFT`, `SPAM`, and `STARRED` in `GmailSyncReconciler` (preserving cached counts on no-op delta polls), synthesized `Folder(id: "ALL_MAIL", name: "All Mail", role: .allMail)` in `GmailAPIBackend.folders()`, handled synthetic `ALL_MAIL` in both cached (`SQLiteGmailAccountStore` + `GmailAccountStore` default `messages(...)` excluding `TRASH`/`SPAM`) and remote (`labelID: nil`) paging paths, accepted `.archive` alongside `.allMail` in `moveLabelChanges`, and scoped `labelCatalog` unread/total count adjustments strictly to confirmed local mutations (`adjustsServerLabelCounts: true`) so cache fills never inflate hydrated counts.
+  - `BrevMail`: added `MailArchiveFolderPolicy.resolve(in:capabilities:)` (preferring `.archive`, falling back to `.allMail` for `.labels` providers or `[Gmail]/...` IMAP All Mail while continuing to reject ordinary IMAP `"All"` folders) and wired it across `BrevMailRootView`, `MessageListView`, `MessageDetailView`, `ThreadConversationView`, `UnifiedInboxListView`, `UnifiedInboxPagination`, `UnifiedInboxSearch`, `FocusedMailValues`, `MailboxActionAgentPlanner`, `SavedSearchMessageLoader`, and `SubscriptionsView`.
+- Verification:
+  - `swift test --package-path packages/BrevGmail` (including SQLite/in-memory `labelCounts`, cached `ALL_MAIL` paging after full sync, `getLabel` hydration/no-op preservation, synthetic `ALL_MAIL`, remote `labelID: nil`, live `setRead` count updates, and cache-fill non-inflation tests).
+  - `swift test --package-path packages/BrevMail --filter "MailArchiveFolderPolicyTests|AssistantDestinationTests|MailMessageCommandActionsTests"`.
+  - `scripts/format.sh` and `scripts/lint.sh`.
+- Skipped: live Google Workspace OAuth verification in CI (no credentials in sandbox); verified API request shapes and store counts via unit tests.
+- Next: merge once CI passes.
+
 ## 2026-12-06 — Agent — macOS luminance-neutral toolbar scroll-edge fade
 
 - Goal: Henrik reported during macOS Nightly dogfooding that the top fade bar over the mail list and reader rendered as an opaque dark gradient band that clashed with translucent panes over a white background.

@@ -157,7 +157,10 @@ enum SubscriptionsActions {
         backend: any MailBackend,
         undoQueue: UndoQueue
     ) async -> Bool {
-        guard let archiveFolder = folders.first(where: { $0.role == .archive }) else {
+        guard let archiveFolder = MailArchiveFolderPolicy.resolve(
+            in: folders,
+            capabilities: backend.capabilities
+        ) else {
             return false
         }
         let byFolder = Dictionary(grouping: group.headers, by: \.folderID)

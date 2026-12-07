@@ -105,6 +105,63 @@ struct GmailSyncReconcilerTests {
         #expect(await client.metadataHeaders() == GmailAPIClient.requiredMetadataHeaders)
     }
 
+    @Test("full sync hydrates system label counts and no-op delta polls preserve cached counts")
+    func syncHydratesAndPreservesSystemLabelCounts() async throws {
+        let initialClient = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "20"),
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
+                GmailLabel(id: "DRAFT", name: "Draft", type: "system"),
+                GmailLabel(id: "SENT", name: "Sent", type: "system"),
+                GmailLabel(id: "label-work", name: "Work", type: "user")
+            ],
+            labelDetails: [
+                "INBOX": GmailLabel(
+                    id: "INBOX",
+                    name: "Inbox",
+                    type: "system",
+                    messagesTotal: 140,
+                    messagesUnread: 19
+                ),
+                "DRAFT": GmailLabel(
+                    id: "DRAFT",
+                    name: "Draft",
+                    type: "system",
+                    messagesTotal: 3,
+                    messagesUnread: 0
+                )
+            ],
+            messagePages: [GmailMessagePage(messages: [.init(id: "m1")])]
+        )
+        let store = InMemoryGmailAccountStore()
+        _ = try await GmailSyncReconciler(client: initialClient, store: store, accountID: "acct").fullSync()
+
+        let storedAfterFull = try await store.labels(accountID: "acct")
+        let inboxAfterFull = try #require(storedAfterFull.first { $0.id == "INBOX" })
+        #expect(inboxAfterFull.messagesUnread == 19)
+        #expect(inboxAfterFull.messagesTotal == 140)
+        #expect(storedAfterFull.first { $0.id == "DRAFT" }?.messagesTotal == 3)
+        #expect(await Set(initialClient.requestedLabelIDs()) == ["INBOX", "DRAFT"])
+
+        // A no-op delta poll must preserve hydrated counts without issuing extra labels.get calls.
+        let noOpClient = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "20"),
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
+                GmailLabel(id: "DRAFT", name: "Draft", type: "system"),
+                GmailLabel(id: "SENT", name: "Sent", type: "system"),
+                GmailLabel(id: "label-work", name: "Work", type: "user")
+            ],
+            historyPages: [GmailHistoryPage(history: [], historyID: "20")]
+        )
+        _ = try await GmailSyncReconciler(client: noOpClient, store: store, accountID: "acct").deltaSync()
+
+        let storedAfterNoOp = try await store.labels(accountID: "acct")
+        #expect(storedAfterNoOp.first { $0.id == "INBOX" }?.messagesUnread == 19)
+        #expect(storedAfterNoOp.first { $0.id == "INBOX" }?.messagesTotal == 140)
+        #expect(await noOpClient.requestedLabelIDs().isEmpty)
+    }
+
     @Test("delta sync applies chronological add/delete/label changes and is idempotent")
     func deltaSync() async throws {
         let client = FakeGmailClient(
@@ -382,6 +439,7 @@ struct GmailSyncReconcilerTests {
 private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable {
     let profileValue: GmailProfile
     let labelsValue: [GmailLabel]
+    let labelDetailsValue: [String: GmailLabel]
     let messagePagesValue: [GmailMessagePage]
     let historyPagesValue: [GmailHistoryPage]
     let messagesValue: [String: GmailMessage]
@@ -389,6 +447,7 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
     let detailErrors: [String: GmailAPIError]
     private let lock = NSLock()
     private var ids: [String] = []
+    private var requestedLabels: [String] = []
     private var active = 0
     private var maximum = 0
     private var listMessageRequests = 0
@@ -397,6 +456,7 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
     init(
         profile: GmailProfile,
         labels: [GmailLabel] = [],
+        labelDetails: [String: GmailLabel] = [:],
         messagePages: [GmailMessagePage] = [GmailMessagePage()],
         historyPages: [GmailHistoryPage] = [GmailHistoryPage()],
         messages: [String: GmailMessage] = [:],
@@ -405,6 +465,7 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
     ) {
         profileValue = profile
         labelsValue = labels
+        labelDetailsValue = labelDetails
         messagePagesValue = messagePages
         historyPagesValue = historyPages
         messagesValue = messages
@@ -414,7 +475,12 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
 
     func getProfile() async throws -> GmailProfile { profileValue }
     func listLabels() async throws -> [GmailLabel] { labelsValue }
-    func getLabel(id: String) async throws -> GmailLabel { labelsValue.first { $0.id == id }! }
+    func getLabel(id: String) async throws -> GmailLabel {
+        lock.withLock { requestedLabels.append(id) }
+        if let detail = labelDetailsValue[id] { return detail }
+        return labelsValue.first { $0.id == id }!
+    }
+
     func listMessages(maxResults: Int, pageToken: String?, labelIDs: [String], query: String?,
                       includeSpamTrash: Bool) async throws -> GmailMessagePage {
         lock.withLock { listMessageRequests += 1 }
@@ -446,6 +512,7 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
     }
 
     func requestedMessageIDs() async -> [String] { lock.withLock { ids } }
+    func requestedLabelIDs() async -> [String] { lock.withLock { requestedLabels } }
     func maxConcurrentDetails() async -> Int { lock.withLock { maximum } }
     func listMessageRequestCount() async -> Int { lock.withLock { listMessageRequests } }
     func metadataHeaders() async -> [String] { lock.withLock { metadataHeaderValues.last ?? [] } }

@@ -1061,7 +1061,10 @@ public struct MessageDetailView: View {
             isKeptOffline: memoizedIsKeptOffline(workflowID),
             hasNote: lookup.note(for: workflowID) != nil,
             canOpenInNewWindow: canOpenReaderInNewWindow,
-            canArchive: allFolders.contains { $0.role == .archive && $0.id != header.folderID },
+            canArchive: MailArchiveFolderPolicy.resolve(
+                in: allFolders,
+                capabilities: backend.capabilities
+            ).map { $0.id != header.folderID } ?? false,
             canMove: !moveCandidates.isEmpty,
             canCopyToFolder: !moveCandidates.isEmpty,
             canFileLocally: canFileLocally

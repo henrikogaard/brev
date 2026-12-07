@@ -21,7 +21,11 @@ struct UnifiedInboxSearchSource: Equatable, Sendable {
     let archiveFolder: Folder?
     private let foldersByID: [Folder.ID: Folder]
 
-    init?(section: MailSourceSection, requiresInbox: Bool = true) {
+    init?(
+        section: MailSourceSection,
+        requiresInbox: Bool = true,
+        supportsAllMailArchive: Bool = false
+    ) {
         let fallbackFolder: Folder? = requiresInbox
             ? section.folders.first(where: { $0.role == .inbox })
             : (section.folders.first(where: { $0.role == .inbox }) ?? section.folders.first)
@@ -32,7 +36,10 @@ struct UnifiedInboxSearchSource: Equatable, Sendable {
         self.inbox = inbox
         sourceTitle = section.title
         sourceSubtitle = section.subtitle
-        archiveFolder = section.folders.first { $0.role == .archive }
+        archiveFolder = MailArchiveFolderPolicy.resolve(
+            in: section.folders,
+            supportsAllMailArchive: supportsAllMailArchive
+        )
         var foldersByID: [Folder.ID: Folder] = [:]
         for folder in section.folders {
             foldersByID[folder.id] = folder
@@ -205,8 +212,12 @@ enum UnifiedInboxSearchPolicy {
         capabilities: (MailSourceID) -> BackendCapabilities
     ) -> [UnifiedInboxSearchSource] {
         sourceSections.compactMap { section in
-            guard execution != .serverOnly || capabilities(section.id).contains(.serverSideSearch) else { return nil }
-            return UnifiedInboxSearchSource(section: section)
+            let supported = capabilities(section.id)
+            guard execution != .serverOnly || supported.contains(.serverSideSearch) else { return nil }
+            return UnifiedInboxSearchSource(
+                section: section,
+                supportsAllMailArchive: supported.contains(.labels)
+            )
         }
     }
 
@@ -223,8 +234,12 @@ enum UnifiedInboxSearchPolicy {
         var plans: [UnifiedInboxSearchPlan] = []
         var unavailableServerCount = 0
         for section in sourceSections {
-            guard let source = UnifiedInboxSearchSource(section: section, requiresInbox: !searchAllFolders) else { continue }
             let supported = capabilities(section.id)
+            guard let source = UnifiedInboxSearchSource(
+                section: section,
+                requiresInbox: !searchAllFolders,
+                supportsAllMailArchive: supported.contains(.labels)
+            ) else { continue }
             let sourceExecution = execution == .cacheThenServer
                 && !supported.contains(.serverSideSearch)
                 ? SearchExecution.cacheOnly

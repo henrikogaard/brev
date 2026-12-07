@@ -1493,7 +1493,10 @@ public struct BrevMailRootView: View {
 
     private func triageArchiveFolder(for item: TriageItem) -> Folder? {
         let sourceFolders = sidebarSourceSections.first { $0.id == item.sourceID }?.folders ?? folders
-        return sourceFolders.first { $0.role == .archive }
+        return MailArchiveFolderPolicy.resolve(
+            in: sourceFolders,
+            capabilities: backend(for: item.sourceID).capabilities
+        )
     }
 
     private func triageSourceFolder(for item: TriageItem) -> Folder {
@@ -2919,9 +2922,13 @@ public struct BrevMailRootView: View {
             refreshKey: Self.subscriptionsRefreshKey(sidebarSourceSections),
             load: { await loadSubscriptionsCatalog(sidebarSourceSections) },
             canArchive: { group in
-                sidebarSourceSections
-                    .first { $0.id == group.sourceID }?
-                    .folders.contains { $0.role == .archive } == true
+                guard let section = sidebarSourceSections.first(where: { $0.id == group.sourceID }) else {
+                    return false
+                }
+                return MailArchiveFolderPolicy.resolve(
+                    in: section.folders,
+                    capabilities: backend(for: group.sourceID).capabilities
+                ) != nil
             },
             onArchiveAll: { group in
                 await archiveAllSubscriptionMessages(in: group)
@@ -6886,7 +6893,13 @@ public struct BrevMailRootView: View {
     }
 
     private func folder(role: FolderRole) -> Folder? {
-        folders.first { $0.role == role }
+        if role == .archive {
+            return MailArchiveFolderPolicy.resolve(
+                in: folders,
+                capabilities: selectedBackend.capabilities
+            )
+        }
+        return folders.first { $0.role == role }
     }
 
     private func applyLoadedSourceSections(_ sections: [MailSourceSection]) {
@@ -8042,7 +8055,7 @@ public struct BrevMailRootView: View {
         } catch {
             return nil
         }
-        return folders.first { $0.role == .archive }
+        return MailArchiveFolderPolicy.resolve(in: folders, capabilities: backend.capabilities)
     }
 
     /// The connected backend for `accountID`, or nil when that account is not
