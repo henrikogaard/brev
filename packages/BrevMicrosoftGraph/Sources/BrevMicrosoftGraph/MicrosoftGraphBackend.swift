@@ -243,16 +243,19 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     /// Disconnects the backend and closes active change subscribers. Idempotent.
     public func disconnect() async {
-        let activeSubscribers = lock.withLock { () -> [AsyncStream<MailEvent>.Continuation] in
+        let (activeSubscribers, cancelledLiveTask) = lock.withLock {
+            () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?) in
             isConnected = false
             connectionGeneration = UUID()
-            liveSyncTask?.cancel()
+            let existingLiveTask = liveSyncTask
             liveSyncTask = nil
             freshDeliveries.removeAll()
             let continuations = Array(subscribers.values)
             subscribers.removeAll()
-            return continuations
+            return (continuations, existingLiveTask)
         }
+        cancelledLiveTask?.cancel()
+        await cancelledLiveTask?.value
         for continuation in activeSubscribers {
             continuation.yield(.accountDisconnected(accountID: account.id))
             continuation.finish()

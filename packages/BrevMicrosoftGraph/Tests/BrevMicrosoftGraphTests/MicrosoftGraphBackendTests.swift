@@ -1003,9 +1003,15 @@ struct MicrosoftGraphBackendTests {
         let consumer = Task {
             for await _ in stream {}
         }
-        try await Task.sleep(for: .milliseconds(160))
-        let polledCalls = await client.recordedCalls
-        #expect(polledCalls.contains(where: { $0.contains("deltaMessages") }))
+        var didPoll = false
+        for _ in 0 ..< 100 {
+            if await client.recordedCalls.contains(where: { $0.contains("deltaMessages") }) {
+                didPoll = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(didPoll)
 
         await backend.disconnect()
         consumer.cancel()

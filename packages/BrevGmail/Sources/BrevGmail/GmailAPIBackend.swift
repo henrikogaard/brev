@@ -703,7 +703,8 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     }
 
     public func disconnect() async {
-        let continuations = lock.withLock { () -> [AsyncStream<MailEvent>.Continuation] in
+        let (continuations, cancelledLiveTask) = lock.withLock {
+            () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?) in
             isConnected = false
             connectionGeneration = UUID()
             freshDeliveryRegistry.removeAll()
@@ -714,7 +715,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             scheduledSession = nil
             initialSyncTask?.cancel()
             initialSyncTask = nil
-            liveSyncTask?.cancel()
+            let existingLiveTask = liveSyncTask
             liveSyncTask = nil
             liveSyncActiveMode = nil
             reconcileTask?.cancel()
@@ -731,8 +732,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             searchMetadataCacheOrder.removeAll(keepingCapacity: false)
             let values = Array(subscribers.values)
             subscribers.removeAll()
-            return values
+            return (values, existingLiveTask)
         }
+        cancelledLiveTask?.cancel()
+        await cancelledLiveTask?.value
         await scheduledDelivery.cancel()
         await draftOperations.deactivate()
         await attachmentIndexer?.stop()
