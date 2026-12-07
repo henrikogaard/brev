@@ -103,14 +103,15 @@ than assigning them to an arbitrary account. No message bodies are included.
 
 ### Local mail notifications
 
-Brev does not register an APNS device token for mail delivery and does not
+By default, Brev does not register an APNS device token for mail delivery and does not
 share a push token with a provider or Brev-operated server. New-mail alerts are
 created on the device after IMAP IDLE, polling, Gmail history synchronization,
 or an operating-system-granted background refresh observes new mail.
 
-When Brev is closed, delivery is best effort. The operating system may delay or
-skip background refresh, so Brev does not promise closed-app mail alerts.
-Notification badges, sounds, previews, account overrides, and quiet hours are
+When Brev is closed, delivery is best effort unless you opt into a self-hosted
+closed-app push relay on iOS (see below). The operating system may delay or
+skip background refresh, so Brev does not promise closed-app mail alerts without
+a relay. Notification badges, sounds, previews, account overrides, and quiet hours are
 local presentation settings.
 
 **How to disable:** Settings → Notifications → "Enable notifications".
@@ -122,6 +123,12 @@ Brev never operates a Brev-hosted mail proxy or push relay and never sends your
 mail passwords, OAuth tokens, or message bodies to a relay.
 
 If you explicitly opt in under Settings → Notifications → **Closed-App Push (Self-Hosted)**,
+on iOS Brev calls Apple's `registerForRemoteNotifications()` only while the
+toggle is enabled in **User-hosted HTTPS relay** mode (keeping the APNs device
+token strictly in memory via `PushDeviceTokenStore`, never writing it to disk,
+and calling `unregisterForRemoteNotifications()` immediately when turned off).
+Direct-download macOS builds never embed APNs entitlements or call APNs.
+
 Brev registers only an opaque per-device client identifier, a real platform-supplied
 device push token (for user-hosted relays) or a distinct HTTPS WebPush delivery
 receiver URL (for JMAP RFC 8620 §7.2), randomly generated device-local opaque
@@ -129,6 +136,11 @@ account tokens (`acct-<uuid>`, never your email address or internal `imap-smtp:`
 account ID), and locally generated RFC 8291 P-256 public encryption keys (`p256dh`
 and `auth`) with the HTTPS endpoint you configure.
 
+- If you also enter a validated Google Cloud Pub/Sub topic (`projects/<id>/topics/<name>`)
+  for opted-in Gmail API accounts, Brev calls Gmail's `POST /users/me/watch`
+  (limited to `INBOX`) using your existing Google OAuth token, renews that watch
+  automatically before Gmail's 7-day expiry while closed-app push stays active,
+  and calls `POST /users/me/stop` when you unregister or disable closed-app push.
 - Plaintext `http://` URLs and URLs containing embedded credentials are
   rejected and never written to preferences; HTTP redirects are blocked so
   registration payloads and bearer tokens can never be forwarded to another origin.

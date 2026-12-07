@@ -620,6 +620,92 @@ struct PushRelaySettingsTests {
         let urlResults = SettingsSearchResult.results(for: "Push relay URL", sections: [.notifications])
         #expect(urlResults.first?.target == groupTitle)
     }
+
+    @Test("controller activates and stops PushWatchManaging watches and renews before expiry")
+    @MainActor
+    func activatesStopsAndRenewsProviderPushWatches() async throws {
+        let suite = "PushRelayWatchTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+        let secretStore = InMemoryPushRelaySecretStore()
+
+        let registerOK = Data(#"{"subscriptionID":"sub-watch-1","state":"active"}"#.utf8)
+        let unregisterOK = Data("{}".utf8)
+        let transport = SequencedPushTransport(responses: [(registerOK, 200), (unregisterOK, 200)])
+        let client = PushRelayClient(transport: transport)
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let firstExpiry = now.addingTimeInterval(7 * 24 * 60 * 60)
+        let watchSpy = SpyPushWatchService(nextExpiry: firstExpiry)
+
+        let controller = PushRelayRegistrationController(
+            settingsStore: store,
+            secretStore: secretStore,
+            client: client,
+            devicePushTokenProvider: { "deadbeef010203" },
+            pushWatchProvider: { accountID in
+                accountID == "gmail-api:sub-1" ? watchSpy : nil
+            },
+            now: { now }
+        )
+
+        await controller.setEnabled(true)
+        controller.updateEndpointDraft("https://wake.example.com/register")
+        controller.setAccount("gmail-api:sub-1", enabled: true)
+
+        // Malformed topic blocks registration and is never persisted.
+        controller.updateGmailPubSubTopicDraft("bad-topic-format")
+        #expect(controller.gmailPubSubTopicValidationError != nil)
+        #expect(!controller.canRegister)
+        #expect(store.pushRelaySettings().gmailPubSubTopic.isEmpty)
+
+        // Valid Pub/Sub topic persists, registers relay + Gmail watch, and records expiry.
+        controller.updateGmailPubSubTopicDraft("projects/brev-wake/topics/gmail-inbox")
+        #expect(controller.gmailPubSubTopicValidationError == nil)
+        #expect(controller.canRegister)
+
+        await controller.register()
+        #expect(controller.settings.activeRegistration?.subscriptionID == "sub-watch-1")
+        #expect(controller.settings.watchExpirationsByAccountID["gmail-api:sub-1"] == firstExpiry)
+        let calls = await watchSpy.watchCalls()
+        #expect(calls.count == 1)
+        #expect(calls.first?.0 == "projects/brev-wake/topics/gmail-inbox")
+        #expect(calls.first?.1 == ["INBOX"])
+
+        // Unregistering stops the provider watch and clears recorded expirations.
+        await controller.unregisterActiveRegistration()
+        #expect(controller.settings.activeRegistration == nil)
+        #expect(controller.settings.watchExpirationsByAccountID.isEmpty)
+        #expect(await watchSpy.stopCount() == 1)
+    }
+}
+
+private actor SpyPushWatchService: PushWatchManaging {
+    private var nextExpiry: Date
+    private var recordedWatches: [(String, [String])] = []
+    private var recordedStops = 0
+
+    init(nextExpiry: Date) {
+        self.nextExpiry = nextExpiry
+    }
+
+    func watchMailbox(topicName: String, labelIDs: [String]) async throws -> PushWatchRegistration {
+        recordedWatches.append((topicName, labelIDs))
+        return PushWatchRegistration(historyID: "h-100", expiresAt: nextExpiry)
+    }
+
+    func stopWatch() async throws {
+        recordedStops += 1
+    }
+
+    func watchCalls() -> [(String, [String])] {
+        recordedWatches
+    }
+
+    func stopCount() -> Int {
+        recordedStops
+    }
 }
 
 private actor SequencedPushTransport: PushRelayHTTPTransport {

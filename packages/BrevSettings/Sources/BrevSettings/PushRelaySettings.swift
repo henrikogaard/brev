@@ -111,6 +111,8 @@ public struct PushRelaySettings: Equatable, Sendable {
         public static let subscriptionID = "notifications.pushRelay.subscriptionID.v1"
         public static let lastRegisteredAt = "notifications.pushRelay.lastRegisteredAt.v1"
         public static let lastRegistrationError = "notifications.pushRelay.lastRegistrationError.v1"
+        public static let gmailPubSubTopic = "notifications.pushRelay.gmailPubSubTopic.v1"
+        public static let watchExpirationsByAccountID = "notifications.pushRelay.watchExpirations.v1"
     }
 
     /// Master opt-in switch (off by default).
@@ -143,6 +145,14 @@ public struct PushRelaySettings: Equatable, Sendable {
     /// Last registration/unregistration error message shown in Settings, if any.
     public var lastRegistrationError: String?
 
+    /// Optional user-owned Google Cloud Pub/Sub topic (`projects/<id>/topics/<name>`)
+    /// used with Gmail `users.watch` when opted in to a self-hosted wake relay.
+    public var gmailPubSubTopic: String
+
+    /// Per-account provider push watch expiration timestamps (e.g. Gmail's 7-day watch TTL)
+    /// used to trigger automatic 6-day watch renewal while push wakes stay opted in.
+    public var watchExpirationsByAccountID: [String: Date]
+
     /// Convenience accessor for the active registration's subscription ID, if any.
     public var subscriptionID: String? {
         activeRegistration?.subscriptionID
@@ -163,7 +173,9 @@ public struct PushRelaySettings: Equatable, Sendable {
         opaqueAccountTokens: [:],
         deviceClientID: "",
         activeRegistration: nil,
-        lastRegistrationError: nil
+        lastRegistrationError: nil,
+        gmailPubSubTopic: "",
+        watchExpirationsByAccountID: [:]
     )
 
     /// Creates device-local closed-app push relay settings.
@@ -176,7 +188,9 @@ public struct PushRelaySettings: Equatable, Sendable {
         opaqueAccountTokens: [String: String] = [:],
         deviceClientID: String = "",
         activeRegistration: ActivePushRelayRegistration? = nil,
-        lastRegistrationError: String? = nil
+        lastRegistrationError: String? = nil,
+        gmailPubSubTopic: String = "",
+        watchExpirationsByAccountID: [String: Date] = [:]
     ) {
         self.isEnabled = isEnabled
         self.mode = mode
@@ -198,6 +212,8 @@ public struct PushRelaySettings: Equatable, Sendable {
         self.activeRegistration = activeRegistration
         let trimmedError = lastRegistrationError?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.lastRegistrationError = trimmedError?.isEmpty == false ? trimmedError : nil
+        self.gmailPubSubTopic = Self.sanitizedPersistedPubSubTopic(gmailPubSubTopic)
+        self.watchExpirationsByAccountID = watchExpirationsByAccountID
     }
 
     /// Returns whether push wakes are enabled both globally and for `accountID`.
@@ -296,6 +312,16 @@ public struct PushRelaySettings: Equatable, Sendable {
             nil
         }
         let lastRegistrationError = defaults.string(forKey: Key.lastRegistrationError)
+        let gmailPubSubTopic = defaults.string(forKey: Key.gmailPubSubTopic) ?? ""
+        let watchExpirations: [String: Date] = if let data = defaults.data(forKey: Key.watchExpirationsByAccountID),
+                                                  let decoded = try? JSONDecoder().decode(
+                                                      [String: Date].self,
+                                                      from: data
+                                                  ) {
+            decoded
+        } else {
+            [:]
+        }
 
         return PushRelaySettings(
             isEnabled: isEnabled,
@@ -306,7 +332,9 @@ public struct PushRelaySettings: Equatable, Sendable {
             opaqueAccountTokens: opaqueTokens,
             deviceClientID: deviceClientID,
             activeRegistration: activeRegistration,
-            lastRegistrationError: lastRegistrationError
+            lastRegistrationError: lastRegistrationError,
+            gmailPubSubTopic: gmailPubSubTopic,
+            watchExpirationsByAccountID: watchExpirations
         )
     }
 
@@ -354,6 +382,18 @@ public struct PushRelaySettings: Equatable, Sendable {
         } else {
             defaults.removeObject(forKey: Key.lastRegistrationError)
         }
+        let safeTopic = Self.sanitizedPersistedPubSubTopic(copy.gmailPubSubTopic)
+        if safeTopic.isEmpty {
+            defaults.removeObject(forKey: Key.gmailPubSubTopic)
+        } else {
+            defaults.set(safeTopic, forKey: Key.gmailPubSubTopic)
+        }
+        if !copy.watchExpirationsByAccountID.isEmpty,
+           let expirationsData = try? JSONEncoder().encode(copy.watchExpirationsByAccountID) {
+            defaults.set(expirationsData, forKey: Key.watchExpirationsByAccountID)
+        } else {
+            defaults.removeObject(forKey: Key.watchExpirationsByAccountID)
+        }
         NotificationCenter.default.post(
             name: .brevPushRelaySettingsDidChange,
             object: defaults
@@ -367,7 +407,8 @@ public struct PushRelaySettings: Equatable, Sendable {
         var settings = load(from: defaults)
         let removedOptIn = settings.enabledAccountIDs.remove(trimmed) != nil
         let removedToken = settings.opaqueAccountTokens.removeValue(forKey: trimmed) != nil
-        guard removedOptIn || removedToken else { return }
+        let removedWatch = settings.watchExpirationsByAccountID.removeValue(forKey: trimmed) != nil
+        guard removedOptIn || removedToken || removedWatch else { return }
         settings.save(to: defaults)
     }
 
@@ -379,6 +420,13 @@ public struct PushRelaySettings: Equatable, Sendable {
             return ""
         }
         return validated.absoluteString
+    }
+
+    /// Strips any Pub/Sub topic string that fails canonical `projects/<id>/topics/<name>` validation.
+    private static func sanitizedPersistedPubSubTopic(_ rawValue: String) -> String {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return (try? GmailPubSubTopicValidator.validate(trimmed)) ?? ""
     }
 }
 

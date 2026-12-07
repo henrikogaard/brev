@@ -10515,6 +10515,91 @@
         }
       }
     },
+    "Gmail Pub/Sub topic (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail Pub/Sub topic (optional)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail Pub/Sub-emne (valgfritt)"
+          }
+        }
+      }
+    },
+    "Calls Gmail users.watch on opted-in Gmail accounts and renews automatically before the 7-day expiry so your wake relay receives instant Gmail history notices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calls Gmail users.watch on opted-in Gmail accounts and renews automatically before the 7-day expiry so your wake relay receives instant Gmail history notices."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaller Gmail users.watch på valgte Gmail-kontoer og fornyer automatisk før 7-dagers utløp slik at vekkereléet mottar umiddelbare Gmail-varsler."
+          }
+        }
+      }
+    },
+    "Direct-download macOS builds do not embed Apple Push entitlements. Use JMAP WebPush or iOS for closed-app push wakes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct-download macOS builds do not embed Apple Push entitlements. Use JMAP WebPush or iOS for closed-app push wakes."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direkte nedlastede macOS-bygg inneholder ikke Apple Push-rettigheter. Bruk JMAP WebPush eller iOS for vekking når appen er lukket."
+          }
+        }
+      }
+    },
+    "Waiting for Apple Push (APNs) to issue a device token for this iPhone or iPad. Physical devices receive one automatically once online.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for Apple Push (APNs) to issue a device token for this iPhone or iPad. Physical devices receive one automatically once online."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på at Apple Push (APNs) skal utstede en enhetskode for denne iPhonen eller iPaden. Fysiske enheter mottar en automatisk når de er tilkoblet."
+          }
+        }
+      }
+    },
+    "Waiting for an Apple Push (APNs) device token: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for an Apple Push (APNs) device token: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på en Apple Push (APNs)-enhetskode: %@"
+          }
+        }
+      }
+    },
     "Push transport": {
       "extractionState": "manual",
       "localizations": {

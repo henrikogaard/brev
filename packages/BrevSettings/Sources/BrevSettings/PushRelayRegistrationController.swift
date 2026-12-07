@@ -26,6 +26,8 @@ public final class PushRelayRegistrationController {
     public var endpointDraft: String
     /// Unsaved draft text for the separate HTTPS JMAP WebPush delivery receiver URL.
     public var webPushDeliveryURLDraft: String
+    /// Unsaved draft text for an optional Google Cloud Pub/Sub topic (`projects/<id>/topics/<name>`).
+    public var gmailPubSubTopicDraft: String
     /// Unsaved draft text for a new Keychain bearer token for the current endpoint origin.
     public var bearerTokenInput = ""
     /// Unsaved draft text for an RFC 8620 §7.2.2 JMAP verification code.
@@ -34,32 +36,42 @@ public final class PushRelayRegistrationController {
     public private(set) var hasSavedBearerToken = false
     /// Whether a registration, verification, or unregistration request is currently in flight.
     public private(set) var isWorking = false
+    /// Incremented whenever the in-memory platform push device token updates so views re-evaluate.
+    public private(set) var devicePushTokenRevision = 0
 
     private let settingsStore: SettingsPersistenceStore
     private let secretStore: any PushRelaySecretStore
     private let client: PushRelayClient
     private let devicePushTokenProvider: () -> String?
+    private let devicePushErrorProvider: () -> String?
+    private let pushWatchProvider: @MainActor (String) -> (any PushWatchManaging)?
     private let now: () -> Date
     private var pendingDisableCleanup = false
     private var settingsObserverToken: PushRelayNotificationObserverToken?
+    private var deviceTokenObserverToken: PushRelayNotificationObserverToken?
 
-    /// Creates a push relay controller with injectable storage, client, and APNs token seams.
+    /// Creates a push relay controller with injectable storage, client, APNs token, and provider watch seams.
     public init(
         settingsStore: SettingsPersistenceStore = .standard,
         secretStore: any PushRelaySecretStore = PushRelayKeychainSecretStore(),
         client: PushRelayClient = PushRelayClient(),
         devicePushTokenProvider: @escaping () -> String? = { nil },
+        devicePushErrorProvider: @escaping () -> String? = { PushDeviceTokenStore.shared.lastRegistrationError },
+        pushWatchProvider: @MainActor @escaping (String) -> (any PushWatchManaging)? = { _ in nil },
         now: @escaping () -> Date = { Date() }
     ) {
         self.settingsStore = settingsStore
         self.secretStore = secretStore
         self.client = client
         self.devicePushTokenProvider = devicePushTokenProvider
+        self.devicePushErrorProvider = devicePushErrorProvider
+        self.pushWatchProvider = pushWatchProvider
         self.now = now
         let loaded = settingsStore.pushRelaySettings()
         settings = loaded
         endpointDraft = loaded.endpointURLString
         webPushDeliveryURLDraft = loaded.webPushDeliveryURLString
+        gmailPubSubTopicDraft = loaded.gmailPubSubTopic
         refreshSavedBearerTokenIndicator()
         let rawToken = NotificationCenter.default.addObserver(
             forName: .brevPushRelaySettingsDidChange,
@@ -71,12 +83,42 @@ public final class PushRelayRegistrationController {
             }
         }
         settingsObserverToken = PushRelayNotificationObserverToken(rawToken)
+        let rawDeviceObserver = NotificationCenter.default.addObserver(
+            forName: PushDeviceTokenStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.devicePushTokenRevision &+= 1
+            }
+        }
+        deviceTokenObserverToken = PushRelayNotificationObserverToken(rawDeviceObserver)
     }
 
     /// Current platform-supplied APNs device token, if available on this build.
     public var availableDevicePushToken: String? {
+        _ = devicePushTokenRevision
         let trimmed = devicePushTokenProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Latest platform push registration error (e.g. simulator or network refusal), if any.
+    public var devicePushRegistrationError: String? {
+        _ = devicePushTokenRevision
+        let trimmed = devicePushErrorProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Inline validation error for `gmailPubSubTopicDraft`, or `nil` when blank or valid.
+    public var gmailPubSubTopicValidationError: String? {
+        let trimmed = gmailPubSubTopicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            _ = try GmailPubSubTopicValidator.validate(trimmed)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// Inline validation error for `endpointDraft`, or `nil` when blank or valid HTTPS without credentials.
@@ -115,7 +157,8 @@ public final class PushRelayRegistrationController {
         guard let apiURL = try? PushRelayEndpointValidator.validate(endpointDraft) else { return false }
         switch settings.mode {
         case .userHostedRelay:
-            return availableDevicePushToken != nil
+            guard availableDevicePushToken != nil else { return false }
+            return gmailPubSubTopicValidationError == nil
         case .jmapWebPush:
             guard let deliveryURL = try? PushRelayEndpointValidator.validate(webPushDeliveryURLDraft) else {
                 return false
@@ -166,6 +209,19 @@ public final class PushRelayRegistrationController {
             savePreservingLatestActiveRegistration()
         } else if let validated = try? PushRelayEndpointValidator.validate(trimmed) {
             settings.webPushDeliveryURLString = validated.absoluteString
+            savePreservingLatestActiveRegistration()
+        }
+    }
+
+    /// Updates `gmailPubSubTopicDraft`, persisting ONLY when blank or a valid Pub/Sub resource name.
+    public func updateGmailPubSubTopicDraft(_ value: String) {
+        gmailPubSubTopicDraft = value
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            settings.gmailPubSubTopic = ""
+            savePreservingLatestActiveRegistration()
+        } else if let validated = try? GmailPubSubTopicValidator.validate(trimmed) {
+            settings.gmailPubSubTopic = validated
             savePreservingLatestActiveRegistration()
         }
     }
@@ -325,6 +381,12 @@ public final class PushRelayRegistrationController {
             }
             settingsStore.save(settings)
 
+            // Activate provider push watches (e.g. Gmail `users.watch`) when opted in with a validated topic.
+            var watchWarning: String?
+            if targetMode == .userHostedRelay {
+                watchWarning = await activateConfiguredProviderWatches()
+            }
+
             // Target changed: clean up the superseded registration on the old relay/server.
             var cleanupWarning: String?
             if let previousActive, !matchesPreviousTarget {
@@ -338,8 +400,8 @@ public final class PushRelayRegistrationController {
             // Preserve any background auto-verification update that transitioned `newRegistration`
             // from `.pendingVerification` to `.active` while old-target cleanup was awaiting network.
             syncExternalRegistrationStateFromStore()
-            if let cleanupWarning {
-                settings.lastRegistrationError = cleanupWarning
+            if let combinedWarning = cleanupWarning ?? watchWarning {
+                settings.lastRegistrationError = combinedWarning
                 settingsStore.save(settings)
             }
 
@@ -407,6 +469,7 @@ public final class PushRelayRegistrationController {
         do {
             let opaqueTokens = settings.opaqueTokensForEnabledAccounts()
             try await performUnregister(registration: active, opaqueTokens: opaqueTokens)
+            await stopConfiguredProviderWatches()
             settings.activeRegistration = nil
             settings.lastRegistrationError = nil
             settingsStore.save(settings)
@@ -414,6 +477,44 @@ public final class PushRelayRegistrationController {
             settings.lastRegistrationError = error.localizedDescription
             settingsStore.save(settings)
         }
+    }
+
+    /// Renews any expiring provider push watches (e.g. Gmail's 7-day watch renewed at day 6)
+    /// while closed-app push remains opted in with an active user-hosted relay subscription.
+    @discardableResult
+    public static func renewExpiringWatchesIfNeeded(
+        settingsStore: SettingsPersistenceStore = .standard,
+        backends: [any MailBackend],
+        now: Date = Date()
+    ) async -> Int {
+        var settings = settingsStore.pushRelaySettings()
+        guard settings.isEnabled,
+              settings.mode == .userHostedRelay,
+              settings.activeRegistration?.state == .active,
+              let topic = try? GmailPubSubTopicValidator.validate(settings.gmailPubSubTopic)
+        else {
+            return 0
+        }
+
+        var renewedCount = 0
+        var updatedExpirations = settings.watchExpirationsByAccountID
+        for backend in backends where settings.enabledAccountIDs.contains(backend.account.id) {
+            guard let watchService = backend.extensionService(PushWatchManaging.self) else { continue }
+            let existingExpiry = updatedExpirations[backend.account.id]
+            guard PushWatchRenewalPolicy.shouldRenew(expiresAt: existingExpiry, now: now) else { continue }
+            do {
+                let registration = try await watchService.watchMailbox(topicName: topic, labelIDs: ["INBOX"])
+                updatedExpirations[backend.account.id] = registration.expiresAt
+                renewedCount += 1
+            } catch {
+                // Best-effort renewal; keep existing settings intact and retry on next launch/foreground.
+            }
+        }
+        if renewedCount > 0 {
+            settings.watchExpirationsByAccountID = updatedExpirations
+            settingsStore.save(settings)
+        }
+        return renewedCount
     }
 
     // MARK: - Private helpers
@@ -455,6 +556,7 @@ public final class PushRelayRegistrationController {
         if let active = settings.activeRegistration {
             do {
                 try await performUnregister(registration: active, opaqueTokens: opaqueTokens)
+                await stopConfiguredProviderWatches()
                 settings.activeRegistration = nil
                 settings.lastRegistrationError = nil
             } catch {
@@ -510,6 +612,43 @@ public final class PushRelayRegistrationController {
             mode: registration.mode,
             bearerToken: bearerToken
         )
+    }
+
+    private func activateConfiguredProviderWatches() async -> String? {
+        let trimmedTopic = gmailPubSubTopicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTopic.isEmpty else {
+            if !settings.watchExpirationsByAccountID.isEmpty {
+                await stopConfiguredProviderWatches()
+            }
+            return nil
+        }
+        guard let validatedTopic = try? GmailPubSubTopicValidator.validate(trimmedTopic) else {
+            return GmailPubSubTopicValidationError.invalidFormat.errorDescription
+        }
+        settings.gmailPubSubTopic = validatedTopic
+        var firstError: String?
+        for accountID in settings.enabledAccountIDs.sorted() {
+            guard let watchService = pushWatchProvider(accountID) else { continue }
+            do {
+                let registration = try await watchService.watchMailbox(topicName: validatedTopic, labelIDs: ["INBOX"])
+                settings.watchExpirationsByAccountID[accountID] = registration.expiresAt
+            } catch {
+                if firstError == nil {
+                    firstError = error.localizedDescription
+                }
+            }
+        }
+        settingsStore.save(settings)
+        return firstError
+    }
+
+    private func stopConfiguredProviderWatches() async {
+        let accountIDs = Set(settings.watchExpirationsByAccountID.keys).union(settings.enabledAccountIDs)
+        for accountID in accountIDs.sorted() {
+            guard let watchService = pushWatchProvider(accountID) else { continue }
+            try? await watchService.stopWatch()
+        }
+        settings.watchExpirationsByAccountID.removeAll()
     }
 }
 
