@@ -7026,6 +7026,28 @@
         }
       }
     },
+    "Instant Gmail push (IMAP IDLE)": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Øyeblikkelig Gmail-push (IMAP IDLE)"
+          }
+        }
+      }
+    },
+    "Instant on live providers, with fast updates for Gmail and Outlook.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Øyeblikkelig på direkte-leverandører, med raske oppdateringer for Gmail og Outlook."
+          }
+        }
+      }
+    },
     "Interface density": {
       "localizations": {
         "nb": {
@@ -9675,6 +9697,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenAI-kompatibel"
+          }
+        }
+      }
+    },
+    "Opens a direct read-only IDLE connection to imap.gmail.com using your Google sign-in for ~1–2 second delivery instead of 20-second API checks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpner en direkte skrivebeskyttet IDLE-tilkobling til imap.gmail.com med Google-innloggingen din for levering på ~1–2 sekunder i stedet for API-sjekker hvert 20. sekund."
           }
         }
       }
