@@ -1,5 +1,21 @@
 # Worklog
 
+## 2026-12-07 — Agent — Polish nested inline mail thread list hierarchy
+
+- Goal: Make expanded inline mail threads unmistakably nested and easy to scan on macOS and iOS (addressing flat indentation, unindented child unread dots, full-width child selection bar, missing expanded chevron when a child is selected, and missing end-of-thread separation).
+- Changed:
+  - `InlineThreadListRows`: added lightweight `InlineThreadChildPosition` (`isFirst`, `isLast`) via `ChildEntry` without breaking flat `Run` lazy construction (#269).
+  - `ThreadInlineChildRow`: added shared `ThreadInlineChildRowPresentation` rail/inset geometry, `ThreadParentConnectorStem`, curved `ThreadInlineConnectorShape` (`├─` / `╰─`), recessed `UnevenRoundedRectangle` nested container, indented child unread dots and compact avatars, subordinate child sender typography, indented selection/hover pills matching `MessageListRow`, `showAvatar` and `isInSelectionMode` propagation, and bottom closing spacing + thread-boundary separator on the final child.
+  - `MessageListRow` (`MessageListView` & `UnifiedInboxListView`): added descending parent rail stem when expanded, omitted parent bottom hairline while expanded, styled expanded thread count pill, and kept the macOS collapse chevron visible while a thread is expanded even when a nested child holds selection.
+  - Tests & Snapshots: updated `InlineThreadListRowsTests`, `ThreadInlineChildRowTests`, `MessageListPresentationTests`, `MessageListRowGestureTests`, `MonoMailSelectionSnapshotTests`, `ThreadInlineChildRowSnapshotTests` (including new `expandedThreadStack` dark/light baselines), and `PhoneMailboxSnapshotTests/expandedInbox`.
+  - Docs: updated `CHANGELOG.md`. No architecture, privacy, or protocol contracts changed (`docs/design/` unchanged).
+- Verification:
+  - `swift test --package-path packages/BrevMail --filter 'InlineThreadListRowsTests|ThreadInlineChildRowTests|MessageListPresentationTests|MessageListRowGestureTests'` (42/42 passed).
+  - `swift test --package-path packages/BrevMail --filter 'ThreadInlineChildRowSnapshotTests|MonoMailSelectionSnapshotTests'` (passed; visually inspected every rendered PNG).
+  - `xcodebuild` iOS 27.2 Simulator `PhoneMailboxSnapshotTests/expandedInbox` (recorded and verified).
+  - `scripts/format.sh` and `scripts/lint.sh` (passed).
+- Next: open PR targeting `main`, merge after CI passes, and cut a fresh signed Nightly DMG.
+
 ## 2026-12-07 — Agent — Notifications ON by default, scene-less delivery, alert filters, and cross-device auto-dismiss
 
 - Goal: Make macOS and iOS notifications reliable out of the box (Phase 1B of Henrik's push/notification parity request): default local notifications on with post-first-account OS permission prompt, fix windowless macOS and cold iOS `BGAppRefreshTask` notification/badge delivery, add VIP/People alert filters, group alerts by thread, auto-dismiss stale delivered notifications on cross-device read/archive, and remove the stray macOS `"Checking for new mail…"` reminder.

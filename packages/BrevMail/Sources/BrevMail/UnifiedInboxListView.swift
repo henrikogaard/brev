@@ -1819,12 +1819,15 @@ struct UnifiedInboxListView: View {
                 accountDotColor: accountDotColorsBySourceID[item.sourceID],
                 signInCodeSettings: signInCodeSettings
             )
-        } childRow: { child in
+        } childRow: { child, position in
             ListRowSelectionReader(flag: rowSelection.flag(for: child.id)) { isSelected in
                 ThreadInlineChildRow(
                     header: child.header,
                     isSelected: isSelected,
                     isFocusedPane: listSelectionIsFocused,
+                    position: position,
+                    showAvatar: showSenderAvatars,
+                    isInSelectionMode: isInSelectionMode,
                     onSelect: {
                         if !isInSelectionMode {
                             selectMessage(child)

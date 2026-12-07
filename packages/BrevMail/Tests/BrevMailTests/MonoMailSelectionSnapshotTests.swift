@@ -35,7 +35,13 @@ struct MonoMailSelectionSnapshotTests {
                            showAvatar: false, previewLineCount: 1, fontFamily: .system, textSize: .medium,
                            density: .comfortable, showsAbsoluteArrivalTime: false, sourceContext: "Work",
                            isBlockedSender: false, hasFollowUp: false, onActivate: {}, onToggleCheck: {}, onToggleThread: {})
-            ThreadInlineChildRow(header: header, isSelected: true, onSelect: {})
+            ThreadInlineChildRow(
+                header: header,
+                isSelected: true,
+                position: .only,
+                showAvatar: false,
+                onSelect: {}
+            )
         }
         .frame(width: 420, height: 160)
         .background(theme.bgPrimary.color)

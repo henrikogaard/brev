@@ -16,16 +16,198 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Shared selection metrics for inline thread rows.
+/// Shared connector rail and indentation geometry for expanded inline threads.
 enum ThreadInlineChildRowPresentation {
     static let selectionCornerRadius = BrevRadius.md
-    static let selectionHorizontalInset = BrevSpacing.xxs
+    static let selectionTrailingInset = BrevSpacing.xs
+    static let railLineWidth: CGFloat = 1.5
+    static let railCornerRadius: CGFloat = 6
+    static let railOpacity = 0.36
+    /// Subtle top breathing room above the first child's rounded container so it
+    /// doesn't crowd the parent row's preview text while the rail stays seamless.
+    static let threadOpeningSpacing: CGFloat = 2
+    /// Extra breathing space beneath the final child row so an expanded thread
+    /// visually closes before the next unrelated top-level conversation.
+    static let threadClosingSpacing: CGFloat = 6
+
+    /// Horizontal x-coordinate of the vertical thread connector spine.
+    /// Aligns beneath the parent row's avatar center when avatars are shown,
+    /// or beneath the parent's leading unread-dot column when avatars are hidden.
+    static func railX(
+        showAvatar: Bool,
+        isInSelectionMode: Bool = false,
+        textSize: MailboxTextSize,
+        density: MailboxListDensity,
+        platform: MailPanePlatform = defaultPlatform,
+        unreadDotSize: CGFloat? = nil,
+        selectionControlWidth: CGFloat? = nil
+    ) -> CGFloat {
+        let dotSize = unreadDotSize ?? defaultUnreadDotSize(textSize: textSize, platform: platform)
+        let selectionWidth = selectionControlWidth ?? defaultSelectionControlWidth(platform: platform)
+        let selectionInset = isInSelectionMode ? (selectionWidth + BrevSpacing.sm) : 0
+        if showAvatar {
+            let parentAvatarSize = MessageListRowPresentationPolicy.avatarSize(
+                density: density,
+                platform: platform
+            )
+            return (BrevSpacing.md + selectionInset + dotSize + BrevSpacing.sm + parentAvatarSize / 2).rounded()
+        }
+        return (BrevSpacing.md + selectionInset + dotSize / 2).rounded()
+    }
+
+    /// Leading x-coordinate where the nested child container and selection tile
+    /// begin, clearly stepped inward to the right of the vertical thread rail.
+    static func cardLeadingInset(
+        showAvatar: Bool,
+        isInSelectionMode: Bool = false,
+        textSize: MailboxTextSize,
+        density: MailboxListDensity,
+        platform: MailPanePlatform = defaultPlatform,
+        unreadDotSize: CGFloat? = nil,
+        selectionControlWidth: CGFloat? = nil
+    ) -> CGFloat {
+        let spineX = railX(
+            showAvatar: showAvatar,
+            isInSelectionMode: isInSelectionMode,
+            textSize: textSize,
+            density: density,
+            platform: platform,
+            unreadDotSize: unreadDotSize,
+            selectionControlWidth: selectionControlWidth
+        )
+        let branchReach: CGFloat = showAvatar ? 16 : 14
+        return spineX + branchReach
+    }
+
+    /// Subordinate avatar diameter for nested replies inside an expanded thread.
+    static func childAvatarSize(density: MailboxListDensity) -> CGFloat {
+        switch density {
+        case .compact: 20
+        case .comfortable: 22
+        case .spacious: 24
+        }
+    }
+
+    /// Subordinate unread-dot diameter inside the indented child card.
+    static func childUnreadDotSize(textScale: CGFloat = 1) -> CGFloat {
+        max(6, 6 * textScale)
+    }
+
+    static var defaultPlatform: MailPanePlatform {
+        #if os(macOS)
+        .macOS
+        #else
+        .iPhone
+        #endif
+    }
+
+    private static func defaultUnreadDotSize(
+        textSize: MailboxTextSize,
+        platform: MailPanePlatform
+    ) -> CGFloat {
+        switch platform {
+        case .macOS:
+            max(7, textSize.listTitlePointSize * 0.6)
+        case .iPhone, .iPad:
+            8
+        }
+    }
+
+    private static func defaultSelectionControlWidth(platform: MailPanePlatform) -> CGFloat {
+        switch platform {
+        case .macOS:
+            20
+        case .iPhone, .iPad:
+            BrevHitTarget.minimum
+        }
+    }
+}
+
+/// Vertical stem drawn beneath an expanded parent row's avatar (or unread dot)
+/// down to the bottom edge so it connects seamlessly into the first child row.
+struct ThreadParentConnectorStem: View {
+    @Environment(\.brevTheme) private var theme
+
+    let railX: CGFloat
+    let stemTopY: CGFloat
+
+    var body: some View {
+        ThreadParentConnectorStemShape(railX: railX, stemTopY: stemTopY)
+            .stroke(
+                theme.textTertiary.color.opacity(ThreadInlineChildRowPresentation.railOpacity),
+                style: StrokeStyle(
+                    lineWidth: ThreadInlineChildRowPresentation.railLineWidth,
+                    lineCap: .round
+                )
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct ThreadParentConnectorStemShape: Shape {
+    let railX: CGFloat
+    let stemTopY: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard rect.height > stemTopY + 1 else { return path }
+        path.move(to: CGPoint(x: railX, y: stemTopY))
+        path.addLine(to: CGPoint(x: railX, y: rect.maxY))
+        return path
+    }
+}
+
+/// Curved vertical tree connector drawn in the leading gutter of each nested
+/// child row (`├─` for middle rows, `╰─` for the final child).
+private struct ThreadInlineConnectorShape: Shape {
+    let railX: CGFloat
+    let branchEndX: CGFloat
+    let topOpeningSpacing: CGFloat
+    let bottomClosingSpacing: CGFloat
+    let isLast: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let contentHeight = max(0, rect.height - topOpeningSpacing - bottomClosingSpacing)
+        guard contentHeight > 4 else { return path }
+        let branchY = (topOpeningSpacing + contentHeight * 0.5).rounded()
+        let maxRadius = max(0, min(
+            ThreadInlineChildRowPresentation.railCornerRadius,
+            branchY,
+            branchEndX - railX
+        ))
+
+        if isLast {
+            path.move(to: CGPoint(x: railX, y: rect.minY))
+            path.addLine(to: CGPoint(x: railX, y: max(rect.minY, branchY - maxRadius)))
+            path.addQuadCurve(
+                to: CGPoint(x: railX + maxRadius, y: branchY),
+                control: CGPoint(x: railX, y: branchY)
+            )
+            path.addLine(to: CGPoint(x: branchEndX, y: branchY))
+        } else {
+            // Continuous vertical spine to connect cleanly into the next child.
+            path.move(to: CGPoint(x: railX, y: rect.minY))
+            path.addLine(to: CGPoint(x: railX, y: rect.maxY))
+            // Rounded horizontal branch into this child's indented card.
+            path.move(to: CGPoint(x: railX, y: max(rect.minY, branchY - maxRadius)))
+            path.addQuadCurve(
+                to: CGPoint(x: railX + maxRadius, y: branchY),
+                control: CGPoint(x: railX, y: branchY)
+            )
+            path.addLine(to: CGPoint(x: branchEndX, y: branchY))
+        }
+
+        return path
+    }
 }
 
 /// An indented child row shown inside the message list when a thread is expanded inline.
 ///
-/// Tapping the row calls `onSelect`. The row is visually lighter than a top-level
-/// `MessageListRow` to indicate subordinate status.
+/// Tapping the row calls `onSelect`. Each child sits inside a recessed nested
+/// container to the right of a continuous curved thread connector rail so expanded
+/// conversations read immediately as grouped replies distinct from sibling threads.
 struct ThreadInlineChildRow: View {
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
@@ -48,7 +230,11 @@ struct ThreadInlineChildRow: View {
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
     @ScaledMetric(relativeTo: .caption) private var metadataScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .body) private var parentUnreadDotSize: CGFloat = 8
+    @ScaledMetric(relativeTo: .body) private var scaledSelectionTargetSize: CGFloat = 44
     #endif
+
+    @State private var hoverState = MessageListRowHoverState()
 
     private var usesAccessibilityLayout: Bool {
         #if os(iOS)
@@ -58,27 +244,124 @@ struct ThreadInlineChildRow: View {
         #endif
     }
 
+    private var showsNestedAvatar: Bool {
+        showAvatar && !usesAccessibilityLayout
+    }
+
+    private var railX: CGFloat {
+        #if os(iOS)
+        ThreadInlineChildRowPresentation.railX(
+            showAvatar: showsNestedAvatar,
+            isInSelectionMode: isInSelectionMode,
+            textSize: textSize,
+            density: density,
+            platform: .iPhone,
+            unreadDotSize: parentUnreadDotSize,
+            selectionControlWidth: BrevHitTarget.resolved(scaled: scaledSelectionTargetSize)
+        )
+        #else
+        ThreadInlineChildRowPresentation.railX(
+            showAvatar: showsNestedAvatar,
+            isInSelectionMode: isInSelectionMode,
+            textSize: textSize,
+            density: density,
+            platform: .macOS
+        )
+        #endif
+    }
+
+    private var cardLeadingInset: CGFloat {
+        #if os(iOS)
+        ThreadInlineChildRowPresentation.cardLeadingInset(
+            showAvatar: showsNestedAvatar,
+            isInSelectionMode: isInSelectionMode,
+            textSize: textSize,
+            density: density,
+            platform: .iPhone,
+            unreadDotSize: parentUnreadDotSize,
+            selectionControlWidth: BrevHitTarget.resolved(scaled: scaledSelectionTargetSize)
+        )
+        #else
+        ThreadInlineChildRowPresentation.cardLeadingInset(
+            showAvatar: showsNestedAvatar,
+            isInSelectionMode: isInSelectionMode,
+            textSize: textSize,
+            density: density,
+            platform: .macOS
+        )
+        #endif
+    }
+
+    private var trailingInset: CGFloat {
+        #if os(iOS)
+        BrevSpacing.xs
+        #else
+        ThreadInlineChildRowPresentation.selectionTrailingInset
+        #endif
+    }
+
+    private var topOpeningSpacing: CGFloat {
+        position.isFirst ? ThreadInlineChildRowPresentation.threadOpeningSpacing : 0
+    }
+
+    private var bottomClosingSpacing: CGFloat {
+        position.isLast ? ThreadInlineChildRowPresentation.threadClosingSpacing : 0
+    }
+
     private var senderPointSize: CGFloat {
         #if os(iOS)
-        (textSize.listTitlePointSize + 3) * textScale
+        (textSize.listTitlePointSize + 2) * textScale
         #else
-        textSize.listTitlePointSize
+        max(11.5, textSize.listTitlePointSize - 0.5)
         #endif
     }
 
     private var previewPointSize: CGFloat {
         #if os(iOS)
-        (textSize.listDetailPointSize + 2) * textScale
+        (textSize.listDetailPointSize + 1.5) * textScale
         #else
-        max(12, textSize.captionPointSize)
+        max(11.5, textSize.captionPointSize)
         #endif
     }
 
     private var datePointSize: CGFloat {
         #if os(iOS)
-        max(12, textSize.captionPointSize) * metadataScale
+        max(11.5, textSize.captionPointSize) * metadataScale
         #else
-        max(12, textSize.captionPointSize)
+        max(11.5, textSize.captionPointSize)
+        #endif
+    }
+
+    private var senderWeight: Font.Weight {
+        header.isRead ? .medium : .semibold
+    }
+
+    private var senderColor: Color {
+        if isSelected {
+            return selectionPalette.text.color
+        }
+        return header.isRead ? theme.textSecondary.color : theme.textPrimary.color
+    }
+
+    private var unreadDotColor: Color {
+        #if os(iOS)
+        MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme)
+        #else
+        theme.accent.color
+        #endif
+    }
+
+    private var rowSelectionFill: Color {
+        #if os(macOS)
+        if isSelected, !isFocusedPane, controlActiveState != .inactive {
+            return theme.bgTertiary.color
+        }
+        return selectionPalette.background.color
+        #else
+        MailAccentHierarchyPolicy.iOSMessageListSelectionFill(
+            in: theme,
+            fallback: selectionPalette.background.color
+        )
         #endif
     }
 
@@ -93,6 +376,9 @@ struct ThreadInlineChildRow: View {
     /// macOS: whether the owning list column holds keyboard focus —
     /// mirrors `MessageListRow.isFocusedPane`.
     var isFocusedPane = true
+    var position: InlineThreadChildPosition = .only
+    var showAvatar = true
+    var isInSelectionMode = false
     let onSelect: () -> Void
     /// Mailbox typography preferences, matching `MessageListRow` so expanded
     /// thread children honor the same font family, text size, and density.
@@ -104,87 +390,132 @@ struct ThreadInlineChildRow: View {
     var referenceDate = Date()
 
     var body: some View {
-        HStack(alignment: usesAccessibilityLayout ? .top : .center, spacing: BrevSpacing.sm) {
-            // Unread indicator — labelled so the combined row element
-            // announces the state instead of a bare dot being skipped.
-            // Diameter matches the parent row's dot so children align to
-            // the same dot column; the child indent lives on the avatar.
-            Circle()
+        let dotDiameter: CGFloat = {
             #if os(iOS)
-                .fill(header.isRead ? Color.clear : MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
-                .frame(width: max(8, 8 * textScale), height: max(8, 8 * textScale))
+            ThreadInlineChildRowPresentation.childUnreadDotSize(textScale: textScale)
             #else
-                .fill(header.isRead ? Color.clear : theme.textPrimary.color)
-                .frame(width: 8, height: 8)
+            ThreadInlineChildRowPresentation.childUnreadDotSize()
             #endif
-                .accessibilityLabel(String(localized: "Unread", bundle: .module))
-                .accessibilityHidden(header.isRead)
+        }()
+        let rowVerticalPadding = usesAccessibilityLayout
+            ? BrevSpacing.sm
+            : max(5, (density.verticalPadding * 0.85).rounded())
 
-            // Sender avatar — slightly smaller than the top-level row to keep
-            // the subordinate hierarchy, but still density-driven. The leading
-            // padding is the child indent (HStack spacing already adds .sm).
-            if !usesAccessibilityLayout {
-                BrevAvatarView(
-                    email: header.from.email,
-                    displayName: header.from.name,
-                    size: max(20, density.avatarSize - 8)
-                )
-                .padding(.leading, BrevSpacing.xl - BrevSpacing.sm)
+        HStack(alignment: usesAccessibilityLayout ? .top : .center, spacing: BrevSpacing.sm) {
+            HStack(alignment: usesAccessibilityLayout ? .top : .center, spacing: 6) {
+                // Unread indicator sits indented inside the nested child card so
+                // child rows never look aligned with top-level messages.
+                Circle()
+                    .fill(header.isRead ? Color.clear : unreadDotColor)
+                    .frame(width: dotDiameter, height: dotDiameter)
+                    .padding(.top, usesAccessibilityLayout ? 6 : 0)
+                    .accessibilityLabel(String(localized: "Unread", bundle: .module))
+                    .accessibilityHidden(header.isRead)
+
+                if showsNestedAvatar {
+                    BrevAvatarView(
+                        email: header.from.email,
+                        displayName: header.from.name,
+                        size: ThreadInlineChildRowPresentation.childAvatarSize(density: density)
+                    )
+                    .accessibilityHidden(true)
+                }
             }
 
-            // Sender + snippet
+            // Sender + date + 1-line snippet
             VStack(alignment: .leading, spacing: 2) {
                 let identityLayout = usesAccessibilityLayout
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xxs))
-                    : AnyLayout(HStackLayout())
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: BrevSpacing.xs))
                 identityLayout {
-                    Text(header.from.name ?? header.from.email)
-                    #if os(iOS)
-                        .font(fontFamily.font(
-                            size: senderPointSize,
-                            weight: MessageListSenderPresentation.fontWeight(
-                                isRead: header.isRead,
-                                usesUnreadDot: true
-                            )
-                        ))
-                    #else
-                        .font(fontFamily.font(
-                            size: senderPointSize,
-                            weight: MessageListSenderPresentation.fontWeight
-                        ))
-                    #endif
-                        .foregroundStyle(theme.textPrimary.color)
+                    Text(header.from.displayName)
+                        .font(fontFamily.font(size: senderPointSize, weight: senderWeight))
+                        .foregroundStyle(senderColor)
                         .lineLimit(usesAccessibilityLayout ? nil : 1)
+                        .truncationMode(.tail)
 
-                    if !usesAccessibilityLayout { Spacer() }
+                    if !usesAccessibilityLayout { Spacer(minLength: BrevSpacing.xs) }
 
                     Text(dateLabel)
                         .font(fontFamily.font(size: datePointSize))
                         .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Text(MessageListPresentation.previewText(from: header.snippet, subject: header.subject))
                     .font(fontFamily.font(size: previewPointSize))
-                    .foregroundStyle(theme.textSecondary.color)
+                    .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
                     .lineLimit(usesAccessibilityLayout ? 2 : 1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, rowVerticalPadding)
+        .padding(.leading, cardLeadingInset + BrevSpacing.sm)
+        .padding(.trailing, BrevSpacing.md)
+        .padding(.top, topOpeningSpacing)
+        .padding(.bottom, bottomClosingSpacing)
+        .background {
+            ZStack {
+                ThreadInlineChildRowCardBackground(
+                    hoverState: hoverState,
+                    isSelected: isSelected,
+                    position: position,
+                    leadingInset: cardLeadingInset,
+                    trailingInset: trailingInset,
+                    topOpeningSpacing: topOpeningSpacing,
+                    bottomClosingSpacing: bottomClosingSpacing,
+                    selectionFill: rowSelectionFill,
+                    selectionBorder: theme.border.color.opacity(0.8),
+                    hoverFill: theme.bgSecondary.color,
+                    restingWellFill: theme.bgSecondary.color.opacity(0.55),
+                    innerSeparatorColor: theme.separator.color.opacity(0.75)
+                )
+
+                ThreadInlineConnectorShape(
+                    railX: railX,
+                    branchEndX: cardLeadingInset - 2,
+                    topOpeningSpacing: topOpeningSpacing,
+                    bottomClosingSpacing: bottomClosingSpacing,
+                    isLast: position.isLast
+                )
+                .stroke(
+                    theme.textTertiary.color.opacity(ThreadInlineChildRowPresentation.railOpacity),
+                    style: StrokeStyle(
+                        lineWidth: ThreadInlineChildRowPresentation.railLineWidth,
+                        lineCap: .round,
+                        lineJoin: .round
+                    )
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, usesAccessibilityLayout ? BrevSpacing.md : density.verticalPadding * 0.75)
-        .padding(.horizontal, BrevSpacing.md)
-        .background(rowBackground)
         #if os(macOS)
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 1).fill(selectionPalette.indicator.color)
-                        .frame(width: 2).padding(.vertical, BrevSpacing.xs)
-                        .padding(.leading, ThreadInlineChildRowPresentation.selectionHorizontalInset)
-                }
+        .overlay(alignment: .bottom) {
+            if position.isLast {
+                Rectangle()
+                    .fill(theme.separator.color)
+                    .frame(height: 0.5)
+                    .padding(.leading, BrevSpacing.md)
             }
+        }
         #endif
-            .contentShape(Rectangle())
-            .onTapGesture { onSelect() }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contentShape(Rectangle())
+        .onTapGesture { onSelect() }
+        .onHover { hovering in
+            #if os(macOS)
+            if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
+                return
+            }
+            #endif
+            if hoverState.isHovered != hovering {
+                hoverState.isHovered = hovering
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// Relative label via the shared list formatter instead of SwiftUI's
@@ -219,32 +550,67 @@ struct ThreadInlineChildRow: View {
             timeZone: timeZone
         )
     }
+}
 
-    @ViewBuilder
-    private var rowBackground: some View {
-        if isSelected {
-            #if os(iOS)
-            let chrome = MessageListRowSelectionChrome.resolve(platform: .iPhone)
-            RoundedRectangle(
-                cornerRadius: chrome.cornerRadius,
-                style: .continuous
-            )
-            .fill(MailAccentHierarchyPolicy.iOSMessageListSelectionFill(
-                in: theme,
-                fallback: selectionPalette.background.color
-            ))
-            .padding(.horizontal, chrome.horizontalInset)
-            .padding(.vertical, chrome.verticalInset)
-            #else
-            RoundedRectangle(
-                cornerRadius: ThreadInlineChildRowPresentation.selectionCornerRadius,
-                style: .continuous
-            )
-            .fill(selectionPalette.background.color)
-            .padding(.horizontal, ThreadInlineChildRowPresentation.selectionHorizontalInset)
-            #endif
-        } else {
-            Color.clear
+/// Isolated background chrome for `ThreadInlineChildRow` so pointer hover on
+/// macOS updates only this lightweight view instead of re-evaluating the row body.
+private struct ThreadInlineChildRowCardBackground: View {
+    let hoverState: MessageListRowHoverState
+    let isSelected: Bool
+    let position: InlineThreadChildPosition
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
+    let topOpeningSpacing: CGFloat
+    let bottomClosingSpacing: CGFloat
+    let selectionFill: Color
+    let selectionBorder: Color
+    let hoverFill: Color
+    let restingWellFill: Color
+    let innerSeparatorColor: Color
+
+    var body: some View {
+        let topRadius = position.isFirst ? ThreadInlineChildRowPresentation.selectionCornerRadius : 0
+        let bottomRadius = position.isLast ? ThreadInlineChildRowPresentation.selectionCornerRadius : 0
+        let groupShape = UnevenRoundedRectangle(
+            topLeadingRadius: topRadius,
+            bottomLeadingRadius: bottomRadius,
+            bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: topRadius,
+            style: .continuous
+        )
+
+        ZStack {
+            // Subtle recessed container unifying all nested replies into one
+            // indented block to the right of the vertical thread connector rail.
+            groupShape
+                .fill(restingWellFill)
+
+            if isSelected || hoverState.isHovered {
+                let tileShape = RoundedRectangle(
+                    cornerRadius: ThreadInlineChildRowPresentation.selectionCornerRadius,
+                    style: .continuous
+                )
+                tileShape
+                    .fill(isSelected ? selectionFill : hoverFill)
+                    .overlay {
+                        if isSelected {
+                            tileShape.strokeBorder(selectionBorder, lineWidth: 0.5)
+                        }
+                    }
+                    .padding(.vertical, 0.5)
+            } else if !position.isLast {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Rectangle()
+                        .fill(innerSeparatorColor)
+                        .frame(height: 0.5)
+                        .padding(.leading, BrevSpacing.sm)
+                }
+            }
         }
+        .padding(.leading, leadingInset)
+        .padding(.trailing, trailingInset)
+        .padding(.top, topOpeningSpacing)
+        .padding(.bottom, bottomClosingSpacing)
     }
 }

@@ -32,6 +32,17 @@ struct InlineThreadListRowsTests {
         #expect(list.runs.map(\.id) == [.first, .after(1)])
         #expect(list.runs.map { $0.parents.map(\.id) } == [[1], [2, 3, 4]])
         #expect(list.runs.map { $0.children.map(\.id) } == [[8, 7], [9]])
+        #expect(
+            list.runs.map { $0.children.map(\.position) } == [
+                [
+                    InlineThreadChildPosition(isFirst: true, isLast: false),
+                    InlineThreadChildPosition(isFirst: false, isLast: true)
+                ],
+                [
+                    InlineThreadChildPosition(isFirst: true, isLast: true)
+                ]
+            ]
+        )
     }
 
     @Test("A collapsed mailbox does not scan thread membership")

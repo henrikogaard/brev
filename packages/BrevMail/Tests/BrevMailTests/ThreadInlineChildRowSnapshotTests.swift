@@ -62,5 +62,139 @@ struct ThreadInlineChildRowSnapshotTests {
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
+
+    @Test("expanded thread visually nests children beneath the parent and separates the next thread",
+          arguments: [BrevTheme.brevMonoGrey, BrevTheme.brevMonoLight])
+    func expandedThreadStack(theme: BrevTheme) {
+        let pinnedNow = Date(timeIntervalSince1970: 1_780_220_000)
+        let messageDate = pinnedNow.addingTimeInterval(-3 * 86400)
+        let parent = MessageHeader(
+            id: "inbox:hcl-parent",
+            threadID: "thread-hcl",
+            folderID: "inbox",
+            from: Correspondent(name: "HCL-051229", email: "hcl@example.org"),
+            subject: "Fibaro System - Notification of the battery status",
+            snippet: "Warning, device Brannvarsler in room Bad has a low battery.",
+            date: messageDate,
+            isRead: false
+        )
+        let firstChild = MessageHeader(
+            id: "inbox:hcl-child-1",
+            threadID: "thread-hcl",
+            folderID: "inbox",
+            from: Correspondent(name: "HCL-051229", email: "hcl@example.org"),
+            subject: parent.subject,
+            snippet: "Warning, device Temperatursensor in room Bad has a low battery.",
+            date: messageDate.addingTimeInterval(-300),
+            isRead: false
+        )
+        let secondChild = MessageHeader(
+            id: "inbox:hcl-child-2",
+            threadID: "thread-hcl",
+            folderID: "inbox",
+            from: Correspondent(name: "HCL-051229", email: "hcl@example.org"),
+            subject: parent.subject,
+            snippet: "Warning, device Varmesensor in room Bad has a low battery.",
+            date: messageDate.addingTimeInterval(-600),
+            isRead: false
+        )
+        let nextThread = MessageHeader(
+            id: "inbox:finn-next",
+            threadID: "thread-finn",
+            folderID: "inbox",
+            from: Correspondent(name: "FINN", email: "finn@example.org"),
+            subject: "Nye annonser: guideline",
+            snippet: "3 nye treff på ditt lagrede søk i dag.",
+            date: messageDate.addingTimeInterval(-900),
+            isRead: true
+        )
+
+        let view = VStack(spacing: 0) {
+            MessageListRow(
+                header: parent,
+                threadCount: 3,
+                isSelected: false,
+                isChecked: false,
+                isInSelectionMode: false,
+                isPinned: false,
+                isThreadExpanded: true,
+                showAvatar: true,
+                previewLineCount: 1,
+                fontFamily: .system,
+                textSize: .medium,
+                density: .compact,
+                showsAbsoluteArrivalTime: false,
+                sourceContext: nil,
+                isBlockedSender: false,
+                hasFollowUp: false,
+                referenceDate: pinnedNow,
+                onActivate: {},
+                onToggleCheck: {},
+                onToggleThread: {}
+            )
+            ThreadInlineChildRow(
+                header: firstChild,
+                isSelected: true,
+                position: InlineThreadChildPosition(isFirst: true, isLast: false),
+                showAvatar: true,
+                onSelect: {},
+                fontFamily: .system,
+                textSize: .medium,
+                density: .compact,
+                referenceDate: pinnedNow
+            )
+            ThreadInlineChildRow(
+                header: secondChild,
+                isSelected: false,
+                position: InlineThreadChildPosition(isFirst: false, isLast: true),
+                showAvatar: true,
+                onSelect: {},
+                fontFamily: .system,
+                textSize: .medium,
+                density: .compact,
+                referenceDate: pinnedNow
+            )
+            MessageListRow(
+                header: nextThread,
+                threadCount: 1,
+                isSelected: false,
+                isChecked: false,
+                isInSelectionMode: false,
+                isPinned: false,
+                isThreadExpanded: false,
+                showAvatar: true,
+                previewLineCount: 1,
+                fontFamily: .system,
+                textSize: .medium,
+                density: .compact,
+                showsAbsoluteArrivalTime: false,
+                sourceContext: nil,
+                isBlockedSender: false,
+                hasFollowUp: false,
+                referenceDate: pinnedNow,
+                onActivate: {},
+                onToggleCheck: {},
+                onToggleThread: {}
+            )
+            Spacer(minLength: 0)
+        }
+        .frame(width: 400, height: 248)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.calendar, Calendar(identifier: .gregorian))
+        .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+
+        let host = NSHostingController(rootView: view)
+        host.view.frame = CGRect(x: 0, y: 0, width: 400, height: 248)
+
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 400, height: 248)),
+            named: "expanded-thread-\(theme.id)",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
 }
 #endif

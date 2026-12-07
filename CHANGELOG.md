@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Polished expanded inline mail thread lists on macOS and iOS so nested replies read unmistakably as grouped conversation items:
+  - Added a continuous curved vertical thread connector rail descending from the expanded parent row's avatar (or unread-dot axis when avatars are hidden) with rounded `├─` / `╰─` branches into each nested child.
+  - Indented nested child rows—including their unread indicator dots, smaller avatars, hover highlights, and rounded selection tiles—inside a unified subtly recessed container to the right of the connector rail, removing the legacy full-width leading selection bar on child rows.
+  - Kept the macOS collapse disclosure chevron and a compact pill count visible on expanded parent rows even while a child reply is selected, omitted the hairline divider between an expanded parent and its first child, and added clean closing spacing and a bottom separator after the final child before the next top-level thread.
+  - Propagated `showSenderAvatars` and selection-mode alignment into `ThreadInlineChildRow` across both folder lists and All Inboxes while preserving flat lazy `InlineThreadListRows` construction (#269).
 - Added opt-in iOS APNs silent-wake wiring, Gmail `users.watch`/`users.stop` management, and a deployable reference Zero-Content Wake Relay (`tools/push-wake-relay/`):
   - Enabled `aps-environment` + `remote-notification` on iOS only (keeping direct-download macOS Developer ID builds strictly free of APNs entitlements), calling `registerForRemoteNotifications()` solely when the user opts into **Settings → Notifications → Closed-App Push (Self-Hosted)**, retaining the APNs hex token memory-only in `PushDeviceTokenStore`, and unregistering immediately on opt-out.
   - Added provider-neutral `PushWatchManaging` in `BrevBackend` and implemented Gmail `POST /users/me/watch` + `POST /users/me/stop` in `BrevGmail` with `GmailPubSubTopicValidator`, automatic 6-day watch renewal before Gmail's 7-day expiry, and optional **Gmail Pub/Sub topic** configuration in Settings.

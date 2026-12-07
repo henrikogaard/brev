@@ -2324,12 +2324,15 @@ public struct MessageListView: View {
                 visibleCount: presentation.headers.count,
                 signInCodeSettings: signInCodeSettings
             )
-        } childRow: { child in
+        } childRow: { child, position in
             ListRowSelectionReader(flag: rowSelection.flag(for: child.id)) { isSelected in
                 ThreadInlineChildRow(
                     header: child,
                     isSelected: isSelected,
                     isFocusedPane: listSelectionIsFocused,
+                    position: position,
+                    showAvatar: showSenderAvatars,
+                    isInSelectionMode: navigation.isInSelectionMode,
                     onSelect: {
                         if !navigation.isInSelectionMode {
                             selectMessage(child)
@@ -5605,21 +5608,30 @@ struct MessageListRow: View {
             .padding(.vertical, isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding)
         #endif
             .background {
-                MessageListRowBackgroundView(
-                    hoverState: hoverState,
-                    isSelected: isSelected,
-                    selectionFill: rowSelectionFill,
-                    selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
-                    hoverFill: theme.bgSecondary.color,
-                    chrome: Self.selectionChrome
-                )
+                ZStack {
+                    MessageListRowBackgroundView(
+                        hoverState: hoverState,
+                        isSelected: isSelected,
+                        selectionFill: rowSelectionFill,
+                        selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
+                        hoverFill: theme.bgSecondary.color,
+                        chrome: Self.selectionChrome
+                    )
+                    if isThreadExpanded, threadCount > 1 {
+                        ThreadParentConnectorStem(
+                            railX: expandedThreadRailX,
+                            stemTopY: expandedThreadStemTopY
+                        )
+                    }
+                }
             }
         // Rows hid the list separator, so length alone separated them and long
         // snippets merged into one block. A hairline keeps the continuous
-        // surface while giving the eye a stopping point.
+        // surface while giving the eye a stopping point; expanded thread
+        // parents omit it so they flow seamlessly into their nested replies.
         #if os(macOS)
             .overlay(alignment: .bottom) {
-                if !isSelected {
+                if !isSelected, !(isThreadExpanded && threadCount > 1) {
                     Rectangle()
                         .fill(theme.separator.color)
                         .frame(height: 0.5)
@@ -5972,17 +5984,85 @@ struct MessageListRow: View {
         }
     }
 
+    /// Horizontal axis for the descending thread connector stem when this row
+    /// is expanded, aligned identically with `ThreadInlineChildRow`.
+    private var expandedThreadRailX: CGFloat {
+        #if os(iOS)
+        ThreadInlineChildRowPresentation.railX(
+            showAvatar: showAvatar && !usesAccessibilityLayout,
+            isInSelectionMode: isInSelectionMode,
+            textSize: textSize,
+            density: density,
+            platform: .iPhone,
+            unreadDotSize: unreadDotSize,
+            selectionControlWidth: selectionTargetSize
+        )
+        #else
+        ThreadInlineChildRowPresentation.railX(
+            showAvatar: showAvatar && !usesAccessibilityLayout,
+            isInSelectionMode: isInSelectionMode,
+            textSize: textSize,
+            density: density,
+            platform: .macOS
+        )
+        #endif
+    }
+
+    /// Top y-coordinate where the descending thread rail emerges cleanly below
+    /// the parent's avatar (or unread dot when avatars are hidden).
+    private var expandedThreadStemTopY: CGFloat {
+        let topPadding: CGFloat = {
+            #if os(iOS)
+            isCompactWidth
+                ? MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
+                : density.verticalPadding
+            #else
+            isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding
+            #endif
+        }()
+        if showAvatar, !usesAccessibilityLayout {
+            return topPadding + rowAvatarSize + 3
+        }
+        let dotTopOffset: CGFloat = {
+            #if os(iOS)
+            max(0, (senderPointSize * 1.2 - unreadDotSize) / 2)
+            #else
+            max(0, (textSize.listTitlePointSize * 1.2 - unreadDotSize) / 2)
+            #endif
+        }()
+        return topPadding + dotTopOffset + unreadDotSize + 5
+    }
+
     /// The sender, then the thread's message count (#306).
     private func senderIdentityRow(senderMinimumWidth: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
             senderName()
             if threadCount > 1 {
-                Text(verbatim: "\(threadCount)")
-                    .font(fontFamily.font(size: metadataPointSize))
-                    .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
-                    .monospacedDigit()
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel(String(localized: "\(threadCount) messages", bundle: .module))
+                if isThreadExpanded {
+                    Text(verbatim: "\(threadCount)")
+                        .font(fontFamily.font(size: max(11, metadataPointSize - 1), weight: .semibold))
+                        .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textSecondary.color)
+                        .monospacedDigit()
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? theme.bgPrimary.color.opacity(0.25) : theme.bgTertiary.color)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(theme.border.color.opacity(0.75), lineWidth: 0.5)
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel(String(localized: "\(threadCount) messages", bundle: .module))
+                } else {
+                    Text(verbatim: "\(threadCount)")
+                        .font(fontFamily.font(size: metadataPointSize))
+                        .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel(String(localized: "\(threadCount) messages", bundle: .module))
+                }
             }
         }
         .frame(
@@ -6476,7 +6556,10 @@ private struct MessageListRowThreadControlView: View {
 
     var body: some View {
         let side: CGFloat = usesAccessibilityLayout ? 44 : 18
-        if hoverState.isHovered || isSelected {
+        // Keep the collapse chevron visible whenever a thread is expanded so
+        // open conversations remain unmistakable even when a nested child row
+        // holds selection; collapsed threads stay hover/selection-only.
+        if isThreadExpanded || hoverState.isHovered || isSelected {
             Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
                 .font(fontFamily.font(size: metadataPointSize, weight: .medium))
                 .foregroundStyle(foregroundColor)
