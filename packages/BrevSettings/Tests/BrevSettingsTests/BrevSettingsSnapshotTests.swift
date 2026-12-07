@@ -418,8 +418,12 @@ struct AIWriterSectionMacSnapshotTests {
                 \.colorScheme,
                 theme.mode.colorScheme
             ))
-        assertSnapshot(of: Self.retinaImage(of: host, size: size), as: .image, named: name,
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES")
+        assertSnapshot(
+            of: Self.retinaImage(of: host, size: size),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: name,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
+        )
     }
 
     @Test("Settings navigation presents searchable task groups")

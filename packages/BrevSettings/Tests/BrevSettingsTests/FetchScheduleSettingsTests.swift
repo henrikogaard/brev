@@ -10,18 +10,19 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 @testable import BrevSettings
 import Foundation
 import Testing
 
 @Suite("FetchScheduleSettings")
 struct FetchScheduleSettingsTests {
-    @Test("defaults are manual")
-    func defaultsAreManual() throws {
+    @Test("defaults are automatic")
+    func defaultsAreAutomatic() throws {
         let defaults = try Self.makeDefaults()
         let settings = FetchScheduleSettings.load(from: defaults)
 
-        #expect(settings.interval == .manual)
+        #expect(settings.interval == .automatic)
     }
 
     @Test("saving and loading preserves fetch settings")
@@ -47,11 +48,24 @@ struct FetchScheduleSettingsTests {
 
     @Test("fetch intervals provide correct seconds")
     func fetchIntervalsProvideCorrectSeconds() {
+        #expect(FetchInterval.automatic.intervalSeconds == 300)
         #expect(FetchInterval.manual.intervalSeconds == nil)
         #expect(FetchInterval.fiveMinutes.intervalSeconds == 300)
         #expect(FetchInterval.fifteenMinutes.intervalSeconds == 900)
         #expect(FetchInterval.thirtyMinutes.intervalSeconds == 1800)
         #expect(FetchInterval.oneHour.intervalSeconds == 3600)
+    }
+
+    @Test("instant Gmail push preference defaults off and persists per device")
+    func instantGmailPushPreferenceDefaultsOffAndPersists() throws {
+        let defaults = try Self.makeDefaults()
+        #expect(!GmailInstantPushPreference.isEnabled(in: defaults))
+
+        GmailInstantPushPreference.setEnabled(true, in: defaults)
+        #expect(GmailInstantPushPreference.isEnabled(in: defaults))
+
+        GmailInstantPushPreference.setEnabled(false, in: defaults)
+        #expect(!GmailInstantPushPreference.isEnabled(in: defaults))
     }
 
     private static func makeDefaults() throws -> UserDefaults {

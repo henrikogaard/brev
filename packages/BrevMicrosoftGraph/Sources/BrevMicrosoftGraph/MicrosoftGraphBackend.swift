@@ -13,6 +13,65 @@
 import BrevBackend
 import Foundation
 
+/// Live-sync cadence configuration for `MicrosoftGraphBackend`.
+public struct MicrosoftGraphLiveSyncConfiguration: Sendable {
+    /// Whether active live delta polling is enabled while subscribers are attached.
+    public let isEnabled: Bool
+    /// Active delta poll interval in seconds when Automatic fetch is selected.
+    public let activePollInterval: TimeInterval
+    /// Maximum backoff interval in seconds after consecutive transient sync errors.
+    public let maxBackoffInterval: TimeInterval
+    /// Evaluates whether the user's fetch schedule permits automatic live sync.
+    public let isAutomaticModeEnabled: @Sendable () -> Bool
+    /// Notification names observed to react immediately to fetch-schedule changes.
+    public let preferenceChangeNotificationNames: [Notification.Name]
+
+    /// Disables automatic live polling (default for isolated unit tests).
+    public static let disabled = MicrosoftGraphLiveSyncConfiguration(
+        isEnabled: false,
+        activePollInterval: 45,
+        maxBackoffInterval: 900,
+        isAutomaticModeEnabled: { false },
+        preferenceChangeNotificationNames: []
+    )
+
+    /// Creates a live delta-sync configuration for connected Microsoft Graph accounts.
+    public init(
+        isEnabled: Bool,
+        activePollInterval: TimeInterval = 45,
+        maxBackoffInterval: TimeInterval = 900,
+        isAutomaticModeEnabled: @escaping @Sendable () -> Bool,
+        preferenceChangeNotificationNames: [Notification.Name] = []
+    ) {
+        self.isEnabled = isEnabled
+        self.activePollInterval = activePollInterval
+        self.maxBackoffInterval = maxBackoffInterval
+        self.isAutomaticModeEnabled = isAutomaticModeEnabled
+        self.preferenceChangeNotificationNames = preferenceChangeNotificationNames
+    }
+
+    /// Standard live configuration used by `MicrosoftGraphAccountConnector`.
+    public static func live(
+        defaults: UserDefaults = .standard
+    ) -> MicrosoftGraphLiveSyncConfiguration {
+        let defaultsBox = UnsafeSendableGraphUserDefaults(defaults: defaults)
+        return MicrosoftGraphLiveSyncConfiguration(
+            isEnabled: true,
+            activePollInterval: 45,
+            maxBackoffInterval: 900,
+            isAutomaticModeEnabled: {
+                let raw = defaultsBox.defaults.string(forKey: "fetch.interval")
+                return raw == nil || raw == "automatic"
+            },
+            preferenceChangeNotificationNames: [UserDefaults.didChangeNotification]
+        )
+    }
+}
+
+private struct UnsafeSendableGraphUserDefaults: @unchecked Sendable {
+    let defaults: UserDefaults
+}
+
 /// Native Microsoft 365 / Exchange Graph v1.0 adapter conforming to Brev's provider-neutral
 /// `MailBackend` contract and capability-driven extension services.
 ///
@@ -34,10 +93,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     private let client: any MicrosoftGraphClientProtocol
     private let store: any MicrosoftGraphAccountStore
     private let grantedScopes: Set<String>
+    private let liveSyncConfiguration: MicrosoftGraphLiveSyncConfiguration
     private let now: @Sendable () -> Date
 
     private let lock = NSLock()
     private var isConnected = false
+    private var connectionGeneration = UUID()
+    private var liveSyncTask: Task<Void, Never>?
+    private var liveSyncPreferenceObservers: [NSObjectProtocol] = []
     private var activeMailboxID: String
     private var profile: MicrosoftGraphUserProfile?
     private var cachedSharedMailboxes: [MicrosoftGraphSharedMailboxRecord] = []
@@ -57,14 +120,30 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         client: any MicrosoftGraphClientProtocol,
         store: any MicrosoftGraphAccountStore,
         grantedScopes: Set<String> = [],
+        liveSyncConfiguration: MicrosoftGraphLiveSyncConfiguration = .disabled,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.account = account
         self.client = client
         self.store = store
         self.grantedScopes = grantedScopes
+        self.liveSyncConfiguration = liveSyncConfiguration
         self.now = now
         activeMailboxID = account.id
+        if liveSyncConfiguration.isEnabled {
+            liveSyncPreferenceObservers = liveSyncConfiguration.preferenceChangeNotificationNames.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    self?.refreshLiveSyncLoop()
+                }
+            }
+        }
+    }
+
+    deinit {
+        for observer in liveSyncPreferenceObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        liveSyncTask?.cancel()
     }
 
     /// Stable mailbox identifier for a shared mailbox email address.
@@ -146,6 +225,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             }
             try await syncFolders(scope: .me)
             _ = try? await syncCategories(scope: .me)
+            refreshLiveSyncLoop()
             emit(.accountConnected(accountID: account.id))
         } catch let error as MicrosoftGraphError where error == .networkFailure && !cachedPrimaryFolders.isEmpty {
             lock.withLock {
@@ -153,6 +233,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 lastSyncError = error.localizedDescription
                 lastSyncRequiresReauthentication = false
             }
+            refreshLiveSyncLoop()
             emit(.accountConnected(accountID: account.id))
         } catch {
             recordFailure(error)
@@ -162,13 +243,19 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     /// Disconnects the backend and closes active change subscribers. Idempotent.
     public func disconnect() async {
-        let activeSubscribers = lock.withLock { () -> [AsyncStream<MailEvent>.Continuation] in
+        let (activeSubscribers, cancelledLiveTask) = lock.withLock {
+            () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?) in
             isConnected = false
+            connectionGeneration = UUID()
+            let existingLiveTask = liveSyncTask
+            liveSyncTask = nil
             freshDeliveries.removeAll()
             let continuations = Array(subscribers.values)
             subscribers.removeAll()
-            return continuations
+            return (continuations, existingLiveTask)
         }
+        cancelledLiveTask?.cancel()
+        await cancelledLiveTask?.value
         for continuation in activeSubscribers {
             continuation.yield(.accountDisconnected(accountID: account.id))
             continuation.finish()
@@ -1823,8 +1910,61 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         let id = UUID()
         return AsyncStream { continuation in
             lock.withLock { subscribers[id] = continuation }
+            refreshLiveSyncLoop()
             continuation.onTermination = { [weak self] _ in
-                _ = self?.lock.withLock { self?.subscribers.removeValue(forKey: id) }
+                guard let self else { return }
+                _ = lock.withLock { self.subscribers.removeValue(forKey: id) }
+                refreshLiveSyncLoop()
+            }
+        }
+    }
+
+    private func refreshLiveSyncLoop() {
+        guard liveSyncConfiguration.isEnabled else { return }
+        let automatic = liveSyncConfiguration.isAutomaticModeEnabled()
+        let taskToCancel: Task<Void, Never>? = lock.withLock {
+            guard isConnected, !subscribers.isEmpty, automatic else {
+                let existing = liveSyncTask
+                liveSyncTask = nil
+                return existing
+            }
+            if liveSyncTask != nil {
+                return nil
+            }
+            let generation = connectionGeneration
+            liveSyncTask = Task { [weak self] in
+                await self?.runLiveSyncLoop(generation: generation)
+            }
+            return nil
+        }
+        taskToCancel?.cancel()
+    }
+
+    private func runLiveSyncLoop(generation: UUID) async {
+        let config = liveSyncConfiguration
+        let baseInterval = max(0.05, config.activePollInterval)
+        var currentDelay = baseInterval
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(nanoseconds: UInt64(currentDelay * 1_000_000_000))
+            } catch {
+                break
+            }
+            guard !Task.isCancelled else { break }
+            let stillActive = lock.withLock {
+                isConnected && connectionGeneration == generation && !subscribers.isEmpty
+            }
+            guard stillActive else { break }
+
+            do {
+                let primarySourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
+                try await refreshMailbox(for: primarySourceID)
+                currentDelay = baseInterval
+            } catch {
+                if error is CancellationError { break }
+                let requiresReauth = lock.withLock { lastSyncRequiresReauthentication }
+                if requiresReauth { break }
+                currentDelay = min(currentDelay * 2, max(baseInterval, config.maxBackoffInterval))
             }
         }
     }

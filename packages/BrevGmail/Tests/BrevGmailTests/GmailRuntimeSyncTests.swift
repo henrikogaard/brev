@@ -169,15 +169,174 @@ struct GmailRuntimeSyncTests {
         GmailMessage(id: "m1", threadID: "t1", labelIDs: labels, snippet: "Runtime")
     }
 
-    private static func backend(client: RuntimeClient, store: any GmailAccountStore) -> GmailAPIBackend {
+    @Test("live sync polls history.list automatically while subscribed and stops on disconnect")
+    func liveSyncPollsHistoryAutomaticallyAndStopsOnDisconnect() async throws {
+        let client = RuntimeClient()
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "h0"),
+            labels: Self.labels,
+            messages: [Self.message(labels: ["INBOX"])]
+        ))
+        await client.setDelta(message: Self.message(labels: ["INBOX", "STARRED"]))
+
+        let liveConfig = GmailLiveSyncConfiguration(
+            isEnabled: true,
+            activePollInterval: 0.05,
+            doorbellCompanionInterval: 60,
+            wakeCoalesceDelay: 0,
+            isAutomaticModeEnabled: { true },
+            isInstantPushEnabled: { false }
+        )
+        let backend = Self.backend(client: client, store: store, liveSyncConfiguration: liveConfig)
+        try await backend.connect()
+        await backend.initialSyncSettled()
+        let baselineHistoryCalls = await client.historyCalls()
+
+        let stream = backend.subscribeToChanges()
+        let consumer = Task {
+            for await _ in stream {}
+        }
+        try await Task.sleep(for: .milliseconds(160))
+        let afterPollCalls = await client.historyCalls()
+        #expect(afterPollCalls > baselineHistoryCalls)
+
+        await backend.disconnect()
+        consumer.cancel()
+        let callsAtDisconnect = await client.historyCalls()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await client.historyCalls() == callsAtDisconnect)
+    }
+
+    @Test("live sync stays idle when fetch schedule is manual")
+    func liveSyncRespectsManualSchedule() async throws {
+        let client = RuntimeClient()
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "h0"),
+            labels: Self.labels,
+            messages: [Self.message(labels: ["INBOX"])]
+        ))
+        let liveConfig = GmailLiveSyncConfiguration(
+            isEnabled: true,
+            activePollInterval: 0.05,
+            isAutomaticModeEnabled: { false },
+            isInstantPushEnabled: { true }
+        )
+        let backend = Self.backend(client: client, store: store, liveSyncConfiguration: liveConfig)
+        try await backend.connect()
+        await backend.initialSyncSettled()
+        let baseline = await client.historyCalls()
+
+        let stream = backend.subscribeToChanges()
+        let consumer = Task {
+            for await _ in stream {}
+        }
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(await client.historyCalls() == baseline)
+        consumer.cancel()
+        await backend.disconnect()
+    }
+
+    @Test("opt-in IMAP IDLE doorbell wake triggers immediate history reconcile")
+    func doorbellWakeTriggersImmediateReconcile() async throws {
+        let client = RuntimeClient()
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "h0"),
+            labels: Self.labels,
+            messages: [Self.message(labels: ["INBOX"])]
+        ))
+        let doorbell = StubGmailWakeDoorbell()
+        let liveConfig = GmailLiveSyncConfiguration(
+            isEnabled: true,
+            activePollInterval: 60,
+            doorbellCompanionInterval: 60,
+            wakeCoalesceDelay: 0.01,
+            isAutomaticModeEnabled: { true },
+            isInstantPushEnabled: { true },
+            doorbellFactory: { doorbell }
+        )
+        let backend = Self.backend(client: client, store: store, liveSyncConfiguration: liveConfig)
+        try await backend.connect()
+        await backend.initialSyncSettled()
+        let baseline = await client.historyCalls()
+
+        let stream = backend.subscribeToChanges()
+        let consumer = Task {
+            for await _ in stream {}
+        }
+        // Wait briefly for the doorbell stream to attach, then fire a wake.
+        try await Task.sleep(for: .milliseconds(40))
+        doorbell.triggerWake()
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(await client.historyCalls() > baseline)
+
+        consumer.cancel()
+        doorbell.finish()
+        await backend.disconnect()
+    }
+
+    @Test("IMAP IDLE doorbell parser encodes XOAUTH2 and detects mailbox notices cleanly")
+    func imapIdleParserBehavior() {
+        let encoded = GmailIMAPIdleResponseParser.xoauth2InitialResponse(
+            email: "henrik@ogard.no",
+            accessToken: "ya29.test-token"
+        )
+        let decoded = Data(base64Encoded: encoded).flatMap { String(data: $0, encoding: .utf8) }
+        #expect(decoded == "user=henrik@ogard.no\u{01}auth=Bearer ya29.test-token\u{01}\u{01}")
+
+        #expect(GmailIMAPIdleResponseParser.isMailboxChangeNotice("* 42 EXISTS"))
+        #expect(GmailIMAPIdleResponseParser.isMailboxChangeNotice("* 7 EXPUNGE"))
+        #expect(GmailIMAPIdleResponseParser.isMailboxChangeNotice("* 12 FETCH (FLAGS (\\Seen))"))
+        #expect(!GmailIMAPIdleResponseParser.isMailboxChangeNotice("* OK Still here"))
+        #expect(!GmailIMAPIdleResponseParser.isMailboxChangeNotice("* BYE LOGOUT Requested"))
+        #expect(GmailIMAPIdleResponseParser.isIdleContinuation("+ idling"))
+        #expect(GmailIMAPIdleResponseParser.taggedStatus(for: "A1 OK Success", tag: "A1") == .ok)
+        #expect(GmailIMAPIdleResponseParser.taggedStatus(for: "A1 NO [ALERT] IMAP access is disabled", tag: "A1") == .no)
+        #expect(GmailIMAPIdleResponseParser.indicatesIMAPDisabled("A1 NO [ALERT] Your domain administrator has disabled IMAP"))
+        #expect(!GmailIMAPIdleResponseParser.indicatesIMAPDisabled("A1 NO Temporary system error"))
+    }
+
+    private static func backend(
+        client: RuntimeClient,
+        store: any GmailAccountStore,
+        liveSyncConfiguration: GmailLiveSyncConfiguration = .disabled
+    ) -> GmailAPIBackend {
         let reconciler = GmailSyncReconciler(client: client, store: store, accountID: account.id)
         return GmailAPIBackend(
             account: account,
             transport: client,
             store: store,
             client: client,
-            syncReconciler: reconciler
+            syncReconciler: reconciler,
+            liveSyncConfiguration: liveSyncConfiguration
         )
+    }
+}
+
+private final class StubGmailWakeDoorbell: GmailLiveWakeDoorbell, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncStream<Void>.Continuation?
+
+    func wakeEvents() -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            self.lock.withLock { self.continuation = continuation }
+        }
+    }
+
+    func triggerWake() {
+        lock.withLock { _ = continuation?.yield(()) }
+    }
+
+    func finish() {
+        lock.withLock {
+            continuation?.finish()
+            continuation = nil
+        }
     }
 }
 
