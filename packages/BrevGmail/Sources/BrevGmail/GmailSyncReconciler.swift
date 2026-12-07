@@ -117,7 +117,8 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     public func fullSync() async throws -> GmailAccountState {
         try Task.checkCancellation()
         let profile = try await api { try await client.getProfile() }
-        let labels = try await api { try await client.listLabels() }
+        let rawLabels = try await api { try await client.listLabels() }
+        let labels = await hydrateSystemLabelCounts(rawLabels)
         let references = try await collectMessageReferences()
         let details = try await fetchDetails(for: references.map(\.id))
         try Task.checkCancellation()
@@ -216,8 +217,16 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         let removedIDs = Array(removedIDSet).sorted()
         let details = try await fetchDetails(for: changedIDs)
         let currentLabels = try await store.labels(accountID: accountID)
-        let labels = try await api { try await client.listLabels() }
+        let rawLabels = try await api { try await client.listLabels() }
         let currentLabelByID = Dictionary(uniqueKeysWithValues: currentLabels.map { ($0.id, $0) })
+        let needsCountRefresh = !changedIDs.isEmpty
+            || !removedIDs.isEmpty
+            || Self.hydratedCountLabelIDs.contains { id in
+                rawLabels.contains(where: { $0.id == id }) && currentLabelByID[id]?.messagesUnread == nil
+            }
+        let labels = needsCountRefresh
+            ? await hydrateSystemLabelCounts(rawLabels, existing: currentLabelByID)
+            : Self.preservingCachedCounts(rawLabels, existing: currentLabelByID)
         let changedLabels = labels.filter { currentLabelByID[$0.id] != $0 }
         let currentLabelIDs = Set(currentLabels.map(\.id))
         let nextLabelIDs = Set(labels.map(\.id))
@@ -265,6 +274,73 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             return try await deltaSyncWithProvenance()
         }
         return try await GmailSyncOutcome(state: fullSync(), freshDeliveryIDs: [])
+    }
+
+    /// System labels whose exact server unread/total counts are hydrated via
+    /// `labels.get` because Gmail's `labels.list` endpoint omits count fields.
+    private static let hydratedCountLabelIDs: [String] = ["INBOX", "DRAFT", "SPAM", "STARRED"]
+
+    private func hydrateSystemLabelCounts(
+        _ labels: [GmailLabel],
+        existing: [String: GmailLabel] = [:]
+    ) async -> [GmailLabel] {
+        let missingIDs = Self.hydratedCountLabelIDs.filter { id in
+            guard let label = labels.first(where: { $0.id == id }) else { return false }
+            return label.messagesUnread == nil || label.messagesTotal == nil
+        }
+        guard !missingIDs.isEmpty else {
+            return Self.preservingCachedCounts(labels, existing: existing)
+        }
+        var hydratedByID: [String: GmailLabel] = [:]
+        await withTaskGroup(of: (String, GmailLabel?).self) { group in
+            for id in missingIDs {
+                group.addTask { [client] in
+                    let fetched = try? await client.getLabel(id: id)
+                    return (id, fetched)
+                }
+            }
+            for await (id, fetched) in group {
+                if let fetched {
+                    hydratedByID[id] = fetched
+                }
+            }
+        }
+        return labels.map { label in
+            if let hydrated = hydratedByID[label.id] {
+                return hydrated
+            }
+            return Self.mergingCachedCounts(into: label, from: existing[label.id])
+        }
+    }
+
+    private static func preservingCachedCounts(
+        _ labels: [GmailLabel],
+        existing: [String: GmailLabel]
+    ) -> [GmailLabel] {
+        labels.map { mergingCachedCounts(into: $0, from: existing[$0.id]) }
+    }
+
+    private static func mergingCachedCounts(
+        into label: GmailLabel,
+        from cached: GmailLabel?
+    ) -> GmailLabel {
+        guard let cached,
+              label.messagesUnread == nil || label.messagesTotal == nil
+        else {
+            return label
+        }
+        return GmailLabel(
+            id: label.id,
+            name: label.name,
+            type: label.type,
+            labelListVisibility: label.labelListVisibility,
+            messageListVisibility: label.messageListVisibility,
+            color: label.color,
+            messagesTotal: label.messagesTotal ?? cached.messagesTotal,
+            messagesUnread: label.messagesUnread ?? cached.messagesUnread,
+            threadsTotal: label.threadsTotal ?? cached.threadsTotal,
+            threadsUnread: label.threadsUnread ?? cached.threadsUnread
+        )
     }
 
     private func collectMessageReferences() async throws -> [GmailMessageReference] {

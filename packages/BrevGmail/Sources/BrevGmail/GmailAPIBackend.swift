@@ -559,19 +559,35 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             lastFullSyncAt: currentState?.lastFullSyncAt,
             lastDeltaSyncAt: currentState?.lastDeltaSyncAt
         )
+        let existingLabels = try await currentState == nil ? [] : (store.labels(accountID: account.id))
+        let existingByID = Dictionary(uniqueKeysWithValues: existingLabels.map { ($0.id, $0) })
+        let mergedLabels = fetchedLabels.map { label -> GmailLabel in
+            guard label.messagesUnread == nil || label.messagesTotal == nil,
+                  let existing = existingByID[label.id] else { return label }
+            return GmailLabel(
+                id: label.id,
+                name: label.name,
+                type: label.type,
+                labelListVisibility: label.labelListVisibility,
+                messageListVisibility: label.messageListVisibility,
+                color: label.color,
+                messagesTotal: label.messagesTotal ?? existing.messagesTotal,
+                messagesUnread: label.messagesUnread ?? existing.messagesUnread,
+                threadsTotal: label.threadsTotal ?? existing.threadsTotal,
+                threadsUnread: label.threadsUnread ?? existing.threadsUnread
+            )
+        }
         if currentState == nil {
             try await store.replaceSnapshot(
                 GmailAccountSnapshot(
                     accountID: account.id,
                     state: state,
-                    labels: fetchedLabels,
+                    labels: mergedLabels,
                     messages: []
                 )
             )
         } else {
-            let existingLabels = try await store.labels(accountID: account.id)
-            let existingByID = Dictionary(uniqueKeysWithValues: existingLabels.map { ($0.id, $0) })
-            let changedLabels = fetchedLabels.filter { existingByID[$0.id] != $0 }
+            let changedLabels = mergedLabels.filter { existingByID[$0.id] != $0 }
             try await store.apply(GmailStoreDelta(
                 accountID: account.id,
                 upsertedLabels: changedLabels,
@@ -581,7 +597,7 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         try lock.withLock {
             guard connectionGeneration == generation else { throw MailBackendError.notConnected }
             profile = fetchedProfile
-            labelCatalog = fetchedLabels
+            labelCatalog = mergedLabels
             isConnected = true
             lastSuccessfulSyncAt = Date()
         }
@@ -695,7 +711,8 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     public func folders() async throws -> [Folder] {
         try requireConnected()
         let labels = lock.withLock { labelCatalog }
-        return Self.folders(from: labels)
+        let localCounts = await (try? store.labelCounts(accountID: account.id)) ?? [:]
+        return Self.folders(from: labels, localCounts: localCounts)
     }
 
     public func refresh(folder: Folder) async throws {
@@ -779,7 +796,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         }
         if pageToken == nil || cacheOffset != nil {
             let offset = max(0, cacheOffset ?? 0)
-            let cached = try await store.messages(accountID: account.id, labelID: folder.id,
+            let queryLabelID = (folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL")
+                ? "ALL_MAIL"
+                : folder.id
+            let cached = try await store.messages(accountID: account.id, labelID: queryLabelID,
                                                   offset: offset, limit: Self.pageSize + 1)
             let complete = try await store.accountState(accountID: account.id)?.lastFullSyncAt != nil
             if !cached.isEmpty || complete {
@@ -821,8 +841,11 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
     private func remoteMessages(in folder: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
         try requireConnected()
+        let requestLabelID: String? = (folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL")
+            ? nil
+            : folder.id
         let page = try await transport.listMessages(
-            labelID: folder.id,
+            labelID: requestLabelID,
             query: nil,
             pageToken: pageToken,
             maxResults: Self.pageSize,
@@ -1535,14 +1558,40 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         ].contains(error.code)
     }
 
-    private func applyStoreDelta(_ delta: GmailStoreDelta) async throws {
+    private func applyStoreDelta(
+        _ delta: GmailStoreDelta,
+        adjustsServerLabelCounts: Bool = false
+    ) async throws {
+        let shouldAdjustCatalogCounts = adjustsServerLabelCounts
+            && (!delta.upsertedMessages.isEmpty || !delta.removedMessageIDs.isEmpty)
+            && lock.withLock { labelCatalog.contains { $0.messagesUnread != nil || $0.messagesTotal != nil } }
+        var previousLabelsByMessageID: [String: Set<String>] = [:]
+        if shouldAdjustCatalogCounts {
+            let affectedIDs = Set(delta.upsertedMessages.map(\.id)).union(delta.removedMessageIDs)
+            previousLabelsByMessageID.reserveCapacity(affectedIDs.count)
+            for messageID in affectedIDs {
+                if let existingLabels = try? await store.messageLabelIDs(accountID: account.id, messageID: messageID),
+                   !existingLabels.isEmpty {
+                    previousLabelsByMessageID[messageID] = Set(existingLabels)
+                }
+            }
+        }
         guard let acceleratedStore = store as? any GmailStoreAcceleratedRead else {
             try await store.apply(delta)
+            if shouldAdjustCatalogCounts {
+                adjustLabelCatalogCounts(for: delta, previousLabelsByMessageID: previousLabelsByMessageID)
+            }
             return
         }
         guard let transition = try await acceleratedStore.applyReturningVersionTransition(delta) else {
             lock.withLock { cachedHeaderIndex = nil }
+            if shouldAdjustCatalogCounts {
+                adjustLabelCatalogCounts(for: delta, previousLabelsByMessageID: previousLabelsByMessageID)
+            }
             return
+        }
+        if shouldAdjustCatalogCounts {
+            adjustLabelCatalogCounts(for: delta, previousLabelsByMessageID: previousLabelsByMessageID)
         }
         guard delta.upsertedLabels.isEmpty, delta.removedLabelIDs.isEmpty else {
             return
@@ -2580,7 +2629,9 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         if folder.role == .trash || folder.id.uppercased() == "TRASH" { return (["TRASH"], ["INBOX"]) }
         let remove = folder.role == .inbox || folder.id.uppercased() == "INBOX"
             ? ["TRASH", "SPAM"] : ["INBOX", "TRASH", "SPAM"]
-        let add = folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL" ? [] : [folder.id]
+        let add = folder.role == .allMail || folder.role == .archive || folder.id.uppercased() == "ALL_MAIL"
+            ? []
+            : [folder.id]
         return (add, remove)
     }
 
@@ -2640,7 +2691,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                     throw MailBackendError.notSupported(.providerAPI)
                 }
                 try await client.deleteMessage(id: messageID)
-                try await applyStoreDelta(GmailStoreDelta(accountID: account.id, removedMessageIDs: [messageID]))
+                try await applyStoreDelta(
+                    GmailStoreDelta(accountID: account.id, removedMessageIDs: [messageID]),
+                    adjustsServerLabelCounts: true
+                )
                 evictCachedBodySearchText(messageIDs: [messageID])
             } else {
                 _ = try await client.trashMessage(id: messageID)
@@ -3279,7 +3333,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
                     .union(add)
                 upserted.append(Self.message(current, labels: labels.sorted()))
             }
-            try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: upserted))
+            try await applyStoreDelta(
+                GmailStoreDelta(accountID: account.id, upsertedMessages: upserted),
+                adjustsServerLabelCounts: true
+            )
         }
     }
 
@@ -3295,7 +3352,10 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             ))
         }
         if !upserted.isEmpty {
-            try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: upserted))
+            try await applyStoreDelta(
+                GmailStoreDelta(accountID: account.id, upsertedMessages: upserted),
+                adjustsServerLabelCounts: true
+            )
         }
     }
 
@@ -3372,13 +3432,77 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
         return upper.hasPrefix("CATEGORY_") || upper == "UNREAD" || upper == "CHAT"
     }
 
-    private static func folders(from labels: [GmailLabel]) -> [Folder] {
+    private func adjustLabelCatalogCounts(
+        for delta: GmailStoreDelta,
+        previousLabelsByMessageID: [String: Set<String>]
+    ) {
+        var unreadDeltas: [String: Int] = [:]
+        var totalDeltas: [String: Int] = [:]
+        for message in delta.upsertedMessages {
+            // Only adjust server totals for messages whose pre-mutation label
+            // set was already known locally; never treat a newly cached older
+            // server message as a newly delivered message.
+            guard let oldLabels = previousLabelsByMessageID[message.id] else { continue }
+            let newLabels = Set(message.labelIDs)
+            let wasUnread = oldLabels.contains("UNREAD")
+            let isUnread = newLabels.contains("UNREAD")
+            for labelID in oldLabels.union(newLabels) where labelID != "UNREAD" {
+                let hadLabel = oldLabels.contains(labelID)
+                let hasLabel = newLabels.contains(labelID)
+                if hadLabel != hasLabel {
+                    totalDeltas[labelID, default: 0] += hasLabel ? 1 : -1
+                }
+                let oldUnreadContribution = (hadLabel && wasUnread) ? 1 : 0
+                let newUnreadContribution = (hasLabel && isUnread) ? 1 : 0
+                if oldUnreadContribution != newUnreadContribution {
+                    unreadDeltas[labelID, default: 0] += newUnreadContribution - oldUnreadContribution
+                }
+            }
+        }
+        for removedID in delta.removedMessageIDs {
+            guard let oldLabels = previousLabelsByMessageID[removedID] else { continue }
+            let wasUnread = oldLabels.contains("UNREAD")
+            for labelID in oldLabels where labelID != "UNREAD" {
+                totalDeltas[labelID, default: 0] -= 1
+                if wasUnread {
+                    unreadDeltas[labelID, default: 0] -= 1
+                }
+            }
+        }
+        guard !unreadDeltas.isEmpty || !totalDeltas.isEmpty else { return }
+        lock.withLock {
+            labelCatalog = labelCatalog.map { label in
+                let unreadDelta = unreadDeltas[label.id] ?? 0
+                let totalDelta = totalDeltas[label.id] ?? 0
+                guard unreadDelta != 0 || totalDelta != 0 else { return label }
+                let updatedUnread = label.messagesUnread.map { max(0, $0 + unreadDelta) }
+                let updatedTotal = label.messagesTotal.map { max(0, $0 + totalDelta) }
+                return GmailLabel(
+                    id: label.id,
+                    name: label.name,
+                    type: label.type,
+                    labelListVisibility: label.labelListVisibility,
+                    messageListVisibility: label.messageListVisibility,
+                    color: label.color,
+                    messagesTotal: updatedTotal,
+                    messagesUnread: updatedUnread,
+                    threadsTotal: label.threadsTotal,
+                    threadsUnread: label.threadsUnread
+                )
+            }
+        }
+    }
+
+    private static func folders(
+        from labels: [GmailLabel],
+        localCounts: [String: GmailLabelCount] = [:]
+    ) -> [Folder] {
         let visibleLabels = labels.filter { !isHiddenStateLabel($0.id) }
         let labelIDByName = Dictionary(
             visibleLabels.map { ($0.name, $0.id) },
             uniquingKeysWith: { first, _ in first }
         )
-        return visibleLabels.map { label in
+        var folders = visibleLabels.map { label in
             let parentMatch = parentMatch(for: label, labelIDByName: labelIDByName)
             let displayName: String
             if let matchedPrefix = parentMatch?.name {
@@ -3391,15 +3515,30 @@ public final class GmailAPIBackend: MailBackend, MessageLabelManaging, ProviderL
             } else {
                 displayName = label.name
             }
+            let localCount = localCounts[label.id]
             return Folder(
                 id: label.id,
                 name: displayName,
                 role: role(for: label),
                 parentID: parentMatch?.id,
-                unreadCount: label.messagesUnread ?? 0,
-                totalCount: label.messagesTotal ?? 0
+                unreadCount: label.messagesUnread ?? localCount?.unread ?? 0,
+                totalCount: label.messagesTotal ?? localCount?.total ?? 0
             )
         }
+        // Gmail's labels.list never returns ALL_MAIL, yet archiving removes INBOX
+        // and keeps mail in All Mail. Expose the synthetic All Mail destination so
+        // capability-driven archive and All Mail browsing work on every Gmail account.
+        if !folders.contains(where: { $0.role == .allMail || $0.id.uppercased() == "ALL_MAIL" }) {
+            folders.append(Folder(
+                id: "ALL_MAIL",
+                name: "All Mail",
+                role: .allMail,
+                parentID: nil,
+                unreadCount: 0,
+                totalCount: localCounts["ALL_MAIL"]?.total ?? 0
+            ))
+        }
+        return folders
     }
 
     public func serverSearchSyntax(for sourceID: MailSourceID) async throws -> ServerSearchSyntaxDescription? {

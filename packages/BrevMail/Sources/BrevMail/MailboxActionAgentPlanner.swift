@@ -1203,22 +1203,11 @@ struct MailboxActionAgentPlanner: Sendable {
         in folders: [Folder],
         supportsAllMailArchive: Bool
     ) -> ArchiveTargetResolution {
-        if let archive = folders.first(where: { $0.role == .archive }) {
+        if let archive = MailArchiveFolderPolicy.resolve(
+            in: folders,
+            supportsAllMailArchive: supportsAllMailArchive
+        ) {
             return .resolved(archive)
-        }
-        // Label-based providers (e.g. Gmail API via `.labels`) and Gmail IMAP
-        // `[Gmail]/All Mail` use All Mail as the provider-validated archive
-        // destination. Reject ordinary IMAP folders merely named "All".
-        if supportsAllMailArchive,
-           let allMail = folders.first(where: { $0.role == .allMail }) {
-            return .resolved(allMail)
-        }
-        if let gmailIMAPAllMail = folders.first(where: { folder in
-            guard folder.role == .allMail else { return false }
-            let lower = folder.id.lowercased()
-            return lower.hasPrefix("[gmail]/") || lower.hasPrefix("[google mail]/")
-        }) {
-            return .resolved(gmailIMAPAllMail)
         }
         return .needsClarification(.unknownFolder("Archive"))
     }

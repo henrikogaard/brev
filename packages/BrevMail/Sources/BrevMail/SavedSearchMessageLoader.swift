@@ -26,7 +26,10 @@ enum SavedSearchMessageLoader {
             items.append(contentsOf: headers.map {
                 UnifiedInboxItem(sourceID: section.id, folder: folder, header: $0,
                                  sourceTitle: section.title, sourceSubtitle: section.subtitle,
-                                 archiveFolder: section.folders.first { $0.role == .archive })
+                                 archiveFolder: MailArchiveFolderPolicy.resolve(
+                                     in: section.folders,
+                                     capabilities: backend.capabilities
+                                 ))
             })
         }
         // Label providers can expose the same message in several folders. Keep
