@@ -6,10 +6,10 @@ PLIST_BUDDY="/usr/libexec/PlistBuddy"
 VERIFY_FIXTURE="$(mktemp -d)"
 trap 'rm -rf "$VERIFY_FIXTURE"' EXIT
 
+# Developer ID macOS builds MUST NEVER embed aps-environment (AMFI rejects them).
 for entitlements in \
   "$ROOT/apps/macOS/Resources/BrevMacOS.entitlements" \
-  "$ROOT/apps/macOS/Resources/BrevMacOSRelease.entitlements" \
-  "$ROOT/apps/iOS/Resources/BrevIOS.entitlements"; do
+  "$ROOT/apps/macOS/Resources/BrevMacOSRelease.entitlements"; do
   if [[ ! -f "$entitlements" ]]; then
     echo "test-remote-push-retired.sh: missing ${entitlements#$ROOT/}" >&2
     exit 1
@@ -21,6 +21,24 @@ for entitlements in \
     fi
   done
 done
+
+# iOS builds carry opt-in aps-environment + remote-notification background mode,
+# and registerForRemoteNotifications() MUST remain gated behind PushRelaySettings opt-in.
+IOS_ENTITLEMENTS="$ROOT/apps/iOS/Resources/BrevIOS.entitlements"
+IOS_INFO_PLIST="$ROOT/apps/iOS/Resources/Info.plist"
+IOS_APP_SWIFT="$ROOT/apps/iOS/Sources/BrevApp.swift"
+if ! "$PLIST_BUDDY" -c "Print :aps-environment" "$IOS_ENTITLEMENTS" >/dev/null 2>&1; then
+  echo "test-remote-push-retired.sh: apps/iOS/Resources/BrevIOS.entitlements missing aps-environment" >&2
+  exit 1
+fi
+if ! "$PLIST_BUDDY" -c "Print :UIBackgroundModes" "$IOS_INFO_PLIST" 2>/dev/null | grep -q "remote-notification"; then
+  echo "test-remote-push-retired.sh: apps/iOS/Resources/Info.plist missing remote-notification background mode" >&2
+  exit 1
+fi
+if ! grep -q "pushSettings.isEnabled" "$IOS_APP_SWIFT"; then
+  echo "test-remote-push-retired.sh: apps/iOS/Sources/BrevApp.swift must gate APNs registration on PushRelaySettings opt-in" >&2
+  exit 1
+fi
 
 for retired_file in \
   "$ROOT/apps/macOS/Resources/BrevMacOSPush.entitlements" \
@@ -37,10 +55,18 @@ for retired_file in \
 done
 
 if rg -n \
-  'registerForRemoteNotifications|didRegisterForRemoteNotificationsWithDeviceToken|APNSTokenStore|PushNotificationRegistering|PushRegistrationCoordinator|RemotePushCoordinator|RemotePushRegistrationCoordinator|PushNotificationRegistrationPolicy|\.pushNotifications' \
+  'registerForRemoteNotifications|didRegisterForRemoteNotificationsWithDeviceToken' \
+  "$ROOT/apps/macOS" "$ROOT/packages" \
+  --glob '*.swift' --glob '!**/.build/**'; then
+  echo "test-remote-push-retired.sh: macOS app or packages must not invoke APNs registration" >&2
+  exit 1
+fi
+
+if rg -n \
+  'APNSTokenStore|PushNotificationRegistering|PushRegistrationCoordinator|RemotePushCoordinator|RemotePushRegistrationCoordinator|PushNotificationRegistrationPolicy|\.pushNotifications' \
   "$ROOT/apps" "$ROOT/packages" \
   --glob '*.swift' --glob '!**/.build/**'; then
-  echo "test-remote-push-retired.sh: production or test Swift still references remote push" >&2
+  echo "test-remote-push-retired.sh: production or test Swift still references retired remote push symbols" >&2
   exit 1
 fi
 

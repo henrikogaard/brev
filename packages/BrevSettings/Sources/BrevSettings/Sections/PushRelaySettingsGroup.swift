@@ -25,6 +25,7 @@ struct PushRelaySettingsGroup: View {
     @State private var controller: PushRelayRegistrationController
 
     private let accounts: [BrevAccount]
+    private let supportsProviderPushWatch: Bool
     private let statusTimeZone: TimeZone
     private let statusLocale: Locale
 
@@ -33,11 +34,13 @@ struct PushRelaySettingsGroup: View {
         secretStore: any PushRelaySecretStore = PushRelayKeychainSecretStore(),
         client: PushRelayClient = PushRelayClient(),
         accounts: [BrevAccount] = [],
-        devicePushTokenProvider: @escaping () -> String? = { nil },
+        devicePushTokenProvider: @escaping () -> String? = PushRelaySettingsGroup.defaultDevicePushTokenProvider,
+        pushWatchProvider: @MainActor @escaping (String) -> (any PushWatchManaging)? = { _ in nil },
         statusTimeZone: TimeZone = .current,
         statusLocale: Locale = .current
     ) {
         self.accounts = accounts
+        supportsProviderPushWatch = accounts.contains { pushWatchProvider($0.id) != nil }
         self.statusTimeZone = statusTimeZone
         self.statusLocale = statusLocale
         _controller = State(
@@ -45,9 +48,18 @@ struct PushRelaySettingsGroup: View {
                 settingsStore: settingsStore,
                 secretStore: secretStore,
                 client: client,
-                devicePushTokenProvider: devicePushTokenProvider
+                devicePushTokenProvider: devicePushTokenProvider,
+                pushWatchProvider: pushWatchProvider
             )
         )
+    }
+
+    private static var defaultDevicePushTokenProvider: () -> String? {
+        #if os(iOS)
+        return { PushDeviceTokenStore.shared.currentTokenHex }
+        #else
+        return { nil }
+        #endif
     }
 
     var body: some View {
@@ -103,10 +115,7 @@ struct PushRelaySettingsGroup: View {
            controller.availableDevicePushToken == nil {
             SettingsInfoCallout(
                 symbolName: "info.circle",
-                message: String(
-                    localized: "A real APNs device token is required before this device can register with a self-hosted push relay. This build does not have APNs push entitlements enabled.",
-                    bundle: .module
-                ),
+                message: missingDevicePushTokenMessage,
                 tone: .info
             )
         }
@@ -115,11 +124,67 @@ struct PushRelaySettingsGroup: View {
         if controller.settings.mode == .jmapWebPush {
             webPushDeliveryFieldSection
         }
+        if controller.settings.mode == .userHostedRelay, supportsProviderPushWatch {
+            gmailPubSubTopicSection
+        }
         bearerTokenSection
         accountOptInSection
         actionAndStatusSection
         if controller.isAwaitingJMAPVerification {
             jmapVerificationSection
+        }
+    }
+
+    private var missingDevicePushTokenMessage: String {
+        #if os(iOS)
+        if let platformError = controller.devicePushRegistrationError {
+            return String(
+                localized: "Waiting for an Apple Push (APNs) device token: \(platformError)",
+                bundle: .module
+            )
+        }
+        return String(
+            localized: "Waiting for Apple Push (APNs) to issue a device token for this iPhone or iPad. Physical devices receive one automatically once online.",
+            bundle: .module
+        )
+        #else
+        return String(
+            localized: "Direct-download macOS builds do not embed Apple Push entitlements. Use JMAP WebPush or iOS for closed-app push wakes.",
+            bundle: .module
+        )
+        #endif
+    }
+
+    private var gmailPubSubTopicSection: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            SettingsRowLabel(
+                symbolName: "bell.and.waves.left.and.right",
+                title: String(localized: "Gmail Pub/Sub topic (optional)", bundle: .module),
+                subtitle: String(
+                    localized: "Calls Gmail users.watch on opted-in Gmail accounts and renews automatically before the 7-day expiry so your wake relay receives instant Gmail history notices.",
+                    bundle: .module
+                )
+            )
+
+            TextField(
+                String(localized: "projects/my-project/topics/brev-gmail-wake", bundle: .module),
+                text: gmailPubSubTopicDraftBinding
+            )
+            .textFieldStyle(.roundedBorder)
+            .autocorrectionDisabled()
+            #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+            #endif
+                .settingsStackedControl()
+
+            if let validationError = controller.gmailPubSubTopicValidationError {
+                Text(validationError)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.danger.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .settingsStackedControl()
+            }
         }
     }
 
@@ -416,6 +481,13 @@ struct PushRelaySettingsGroup: View {
         Binding(
             get: { controller.webPushDeliveryURLDraft },
             set: { controller.updateWebPushDeliveryURLDraft($0) }
+        )
+    }
+
+    private var gmailPubSubTopicDraftBinding: Binding<String> {
+        Binding(
+            get: { controller.gmailPubSubTopicDraft },
+            set: { controller.updateGmailPubSubTopicDraft($0) }
         )
     }
 

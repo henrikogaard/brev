@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Added opt-in iOS APNs silent-wake wiring, Gmail `users.watch`/`users.stop` management, and a deployable reference Zero-Content Wake Relay (`tools/push-wake-relay/`):
+  - Enabled `aps-environment` + `remote-notification` on iOS only (keeping direct-download macOS Developer ID builds strictly free of APNs entitlements), calling `registerForRemoteNotifications()` solely when the user opts into **Settings → Notifications → Closed-App Push (Self-Hosted)**, retaining the APNs hex token memory-only in `PushDeviceTokenStore`, and unregistering immediately on opt-out.
+  - Added provider-neutral `PushWatchManaging` in `BrevBackend` and implemented Gmail `POST /users/me/watch` + `POST /users/me/stop` in `BrevGmail` with `GmailPubSubTopicValidator`, automatic 6-day watch renewal before Gmail's 7-day expiry, and optional **Gmail Pub/Sub topic** configuration in Settings.
+  - Shipped a zero-dependency Cloudflare Worker reference wake relay (`tools/push-wake-relay/`) and design doc (`docs/design/push-wake-relay.md`) that maps Gmail Pub/Sub or generic webhooks to silent APNs `content-available: 1` wakes carrying only opaque `acct-<uuid>` tokens and zero credentials or mail content.
 - Improved macOS and iOS mail notifications to match daily-driver mail clients out of the box:
   - Enabled local new-mail notifications by default on macOS and iOS, prompting OS notification permission automatically once after you add your first real account (skipped in demo/mock mode).
   - Added scene-less `NewMailNotificationCoordinator` on `AppSession` so standard notification banners and unread badge updates now fire reliably both when all macOS windows are closed (with Background Mail enabled) and during cold iOS `BGAppRefreshTask` background wakes.

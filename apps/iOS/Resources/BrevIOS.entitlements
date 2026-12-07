@@ -11,5 +11,11 @@
 	     get a store that never leaves the device. -->
 	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
 	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
+	<!-- Opt-in self-hosted closed-app push wakes on iOS only (zero APNs
+	     registration until enabled in Settings → Notifications). Xcode
+	     promotes development to production for TestFlight/App Store archives.
+	     Developer ID macOS builds MUST NEVER carry aps-environment. -->
+	<key>aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>

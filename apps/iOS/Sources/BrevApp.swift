@@ -489,6 +489,11 @@ struct BrevApp: App {
                     // let the foreground MailFetchScheduler drive refreshes instead.
                     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: BrevBackgroundRefreshCoordinator.taskIdentifier)
                     session.signInCodeNotificationPresenter.pruneExpired()
+                    Task { @MainActor in
+                        _ = await PushRelayRegistrationController.renewExpiringWatchesIfNeeded(
+                            backends: session.visibleBackends
+                        )
+                    }
                 case .background:
                     // Background: flush deferred cache writes before suspension
                     // (disconnect() never runs), keep the delegate's backend list
@@ -696,6 +701,7 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
     /// dropped. `BrevMailRootView.setupNotifications()` detects this instance
     /// and wires its callbacks onto it rather than replacing it.
     let notificationDelegate = BrevNotificationDelegate()
+    private var pushRelayObserver: PushRelayObserverToken?
 
     func application(
         _ application: UIApplication,
@@ -712,7 +718,63 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
             BrevPluginRegistry.shared.register(BrevExamplePlugin())
         }
         BrevBackgroundRefreshCoordinator.register()
+        syncOptInRemotePushRegistration(for: application)
+        let rawObserver = NotificationCenter.default.addObserver(
+            forName: .brevPushRelaySettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self, weak application] _ in
+            guard let self, let application else { return }
+            Task { @MainActor in
+                self.syncOptInRemotePushRegistration(for: application)
+            }
+        }
+        pushRelayObserver = PushRelayObserverToken(rawObserver)
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        _ = application
+        // Retain only in memory while closed-app push remains opted in.
+        guard PushRelaySettings.load().isEnabled else {
+            PushDeviceTokenStore.shared.clear()
+            return
+        }
+        PushDeviceTokenStore.shared.update(deviceTokenData: deviceToken)
+        if let updatedHex = PushDeviceTokenStore.shared.currentTokenHex {
+            Task { @MainActor in
+                _ = await PushRelayRegistrationController.refreshActiveRelayDeviceTokenIfNeeded(
+                    devicePushToken: updatedHex
+                )
+            }
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        _ = application
+        PushDeviceTokenStore.shared.recordRegistrationFailure(error.localizedDescription)
+        Logger().notice(
+            "Remote push registration unavailable: \(error.localizedDescription, privacy: .public)"
+        )
+    }
+
+    @MainActor
+    private func syncOptInRemotePushRegistration(for application: UIApplication) {
+        let pushSettings = PushRelaySettings.load()
+        if pushSettings.isEnabled, pushSettings.mode == .userHostedRelay {
+            application.registerForRemoteNotifications()
+        } else {
+            if application.isRegisteredForRemoteNotifications {
+                application.unregisterForRemoteNotifications()
+            }
+            PushDeviceTokenStore.shared.clear()
+        }
     }
 
     func application(
@@ -735,6 +797,18 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
                 completionHandler(.failed)
             }
         }
+    }
+}
+
+private final class PushRelayObserverToken: @unchecked Sendable {
+    private let token: NSObjectProtocol
+
+    init(_ token: NSObjectProtocol) {
+        self.token = token
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(token)
     }
 }
 

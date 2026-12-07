@@ -18,6 +18,7 @@ Brev uses **living design documents** instead of append-only ADRs. Each subsyste
 | [calendar-contacts-tasks.md](calendar-contacts-tasks.md) | Provider-neutral CalDAV/CardDAV and Google Calendar/Contacts/Tasks browsing & authoring, iMIP invites, bounded recurrence, offline PIM write queue |
 | [design-system-and-ui.md](design-system-and-ui.md) | Theme token architecture, sender avatars, window materials, multi-source workspace, flags & folder actions, Dynamic Type, iPad multi-window, widgets, localization |
 | [platform-release-and-qa.md](platform-release-and-qa.md) | Mechanical lint & privacy enforcement, Stable/Nightly Sparkle release rings, TestFlight, macOS background presence, iCloud preference sync, isolated mock QA |
+| [push-wake-relay.md](push-wake-relay.md) | Opt-in iOS APNs wiring, `PushWatchManaging` (Gmail `users.watch` / `users.stop`), and the self-hosted Zero-Content Wake Relay reference worker |
 
 ## Updating a Design Document
 

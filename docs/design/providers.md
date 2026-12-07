@@ -17,6 +17,7 @@ Brev is standards-first and multi-provider behind one `MailBackend` contract:
 
 - Uses Gmail's REST API (`gmail.googleapis.com`) for native message/thread IDs, multi-label semantics, `history.list` incremental sync (20-second active delta loop in `Automatic` fetch mode with exponential error backoff, plus an opt-in read-only `imap.gmail.com:993` `EXAMINE INBOX` + `IDLE` wake doorbell reusing the existing `https://mail.google.com/` OAuth token for ~1–2 second delivery with automatic fallback to `history.list` when IMAP is disabled), native server search (`gmail-q`), drafts, and send-as identities.
 - Maps system labels (`INBOX`, `SENT`, `DRAFT`, `TRASH`, `SPAM`, `STARRED`, `SNOOZED`) and user labels onto `Folder` + provider-label operations while preserving multi-label membership (including archived unlabeled messages mapped to synthetic `ALL_MAIL`).
+- Exposes `PushWatchManaging` (`POST /users/me/watch` + `POST /users/me/stop`, validated `projects/<id>/topics/<name>`, automatic 6-day renewal before Gmail's 7-day expiry) strictly when the user opts into a self-hosted Zero-Content Wake Relay (`docs/design/push-wake-relay.md`).
 - Users may still explicitly fall back to IMAP/SMTP for Gmail accounts if desired.
 
 ## Platform-Specific Google OAuth
