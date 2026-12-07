@@ -292,6 +292,25 @@ async function dispatchWakeForOpaqueAccount(env, opaqueAccountID, stateToken, ev
   return { delivered, pruned };
 }
 
+const SUBSCRIPTION_ID_PATTERN = /^[a-zA-Z0-9._-]{1,128}$/;
+
+async function resolveSubscriptionID(request, pathSubscriptionID, body) {
+  const candidates = [
+    pathSubscriptionID,
+    request.headers.get("x-brev-subscription-id"),
+    body && typeof body.subscriptionID === "string" ? body.subscriptionID : null,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const trimmed = candidate.trim();
+      if (trimmed && SUBSCRIPTION_ID_PATTERN.test(trimmed)) {
+        return trimmed;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Main HTTP request handler (exported for both Cloudflare Workers and unit tests).
  * @param {Request} request
@@ -307,31 +326,31 @@ export async function handleRequest(request, env, options = {}) {
     return jsonResponse({ status: "ok", zeroContent: true });
   }
 
-  if (request.method === "POST" && path === "/register") {
-    if (!(await authorizeBearer(request, env))) {
-      return jsonResponse({ error: "Unauthorized" }, 401);
-    }
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return jsonResponse({ error: "Malformed JSON." }, 400);
-    }
-    const validated = validateRegistrationBody(body);
-    if (validated.error) {
-      return jsonResponse({ error: validated.error }, 400);
-    }
-    const subscriptionID = `sub-${crypto.randomUUID()}`;
-    await indexSubscription(env.WAKE_KV, subscriptionID, validated.record);
-    return jsonResponse({ subscriptionID, state: "active" }, 200);
-  }
-
   const subMatch = path.match(/^\/register\/([a-zA-Z0-9._-]+)$/);
-  if (subMatch) {
+  const isRegisterEndpoint = path === "/register" || Boolean(subMatch);
+  const pathSubscriptionID = subMatch ? subMatch[1] : null;
+
+  if (isRegisterEndpoint) {
     if (!(await authorizeBearer(request, env))) {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
-    const subscriptionID = subMatch[1];
+
+    if (request.method === "POST" && path === "/register") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "Malformed JSON." }, 400);
+      }
+      const validated = validateRegistrationBody(body);
+      if (validated.error) {
+        return jsonResponse({ error: validated.error }, 400);
+      }
+      const subscriptionID = `sub-${crypto.randomUUID()}`;
+      await indexSubscription(env.WAKE_KV, subscriptionID, validated.record);
+      return jsonResponse({ subscriptionID, state: "active" }, 200);
+    }
+
     if (request.method === "PUT") {
       let body;
       try {
@@ -343,11 +362,27 @@ export async function handleRequest(request, env, options = {}) {
       if (validated.error) {
         return jsonResponse({ error: validated.error }, 400);
       }
+      const subscriptionID =
+        (await resolveSubscriptionID(request, pathSubscriptionID, body)) || `sub-${crypto.randomUUID()}`;
       const existing = await readJSONKey(env.WAKE_KV, `sub:${subscriptionID}`);
       await indexSubscription(env.WAKE_KV, subscriptionID, validated.record, existing?.accountIDs || []);
       return jsonResponse({ subscriptionID, state: "active" }, 200);
     }
+
     if (request.method === "DELETE") {
+      let body = null;
+      const contentType = request.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        try {
+          body = await request.json();
+        } catch {
+          body = null;
+        }
+      }
+      const subscriptionID = await resolveSubscriptionID(request, pathSubscriptionID, body);
+      if (!subscriptionID) {
+        return jsonResponse({ error: "Missing X-Brev-Subscription-ID header or subscriptionID." }, 400);
+      }
       await removeSubscription(env.WAKE_KV, subscriptionID);
       return jsonResponse({ deleted: true }, 200);
     }

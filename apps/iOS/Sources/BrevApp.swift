@@ -749,6 +749,13 @@ final class BrevIOSAppDelegate: NSObject, UIApplicationDelegate {
             return
         }
         PushDeviceTokenStore.shared.update(deviceTokenData: deviceToken)
+        if let updatedHex = PushDeviceTokenStore.shared.currentTokenHex {
+            Task { @MainActor in
+                _ = await PushRelayRegistrationController.refreshActiveRelayDeviceTokenIfNeeded(
+                    devicePushToken: updatedHex
+                )
+            }
+        }
     }
 
     func application(

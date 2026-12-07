@@ -113,6 +113,7 @@ public struct PushRelaySettings: Equatable, Sendable {
         public static let lastRegistrationError = "notifications.pushRelay.lastRegistrationError.v1"
         public static let gmailPubSubTopic = "notifications.pushRelay.gmailPubSubTopic.v1"
         public static let watchExpirationsByAccountID = "notifications.pushRelay.watchExpirations.v1"
+        public static let lastSyncedDeviceTokenDigest = "notifications.pushRelay.lastSyncedDeviceTokenDigest.v1"
     }
 
     /// Master opt-in switch (off by default).
@@ -153,6 +154,10 @@ public struct PushRelaySettings: Equatable, Sendable {
     /// used to trigger automatic 6-day watch renewal while push wakes stay opted in.
     public var watchExpirationsByAccountID: [String: Date]
 
+    /// SHA-256 hex digest of the last APNs device push token synced with the active relay
+    /// (never the raw token itself), used to detect platform token rotation cleanly.
+    public var lastSyncedDeviceTokenDigest: String?
+
     /// Convenience accessor for the active registration's subscription ID, if any.
     public var subscriptionID: String? {
         activeRegistration?.subscriptionID
@@ -175,7 +180,8 @@ public struct PushRelaySettings: Equatable, Sendable {
         activeRegistration: nil,
         lastRegistrationError: nil,
         gmailPubSubTopic: "",
-        watchExpirationsByAccountID: [:]
+        watchExpirationsByAccountID: [:],
+        lastSyncedDeviceTokenDigest: nil
     )
 
     /// Creates device-local closed-app push relay settings.
@@ -190,7 +196,8 @@ public struct PushRelaySettings: Equatable, Sendable {
         activeRegistration: ActivePushRelayRegistration? = nil,
         lastRegistrationError: String? = nil,
         gmailPubSubTopic: String = "",
-        watchExpirationsByAccountID: [String: Date] = [:]
+        watchExpirationsByAccountID: [String: Date] = [:],
+        lastSyncedDeviceTokenDigest: String? = nil
     ) {
         self.isEnabled = isEnabled
         self.mode = mode
@@ -214,6 +221,8 @@ public struct PushRelaySettings: Equatable, Sendable {
         self.lastRegistrationError = trimmedError?.isEmpty == false ? trimmedError : nil
         self.gmailPubSubTopic = Self.sanitizedPersistedPubSubTopic(gmailPubSubTopic)
         self.watchExpirationsByAccountID = watchExpirationsByAccountID
+        let trimmedDigest = lastSyncedDeviceTokenDigest?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.lastSyncedDeviceTokenDigest = trimmedDigest?.isEmpty == false ? trimmedDigest : nil
     }
 
     /// Returns whether push wakes are enabled both globally and for `accountID`.
@@ -323,6 +332,8 @@ public struct PushRelaySettings: Equatable, Sendable {
             [:]
         }
 
+        let lastSyncedDeviceTokenDigest = defaults.string(forKey: Key.lastSyncedDeviceTokenDigest)
+
         return PushRelaySettings(
             isEnabled: isEnabled,
             mode: mode,
@@ -334,7 +345,8 @@ public struct PushRelaySettings: Equatable, Sendable {
             activeRegistration: activeRegistration,
             lastRegistrationError: lastRegistrationError,
             gmailPubSubTopic: gmailPubSubTopic,
-            watchExpirationsByAccountID: watchExpirations
+            watchExpirationsByAccountID: watchExpirations,
+            lastSyncedDeviceTokenDigest: lastSyncedDeviceTokenDigest
         )
     }
 
@@ -393,6 +405,11 @@ public struct PushRelaySettings: Equatable, Sendable {
             defaults.set(expirationsData, forKey: Key.watchExpirationsByAccountID)
         } else {
             defaults.removeObject(forKey: Key.watchExpirationsByAccountID)
+        }
+        if let digest = copy.lastSyncedDeviceTokenDigest {
+            defaults.set(digest, forKey: Key.lastSyncedDeviceTokenDigest)
+        } else {
+            defaults.removeObject(forKey: Key.lastSyncedDeviceTokenDigest)
         }
         NotificationCenter.default.post(
             name: .brevPushRelaySettingsDidChange,

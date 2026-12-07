@@ -679,6 +679,277 @@ struct PushRelaySettingsTests {
         #expect(controller.settings.watchExpirationsByAccountID.isEmpty)
         #expect(await watchSpy.stopCount() == 1)
     }
+
+    @Test("foreground watch renewal preserves concurrent opt-out and revokes stale watch")
+    @MainActor
+    func watchRenewalPreservesConcurrentOptOutAndRevokesWatch() async throws {
+        let suite = "PushRelayWatchOptOutRace-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let active = ActivePushRelayRegistration(
+            mode: .userHostedRelay,
+            endpointURLString: "https://wake.example.com/register",
+            subscriptionID: "sub-race-1",
+            state: .active,
+            registeredAt: now
+        )
+        let initial = PushRelaySettings(
+            isEnabled: true,
+            mode: .userHostedRelay,
+            endpointURLString: "https://wake.example.com/register",
+            enabledAccountIDs: ["gmail-api:sub-race"],
+            opaqueAccountTokens: ["gmail-api:sub-race": "acct-opaque-race"],
+            deviceClientID: "brev-dev-race",
+            activeRegistration: active,
+            gmailPubSubTopic: "projects/brev-wake/topics/gmail-inbox",
+            watchExpirationsByAccountID: ["gmail-api:sub-race": now.addingTimeInterval(3600)]
+        )
+        store.save(initial)
+
+        let gate = InFlightRequestGate()
+        let watchSpy = GatedSpyPushWatchService(
+            gate: gate,
+            nextExpiry: now.addingTimeInterval(7 * 24 * 60 * 60)
+        )
+        let backend = WatchCapableMockBackend(
+            account: BrevAccount(
+                id: "gmail-api:sub-race",
+                displayName: "Henrik",
+                emailAddress: "henrik@ogard.no",
+                backendIdentifier: BrevAccount.gmailAPIBackendIdentifier
+            ),
+            watchService: watchSpy
+        )
+
+        let renewalTask = Task { @MainActor in
+            await PushRelayRegistrationController.renewExpiringWatchesIfNeeded(
+                settingsStore: store,
+                backends: [backend],
+                now: now
+            )
+        }
+
+        await gate.waitUntilRequestStarted()
+        // User opts out while Gmail users.watch is in flight.
+        var disabled = store.pushRelaySettings()
+        disabled.isEnabled = false
+        disabled.activeRegistration = nil
+        disabled.watchExpirationsByAccountID = [:]
+        store.save(disabled)
+
+        await gate.release()
+        let renewed = await renewalTask.value
+
+        #expect(renewed == 0)
+        #expect(await watchSpy.stopCount() == 1)
+        let persisted = store.pushRelaySettings()
+        #expect(!persisted.isEnabled)
+        #expect(persisted.activeRegistration == nil)
+        #expect(persisted.watchExpirationsByAccountID.isEmpty)
+    }
+
+    @Test("APNs token rotation refreshes active relay, skips unchanged token, and respects concurrent opt-out")
+    @MainActor
+    func deviceTokenRotationRefreshesActiveRelayAndRespectsOptOut() async throws {
+        let suite = "PushRelayTokenRotation-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+        let secretStore = InMemoryPushRelaySecretStore(
+            bearerTokensByOrigin: ["https://wake.example.com": "relay-secret"]
+        )
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let oldToken = "aaaa000011112222333344445555666677778888"
+        let rotatedToken = "bbbb000011112222333344445555666677778888"
+        let active = ActivePushRelayRegistration(
+            mode: .userHostedRelay,
+            endpointURLString: "https://wake.example.com/register",
+            subscriptionID: "sub-rot-1",
+            state: .active,
+            registeredAt: now
+        )
+        store.save(
+            PushRelaySettings(
+                isEnabled: true,
+                mode: .userHostedRelay,
+                endpointURLString: "https://wake.example.com/register",
+                enabledAccountIDs: ["gmail-api:sub-rot"],
+                opaqueAccountTokens: ["gmail-api:sub-rot": "acct-opaque-rot"],
+                deviceClientID: "brev-dev-rot",
+                activeRegistration: active,
+                lastSyncedDeviceTokenDigest: PushRelayRegistrationController.deviceTokenDigest(for: oldToken)
+            )
+        )
+
+        let refreshOK = Data(#"{"subscriptionID":"sub-rot-1","state":"active"}"#.utf8)
+        let transport = SequencedPushTransport(responses: [(refreshOK, 200)])
+        let client = PushRelayClient(transport: transport)
+
+        // 1. Unchanged token performs zero network calls.
+        let skipped = await PushRelayRegistrationController.refreshActiveRelayDeviceTokenIfNeeded(
+            settingsStore: store,
+            secretStore: secretStore,
+            client: client,
+            devicePushToken: oldToken,
+            now: now.addingTimeInterval(60)
+        )
+        #expect(!skipped)
+        #expect(await transport.requests().isEmpty)
+
+        // 2. Rotated token refreshes active relay with PUT /register + X-Brev-Subscription-ID.
+        let refreshed = await PushRelayRegistrationController.refreshActiveRelayDeviceTokenIfNeeded(
+            settingsStore: store,
+            secretStore: secretStore,
+            client: client,
+            devicePushToken: rotatedToken,
+            now: now.addingTimeInterval(120)
+        )
+        #expect(refreshed)
+        let requests = await transport.requests()
+        #expect(requests.count == 1)
+        #expect(requests[0].httpMethod == "PUT")
+        #expect(requests[0].value(forHTTPHeaderField: "X-Brev-Subscription-ID") == "sub-rot-1")
+        let body = try String(decoding: #require(requests[0].httpBody), as: UTF8.self)
+        #expect(body.contains(rotatedToken))
+        #expect(
+            store.pushRelaySettings().lastSyncedDeviceTokenDigest
+                == PushRelayRegistrationController.deviceTokenDigest(for: rotatedToken)
+        )
+
+        // 3. Concurrent opt-out during token rotation unregisters instead of reviving consent.
+        let gate = InFlightRequestGate()
+        let gatedTransport = GatedPushTransport(
+            gate: gate,
+            registerResponse: (refreshOK, 200),
+            unregisterResponse: (Data("{}".utf8), 200)
+        )
+        let gatedClient = PushRelayClient(transport: gatedTransport)
+        let thirdToken = "cccc000011112222333344445555666677778888"
+
+        let rotateTask = Task { @MainActor in
+            await PushRelayRegistrationController.refreshActiveRelayDeviceTokenIfNeeded(
+                settingsStore: store,
+                secretStore: secretStore,
+                client: gatedClient,
+                devicePushToken: thirdToken,
+                now: now.addingTimeInterval(180)
+            )
+        }
+        await gate.waitUntilRequestStarted()
+        var disabled = store.pushRelaySettings()
+        disabled.isEnabled = false
+        disabled.activeRegistration = nil
+        store.save(disabled)
+        await gate.release()
+
+        let thirdResult = await rotateTask.value
+        #expect(!thirdResult)
+        let gatedRequests = await gatedTransport.requests()
+        #expect(gatedRequests.map(\.httpMethod) == ["PUT", "DELETE"])
+        #expect(!store.pushRelaySettings().isEnabled)
+        #expect(store.pushRelaySettings().activeRegistration == nil)
+    }
+}
+
+private actor GatedSpyPushWatchService: PushWatchManaging {
+    private let gate: InFlightRequestGate
+    private let nextExpiry: Date
+    private var recordedStops = 0
+
+    init(gate: InFlightRequestGate, nextExpiry: Date) {
+        self.gate = gate
+        self.nextExpiry = nextExpiry
+    }
+
+    func watchMailbox(topicName: String, labelIDs: [String]) async throws -> PushWatchRegistration {
+        _ = topicName
+        _ = labelIDs
+        await gate.markStartedAndWait()
+        return PushWatchRegistration(historyID: "h-race", expiresAt: nextExpiry)
+    }
+
+    func stopWatch() async throws {
+        recordedStops += 1
+    }
+
+    func stopCount() -> Int {
+        recordedStops
+    }
+}
+
+private final class WatchCapableMockBackend: MailBackend, @unchecked Sendable {
+    private let inner: MockBackend
+    private let watchService: any PushWatchManaging
+
+    init(account: BrevAccount, watchService: any PushWatchManaging) {
+        inner = MockBackend(account: account, automaticDeliveryEnabled: false)
+        self.watchService = watchService
+    }
+
+    var account: BrevAccount { inner.account }
+    var capabilities: BackendCapabilities { inner.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { inner.extendedCapabilities }
+    func connect() async throws { try await inner.connect() }
+    func disconnect() async { await inner.disconnect() }
+    func mailboxes() async throws -> [Mailbox] { try await inner.mailboxes() }
+    func currentMailbox() async throws -> Mailbox { try await inner.currentMailbox() }
+    func switchMailbox(id: String) async throws { try await inner.switchMailbox(id: id) }
+    func folders() async throws -> [Folder] { try await inner.folders() }
+    func refresh(folder: Folder) async throws { try await inner.refresh(folder: folder) }
+    func createFolder(name: String, parentID: Folder.ID?) async throws -> Folder {
+        try await inner.createFolder(name: name, parentID: parentID)
+    }
+
+    func renameFolder(id: Folder.ID, name: String) async throws -> Folder {
+        try await inner.renameFolder(id: id, name: name)
+    }
+
+    func deleteFolder(id: Folder.ID) async throws { try await inner.deleteFolder(id: id) }
+    func flushFolder(id: Folder.ID) async throws { try await inner.flushFolder(id: id) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await inner.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { try await inner.body(for: messageID) }
+    func downloadAttachment(_ attachment: BrevBackend.Attachment) async throws -> Data { try await inner
+        .downloadAttachment(attachment)
+    }
+
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws { try await inner.setRead(isRead, for: messageIDs) }
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
+        try await inner.setFlagged(isFlagged, for: messageIDs)
+    }
+
+    func move(messageIDs: [String], to folder: Folder) async throws { try await inner.move(messageIDs: messageIDs, to: folder) }
+    func delete(messageIDs: [String]) async throws { try await inner.delete(messageIDs: messageIDs) }
+    func save(draft: Draft) async throws -> Draft { try await inner.save(draft: draft) }
+    func uploadAttachment(draftID: String, data: Data, filename: String, mimeType: String) async throws -> String {
+        try await inner.uploadAttachment(draftID: draftID, data: data, filename: filename, mimeType: mimeType)
+    }
+
+    func discard(draftID: String) async throws { try await inner.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await inner.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await inner.search(query) }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await inner.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await inner.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { inner.subscribeToChanges() }
+
+    func extensionService<Service>(_ type: Service.Type) -> Service? {
+        if type == PushWatchManaging.self {
+            return watchService as? Service
+        }
+        return inner.extensionService(type)
+    }
 }
 
 private actor SpyPushWatchService: PushWatchManaging {

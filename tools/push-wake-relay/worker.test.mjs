@@ -86,6 +86,7 @@ test("register, refresh, Gmail Pub/Sub silent wake, and unregister hold zero ema
 
   // 4. Valid registration succeeds with opaque token
   const opaqueToken = "acct-11111111-2222-3333-4444-555555555555";
+  const droppedToken = "acct-99999999-8888-7777-6666-555555555555";
   const regRes = await handleRequest(
     new Request("https://wake.example.com/register", {
       method: "POST",
@@ -96,7 +97,7 @@ test("register, refresh, Gmail Pub/Sub silent wake, and unregister hold zero ema
       body: JSON.stringify({
         deviceClientID: "brev-dev-1",
         devicePushToken: "DEADBEEF0123456789ABCDEF0123456789ABCDEF",
-        accountIDs: [opaqueToken],
+        accountIDs: [opaqueToken, droppedToken],
         platform: "ios",
       }),
     }),
@@ -106,11 +107,35 @@ test("register, refresh, Gmail Pub/Sub silent wake, and unregister hold zero ema
   const { subscriptionID } = await regRes.json();
   assert.ok(subscriptionID.startsWith("sub-"));
 
+  // 4b. Refresh using Brev PushRelayClient's exact header-based protocol (PUT /register + X-Brev-Subscription-ID)
+  const rotatedToken = "abcdef0123456789abcdef0123456789abcdef01";
+  const refreshRes = await handleRequest(
+    new Request("https://wake.example.com/register", {
+      method: "PUT",
+      headers: {
+        authorization: "Bearer relay-secret-123",
+        "content-type": "application/json",
+        "x-brev-subscription-id": subscriptionID,
+      },
+      body: JSON.stringify({
+        deviceClientID: "brev-dev-1",
+        devicePushToken: rotatedToken.toUpperCase(),
+        accountIDs: [opaqueToken],
+        platform: "ios",
+      }),
+    }),
+    env
+  );
+  assert.equal(refreshRes.status, 200);
+  assert.deepEqual(await refreshRes.json(), { subscriptionID, state: "active" });
+  // Removed account is de-indexed immediately on refresh.
+  assert.equal(await kv.get(`acct:${droppedToken}`), null);
+
   // Map hashed Gmail address -> opaque account token (zero raw email stored in KV)
   const emailHash = await sha256Hex("henrik@ogard.no:salt-789");
   await kv.put(`email:${emailHash}`, opaqueToken);
 
-  // 5. Gmail Pub/Sub push triggers zero-content silent APNs wake
+  // 5. Gmail Pub/Sub push triggers zero-content silent APNs wake targeting the ROTATED device token
   const apnsCalls = [];
   const fakeFetch = async (url, init) => {
     apnsCalls.push({ url, init });
@@ -133,10 +158,7 @@ test("register, refresh, Gmail Pub/Sub silent wake, and unregister hold zero ema
   assert.equal(wakeRes.status, 200);
   assert.deepEqual(await wakeRes.json(), { mapped: true, delivered: 1, pruned: 0 });
   assert.equal(apnsCalls.length, 1);
-  assert.equal(
-    apnsCalls[0].url,
-    "https://api.push.apple.com/3/device/deadbeef0123456789abcdef0123456789abcdef"
-  );
+  assert.equal(apnsCalls[0].url, `https://api.push.apple.com/3/device/${rotatedToken}`);
   assert.equal(apnsCalls[0].init.headers["apns-push-type"], "background");
   assert.equal(apnsCalls[0].init.headers["apns-priority"], "5");
   assert.equal(apnsCalls[0].init.headers["apns-topic"], "eu.brevmail.brev.ios");
@@ -147,11 +169,20 @@ test("register, refresh, Gmail Pub/Sub silent wake, and unregister hold zero ema
   // Confirm zero email address leaked into APNs payload
   assert.ok(!apnsCalls[0].init.body.includes("ogard.no"));
 
-  // 6. Unregister deletes device push token & reverse index cleanly
+  // 6. Unregister using Brev PushRelayClient's exact DELETE /register + X-Brev-Subscription-ID + JSON body
   const delRes = await handleRequest(
-    new Request(`https://wake.example.com/register/${subscriptionID}`, {
+    new Request("https://wake.example.com/register", {
       method: "DELETE",
-      headers: { authorization: "Bearer relay-secret-123" },
+      headers: {
+        authorization: "Bearer relay-secret-123",
+        "content-type": "application/json",
+        "x-brev-subscription-id": subscriptionID,
+      },
+      body: JSON.stringify({
+        deviceClientID: "brev-dev-1",
+        subscriptionID,
+        accountIDs: [opaqueToken],
+      }),
     }),
     env
   );
