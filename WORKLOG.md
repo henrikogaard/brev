@@ -1,5 +1,22 @@
 # Worklog
 
+## 2026-12-06 — Agent — macOS scroll and Gmail/list search speedups
+
+- Goal: Address Henrik's report during live macOS Nightly dogfooding ("I still feel the app is a bit slow on scrolling and search") with targeted, low-risk hot-path optimizations identified by codebase audits across `BrevAvatars`, `BrevGmail`, and `BrevMail`.
+- Changed:
+  - `BrevAvatars`: stopped `BrevAvatarView`'s `.task` from writing `@State decodedEntry` on already-warm `AvatarDisplayImageCache` hits (cutting scrolled row renders in half) and removed its redundant inner `.clipShape(Circle())`.
+  - `BrevGmail`: added progressive viewport-first page-1 streaming in `GmailAPIBackend.performSearch` (hydrating and emitting the first 16 hits before the rest of page 1 while keeping fetch concurrency `<= 4`), added a fast 500-row cold `previewOnly` search path with single-flight background `CachedHeaderIndex` warming, paced 1–2 character free-text remote prefixes by 150 ms during interactive typing while keeping local previews immediate, reused in-memory `labelCatalog`, and guarded `matchedAttachmentNames` with `shouldQueryLocalAttachmentIndex` so disabled attachment indexing never queries SQLite FTS5.
+  - `BrevMail`: added bounded `NSLock` caching (`2048` entries) for macOS `calendarLabel`, `absoluteLabel`, and calendar day windows in `MessageListDatePresentation`; computed `MessageLabelPresentation.rowChips` once per row in `MessageListRow`; stored `MailNavigationState.selectedHeader` and `hasActiveSearch` so scroll pagination no longer invalidates the reader/AI Sidebar and mid-query typing no longer invalidates `BrevMailRootView` or list rows; extracted `MacListSearchBarLeaf`; extended `MailLiveScrollMonitor` to discrete mouse-wheel scrolling via an `NSEvent.addLocalMonitorForEvents(matching: .scrollWheel)` debounce; hoisted `NaturalLanguageSearchPlanner` regexes to precompiled statics; fixed `UnifiedInboxListView`'s per-keystroke `presentationSnapshotKey` cache miss (`savedSearchText`) and added `SearchPartialUpdateThrottle` to multi-account search updates.
+  - `BrevAI`: fixed a cancellation launch race and orphan pipe-FD hang in `LocalDownloadedModelAIBackend` (`SubprocessCancellationBox.markLaunchedAndTerminateIfCancelled()`, waiting on `process.waitUntilExit()` before joining pipe readers on cancel) and updated `LocalModelDownloadAndBackendTests` to use `exec sleep 30`.
+- Verification:
+  - `swift test --package-path packages/BrevAvatars` (47/47 passed).
+  - `swift test --package-path packages/BrevGmail` (all tests passed including new progressive lead-batch streaming test).
+  - `swift test --package-path packages/BrevAI` (96/96 passed + 5/5 stress runs on subprocess cancellation).
+  - `swift test --package-path packages/BrevMail --filter "MessageListDatePresentationTests|MailNavigationStateTests|NaturalLanguageSearchPlannerTests|MessageLabelPresentationTests|MacListSearchBarTests|MessageListSearchDebouncePolicyTests"` (including new date cache-hit and `withObservationTracking` decoupling tests).
+  - `scripts/format.sh` and `scripts/lint.sh`.
+- Skipped: full macOS snapshot suite locally (no visual changes intended; CI verifies `snapshot-macos` and `snapshot-test`).
+- Next: merge once green on CI, verify `main` `Build`, and cut a fresh Nightly.
+
 ## 2026-12-06 — Agent — macOS sidebar Smart Views placement, icon palette, and polish
 
 - Goal: Address Henrik's approved sidebar and right-inspector polish items from live macOS Nightly dogfooding: move Smart Views above accounts on macOS, color-code built-in Smart View icons, unify Norwegian `Flagget` / `Stjernemerket` copy, auto-hide redundant default single-account `Favorites -> All Inboxes`, keep a subtle disclosure chevron on expanded Smart Views, and show unread dots in right-sidebar Recent mail.

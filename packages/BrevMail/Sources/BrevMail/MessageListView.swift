@@ -1677,7 +1677,7 @@ public struct MessageListView: View {
             isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
                 headerID: header.id,
                 arrivalIDs: refreshArrivalIDs,
-                isSearchActive: !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                isSearchActive: navigation.hasActiveSearch
             ),
             delay: refreshArrivalDelay(for: header.id)
         )
@@ -2301,7 +2301,7 @@ public struct MessageListView: View {
     /// Attachment-content match name for a search row (ADR-0078 §5); nil when
     /// no search is active or the hit came from the message itself.
     private func matchedAttachmentName(for messageID: MessageHeader.ID) -> String? {
-        guard !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard navigation.hasActiveSearch else {
             return nil
         }
         let progressSource = sourceID
@@ -5552,7 +5552,7 @@ struct MessageListRow: View {
                 }
                 if let triageInsight {
                     if contentPresentation.showsLabelChips {
-                        labelChips
+                        labelChips(MessageLabelPresentation.rowChips(from: header.labels))
                     }
                     MessageListRowTriageSnippet(
                         insight: triageInsight,
@@ -5567,8 +5567,10 @@ struct MessageListRow: View {
                     )
                 } else if contentPresentation.previewLineCount > 0 {
                     let preview = MessageListPresentation.previewText(from: header.snippet, subject: header.subject)
-                    let hasVisibleChips = contentPresentation.showsLabelChips
-                        && !MessageLabelPresentation.rowChips(from: header.labels).visible.isEmpty
+                    let chips = contentPresentation.showsLabelChips
+                        ? MessageLabelPresentation.rowChips(from: header.labels)
+                        : nil
+                    let hasVisibleChips = chips.map { !$0.visible.isEmpty } ?? false
                     if !preview.isEmpty || hasVisibleChips {
                         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
                             if !preview.isEmpty {
@@ -5580,14 +5582,14 @@ struct MessageListRow: View {
                                         .previewLineCount)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            if hasVisibleChips {
-                                labelChips
+                            if let chips, hasVisibleChips {
+                                labelChips(chips)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
                         }
                     }
                 } else if contentPresentation.showsLabelChips {
-                    labelChips
+                    labelChips(MessageLabelPresentation.rowChips(from: header.labels))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -5821,8 +5823,7 @@ struct MessageListRow: View {
     /// by backends advertising `.labels`, so an empty set renders nothing and
     /// folder-only accounts keep the current row height.
     @ViewBuilder
-    private var labelChips: some View {
-        let chips = MessageLabelPresentation.rowChips(from: header.labels)
+    private func labelChips(_ chips: MessageLabelRowChips) -> some View {
         if !chips.visible.isEmpty {
             HStack(spacing: BrevSpacing.xs) {
                 ForEach(chips.visible, id: \.self) { label in
@@ -5835,7 +5836,7 @@ struct MessageListRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
                 String(
-                    localized: "Labels: \(MessageLabelPresentation.displayLabels(from: header.labels).joined(separator: ", "))",
+                    localized: "Labels: \(chips.all.joined(separator: ", "))",
                     bundle: .module
                 )
             )
@@ -6347,8 +6348,11 @@ final class MailLiveScrollMonitor {
 
     private(set) var isLiveScrolling = false
     private var activeScrollViews: Set<ObjectIdentifier> = []
+    private var wheelScrollResetWorkItem: DispatchWorkItem?
+    private var isWheelScrolling = false
     private var startObserver: NSObjectProtocol?
     private var endObserver: NSObjectProtocol?
+    private var wheelEventMonitor: Any?
 
     private init() {
         startObserver = NotificationCenter.default.addObserver(
@@ -6360,7 +6364,7 @@ final class MailLiveScrollMonitor {
             let id = ObjectIdentifier(scrollView)
             MainActor.assumeIsolated {
                 self?.activeScrollViews.insert(id)
-                self?.isLiveScrolling = true
+                self?.updateScrollingState()
             }
         }
         endObserver = NotificationCenter.default.addObserver(
@@ -6371,11 +6375,40 @@ final class MailLiveScrollMonitor {
             guard let scrollView = notification.object as? NSScrollView else { return }
             let id = ObjectIdentifier(scrollView)
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.activeScrollViews.remove(id)
-                self.isLiveScrolling = !self.activeScrollViews.isEmpty
+                self?.activeScrollViews.remove(id)
+                self?.updateScrollingState()
             }
         }
+        // Discrete mouse-wheel ticks (`phase == [] && momentumPhase == []`) do not post
+        // AppKit's live-scroll notifications, unlike trackpad gestures. Filtering strictly on
+        // real scroll-wheel events avoids false positives from clip-view layout or resizing.
+        wheelEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            if event.phase.isEmpty, event.momentumPhase.isEmpty {
+                MainActor.assumeIsolated {
+                    self?.recordDiscreteScrollTick()
+                }
+            }
+            return event
+        }
+    }
+
+    private func recordDiscreteScrollTick() {
+        guard activeScrollViews.isEmpty else { return }
+        isWheelScrolling = true
+        updateScrollingState()
+        wheelScrollResetWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.isWheelScrolling = false
+                self?.updateScrollingState()
+            }
+        }
+        wheelScrollResetWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: work)
+    }
+
+    private func updateScrollingState() {
+        isLiveScrolling = !activeScrollViews.isEmpty || isWheelScrolling
     }
 }
 #endif

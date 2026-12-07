@@ -14,6 +14,7 @@ import BrevBackend
 import BrevMail
 import BrevThemes
 import Foundation
+import Observation
 import Testing
 
 @Suite("MailNavigationState")
@@ -343,6 +344,59 @@ struct MailNavigationStateTests {
         state.replaceCurrentFolderHeaders([])
 
         #expect(state.selectedMessageID == nil)
+    }
+
+    @Test("appending paginated headers never invalidates selectedHeader observers while header edits do")
+    func appendingHeadersDoesNotInvalidateSelectedHeaderObservers() {
+        let first = Self.makeHeader(id: "first")
+        let second = Self.makeHeader(id: "second")
+        let state = MailNavigationState(
+            selectedMessageID: first.id,
+            currentFolderHeaders: [first]
+        )
+        #expect(state.selectedHeader == first)
+
+        var invalidations = 0
+        withObservationTracking {
+            _ = state.selectedHeader
+        } onChange: {
+            invalidations += 1
+        }
+        // Appending a second page keeps the selected header equal, so observers
+        // (reader pane, toolbar, AI Sidebar) must not invalidate.
+        state.currentFolderHeaders = [first, second]
+        #expect(invalidations == 0)
+        #expect(state.selectedHeader == first)
+
+        // Updating the selected message's own metadata DOES notify observers.
+        var edited = first
+        edited.isRead.toggle()
+        state.currentFolderHeaders = [edited, second]
+        #expect(invalidations == 1)
+        #expect(state.selectedHeader == edited)
+    }
+
+    @Test("hasActiveSearch only invalidates on empty-to-non-empty query transitions")
+    func hasActiveSearchIgnoresMidQueryKeystrokes() {
+        let state = MailNavigationState()
+        #expect(!state.hasActiveSearch)
+
+        state.searchText = "a"
+        #expect(state.hasActiveSearch)
+
+        var invalidations = 0
+        withObservationTracking {
+            _ = state.hasActiveSearch
+        } onChange: {
+            invalidations += 1
+        }
+        state.searchText = "ab"
+        state.searchText = "abc"
+        #expect(invalidations == 0)
+
+        state.searchText = "   "
+        #expect(invalidations == 1)
+        #expect(!state.hasActiveSearch)
     }
 
     @Test("selecting next header advances within the loaded folder")

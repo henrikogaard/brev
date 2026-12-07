@@ -961,7 +961,7 @@ struct UnifiedInboxListView: View {
             workflowVisibilityMode: workflowVisibilityMode,
             workflowState: localMessageWorkflowState,
             mailboxFilter: navigation.mailboxFilter,
-            savedSearchText: navigation.searchText,
+            savedSearchText: savedSearchQuery == nil ? "" : navigation.searchText,
             savedSearchQuery: savedSearchQuery,
             mailboxSortOrder: mailboxSortOrder,
             snoozeWakePromotionEligible: snoozeWakePromotionEligible,
@@ -3221,6 +3221,7 @@ struct UnifiedInboxListView: View {
         var loadedItems: [UnifiedInboxItem] = []
         var firstError: (any Error)?
         let backendsByAccountID = Dictionary(backends.map { ($0.account.id, $0) }) { _, latest in latest }
+        let throttleState = SearchPartialUpdateThrottle()
 
         let results = await MailConcurrentWork.map(searchPlans) { plan in
             let source = plan.source
@@ -3237,6 +3238,7 @@ struct UnifiedInboxListView: View {
                                 request: request, activeRequest: activeSearchRequest, currentSearchText: navigation.searchText,
                                 currentSourceIDs: sourceSections.map(\.id)
                             ), searchProgress.apply(update, source: source.sourceID, request: progressRequest) else { return }
+                            guard update.isComplete || throttleState.shouldPublishNow() else { return }
                             items = UnifiedInboxPagination.sortedItems(searchPlans.flatMap { plan in
                                 UnifiedInboxSearchPolicy.items(
                                     from: searchProgress.headers(for: plan.source.sourceID),
