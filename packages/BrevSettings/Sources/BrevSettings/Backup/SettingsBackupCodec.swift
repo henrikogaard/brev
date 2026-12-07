@@ -93,6 +93,7 @@ struct NotificationBackupSettings: Codable, Equatable {
     var quietHoursEnabled: Bool
     var quietHoursStart: Int
     var quietHoursEnd: Int
+    var alertFilter: NotificationAlertFilter?
 
     init(_ settings: NotificationSettings) {
         notificationsEnabled = settings.notificationsEnabled
@@ -104,6 +105,7 @@ struct NotificationBackupSettings: Codable, Equatable {
         quietHoursEnabled = settings.quietHoursEnabled
         quietHoursStart = settings.quietHoursStart
         quietHoursEnd = settings.quietHoursEnd
+        alertFilter = settings.alertFilter
     }
 }
 
@@ -370,6 +372,7 @@ enum SettingsBackupCodec {
                 merged.quietHoursEnabled = incoming.quietHoursEnabled
                 merged.quietHoursStart = incoming.quietHoursStart
                 merged.quietHoursEnd = incoming.quietHoursEnd
+                merged.alertFilter = incoming.alertFilter ?? .allInbox
                 store.save(merged)
             })
         }

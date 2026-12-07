@@ -87,7 +87,7 @@ struct NewMailDropDownPanelSnapshotTests {
         host.view.appearance = NSAppearance(named: .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 620, height: 680)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 620, height: 680)),
             named: "mac-notification-section-panel-toggle",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

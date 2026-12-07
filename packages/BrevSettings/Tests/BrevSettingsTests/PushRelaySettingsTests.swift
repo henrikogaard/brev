@@ -23,7 +23,8 @@ struct PushRelaySettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        #expect(!NotificationSettings.defaults.notificationsEnabled)
+        // Local on-device notifications default on; closed-app push relay stays strictly opt-in (off).
+        #expect(NotificationSettings.defaults.notificationsEnabled)
 
         var settings = PushRelaySettings.load(from: defaults)
         #expect(!settings.isEnabled)

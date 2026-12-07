@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Improved macOS and iOS mail notifications to match daily-driver mail clients out of the box:
+  - Enabled local new-mail notifications by default on macOS and iOS, prompting OS notification permission automatically once after you add your first real account (skipped in demo/mock mode).
+  - Added scene-less `NewMailNotificationCoordinator` on `AppSession` so standard notification banners and unread badge updates now fire reliably both when all macOS windows are closed (with Background Mail enabled) and during cold iOS `BGAppRefreshTask` background wakes.
+  - Added **Alert for** notification filters in **Settings → Notifications** (**All Inbox mail**, **People & VIPs**, and **VIPs only**), conversation thread grouping for notification banners, and automatic cross-device dismissal of delivered notifications when messages are read, archived, or deleted elsewhere.
+  - Removed the stray passive `"Checking for new mail…"` reminder banner that macOS previously scheduled on backgrounding.
 - Added **Automatic** mail fetch as the new default schedule alongside Mimestream-speed live sync for Gmail and Microsoft 365:
   - Native Gmail accounts now run lightweight 20-second `history.list` delta sync automatically while active (pausing cleanly when set to `Manually` or a fixed interval, with exponential backoff on transient failures), plus an opt-in **Instant Gmail push (IMAP IDLE)** toggle in **Settings → Accounts** that opens a direct, read-only `EXAMINE INBOX` + `IDLE` wake connection to `imap.gmail.com:993` using your existing Google OAuth sign-in for ~1–2 second delivery with zero intermediary servers.
   - Native Microsoft 365 (Graph) accounts now run lightweight 45-second `messages/delta` live checks automatically while active.

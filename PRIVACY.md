@@ -114,7 +114,8 @@ Notification badges, sounds, previews, account overrides, and quiet hours are
 local presentation settings.
 
 **How to disable:** Settings → Notifications → "Enable notifications".
-Defaults to off.
+Defaults to on (local on-device alerts only, zero external network calls; OS
+notification permission is requested only after you add your first real account).
 
 ### Instant Gmail push (IMAP IDLE)
 

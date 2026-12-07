@@ -28,7 +28,7 @@ require_output "Privacy design doc lists BYOK/local AI as off by default"
 require_output "PRIVACY.md says Brev does not register mail APNS tokens"
 require_output "Privacy design doc lists remote HTML assets as off by default"
 require_output "Desktop smoke covers local AI without network probing"
-require_output "Notification settings keep local notifications off by default"
+require_output "Closed-app push relay stays off by default"
 
 if ! rg -q 'UIColor\\\.' "$AUDIT_SCRIPT"; then
   echo "error: expected privacy audit literal-color guard to cover UIColor literals" >&2

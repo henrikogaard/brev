@@ -272,6 +272,18 @@ struct NotificationSection: View {
 
     @ViewBuilder
     private var alertContentRows: some View {
+        SettingsPickerRow(
+            symbolName: "line.3.horizontal.decrease.circle",
+            title: String(localized: "Alert for", bundle: .module),
+            subtitle: settings.alertFilter.subtitle,
+            selection: binding(for: \.alertFilter)
+        ) {
+            ForEach(NotificationAlertFilter.allCases) { filter in
+                Text(filter.title).tag(filter)
+            }
+        }
+        .disabled(!NotificationPanePresentation.dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled))
+
         SettingsToggleRow(
             symbolName: "speaker.wave.2",
             title: String(localized: "Notification sound", bundle: .module),
