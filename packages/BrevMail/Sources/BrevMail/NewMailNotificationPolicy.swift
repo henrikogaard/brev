@@ -36,7 +36,56 @@ struct NewMailNotificationMessagePreview: Equatable, Sendable {
     let receivedAt: Date
 }
 
+enum NotificationPermissionPromptPolicy {
+    /// Returns whether Brev should prompt the OS notification authorization dialog.
+    ///
+    /// Prompts once after the user adds a real account when notifications default
+    /// to enabled and system permission has not yet been requested, while staying
+    /// silent in demo/mock mode and automated test/snapshot runs.
+    static func shouldRequestAuthorization(
+        notificationsEnabled: Bool,
+        authorizationStatus: BrevNotificationAuthStatus,
+        hasRealAccounts: Bool,
+        isMockMode: Bool,
+        hasPromptedThisSession: Bool,
+        canUseSystemNotificationCenter: Bool = BrevLocalNotificationCenter.canUseSystemNotificationCenterInCurrentProcess
+    ) -> Bool {
+        notificationsEnabled
+            && authorizationStatus == .notDetermined
+            && hasRealAccounts
+            && !isMockMode
+            && !hasPromptedThisSession
+            && canUseSystemNotificationCenter
+    }
+}
+
 enum NewMailNotificationPolicy {
+    static func matchesAlertFilter(
+        _ filter: NotificationAlertFilter,
+        header: MessageHeader?,
+        sourceID: MailSourceID?,
+        vipSettings: VIPSenderSettings,
+        overrideStore: InboxCategoryOverrideStore = InboxCategoryOverrideStore()
+    ) -> Bool {
+        switch filter {
+        case .allInbox:
+            return true
+        case .vipsOnly:
+            guard let header else { return false }
+            return vipSettings.isVIP(email: header.from.email)
+        case .primaryAndVIPs:
+            guard let header else { return false }
+            if vipSettings.isVIP(email: header.from.email) {
+                return true
+            }
+            return InboxClassificationPolicy.classification(
+                for: header,
+                sourceID: sourceID,
+                overrideStore: overrideStore
+            ).category == .primary
+        }
+    }
+
     static func decision(
         settings: NotificationSettings,
         accountID: String,
@@ -101,6 +150,7 @@ enum NewMailNotificationPolicy {
         snippet: String,
         receivedAt: Date,
         messageID: String,
+        threadID: String? = nil,
         accountID: String,
         folderID: String? = nil,
         sourceID: MailSourceID? = nil,
@@ -121,6 +171,7 @@ enum NewMailNotificationPolicy {
 
         let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSnippet = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedThreadIdentifier = threadIdentifier(for: accountID, threadID: threadID)
 
         if showPreviews {
             let senderName = correspondent.displayName
@@ -136,7 +187,7 @@ enum NewMailNotificationPolicy {
             return NewMailNotificationContentPayload(
                 title: senderName,
                 body: visibleSubject,
-                threadIdentifier: threadIdentifier(for: accountID),
+                threadIdentifier: resolvedThreadIdentifier,
                 categoryIdentifier: categoryIdentifier,
                 userInfo: userInfo,
                 playSound: playSound
@@ -146,7 +197,7 @@ enum NewMailNotificationPolicy {
         return NewMailNotificationContentPayload(
             title: "New mail",
             body: folderName.map { "In \($0)" } ?? "Inbox has new mail",
-            threadIdentifier: threadIdentifier(for: accountID),
+            threadIdentifier: resolvedThreadIdentifier,
             categoryIdentifier: categoryIdentifier,
             userInfo: userInfo,
             playSound: playSound
@@ -177,8 +228,12 @@ enum NewMailNotificationPolicy {
         )
     }
 
-    private static func threadIdentifier(for accountID: String) -> String {
-        "brev.newMail.\(accountID)"
+    private static func threadIdentifier(for accountID: String, threadID: String?) -> String {
+        let trimmedThreadID = threadID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedThreadID.isEmpty {
+            return "brev.newMail.\(accountID).\(trimmedThreadID)"
+        }
+        return "brev.newMail.\(accountID)"
     }
 
     private static let iso8601Formatter: ISO8601DateFormatter = {

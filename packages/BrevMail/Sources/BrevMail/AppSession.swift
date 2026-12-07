@@ -95,6 +95,9 @@ public final class AppSession {
     /// Handles opaque incoming wakes from an opted-in self-hosted push relay
     /// or JMAP WebPush subscription (#11). Ignores wakes when disabled.
     public let pushWakeCoordinator: PushWakeCoordinator
+    /// Session-owned coordinator delivering scene-less new-mail alerts,
+    /// cross-device notification dismissals, and background badge updates.
+    public let notificationCoordinator: NewMailNotificationCoordinator
     private struct PendingJMAPVerificationChallenge {
         let subscriptionID: String
         let verificationCode: String
@@ -573,6 +576,7 @@ public final class AppSession {
         backgroundMail = BackgroundMailCoordinator()
         backgroundIndexing = backgroundIndexingCoordinator ?? BackgroundRecentIndexingCoordinator()
         pushWakeCoordinator = PushWakeCoordinator()
+        notificationCoordinator = NewMailNotificationCoordinator()
         notificationActionExecutor = NotificationActionExecutor()
         let panelController = SignInCodePanelController()
         let notificationPresenter = SignInCodeNotificationPresenter()
@@ -607,6 +611,10 @@ public final class AppSession {
         backgroundMail.onRefreshCompleted = { [weak self] in
             guard let self, !isSleepSuspended else { return }
             backgroundIndexing.reconcile()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await notificationCoordinator.refreshUnreadBadge(backends: visibleBackends)
+            }
         }
         backgroundIndexing.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
         backgroundIndexingSettingsObserver = notificationCenter.addObserver(
@@ -1148,7 +1156,10 @@ public final class AppSession {
             }
         }
         let settings = NotificationSettings.load()
-        guard !isSystemAsleep, settings.backgroundMailEnabled, settings.newMailPanelEnabled else {
+        guard !isSystemAsleep,
+              settings.backgroundMailEnabled,
+              settings.notificationsEnabled || settings.newMailPanelEnabled || settings.badgeEnabled
+        else {
             for (_, entry) in backgroundPanelSubscriptionTasks {
                 entry.task.cancel()
             }
@@ -1172,6 +1183,11 @@ public final class AppSession {
             let task = Task { @MainActor [weak self] in
                 for await event in backend.subscribeToChanges() {
                     guard !Task.isCancelled, let self else { break }
+                    await notificationCoordinator.handleBackendEvent(
+                        event,
+                        from: backend,
+                        allBackends: visibleBackends
+                    )
                     if case .messagesAdded(let folderID, let messageIDs) = event {
                         await presentDropDownPanelIfEligible(
                             folderID: folderID,

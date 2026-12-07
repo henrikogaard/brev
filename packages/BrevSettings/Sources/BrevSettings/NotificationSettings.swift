@@ -47,6 +47,42 @@ public enum NotificationBadgePolicy: String, CaseIterable, Sendable, Codable {
     }
 }
 
+/// Controls which incoming Inbox messages produce a new-mail alert.
+public enum NotificationAlertFilter: String, CaseIterable, Sendable, Codable, Identifiable {
+    case allInbox
+    case primaryAndVIPs
+    case vipsOnly
+
+    public var id: String { rawValue }
+
+    /// Short picker label shown in Settings → Notifications.
+    public var title: String {
+        switch self {
+        case .allInbox:
+            return String(localized: "All Inbox mail", bundle: .module)
+        case .primaryAndVIPs:
+            return String(localized: "People & VIPs", bundle: .module)
+        case .vipsOnly:
+            return String(localized: "VIPs only", bundle: .module)
+        }
+    }
+
+    /// One-line description of what triggers an alert under this filter.
+    public var subtitle: String {
+        switch self {
+        case .allInbox:
+            return String(localized: "Alert for every new message arriving in Inbox.", bundle: .module)
+        case .primaryAndVIPs:
+            return String(
+                localized: "Alert for direct messages and VIP senders, skipping newsletters and automated updates.",
+                bundle: .module
+            )
+        case .vipsOnly:
+            return String(localized: "Alert only when a VIP sender emails you.", bundle: .module)
+        }
+    }
+}
+
 public struct NotificationSettings: Equatable, Sendable, Codable {
     public struct AccountOverride: Codable, Equatable, Sendable, Identifiable {
         public var id: String { accountID }
@@ -69,6 +105,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         static let quietHoursEnabled = "notifications.quietHoursEnabled"
         static let quietHoursStart = "notifications.quietHoursStart"
         static let quietHoursEnd = "notifications.quietHoursEnd"
+        static let alertFilter = "notifications.alertFilter"
         // Per-device process behavior (ADR-0075): deliberately not part of the
         // ADR-0056 iCloud key-value allowlist in `PreferenceSyncAllowlist`.
         static let backgroundMailEnabled = "notifications.backgroundMailEnabled"
@@ -85,6 +122,8 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
     public var quietHoursEnabled: Bool
     public var quietHoursStart: Int
     public var quietHoursEnd: Int
+    /// Controls which incoming Inbox messages produce alerts (defaults to all Inbox mail).
+    public var alertFilter: NotificationAlertFilter = .allInbox
     /// Keeps the fetch loop and menu-bar status alive with no window open
     /// (ADR-0075). macOS only; off by default.
     public var backgroundMailEnabled = false
@@ -97,7 +136,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
     public var newMailPanelEnabled = false
 
     public static let defaults = NotificationSettings(
-        notificationsEnabled: false,
+        notificationsEnabled: true,
         badgeEnabled: true,
         badgePolicy: .inboxUnread,
         soundEnabled: true,
@@ -105,7 +144,8 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         accountOverrides: [:],
         quietHoursEnabled: false,
         quietHoursStart: 22,
-        quietHoursEnd: 7
+        quietHoursEnd: 7,
+        alertFilter: .allInbox
     )
 
     public var quietHoursStartLabel: String {
@@ -154,6 +194,12 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
                 ? defaults.integer(forKey: Key.quietHoursStart) : Self.defaults.quietHoursStart,
             quietHoursEnd: defaults.object(forKey: Key.quietHoursEnd) != nil
                 ? defaults.integer(forKey: Key.quietHoursEnd) : Self.defaults.quietHoursEnd,
+            alertFilter: enumValue(
+                NotificationAlertFilter.self,
+                for: Key.alertFilter,
+                defaultValue: Self.defaults.alertFilter,
+                defaults: defaults
+            ),
             backgroundMailEnabled: bool(
                 for: Key.backgroundMailEnabled,
                 defaultValue: Self.defaults.backgroundMailEnabled,
@@ -184,6 +230,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         defaults.set(quietHoursEnabled, forKey: Key.quietHoursEnabled)
         defaults.set(quietHoursStart, forKey: Key.quietHoursStart)
         defaults.set(quietHoursEnd, forKey: Key.quietHoursEnd)
+        defaults.set(alertFilter.rawValue, forKey: Key.alertFilter)
         defaults.set(backgroundMailEnabled, forKey: Key.backgroundMailEnabled)
         defaults.set(launchAtLoginRequested, forKey: Key.launchAtLogin)
         defaults.set(newMailPanelEnabled, forKey: Key.newMailPanelEnabled)

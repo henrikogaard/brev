@@ -24,16 +24,17 @@ struct NotificationSettingsTests {
         #expect(NotificationSettings.load(from: defaults).notificationsEnabled)
     }
 
-    @Test("defaults keep notifications off and badge/sound on")
-    func defaultsKeepNotificationsOffAndBadgeSoundOn() throws {
+    @Test("defaults keep notifications, badge, and sound on")
+    func defaultsKeepNotificationsOnAndBadgeSoundOn() throws {
         let defaults = try Self.makeDefaults()
         let settings = NotificationSettings.load(from: defaults)
 
-        #expect(settings.notificationsEnabled == false)
+        #expect(settings.notificationsEnabled == true)
         #expect(settings.badgePolicy == .inboxUnread)
         #expect(settings.badgeEnabled == true)
         #expect(settings.soundEnabled == true)
         #expect(settings.showPreviews == true)
+        #expect(settings.alertFilter == .allInbox)
         #expect(settings.accountOverrides.isEmpty)
         #expect(settings.quietHoursEnabled == false)
         #expect(settings.quietHoursStart == 22)
@@ -59,7 +60,8 @@ struct NotificationSettingsTests {
             ],
             quietHoursEnabled: true,
             quietHoursStart: 21,
-            quietHoursEnd: 8
+            quietHoursEnd: 8,
+            alertFilter: .primaryAndVIPs
         )
 
         settings.save(to: defaults)

@@ -346,6 +346,107 @@ struct NewMailNotificationPolicyTests {
         #expect(preview.receivedAt == fallbackDate)
     }
 
+    @Test("content payload groups notifications by threadID when present")
+    func contentPayloadGroupsByThreadID() {
+        let withThread = NewMailNotificationPolicy.contentPayload(
+            correspondent: Correspondent(name: "Alex", email: "alex@example.org"),
+            subject: "Re: Launch",
+            snippet: "Sounds good",
+            receivedAt: Self.date(hour: 11),
+            messageID: "m-2",
+            threadID: "thr-42",
+            accountID: "acct-1",
+            folderID: "INBOX",
+            folderName: "Inbox",
+            showPreviews: true,
+            playSound: true
+        )
+        let withoutThread = NewMailNotificationPolicy.contentPayload(
+            correspondent: Correspondent(name: "Alex", email: "alex@example.org"),
+            subject: "Solo",
+            snippet: "",
+            receivedAt: Self.date(hour: 11),
+            messageID: "m-3",
+            threadID: nil,
+            accountID: "acct-1",
+            folderID: "INBOX",
+            folderName: "Inbox",
+            showPreviews: true,
+            playSound: true
+        )
+
+        #expect(withThread.threadIdentifier == "brev.newMail.acct-1.thr-42")
+        #expect(withoutThread.threadIdentifier == "brev.newMail.acct-1")
+    }
+
+    @Test("alert filter matches All Inbox, People & VIPs, and VIPs only")
+    func alertFilterMatching() {
+        let vips = VIPSenderSettings(senders: [VIPSender(email: "boss@example.org")])
+        let sourceID = MailSourceID(accountID: "acct-1", mailboxID: "acct-1")
+        let vipHeader = MessageHeader(
+            id: "m-vip",
+            threadID: "t-1",
+            folderID: "INBOX",
+            from: Correspondent(name: "Boss", email: "boss@example.org"),
+            subject: "Weekly newsletter recap",
+            snippet: "Quick note",
+            date: Self.date(hour: 9),
+            isRead: false
+        )
+        let directHeader = MessageHeader(
+            id: "m-person",
+            threadID: "t-2",
+            folderID: "INBOX",
+            from: Correspondent(name: "Clara", email: "clara@example.org"),
+            subject: "Coffee tomorrow?",
+            snippet: "Let me know what time works",
+            date: Self.date(hour: 10),
+            isRead: false
+        )
+        let newsletterHeader = MessageHeader(
+            id: "m-promo",
+            threadID: "t-3",
+            folderID: "INBOX",
+            from: Correspondent(name: "Shop", email: "deals@shop.example"),
+            subject: "Flash sale 50% off newsletter",
+            snippet: "Unsubscribe here",
+            date: Self.date(hour: 11),
+            isRead: false
+        )
+
+        #expect(NewMailNotificationPolicy.matchesAlertFilter(
+            .allInbox,
+            header: newsletterHeader,
+            sourceID: sourceID,
+            vipSettings: vips
+        ))
+        #expect(NewMailNotificationPolicy.matchesAlertFilter(
+            .primaryAndVIPs,
+            header: vipHeader,
+            sourceID: sourceID,
+            vipSettings: vips
+        ))
+        #expect(NewMailNotificationPolicy.matchesAlertFilter(
+            .primaryAndVIPs,
+            header: directHeader,
+            sourceID: sourceID,
+            vipSettings: vips
+        ))
+        #expect(!NewMailNotificationPolicy.matchesAlertFilter(
+            .primaryAndVIPs,
+            header: newsletterHeader,
+            sourceID: sourceID,
+            vipSettings: vips
+        ))
+        #expect(NewMailNotificationPolicy.matchesAlertFilter(.vipsOnly, header: vipHeader, sourceID: sourceID, vipSettings: vips))
+        #expect(!NewMailNotificationPolicy.matchesAlertFilter(
+            .vipsOnly,
+            header: directHeader,
+            sourceID: sourceID,
+            vipSettings: vips
+        ))
+    }
+
     private static func settings(notificationsEnabled: Bool = true) -> NotificationSettings {
         NotificationSettings(
             notificationsEnabled: notificationsEnabled,

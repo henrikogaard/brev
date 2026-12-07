@@ -981,6 +981,50 @@
         }
       }
     },
+    "Alert for": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsle for"
+          }
+        }
+      }
+    },
+    "Alert for direct messages and VIP senders, skipping newsletters and automated updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsle for direktemeldinger og VIP-avsendere, uten nyhetsbrev og automatiske oppdateringer."
+          }
+        }
+      }
+    },
+    "Alert for every new message arriving in Inbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsle for hver ny melding som kommer i innboksen."
+          }
+        }
+      }
+    },
+    "Alert only when a VIP sender emails you.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsle kun når en VIP-avsender sender deg e-post."
+          }
+        }
+      }
+    },
     "Alerts, sounds, and badges are enabled.": {
       "extractionState": "manual",
       "localizations": {
@@ -1021,6 +1065,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Alle vedlegg"
+          }
+        }
+      }
+    },
+    "All Inbox mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All e-post i innboksen"
           }
         }
       }
@@ -9997,6 +10052,17 @@
         }
       }
     },
+    "People & VIPs": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personer og VIP-er"
+          }
+        }
+      }
+    },
     "People browsing over connected contact sources with names, email addresses, organizations, and groups.": {
       "extractionState": "manual",
       "localizations": {
@@ -15430,6 +15496,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "VIP-avsendere lagres på denne enheten, og i iCloud hvis du synkroniserer innstillinger. Du kan også merke en avsender som VIP fra meldingshodet."
+          }
+        }
+      }
+    },
+    "VIPs only": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun VIP-er"
           }
         }
       }
