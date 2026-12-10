@@ -1,5 +1,9 @@
 # Worklog
 
+## 2026-12-10 — Operator handover draft
+
+Prepared the controller details for Ogard Labs AS in the policy, design reference and unreleased notes. Coordinate the effective date and publication with the Brev website after registration and handover.
+
 ## 2026-12-07 — Agent — Polish nested inline mail thread list hierarchy
 
 - Goal: Make expanded inline mail threads unmistakably nested and easy to scan on macOS and iOS (addressing flat indentation, unindented child unread dots, full-width child selection bar, missing expanded chevron when a child is selected, and missing end-of-thread separation).

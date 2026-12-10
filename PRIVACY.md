@@ -1,6 +1,6 @@
 # Privacy
 
-Brev does not send your account or mailbox data to Ogard Labs. We
+Brev does not send your account or mailbox data to Ogard Labs AS. We
 collect no app analytics, automatic crash reports, or usage statistics. The app
 contains no telemetry call paths or telemetry SDK artifacts in the
 generated app dependency graph.
@@ -439,7 +439,7 @@ platforms; only macOS also stops the loopback listener.
 **How Brev uses Google data:** Brev requests Google access to provide the
 Gmail, Calendar, Contacts, Tasks, and Drive features you choose. Requests
 go directly from the app to Google's APIs; account data is stored on your
-device as described below and in "Where Brev stores data." Ogard Labs does
+device as described below and in "Where Brev stores data." Ogard Labs AS does
 not receive a copy of your Google account content, sell it, or use it for
 advertising. If you explicitly invoke an AI feature on selected mail,
 that content goes directly to the AI endpoint you configured, subject to
@@ -1119,7 +1119,7 @@ provider's own synchronization settings apply.
 
 ## Your rights under GDPR
 
-- **Right of access / portability:** Ogard Labs has no central copy of
+- **Right of access / portability:** Ogard Labs AS has no central copy of
   your mailbox or app storage and cannot retrieve it from your device.
   You can view your data in Brev and use its mail export and settings
   backup features where supported. Your mail provider holds its own
@@ -1269,6 +1269,6 @@ notes. The current version of this document lives at
 
 ---
 
-**Data controller:** Ogard Labs.
+**Data controller:** Ogard Labs AS (Norwegian organisation number 938 990 948).
 **Contact:** `privacy@brevmail.eu`.
-**Last updated:** 27 September 2026.
+**Last updated:** 10 December 2026.
