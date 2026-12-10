@@ -907,18 +907,16 @@ struct OnDeviceThreadTriageStoreTests {
             ]
         )
 
-        // First pass caches snippet-only insight (body read #1 returns nil).
-        store.scheduleVisibleThreads(
-            ownerID: "list-race",
+        // Prime the snippet-only cache before starting the two overlapping scheduling passes.
+        let initial = try #require(await store.triageIfEligible(
             accountID: "acct-1",
-            threadGroups: [[header]],
+            headers: [header],
             folder: inbox,
             settings: enabledSettings,
             backend: backend,
             cachedBodyProvider: bodyProvider
-        )
-        let initialReady = try await waitUntil { store.insightsByKey[key] != nil }
-        #expect(initialReady)
+        ))
+        #expect(initial.summary == "Initial snippet summary.")
 
         // Second pass pauses inside cachedBody (read #2) after observing nil.
         await bodyProvider.pauseNextRead(onCall: 2)

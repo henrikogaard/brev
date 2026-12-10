@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- The privacy policy identifies Ogard Labs AS (Norwegian organisation number 938 990 948) as Brev’s operator and data controller. Privacy requests go to privacy@brevmail.eu.
+
 - Polished expanded inline mail thread lists on macOS and iOS so nested replies read unmistakably as grouped conversation items:
   - Added a continuous curved vertical thread connector rail descending from the expanded parent row's avatar (or unread-dot axis when avatars are hidden) with rounded `├─` / `╰─` branches into each nested child.
   - Indented nested child rows—including their unread indicator dots, smaller avatars, hover highlights, and rounded selection tiles—inside a unified subtly recessed container to the right of the connector rail, removing the legacy full-width leading selection bar on child rows.
