@@ -78,6 +78,43 @@ struct TodayPageSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("Show all opens the chosen conversation after its sheet dismisses")
+    func chooseFromFullList() async throws {
+        let person = Correspondent(name: "Sender", email: "sender@example.test")
+        let source = MailSourceID(accountID: "demo", mailboxID: "mail")
+        var digest = TodayDigest()
+        digest.waitingOnYou = (1 ... 7).map { number in
+            let id = String(number)
+            let header = MessageHeader(id: id, threadID: id, folderID: "inbox", from: person,
+                                       subject: "Conversation \(number)", snippet: "", date: .now)
+            return TodayDigest.Row(sourceID: source, header: header, person: person)
+        }
+        digest.waitingOnYouCount = digest.waitingOnYou.count
+        var opened: [String] = []
+        let view = TodayPageView(displayName: nil, refreshKey: 0, load: { digest },
+                                 onOpen: { opened.append($0.header.id) }, onAsk: nil, preloaded: digest)
+            .frame(width: 640, height: 600).brevTheme(.brevMonoDark)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        let showAll = try await MailHostedControl.element(in: window, containing: "Show all 7", role: .button)
+        #expect(showAll.press())
+        for _ in 0 ..< 100 where window.attachedSheet == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let sheet = try #require(window.attachedSheet)
+        let row = try await MailHostedControl.element(in: sheet, containing: "Conversation 7", role: .button)
+        #expect(row.press())
+        for _ in 0 ..< 100 where opened.isEmpty || window.attachedSheet != nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(opened == ["7"])
+        #expect(window.attachedSheet == nil)
+    }
+
     @Test("summary sentence reads naturally for empty and busy days")
     func summary() {
         var digest = TodayDigest()

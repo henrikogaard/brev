@@ -85,7 +85,8 @@ jobs:
   # the iOS Simulator job below.
   test:
     runs-on: macos-15
-    timeout-minutes: 30
+    # BrevMail compiles and tests both Debug and Release on a cold runner.
+    timeout-minutes: ${{ matrix.package == 'BrevMail' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:

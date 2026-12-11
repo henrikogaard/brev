@@ -28,6 +28,7 @@ final class GoogleDriveSaveModel {
         case picking(accessToken: String)
         case working
         case retry
+        case payloadUnavailable
         case uploading
         case conflict(GoogleDriveClient.File)
         case finished
@@ -355,7 +356,7 @@ final class GoogleDriveSaveModel {
         guard lifetime.isCurrent(token), isValid() else { return }
         guard let filename = payload.filename, payload.isStaged else {
             guard lifetime.isCurrent(token) else { return }
-            errorMessage = GoogleDriveSaveError.payloadUnavailable.errorDescription
+            publish(GoogleDriveSaveError.payloadUnavailable, token: token)
             return
         }
         guard let files else {
@@ -554,6 +555,10 @@ final class GoogleDriveSaveModel {
             return
         }
         if let error = error as? GoogleDriveSaveError {
+            if error == .payloadUnavailable {
+                phase = .payloadUnavailable
+                pickerOperationToken = nil
+            }
             errorMessage = error.errorDescription
         } else {
             errorMessage = Self.genericSaveFailure

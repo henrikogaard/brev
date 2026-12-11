@@ -50,7 +50,7 @@ struct HTMLBodyDocumentTests {
         let longLine = String(repeating: "0123456789", count: 24)
         let html = """
         <p id="intro">Order confirmation</p>
-        <table style="width:100%"><tr><th>Item</th><th>Total</th></tr>
+        <table style="width:100%"><tr><th id="itemHeading">Item</th><th id="priceHeading" align="right">Total</th></tr>
         <tr><td>Notebook</td><td id="total" align="right">42.00</td></tr></table>
         <pre id="log"><code>  receipt    processed
         \(longLine)</code></pre>
@@ -73,12 +73,14 @@ struct HTMLBodyDocumentTests {
           return [document.getElementById('intro').clientWidth < document.body.clientWidth,
                   log.scrollWidth > log.clientWidth && getComputedStyle(log).overflowX === 'auto',
                   document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-                  getComputedStyle(document.getElementById('total')).textAlign.endsWith('right')];
+                  getComputedStyle(document.getElementById('total')).textAlign.endsWith('right'),
+                  ['start', 'left'].includes(getComputedStyle(document.getElementById('itemHeading')).textAlign),
+                  getComputedStyle(document.getElementById('priceHeading')).textAlign.endsWith('right')];
         })()
         """
         for _ in 0 ..< 200 {
             if let checks = try? await store.webView.evaluateJavaScript(check) as? [Bool] {
-                #expect(checks == [true, true, true, true])
+                #expect(checks == [true, true, true, true, true, true])
                 return
             }
             try await Task.sleep(for: .milliseconds(50))

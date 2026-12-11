@@ -441,6 +441,7 @@ struct RecipientSuggestionList: View {
             RoundedRectangle(cornerRadius: BrevRadius.sm)
                 .fill(theme.bgSecondary.color)
         )
+        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
         .overlay(
             RoundedRectangle(cornerRadius: BrevRadius.sm)
                 .stroke(theme.border.color.opacity(0.7), lineWidth: 1)

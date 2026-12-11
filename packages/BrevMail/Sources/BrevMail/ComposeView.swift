@@ -302,7 +302,7 @@ public struct ComposeView: View {
     @State private var ccInputText = ""
     @State private var bccInputText = ""
     @State private var recipientSuggestions: [ComposeRecipientField: [RecipientAutocompleteSuggestion]] = [:]
-    @State private var recipientLookupTask: Task<Void, Never>?
+    @State private var recipientLookupTasks: [ComposeRecipientField: Task<Void, Never>] = [:]
     @State private var showCc = false
     @State private var showBcc = false
     @State private var showFrom = false
@@ -852,7 +852,9 @@ public struct ComposeView: View {
                 cancelDraftRestoration()
                 cancelAutoSaveDraftTask()
                 pendingUndoSendTask?.cancel()
-                recipientLookupTask?.cancel()
+                for task in recipientLookupTasks.values {
+                    task.cancel()
+                }
             }
             .onChange(of: autoSaveFingerprint) {
                 scheduleAutoSaveAfterInactivity()
@@ -2608,21 +2610,23 @@ public struct ComposeView: View {
     }
 
     private func clearRecipientSuggestions(for field: ComposeRecipientField) {
+        recipientLookupTasks.removeValue(forKey: field)?.cancel()
         recipientSuggestions[field] = []
     }
 
     private func updateRecipientSuggestions(for field: ComposeRecipientField, query: String) {
-        recipientLookupTask?.cancel()
-        clearRecipientSuggestions(for: field)
+        recipientLookupTasks.removeValue(forKey: field)?.cancel()
         guard let lookupQuery = ComposeRecipientAutocomplete.query(
             text: query,
             sourceID: activeComposeSourceID
-        ) else { return }
-        let existingRecipients = recipients(for: field)
+        ) else {
+            clearRecipientSuggestions(for: field)
+            return
+        }
         let recentRecipientLookup = RecentRecipientLookup.shared
         let provider = selectedComposeBackend.extensionService(ContactLookupProviding.self)
         let usesAppleContacts = RecipientSuggestionSettings.load().useAppleContacts
-        recipientLookupTask = Task { @MainActor in
+        recipientLookupTasks[field] = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
@@ -2633,11 +2637,17 @@ public struct ComposeView: View {
                 )
                 guard !Task.isCancelled else { return }
 
-                func publish(_ candidates: [RecipientAutocompleteCandidate]) {
-                    guard !Task.isCancelled, activeComposeSourceID == lookupQuery.sourceID else { return }
-                    recipientSuggestions[field] = ComposeRecipientAutocomplete.suggestions(
-                        from: candidates, existingRecipients: existingRecipients
-                    )
+                func publish(_ candidates: [RecipientAutocompleteCandidate], isFinal: Bool) {
+                    let liveInput = switch field {
+                    case .to: toInputText
+                    case .cc: ccInputText
+                    case .bcc: bccInputText
+                    }
+                    guard !Task.isCancelled, let rows = ComposeRecipientAutocomplete.updatedSuggestions(
+                        for: lookupQuery, input: liveInput, sourceID: activeComposeSourceID,
+                        candidates: candidates, recipients: recipients(for: field), isFinal: isFinal
+                    ) else { return }
+                    recipientSuggestions[field] = rows
                 }
                 var candidates = recentRecipients.map { recipient in
                     RecipientAutocompleteCandidate(
@@ -2650,7 +2660,7 @@ public struct ComposeView: View {
                         source: .recentRecipients
                     )
                 }
-                publish(candidates)
+                publish(candidates, isFinal: !usesAppleContacts && provider == nil)
                 if usesAppleContacts {
                     let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
                     guard !Task.isCancelled else { return }
@@ -2658,7 +2668,7 @@ public struct ComposeView: View {
                         RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
                     }
                     candidates.insert(contentsOf: contacts, at: 0)
-                    publish(candidates)
+                    publish(candidates, isFinal: provider == nil)
                 }
                 if let provider {
                     let providerCandidates = await ComposeRecipientAutocomplete.providerCandidates {
@@ -2666,7 +2676,7 @@ public struct ComposeView: View {
                     }
                     guard !Task.isCancelled else { return }
                     candidates += providerCandidates
-                    publish(candidates)
+                    publish(candidates, isFinal: true)
                 }
             } catch {
                 if !Task.isCancelled {
@@ -5597,6 +5607,10 @@ public struct ComposeView: View {
         )
         signMessage = updatedMode.requiresSigning
         encryptMessage = updatedMode.requiresEncryption
+        for task in recipientLookupTasks.values {
+            task.cancel()
+        }
+        recipientLookupTasks.removeAll()
         recipientSuggestions = [:]
         currentSignatureContext = nil
         applySignatureSelection(nil)

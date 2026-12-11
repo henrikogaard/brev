@@ -13,7 +13,7 @@
 - **Two-way People / Updates split:** The inbox separates mail from real people (**People**) from receipts, notifications, and newsletters (**Updates**), plus an **All** tab with live unread/total counts.
 - **Deterministic local classification:** Uses local signals (`List-Unsubscribe`, `Precedence: bulk`, no-reply addresses, transactional patterns, and reply history) with remembered per-sender overrides ("Move sender to People / Updates").
 - **Updates sender bundling:** Multiple messages from the same automated sender fold into an expandable sender bundle with one-click undoable Archive.
-- **Subscriptions view:** Metadata reads are batched by source and shared across folder memberships. The dedicated sidebar mailbox is built locally from cached `List-Unsubscribe` headers (`CachedListUnsubscribeProviding`), showing one row per newsletter sender with message count, last received date, undoable **Archive all**, and explicitly confirmed **Unsubscribe** (RFC 8058 One-Click POST, browser URL, or `mailto:` draft—never triggered automatically).
+- **Subscriptions view:** Metadata reads are batched by source and shared across folder memberships. The file-backed IMAP adapter checks candidate IDs in a single traversal of each relevant account cache directory. The dedicated sidebar mailbox is built locally from cached `List-Unsubscribe` headers (`CachedListUnsubscribeProviding`), showing one row per newsletter sender with message count, last received date, undoable **Archive all**, and explicitly confirmed **Unsubscribe** (RFC 8058 One-Click POST, browser URL, or `mailto:` draft—never triggered automatically).
 
 ## Plain-Language Search & Query Chips
 

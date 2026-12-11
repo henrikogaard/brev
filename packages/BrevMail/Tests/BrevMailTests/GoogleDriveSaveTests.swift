@@ -24,7 +24,7 @@ struct GoogleDriveSaveTests {
         let payload = GoogleDriveStagedPayload(filename: "note.txt", mimeType: "text/plain", fileURL: url)
         #expect(payload.isStaged)
         #expect(payload.bytes == nil)
-        await #expect(throws: (any Error).self) { try await payload.uploadBytes() }
+        await #expect(throws: GoogleDriveSaveError.payloadUnavailable) { try await payload.uploadBytes() }
         let bytes = Data("note".utf8)
         try bytes.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -32,6 +32,24 @@ struct GoogleDriveSaveTests {
         payload.clear()
         #expect(!payload.isStaged)
         #expect(payload.fileURL == nil)
+    }
+
+    @Test("a missing staged file closes the picker and asks for a fresh save")
+    func missingStagedFileEndsPicker() async {
+        let payload = GoogleDriveStagedPayload(filename: "note.txt", mimeType: "text/plain",
+                                               fileURL: FileManager.default.temporaryDirectory
+                                                   .appendingPathComponent(UUID().uuidString))
+        let files = RecordingDriveFiles(metadata: .init(id: "new", name: "note.txt", mimeType: "text/plain"))
+        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: Self.enabledFeature())
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        model.pickedFolder(.init(id: "folder", name: "Folder", mimeType: "application/vnd.google-apps.folder", isFolder: true),
+                           pickerToken: model.pickerOperationToken)
+        await waitUntil { model.errorMessage != nil }
+        #expect(model.phase == .payloadUnavailable)
+        #expect(model.errorMessage == GoogleDriveSaveError.payloadUnavailable.errorDescription)
+        #expect(model.pickerOperationToken == nil)
+        #expect(await files.counts().create == 0)
     }
 
     @Test("folder picks must be non-empty folders")

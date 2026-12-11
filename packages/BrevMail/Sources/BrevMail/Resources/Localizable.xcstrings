@@ -14422,6 +14422,17 @@
         }
       }
     },
+    "%@, Show all %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, vis alle %2$lld"
+          }
+        }
+      }
+    },
     "Show all %lld": {
       "extractionState": "manual",
       "localizations": {

@@ -52,6 +52,7 @@ struct TodayPageView: View {
     }
 
     @State private var expandedSection: Section?
+    @State private var pendingOpenRow: TodayDigest.Row?
     @State private var digest: TodayDigest?
     @State private var followUpRefreshRevision = 0
 
@@ -133,7 +134,11 @@ struct TodayPageView: View {
             .padding(.vertical, BrevSpacing.xxl)
             .frame(maxWidth: .infinity)
         }
-        .sheet(item: $expandedSection) { section in
+        .sheet(item: $expandedSection, onDismiss: {
+            guard let row = pendingOpenRow else { return }
+            pendingOpenRow = nil
+            onOpen(row)
+        }) { section in
             let waiting = section == .waitingOnYou
             let rows = (waiting ? digest?.waitingOnYou : digest?.youreWaitingOn) ?? []
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
@@ -141,6 +146,7 @@ struct TodayPageView: View {
                     Text(waiting ? String(localized: "Waiting on you", bundle: .module)
                         : String(localized: "You're waiting on", bundle: .module))
                         .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
                     Spacer()
                     Button(String(localized: "Done", bundle: .module)) { expandedSection = nil }
                         .keyboardShortcut(.cancelAction)
@@ -155,6 +161,7 @@ struct TodayPageView: View {
             #if os(macOS)
                 .frame(minWidth: 400, minHeight: 320)
             #endif
+                .brevSheetAppearance(theme)
         }
         .scrollContentBackground(.hidden)
         .task(id: "\(refreshKey)-\(followUpRefreshRevision)") {
@@ -252,6 +259,7 @@ struct TodayPageView: View {
             if rows.count > TodayDigestBuilder.rowLimit {
                 Button(String(localized: "Show all \(count)", bundle: .module)) { expandedSection = group }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel(Text("\(title), Show all \(count)", bundle: .module))
             }
         }
     }
@@ -259,8 +267,12 @@ struct TodayPageView: View {
     private func rowView(_ row: TodayDigest.Row) -> some View {
         let person = row.person
         return Button {
-            expandedSection = nil
-            onOpen(row)
+            if expandedSection != nil {
+                pendingOpenRow = row
+                expandedSection = nil
+            } else {
+                onOpen(row)
+            }
         } label: {
             HStack(spacing: BrevSpacing.md) {
                 Text(verbatim: InitialsAvatar.initials(displayName: person.name, email: person.email))

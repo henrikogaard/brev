@@ -54,9 +54,9 @@ final class GoogleDriveStagedPayload {
     func uploadBytes() async throws -> Data {
         if let bytes { return bytes }
         guard let url = fileURL else { throw GoogleDriveSaveError.payloadUnavailable }
-        let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
+        let result = await Task.detached { Result { try Data(contentsOf: url, options: .mappedIfSafe) } }.value
         guard fileURL == url, !Task.isCancelled else { throw CancellationError() }
-        return data
+        return try result.mapError { _ in GoogleDriveSaveError.payloadUnavailable }.get()
     }
 
     func stage(

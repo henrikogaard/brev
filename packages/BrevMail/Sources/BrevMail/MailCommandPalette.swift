@@ -132,8 +132,8 @@ private struct MailCommandPaletteView: View {
                                     }
                                 }
                             } else {
-                                ForEach(matches.indices, id: \.self) { index in
-                                    paletteRow(matches[index], index: index)
+                                ForEach(ranking.filteredRows, id: \.entry.id) { item in
+                                    paletteRow(item.entry, index: item.index)
                                 }
                             }
                         }
@@ -229,12 +229,14 @@ final class MailPaletteRanking {
     private var query: String?
     private var matches: [MailPaletteEntry] = []
     private var sections: [MailPaletteSection] = []
+    private(set) var filteredRows: [(index: Int, entry: MailPaletteEntry)] = []
 
     func results(entries: [MailPaletteEntry], query: String) -> ([MailPaletteEntry], [MailPaletteSection]) {
         if self.query != query || !self.entries.sharesRetainedBuffer(with: entries) {
             matches = MailPaletteEntry.ranked(entries, for: query)
-            sections = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? MailPaletteEntry.groupedSections(from: matches) : []
+            let grouped = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            sections = grouped ? MailPaletteEntry.groupedSections(from: matches) : []
+            filteredRows = grouped ? [] : matches.enumerated().map { ($0.offset, $0.element) }
             self.query = query
             self.entries = entries
         }

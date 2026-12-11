@@ -93,11 +93,15 @@ public final class MailNavigationState {
     /// while nothing is open in the reading pane.
     public var selectedMessageID: MessageHeader.ID? {
         didSet {
+            if (oldValue == nil) != (selectedMessageID == nil) { hasSelectedMessage = selectedMessageID != nil }
             readerSelectionRevision &+= 1
             if oldValue != selectedMessageID { restoredSelectionHeader = nil }
             syncSelectedHeader()
         }
     }
+
+    /// Selection presence changes only when the reader opens or closes.
+    private(set) var hasSelectedMessage = false
 
     var readerExpansionSelectionID: MessageHeader.ID?
 
@@ -453,6 +457,7 @@ public final class MailNavigationState {
         self.selectedSourceID = selectedSourceID
         self.selectedFolderID = selectedFolderID
         self.selectedMessageID = selectedMessageID
+        hasSelectedMessage = selectedMessageID != nil
         readerExpansionSelectionID = selectedMessageID
         searchFreeText = searchText
         hasActiveSearch = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

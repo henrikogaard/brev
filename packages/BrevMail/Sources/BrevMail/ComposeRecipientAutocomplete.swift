@@ -65,6 +65,16 @@ enum ComposeRecipientAutocomplete {
         return Array(rows.prefix(maxSuggestions - 1)) + [selected]
     }
 
+    /// A stale response or an empty intermediate source leaves the current menu in place.
+    static func updatedSuggestions(
+        for request: ContactLookupQuery, input: String, sourceID: MailSourceID,
+        candidates: [RecipientAutocompleteCandidate], recipients: [String], isFinal: Bool
+    ) -> [RecipientAutocompleteSuggestion]? {
+        guard query(text: input, sourceID: sourceID) == request else { return nil }
+        let rows = suggestions(from: candidates, existingRecipients: recipients)
+        return isFinal || !rows.isEmpty ? rows : nil
+    }
+
     static func shouldLookup(_ query: String) -> Bool {
         query.trimmingCharacters(in: .whitespacesAndNewlines).count >= minimumQueryLength
     }

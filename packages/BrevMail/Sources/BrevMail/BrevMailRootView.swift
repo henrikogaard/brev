@@ -260,7 +260,7 @@ public struct BrevMailRootView: View {
         MailContextColumnVisibility.isPresented(
             requested: isMailContextColumnPresented,
             showsChat: mailContextTab == .chat,
-            hasMessage: navigation.selectedMessageID != nil
+            hasMessage: navigation.hasSelectedMessage
         )
     }
 

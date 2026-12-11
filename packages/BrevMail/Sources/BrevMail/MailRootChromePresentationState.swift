@@ -226,6 +226,7 @@ struct MailSyncRetryNotice: View {
     let notice: ImportProgressBannerPresentation
     let accountName: String?
     let onRetry: () -> Void
+    @Environment(\.locale) private var locale
     @State private var showsDetails = false
 
     var body: some View {
@@ -239,12 +240,19 @@ struct MailSyncRetryNotice: View {
             .popover(isPresented: $showsDetails) {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     Text(accountName ?? notice.title).brevFont(.headline)
-                    if let message = notice.message { Text(message).textSelection(.enabled) }
+                    if let message = notice.message {
+                        Text(message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding()
-                .frame(idealWidth: 280)
+                .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
             }
-            Button(String(localized: "Retry", bundle: .module), action: onRetry)
+            Button(
+                String(localized: LocalizedStringResource("Retry", locale: locale, bundle: .atURL(Bundle.module.bundleURL))),
+                action: onRetry
+            )
+            .fixedSize()
+            .layoutPriority(1)
         }
         .buttonStyle(.borderless)
         .brevFont(.caption)

@@ -25,6 +25,40 @@ import Testing
 @Suite("Folder sidebar snapshots")
 @MainActor
 struct FolderSidebarSnapshotTests {
+    @Test("Bokmål Retry fits at the minimum sidebar width beside Settings")
+    func localizedRetryFits() async throws {
+        let title = "Synkronisering avbrutt"
+        var didRetry = false
+        let notice = ImportProgressBannerPresentation(
+            phase: .recoverableFailure, title: title, message: "Kvoten er midlertidig oppbrukt.",
+            style: .warning, showsDeterminateProgress: false, progressCompleted: nil, progressTotal: nil,
+            progressFraction: nil, action: .retry, accessibilityLabel: title
+        )
+        func retryWidth(in width: CGFloat) async throws -> CGFloat {
+            let view = FolderSidebar(navigation: MailNavigationState(), folders: [], sourceSections: [])
+                .sidebarChrome(onOpenAssistant: nil, onAddAccount: nil, footer: .init(
+                    identity: nil, status: .needsAttention, retryNotice: notice,
+                    onRetry: { didRetry = true }, onOpenSettings: {}
+                ))
+                .frame(width: width, height: 420).brevTheme(.brevMonoDark)
+                .environment(\.locale, .init(identifier: "nb_NO"))
+            let host = NSHostingController(rootView: view)
+            let window = NSWindow(contentViewController: host)
+            window.isReleasedWhenClosed = false
+            window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+            window.orderBack(nil)
+            defer { window.close() }
+            let retry = try await MailHostedControl.element(in: window, containing: "Prøv igjen", role: .button)
+            if width == 208 { #expect(retry.press()) }
+            return retry.width
+        }
+        let wide = try await retryWidth(in: 380)
+        let narrow = try await retryWidth(in: 208)
+        #expect(wide > 0)
+        #expect(narrow >= wide - 1)
+        #expect(didRetry)
+    }
+
     @Test("profiles show independently expanded mailbox groups", arguments: ["light", "dark"])
     func compactProfileScopes(_ mode: String) throws {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight

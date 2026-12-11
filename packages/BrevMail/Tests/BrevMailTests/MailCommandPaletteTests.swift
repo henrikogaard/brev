@@ -193,6 +193,8 @@ struct MailCommandPaletteTests {
         let filtered = ranking.results(entries: entries, query: "reply")
         #expect(filtered.1.isEmpty)
         #expect(filtered.0.first?.title == "Reply")
+        #expect(ranking.filteredRows.map(\.entry.id) == filtered.0.map(\.id))
+        #expect(ranking.filteredRows.map(\.index) == Array(filtered.0.indices))
         let titles = ranked.map(\.title)
 
         let newMessageIdx = try #require(titles.firstIndex(of: "New Message"))

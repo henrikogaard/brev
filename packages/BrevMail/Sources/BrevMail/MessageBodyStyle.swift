@@ -229,6 +229,7 @@ struct MessageBodyStyle: Equatable, Sendable {
         :where(\(dataTableHeaderCellSelector)){border-bottom:1px solid \(borderColorCSS);padding:6px 10px;\
         vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;\
         background:\(metadataBackgroundCSS)}\
+        :where(\(dataTableHeaderCellSelector)):where(:not([align])){text-align:inherit}\
         :where(\(dataTableCellSelector)){border-bottom:1px solid \(borderColorCSS);\
         padding:6px 10px;vertical-align:top;font-variant-numeric:tabular-nums}\
         h1{font-size:1.5em;margin:.6em 0 .35em}\

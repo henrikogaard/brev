@@ -17,8 +17,8 @@ import Testing
 
 @Suite("Gmail API native mutations")
 struct GmailAPIMutationTests {
-    @Test("subscription batch combines parsed bodies and payload-only headers in one cache read")
-    func cachedSubscriptionBatch() async throws {
+    @Test("subscription pages use bounded reads and can recover through scalar lookups", arguments: [false, true])
+    func cachedSubscriptionBatch(failBulk: Bool) async throws {
         let opt = ListUnsubscribeOptions.parse(listUnsubscribe: "<mailto:leave@example.org>", listUnsubscribePost: nil)
         let message = GmailMessage(id: "raw", threadID: "raw", labelIDs: ["INBOX"],
                                    payload: GmailMessagePart(headers: [
@@ -33,10 +33,12 @@ struct GmailAPIMutationTests {
         ))
         try await store.storeBody(MessageBody(messageID: "parsed", listUnsubscribe: opt), accountID: Self.account.id)
         let backend = GmailAPIBackend(account: Self.account, transport: client, store: store, client: client)
-        let options = await backend.cachedListUnsubscribe(for: ["raw", "parsed", "absent"],
+        await store.setFailCachedBodies(failBulk)
+        let ids = Set(["raw", "parsed"] + (0 ..< 128).map { "absent-\($0)" })
+        let options = await backend.cachedListUnsubscribe(for: ids,
                                                           sourceID: .init(accountID: Self.account.id, mailboxID: Self.account.id))
         #expect(options == ["raw": opt, "parsed": opt])
-        #expect(await store.cachedBodiesCallCount == 1)
+        #expect(await store.cachedBodiesCallCount == 3)
     }
 
     @Test("sets read/starred and preserves unrelated labels")
@@ -617,6 +619,8 @@ actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedR
     private(set) var accountScanCount = 0
     private(set) var newestCachedMessagesCallCount = 0
     private(set) var cachedBodiesCallCount = 0
+    private var failCachedBodies = false
+    func setFailCachedBodies(_ fail: Bool) { failCachedBodies = fail }
     private var beforeNextDeltaHook: (@Sendable () async throws -> Void)?
 
     init(base: InMemoryGmailAccountStore) {
@@ -742,6 +746,7 @@ actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedR
 
     func cachedBodies(accountID: String, messageIDs: [String]) async throws -> [String: MessageBody] {
         cachedBodiesCallCount += 1
+        if failCachedBodies { throw CocoaError(.fileReadUnknown) }
         return try await base.cachedBodies(accountID: accountID, messageIDs: messageIDs)
     }
 

@@ -16,6 +16,29 @@ import Testing
 
 @Suite("ComposeRecipientAutocomplete")
 struct ComposeRecipientAutocompleteTests {
+    @Test("late suggestion stages respect the live query, sender and committed addresses")
+    func progressiveLookup() throws {
+        let source = MailSourceID(accountID: "a", mailboxID: "a")
+        let other = MailSourceID(accountID: "b", mailboxID: "b")
+        let request = try #require(ComposeRecipientAutocomplete.query(text: "ad", sourceID: source))
+        let ada = RecipientAutocompleteCandidate(
+            result: ContactLookupResult(id: "ada", displayName: "Ada", email: "ada@example.org", sourceID: source),
+            source: .recentRecipients
+        )
+        func update(_ input: String, _ source: MailSourceID, _ candidates: [RecipientAutocompleteCandidate],
+                    recipients: [String] = [], final: Bool = false) -> [String]? {
+            ComposeRecipientAutocomplete.updatedSuggestions(for: request, input: input, sourceID: source,
+                                                            candidates: candidates, recipients: recipients, isFinal: final)?
+                .map(\.email)
+        }
+        #expect(update("ad", source, []) == nil)
+        #expect(update("ad", source, [ada]) == ["ada@example.org"])
+        #expect(update("", source, [ada], final: true) == nil)
+        #expect(update("ada", source, [ada], final: true) == nil)
+        #expect(update("ad", other, [ada], final: true) == nil)
+        #expect(update("ad", source, [ada], recipients: ["ADA@example.org"], final: true) == [])
+    }
+
     @Test("short queries do not trigger lookup")
     func shortQueriesDoNotTriggerLookup() {
         let sourceID = MailSourceID(accountID: "account", mailboxID: "mailbox")
