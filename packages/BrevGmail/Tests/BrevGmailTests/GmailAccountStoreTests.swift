@@ -674,6 +674,9 @@ struct GmailAccountStoreTests {
             #expect(Set((allMailPage1 + allMailPage2).map(\.id)) == ["m1", "m2", "m3"])
             #expect(allMailPage1.count == 2)
             #expect(allMailPage2.count == 1)
+            #expect(try await store.labelCounts(accountID: "acct-1") == counts)
+            try await store.apply(GmailStoreDelta(accountID: "acct-1", removedMessageIDs: ["m1"]))
+            #expect(try await store.labelCounts(accountID: "acct-1")["INBOX"] == GmailLabelCount(unread: 0, total: 1))
         }
     }
 

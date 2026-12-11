@@ -65,17 +65,6 @@ private extension View {
 }
 #endif
 
-@MainActor
-private final class ThreadCardTrackerMemo {
-    struct Key: Equatable {
-        let messageID: MessageHeader.ID
-        let bodyRevision: Int
-        let htmlUTF8Count: Int
-    }
-
-    var cached: (key: Key, count: Int)?
-}
-
 /// One expandable card in a `ThreadConversationView` conversation stack.
 ///
 /// Body is loaded lazily on first expansion and cached for the view's lifetime.
@@ -102,10 +91,10 @@ struct ThreadMessageCard: View {
 
     @State private var renderedBody: RenderedBody?
     @State private var renderedBodyRevision = 0
-    @State private var trackerMemo = ThreadCardTrackerMemo()
     @State private var renderedHTML: AttributedString?
     @State private var nativeHTMLImportGeneration = 0
     @State private var nativeHTMLImportRefreshPending = false
+    @State private var bodyLoadID: UUID?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var parsedInvite: ICSParser.ParsedEvent?
@@ -295,7 +284,6 @@ struct ThreadMessageCard: View {
                     ?? renderPool.checkoutWebViewStore(for: header.id)
             }
             syncRemoteContentPolicyFromDefaults()
-            guard !isLoading else { return }
             if renderedBody == nil {
                 await loadBody()
             } else {
@@ -651,7 +639,7 @@ struct ThreadMessageCard: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 // Keep the count visible if tracker removal leaves nothing to import.
                 MessageTrackerNote(
-                    trackerCount: memoizedTrackerCount(for: html),
+                    trackerCount: renderedBody?.htmlAnalysis.trackerCount ?? 0,
                     strippingEnabled: stripTrackingPixels
                 )
                 if let renderedHTML {
@@ -694,7 +682,7 @@ struct ThreadMessageCard: View {
                     remoteContentBlockedBanner
                 } else if allowRemoteContent {
                     MessageTrackerNote(
-                        trackerCount: memoizedTrackerCount(for: html),
+                        trackerCount: renderedBody?.htmlAnalysis.trackerCount ?? 0,
                         strippingEnabled: stripTrackingPixels
                     )
                 }
@@ -855,34 +843,25 @@ struct ThreadMessageCard: View {
         htmlRenderingModeOverride = htmlRenderingMode.toggled
     }
 
-    private func memoizedTrackerCount(for html: String) -> Int {
-        let key = ThreadCardTrackerMemo.Key(
-            messageID: header.id,
-            bodyRevision: renderedBodyRevision,
-            htmlUTF8Count: html.utf8.count
-        )
-        if let cached = trackerMemo.cached, cached.key == key {
-            return cached.count
-        }
-        let count = MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount
-        trackerMemo.cached = (key, count)
-        return count
-    }
-
     // MARK: - Body loading
 
     private func loadBody() async {
         let messageID = header.id
+        let requestID = UUID()
+        bodyLoadID = requestID
         nativeHTMLImportGeneration &+= 1
         let loadGeneration = nativeHTMLImportGeneration
         nativeHTMLImportRefreshPending = false
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if bodyLoadID == requestID { isLoading = false } }
         do {
             let raw = try await bodyWithReaderTimeout(for: messageID)
+            try Task.checkCancellation()
             let rendered = await bodyRenderer.render(raw)
+            try Task.checkCancellation()
             let resolved = await resolvingInlineCIDImages(in: rendered)
+            try Task.checkCancellation()
             guard nativeHTMLImportGeneration == loadGeneration, header.id == messageID else { return }
             renderedBody = resolved
             renderedBodyRevision &+= 1
@@ -896,7 +875,7 @@ struct ThreadMessageCard: View {
         } catch is CancellationError {
             // Task cancelled — normal during scroll off-screen.
         } catch {
-            errorMessage = error.localizedDescription
+            if !Task.isCancelled, bodyLoadID == requestID { errorMessage = error.localizedDescription }
         }
     }
 
@@ -938,7 +917,7 @@ struct ThreadMessageCard: View {
         ) {
         case .attributedHTML(let html):
             // This path runs with remote content allowed (or none present).
-            let importHTML = MessageHTMLImportPolicy.prepareForNativeImport(
+            let importHTML = await MessageHTMLImportPolicy.prepareForReaderImport(
                 html,
                 stripTrackingPixels: request.stripTrackingPixels
             )
@@ -979,7 +958,7 @@ struct ThreadMessageCard: View {
             }
         )
         guard resolvedHTML != rendered.html else { return rendered }
-        return rendered.replacingHTML(resolvedHTML)
+        return await bodyRenderer.replacingHTML(in: rendered, with: resolvedHTML)
     }
 
     private func syncRemoteContentPolicyFromDefaults() {

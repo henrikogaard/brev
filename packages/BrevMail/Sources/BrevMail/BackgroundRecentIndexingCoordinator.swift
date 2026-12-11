@@ -331,6 +331,11 @@ public final class BackgroundRecentIndexingCoordinator {
         await task.value
     }
 
+    /// Waits for the currently scheduled pass without starting or replacing it.
+    func waitForActivePass() async {
+        await activeTask?.value
+    }
+
     // MARK: - Private execution
 
     private func startPassIfIdle() {

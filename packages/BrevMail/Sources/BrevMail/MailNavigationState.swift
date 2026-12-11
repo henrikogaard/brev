@@ -300,7 +300,8 @@ public final class MailNavigationState {
     /// headers from the backend. Cleared when the folder changes.
     public var currentFolderHeaders: [MessageHeader] {
         didSet {
-            if !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
+            if !isUpdatingHeaderMetadata,
+               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
             let nonEmpty = !currentFolderHeaders.isEmpty
             if nonEmpty != hasCurrentFolderHeaders {
                 hasCurrentFolderHeaders = nonEmpty
@@ -318,6 +319,8 @@ public final class MailNavigationState {
     /// with `first(where:)`). The reader reads `selectedHeader` several times
     /// per render; a linear scan of a 10k-message folder each time added up.
     @ObservationIgnored private var headerIndexByIDCache: [MessageHeader.ID: Int]?
+
+    @ObservationIgnored private var isUpdatingHeaderMetadata = false
 
     private func currentFolderIndex(of id: MessageHeader.ID) -> Int? {
         if headerIndexByIDCache == nil {
@@ -885,11 +888,26 @@ public final class MailNavigationState {
     /// optimistic updates (mark read, toggle flag) so the list
     /// reflects the change without re-fetching.
     public func updateHeader(id: MessageHeader.ID, _ mutate: (inout MessageHeader) -> Void) {
-        guard let index = currentFolderIndex(of: id) else {
-            return
+        updateHeaders(ids: [id], mutate)
+    }
+
+    /// Publishes a batch once and reuses the position index when the IDs stay the same.
+    func updateHeaders(ids: Set<MessageHeader.ID>, _ mutate: (inout MessageHeader) -> Void) {
+        guard !ids.isEmpty else { return }
+        var updated = currentFolderHeaders
+        var changed = false
+        var preservesIDs = true
+        for id in ids {
+            guard let index = currentFolderIndex(of: id) else { continue }
+            mutate(&updated[index])
+            changed = true
+            if updated[index].id != id { preservesIDs = false }
+            if restoredSelectionHeader?.id == id { restoredSelectionHeader = updated[index] }
         }
-        mutate(&currentFolderHeaders[index])
-        if restoredSelectionHeader?.id == id { restoredSelectionHeader = currentFolderHeaders[index] }
+        guard changed else { return }
+        isUpdatingHeaderMetadata = preservesIDs
+        defer { isUpdatingHeaderMetadata = false }
+        currentFolderHeaders = updated
     }
 
     /// Applies an optimistic update only to the reader's owning source.

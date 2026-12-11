@@ -6438,22 +6438,26 @@ public struct BrevMailRootView: View {
             fallbackFolders: folders,
             settings: settings
         )
-        for target in targets {
-            guard let backend = connectedBackend(forAccountID: target.accountID) else { continue }
+        for (sourceID, folders) in Dictionary(grouping: targets, by: \.sourceID) {
+            guard !Task.isCancelled, let backend = connectedBackend(forAccountID: sourceID.accountID) else { continue }
             if let reporter = backend.extensionService(SyncHealthReporting.self) {
-                let health = await reporter.syncHealth(for: target.sourceID)
-                guard MailRetentionSweepPlan.shouldApplyRetention(syncHealth: health) else {
-                    continue
+                let health = await reporter.syncHealth(for: sourceID)
+                guard MailRetentionSweepPlan.shouldApplyRetention(syncHealth: health) else { continue }
+            }
+            let pinned = MessageOfflineRetentionOverrideStore().keptOfflineMessageIDs(forSource: sourceID)
+            if let batch = backend.extensionService(SourceRetentionApplying.self) {
+                let policies = Dictionary(uniqueKeysWithValues: folders.map {
+                    ($0.folderID, FolderBodyRetention(days: $0.retentionDays, keepsBodies: $0.keepsBodies))
+                })
+                try? await batch.applyRetention(policies: policies, sourceID: sourceID, keepingMessageIDs: pinned)
+            } else {
+                for target in folders {
+                    try? await backend.applyRetention(
+                        folderID: target.folderID, sourceID: sourceID, retentionDays: target.retentionDays,
+                        keepsBodies: target.keepsBodies, keepingMessageIDs: pinned
+                    )
                 }
             }
-            try? await backend.applyRetention(
-                folderID: target.folderID,
-                sourceID: target.sourceID,
-                retentionDays: target.retentionDays,
-                keepsBodies: target.keepsBodies,
-                keepingMessageIDs: MessageOfflineRetentionOverrideStore()
-                    .keptOfflineMessageIDs(forSource: target.sourceID)
-            )
         }
     }
 

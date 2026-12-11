@@ -17,6 +17,95 @@ import Testing
 
 @Suite("MessageListRefreshMerge")
 struct MessageListRefreshMergeTests {
+    @Test("a response for an old folder load cannot satisfy the same cursor after a refresh")
+    func ignoresReusedCursorFromOldLoad() {
+        let first = MessageListPageRequest(folderID: "inbox", pageToken: "p2", folderLoadGeneration: 1)
+        let current = MessageListPageRequest(folderID: "inbox", pageToken: "p2", folderLoadGeneration: 2)
+        #expect(!MessageListPageResponsePolicy.canApplyPageResponse(request: first, activeRequest: current,
+                                                                    currentFolderID: "inbox", currentSearchText: ""))
+    }
+
+    @MainActor
+    @Test("a deep folder resumes at its tail after a first-page insertion or deletion", arguments: [true, false])
+    func resumesAfterChangedFirstPage(insertion: Bool) async throws {
+        func row(_ n: Int) -> MessageHeader { Self.makeHeader(
+            id: String(n),
+            subject: "",
+            date: Date(timeIntervalSince1970: Double(-n))
+        ) }
+        let previous = (1 ... 10).map(row)
+        let current = (insertion ? [0] + Array(1 ... 14) : Array(2 ... 14)).map(row)
+        let oldIDs = Set(previous.prefix(2).map(\.id))
+        let first = Array(current.prefix(2))
+        #expect(MessageListRefreshMerge.refreshBoundary(sameFolder: true, paged: true, previousIDs: oldIDs,
+                                                        refreshedIDs: Set(first.map(\.id)), previousToken: "2",
+                                                        refreshedToken: "2"))
+        let displaced = oldIDs.intersection(current[2 ..< 4].map(\.id))
+        let merged = MessageListRefreshMerge.headers(refreshedFirstPage: first, previousLoadedHeaders: previous,
+                                                     previousFirstPageHeaderIDs: oldIDs.subtracting(displaced),
+                                                     isSameFolder: true)
+        var requests: [Int] = []
+        let page = try await MessageListRefreshMerge
+            .olderPage(start: "8", knownIDs: Set(merged.map(\.id)), visited: []) { token in
+                let offset = try #require(Int(token))
+                requests.append(offset)
+                return (Array(current.dropFirst(offset).prefix(2)), String(offset + 2))
+            }
+        #expect(requests.count <= 2)
+        #expect(requests.first == 8)
+        #expect((merged + page.headers).map(\.id) == current.prefix(merged.count + page.headers.count).map(\.id))
+        #expect(page.headers.contains { $0.id == "11" })
+    }
+
+    @MainActor
+    @Test("a deep cursor detached by repeated deletions replays from the refreshed boundary", arguments: [false, true])
+    func cumulativeDeletions(rejectsOldCursor: Bool) async throws {
+        let mailbox = (61 ... 300).map { Self.makeHeader(id: String($0), subject: "", date: .distantPast) }
+        let visible = Array(mailbox.prefix(90))
+        var calls: [Int] = []
+        func fetch(_ token: String) throws -> (headers: [MessageHeader], nextPageToken: String?) {
+            let offset = try #require(Int(token))
+            calls.append(offset)
+            if rejectsOldCursor, calls == [100] { throw PageError.invalidCursor }
+            return (Array(mailbox.dropFirst(offset).prefix(50)), String(offset + 50))
+        }
+        let page = try await MessageListRefreshMerge.olderPage(start: "100", knownIDs: Set(visible.map(\.id)), visited: [],
+                                                               fallbackStart: "50", fetch: fetch)
+        #expect(calls == [100, 50])
+        #expect((visible + page.headers).map(\.id) == mailbox.prefix(100).map(\.id))
+        #expect(page.next == "100")
+        let next = try await MessageListRefreshMerge.olderPage(
+            start: #require(page.next),
+            knownIDs: Set((visible + page.headers).map(\.id)),
+            visited: page.visited,
+            fetch: fetch
+        )
+        #expect(next.headers.map(\.id) == mailbox[100 ..< 150].map(\.id))
+    }
+
+    private enum PageError: Error { case invalidCursor }
+
+    @MainActor
+    @Test("overlap skipping has a request budget and detects cycles across continuations")
+    func boundedOverlap() async throws {
+        var calls: [String] = []
+        let next = ["a": "b", "b": "c", "c": "a"]
+        func fetch(_ token: String) -> (headers: [MessageHeader], nextPageToken: String?) {
+            calls.append(token)
+            return ([], next[token])
+        }
+        let first = try await MessageListRefreshMerge.olderPage(start: "a", knownIDs: [], visited: [], fetch: fetch)
+        #expect(calls == ["a", "b"])
+        let last = try await MessageListRefreshMerge.olderPage(
+            start: #require(first.next),
+            knownIDs: [],
+            visited: first.visited,
+            fetch: fetch
+        )
+        #expect(last.next == nil)
+        #expect(calls == ["a", "b", "c"])
+    }
+
     @Test("refreshed first page replaces matching headers and preserves loaded older headers")
     func refreshedFirstPagePreservesLoadedOlderHeaders() {
         let updatedNewest = Self.makeHeader(

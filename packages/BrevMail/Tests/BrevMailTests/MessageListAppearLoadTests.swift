@@ -20,6 +20,56 @@ import Testing
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    @Test("a paged folder refresh keeps displaced rows and removes a deleted first-page row", .timeLimit(.minutes(1)))
+    func pagedRefreshKeepsLoadedRows() async throws {
+        let list = HostedList(pageSize: 2)
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        list.backend.insertNewest("new")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["new", "a", "b", "c"])
+        list.backend.remove("a")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["new", "b", "c"])
+        #expect(list.backend.firstPageFetchCount == 3)
+    }
+
+    @Test("successive arrivals preserve displaced rows after an exhausted-folder recheck fails", .timeLimit(.minutes(1)))
+    func interruptedExhaustedRefresh() async throws {
+        let list = HostedList(pageSize: 2)
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        // Allow the boundary read inside a refresh. Fail scroll-triggered reads after the
+        // first page is published so they cannot repair a row the refresh itself dropped.
+        let navigation = list.navigation
+        list.backend.rejectOlderPage = { newest in navigation.currentFolderHeaders.first?.id == newest }
+        navigation.requestReload()
+        while list.backend.rejectedPageCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        list.backend.insertNewest("first")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["first", "a", "b", "c"])
+        list.backend.insertNewest("second")
+        list.navigation.requestReload()
+        while navigation.currentFolderHeaders.first?.id != "second" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(navigation.currentFolderHeaders.map(\.id) == ["second", "first", "a", "b", "c"])
+    }
+
+    @Test("refresh finds older mail moved into a fully loaded folder", .timeLimit(.minutes(1)))
+    func refreshExhaustedFolder() async throws {
+        let list = HostedList(pageSize: 2)
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        list.backend.appendOlder("d")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["a", "b", "c", "d"])
+        #expect(list.backend.firstPageFetchCount == 2)
+    }
+
     @Test("an appearance with empty search text fetches the first page once", .timeLimit(.minutes(1)))
     func appearFetchesFirstPageOnce() async throws {
         let list = HostedList()
@@ -88,7 +138,7 @@ private struct HostedList {
     let navigation = MailNavigationState()
     private let window: NSWindow
 
-    init(searchText: String = "") {
+    init(searchText: String = "", pageSize: Int? = nil) {
         let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
         let headers = ["a", "b", "c"].enumerated().map { index, id in
             MessageHeader(id: id, threadID: id, folderID: folder.id,
@@ -96,7 +146,7 @@ private struct HostedList {
                           subject: id, snippet: "", date: Date(timeIntervalSince1970: Double(300 - index)),
                           isRead: false)
         }
-        backend = FirstPageCountingBackend(folder: folder, headers: headers)
+        backend = FirstPageCountingBackend(folder: folder, headers: headers, pageSize: pageSize)
         let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
         navigation.selectedFolderID = folder.id
         navigation.selectedSourceID = source
@@ -144,20 +194,50 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     let account = BrevAccount(id: "counting", displayName: "Counting", emailAddress: "counting@example.org")
     let capabilities: BackendCapabilities = []
     private let folder: Folder
-    private let headers: [MessageHeader]
+    @MainActor private var headers: [MessageHeader]
+    private let pageSize: Int?
+    @MainActor var rejectOlderPage: (String?) -> Bool = { _ in false }
+    @MainActor private(set) var rejectedPageCount = 0
     @MainActor private(set) var firstPageFetchCount = 0
     @MainActor private(set) var searchCount = 0
 
-    init(folder: Folder, headers: [MessageHeader]) {
+    @MainActor init(folder: Folder, headers: [MessageHeader], pageSize: Int?) {
+        self.pageSize = pageSize
         self.folder = folder
         self.headers = headers
     }
 
+    @MainActor func insertNewest(_ id: String) {
+        headers.insert(MessageHeader(
+            id: id,
+            threadID: id,
+            folderID: folder.id,
+            from: Correspondent(email: "fixture@example.org"),
+            subject: id,
+            snippet: "",
+            date: Date(timeIntervalSince1970: (headers.first?.date.timeIntervalSince1970 ?? 0) + 1)
+        ), at: 0)
+    }
+
+    @MainActor func appendOlder(_ id: String) {
+        headers.append(MessageHeader(id: id, threadID: id, folderID: folder.id, from: Correspondent(email: "fixture@example.org"),
+                                     subject: id, snippet: "", date: Date(timeIntervalSince1970: 100)))
+    }
+
+    @MainActor func remove(_ id: String) { headers.removeAll { $0.id == id } }
+
     @MainActor
     func messages(in _: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
+        if pageToken != nil, rejectOlderPage(headers.first?.id) {
+            rejectedPageCount += 1
+            throw URLError(.networkConnectionLost)
+        }
         if pageToken == nil { firstPageFetchCount += 1 }
-        return (headers, nil)
+        guard let pageSize else { return (headers, nil) }
+        let start = pageToken.flatMap(Int.init) ?? 0
+        let page = Array(headers.dropFirst(start).prefix(pageSize))
+        return (page, start + pageSize < headers.count ? String(start + pageSize) : nil)
     }
 
     @MainActor

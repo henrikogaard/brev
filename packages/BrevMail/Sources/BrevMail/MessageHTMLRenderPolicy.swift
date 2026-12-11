@@ -35,6 +35,7 @@ struct MessageRemoteContentRenderState: Equatable, Sendable {
 enum MessageRemoteContentRenderPolicy {
     static func state(
         html: String,
+        report preparedReport: MessageRemoteContentAssetReport? = nil,
         senderEmail: String,
         useRichRenderer: Bool = true,
         allowRemoteContentDefault: Bool,
@@ -44,7 +45,7 @@ enum MessageRemoteContentRenderPolicy {
         loadOnce: Bool,
         policy: RemoteContentPolicy
     ) -> MessageRemoteContentRenderState {
-        let report = MessageRemoteContentDetector.remoteAssetReport(html)
+        let report = preparedReport ?? MessageRemoteContentDetector.remoteAssetReport(html)
         let hosts = report.hosts
         let hasRemoteAssets = report.hasRemoteAssets
         // Settings disables both automatic remote-image preferences while rich HTML

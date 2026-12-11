@@ -12,6 +12,28 @@
 
 import Foundation
 
+/// The body-cache policy for one folder in a source-wide retention pass.
+public struct FolderBodyRetention: Sendable {
+    /// Number of days to retain bodies, or nil for unlimited retention.
+    public let days: Int?
+    /// Whether bodies should be retained within the date window.
+    public let keepsBodies: Bool
+
+    /// Creates a policy from the user's folder retention settings.
+    public init(days: Int?, keepsBodies: Bool) {
+        self.days = days
+        self.keepsBodies = keepsBodies
+    }
+}
+
+/// Lets label-based stores apply all folder policies in one account scan.
+public protocol SourceRetentionApplying: BackendExtensionService {
+    /// Enforces the supplied policies, excluding user-pinned messages.
+    func applyRetention(
+        policies: [Folder.ID: FolderBodyRetention], sourceID: MailSourceID, keepingMessageIDs: Set<MessageHeader.ID>
+    ) async throws
+}
+
 /// Provider-neutral marker for authentication/setup errors that may be
 /// retried through a standards IMAP/XOAUTH2 connector when native APIs are
 /// unavailable or administrator-blocked.

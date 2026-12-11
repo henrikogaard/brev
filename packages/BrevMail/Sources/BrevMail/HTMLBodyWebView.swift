@@ -491,6 +491,11 @@ extension WebViewRepresentable: NSViewRepresentable {
         return webView
     }
 
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.cancelLoad()
+        if webView.navigationDelegate === coordinator { webView.navigationDelegate = nil }
+    }
+
     func updateNSView(_ webView: WKWebView, context: Context) {
         update(webView, coordinator: context.coordinator)
     }
@@ -501,6 +506,11 @@ extension WebViewRepresentable: UIViewRepresentable {
         let webView = store.webView
         configure(webView, coordinator: context.coordinator)
         return webView
+    }
+
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.cancelLoad()
+        if webView.navigationDelegate === coordinator { webView.navigationDelegate = nil }
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
@@ -521,12 +531,20 @@ extension WebViewRepresentable {
         var lastAllowRemote: Bool?
         var lastStripTrackingPixels: Bool?
         var lastStyle: MessageBodyStyle?
+        private var loadTask: Task<Void, Never>?
         private var loadGeneration = 0
         private var pendingRemeasureWorkItem: DispatchWorkItem?
         private var installedBlockerActive: Bool?
 
         init(parent: WebViewRepresentable) {
             self.parent = parent
+        }
+
+        func cancelLoad() {
+            loadGeneration &+= 1
+            loadTask?.cancel()
+            loadTask = nil
+            pendingRemeasureWorkItem?.cancel()
         }
 
         func load(
@@ -548,7 +566,8 @@ extension WebViewRepresentable {
             lastAllowRemote = allowRemoteContent
             lastStripTrackingPixels = stripTrackingPixels
             lastStyle = style
-            Task { [weak self, weak webView] in
+            loadTask?.cancel()
+            loadTask = Task { [weak self, weak webView] in
                 let blocker: WKContentRuleList?
                 if !allowRemoteContent,
                    let compiledBlocker = await HTMLBlocker.shared.list() {
@@ -564,28 +583,36 @@ extension WebViewRepresentable {
                     allowRemoteContent: allowRemoteContent,
                     blockerAvailable: blocker != nil
                 )
-                // Wrapping is pure string/regex work over the whole body;
-                // keep it off the main actor so paint isn't blocked on it.
-                let document = HTMLBodyDocument.wrap(
-                    plan.renderedBodyHTML(originalHTML: html, stripTrackingPixels: stripTrackingPixels),
-                    style: style
+                guard !Task.isCancelled else { return }
+                let document = await Self.prepareDocument(
+                    html,
+                    plan: plan,
+                    style: style,
+                    stripTrackingPixels: stripTrackingPixels
                 )
-                await MainActor.run {
-                    guard let self, self.loadGeneration == generation,
-                          let webView
-                    else { return }
-                    let wantsBlocker = blocker != nil
-                    if self.installedBlockerActive != wantsBlocker {
-                        let controller = webView.configuration.userContentController
-                        controller.removeAllContentRuleLists()
-                        if let blocker {
-                            controller.add(blocker)
-                        }
-                        self.installedBlockerActive = wantsBlocker
+                guard !Task.isCancelled, let document, let self, loadGeneration == generation,
+                      let webView, webView.navigationDelegate === self else { return }
+                let wantsBlocker = blocker != nil
+                if installedBlockerActive != wantsBlocker {
+                    let controller = webView.configuration.userContentController
+                    controller.removeAllContentRuleLists()
+                    if let blocker {
+                        controller.add(blocker)
                     }
-                    _ = webView.loadHTMLString(document, baseURL: nil)
+                    installedBlockerActive = wantsBlocker
                 }
+                _ = webView.loadHTMLString(document, baseURL: nil)
             }
+        }
+
+        // An asynchronous nonisolated function executes the CPU work outside WebKit's main actor.
+        private nonisolated static func prepareDocument(
+            _ html: String, plan: HTMLBodyLoadPlan, style: MessageBodyStyle, stripTrackingPixels: Bool
+        ) async -> String? {
+            guard !Task.isCancelled else { return nil }
+            let body = plan.renderedBodyHTML(originalHTML: html, stripTrackingPixels: stripTrackingPixels)
+            guard !Task.isCancelled else { return nil }
+            return HTMLBodyDocument.wrap(body, style: style)
         }
 
         func webView(

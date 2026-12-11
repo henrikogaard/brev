@@ -24,6 +24,10 @@ enum IMAPBackgroundRefreshPolicy {
 /// sender correspondence history, follow-up reconciliation) so callers never
 /// scan an entire folder with `limit: Int.max`.
 public protocol BoundedCachedHeaderProviding: BackendExtensionService {
+    /// Changes when cached messages in this folder are updated or removed, including off-page flag changes.
+    /// A nil revision requests full cache comparison on silent push wakes.
+    func cachedMutationRevision(in folder: Folder) async -> UInt64?
+
     /// Returns at most `limit` newest locally cached headers in `folder` for
     /// `sourceID` without connecting or performing network I/O. When `since` is
     /// non-nil, restricts results to headers dated on or after `since`.
@@ -36,6 +40,9 @@ public protocol BoundedCachedHeaderProviding: BackendExtensionService {
 }
 
 public extension BoundedCachedHeaderProviding {
+    /// Providers without mutation tracking retain the full-cache comparison.
+    func cachedMutationRevision(in _: Folder) async -> UInt64? { nil }
+
     /// Convenience overload with no date lower bound.
     func cachedMessageHeaders(
         in folder: Folder,
@@ -46,8 +53,36 @@ public extension BoundedCachedHeaderProviding {
     }
 }
 
+/// Per-folder counters for updates/removals. Backfill additions are classified using arrival watermarks.
+public struct CachedFolderMutationRevisions: Sendable {
+    private var revisions: [String: UInt64] = [:]
+
+    /// Starts with no observed mutations.
+    public init() {}
+
+    /// Records an event under the same isolation as its provider's cache publication.
+    public mutating func record(_ event: MailEvent) {
+        switch event {
+        case .messagesUpdated(let folderID, let ids), .messagesRemoved(let folderID, let ids):
+            if !ids.isEmpty { revisions[folderID, default: 0] &+= 1 }
+        default: break
+        }
+    }
+
+    /// Reads the current change counter for a folder.
+    public func revision(for folderID: String) -> UInt64 { revisions[folderID] ?? 0 }
+}
+
+/// Reads the IMAP delivery watermark independently of sender-supplied message dates.
+public protocol CachedInboxUIDProviding: BackendExtensionService {
+    /// Returns the largest cached UID, or nil for an empty Inbox.
+    func highestCachedUID(in folder: Folder) async throws -> UInt32?
+    /// Reads cached arrivals above the pre-refresh UID watermark.
+    func cachedHeaders(in folder: Folder, afterUID: UInt32) async throws -> [MessageHeader]
+}
+
 public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, MutationApplying, CachedMessageHeaderProviding,
-    BoundedCachedHeaderProviding,
+    BoundedCachedHeaderProviding, CachedInboxUIDProviding,
     SyncHealthReporting, SyncConflictReviewing, SyncHealthRepairing, MailboxBackgroundRefreshing,
     OutboxManaging, ScheduledSendEditing, ProgressiveMailSearching, CardDAVContactSyncSupporting, MessageLabelManaging,
     CachedConversationProviding, RelatedConversationLoading, LocalDraftAttachmentProviding, @unchecked Sendable {
@@ -829,9 +864,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     return
                 }
                 // Apply flag changes for messages already in cache.
-                if !result.changes.isEmpty {
+                if !uidValidityChanged, !result.changes.isEmpty {
                     await applyCONDSTOREFlagChanges(result.changes, folderID: folder.id, newHighestModSeq: result.highestModSeq)
-                } else if let newModSeq = result.highestModSeq {
+                } else if !uidValidityChanged, let newModSeq = result.highestModSeq {
                     await updateCachedHighestModSeq(newModSeq, folderID: folder.id)
                 }
                 // Fall through to full fetch so new messages are picked up.
@@ -3940,7 +3975,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return self as? Service
         case ObjectIdentifier(ProgressiveMailSearching.self):
             return self as? Service
-        case ObjectIdentifier(CachedMessageHeaderProviding.self),
+        case ObjectIdentifier(CachedInboxUIDProviding.self), ObjectIdentifier(CachedMessageHeaderProviding.self),
              ObjectIdentifier(BoundedCachedHeaderProviding.self),
              ObjectIdentifier(CachedMessageBodyProviding.self),
              ObjectIdentifier(CachedListUnsubscribeProviding.self):
@@ -3990,6 +4025,32 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     public func setContactLookupProvider(_ provider: (any ContactLookupProviding)?) {
         contactLookupProvider = provider
+    }
+
+    /// Observes updates to cached messages without opening another IMAP IDLE subscription.
+    public func cachedMutationRevision(in folder: Folder) async -> UInt64? {
+        await state.cachedMutationRevision(for: folder.id)
+    }
+
+    /// Reads the largest cached UID without materializing the indexed folder.
+    public func highestCachedUID(in folder: Folder) async throws -> UInt32? {
+        if let indexed = headerCache as? IndexedIMAPMailboxHeaderCache {
+            try await indexed.prepare(folderID: folder.id)
+            let header = try await indexed.index.selectIMAPHeaders(.highestUID, folderID: folder.id, account: account).first
+            return try header.flatMap { try UInt32(exactly: Self.messageReference(from: $0.id).uid) }
+        }
+        return await cachedHeaders(folderID: folder.id)?
+            .compactMap { try? UInt32(exactly: Self.messageReference(from: $0.id).uid) }.max()
+    }
+
+    /// Returns only locally cached headers with UIDs above the previous Inbox watermark.
+    public func cachedHeaders(in folder: Folder, afterUID: UInt32) async throws -> [MessageHeader] {
+        if let indexed = headerCache as? IndexedIMAPMailboxHeaderCache {
+            try await indexed.prepare(folderID: folder.id)
+            return try await indexed.index.selectIMAPHeaders(.newerUIDs(than: afterUID), folderID: folder.id, account: account)
+        }
+        return await cachedHeaders(folderID: folder.id)?
+            .filter { ((try? Self.messageReference(from: $0.id).uid) ?? 0) > afterUID } ?? []
     }
 
     public func cachedMessageHeader(
@@ -4915,44 +4976,37 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         folderID: Folder.ID,
         newHighestModSeq: UInt64?
     ) async {
+        // An unsolicited FETCH may repeat a UID. Its last flag set wins.
         let byUID = Dictionary(changes.map { ($0.uid, $0.flags) }, uniquingKeysWith: { _, newer in newer })
-        if await mutateIndexedHeaders(folderID: folderID, ids: Self.messageIDs(folderID: folderID, uids: Array(byUID.keys)),
-                                      transform: { header in
-                                          guard let ref = try? Self.messageReference(from: header.id),
-                                                let flags = byUID[ref.uid] else { return header }
-                                          let lower = flags.map { $0.lowercased() }
-                                          return Self.updatedHeader(Self.updatedHeader(header, isRead: lower.contains("\\seen")),
-                                                                    isFlagged: lower.contains("\\flagged"))
-                                      }) != nil {
+        func applyingFlags(to header: MessageHeader) -> MessageHeader {
+            guard let ref = try? Self.messageReference(from: header.id), let flags = byUID[ref.uid] else { return header }
+            let lower = flags.map { $0.lowercased() }
+            return Self.updatedHeader(Self.updatedHeader(header, isRead: lower.contains("\\seen")),
+                                      isFlagged: lower.contains("\\flagged"))
+        }
+
+        let changedIDs: [MessageHeader.ID]
+        if let indexedIDs = await mutateIndexedHeaders(
+            folderID: folderID,
+            ids: Self.messageIDs(folderID: folderID, uids: Array(byUID.keys)),
+            transform: applyingFlags
+        ) {
+            changedIDs = indexedIDs
             if let newHighestModSeq { await updateCachedHighestModSeq(newHighestModSeq, folderID: folderID) }
-            return
-        }
-        guard var snapshot = await cachedHeaderSnapshot(folderID: folderID) else { return }
-        // A server may emit more than one FETCH line for the same UID within one
-        // response (RFC 3501 §7.4.1 unsolicited updates / a flag change racing the
-        // CHANGEDSINCE fetch). `Dictionary(uniqueKeysWithValues:)` would TRAP on
-        // the duplicate; keep the last (newest modseq-ordered) flags instead.
-        let changesByUID = Dictionary(changes.map { ($0.uid, $0.flags) }, uniquingKeysWith: { _, newer in newer })
-        var changedHeaders: [MessageHeader] = []
-        snapshot.headers = snapshot.headers.map { header in
-            guard let ref = try? Self.messageReference(from: header.id),
-                  let newFlags = changesByUID[ref.uid] else { return header }
-            let rawFlagsLowered = newFlags.map { $0.lowercased() }
-            var updated = header
-            updated = Self.updatedHeader(updated, isRead: rawFlagsLowered.contains("\\seen"))
-            updated = Self.updatedHeader(updated, isFlagged: rawFlagsLowered.contains("\\flagged"))
-            if updated != header {
-                changedHeaders.append(updated)
+        } else {
+            guard var snapshot = await cachedHeaderSnapshot(folderID: folderID) else { return }
+            var changedHeaders: [MessageHeader] = []
+            snapshot.headers = snapshot.headers.map { header in
+                let updated = applyingFlags(to: header)
+                if updated != header { changedHeaders.append(updated) }
+                return updated
             }
-            return updated
+            if let newHighestModSeq { snapshot.highestModSeq = newHighestModSeq }
+            await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+            await localSearchIndex?.storeHeaders(changedHeaders, account: account)
+            changedIDs = changedHeaders.map(\.id)
         }
-        if let newModSeq = newHighestModSeq {
-            snapshot.highestModSeq = newModSeq
-        }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
-        // Only the touched headers need re-indexing; rewriting the whole
-        // folder into the search index made every flag delta O(folder).
-        await localSearchIndex?.storeHeaders(changedHeaders, account: account)
+        if !changedIDs.isEmpty { await state.emit(.messagesUpdated(folderID: folderID, messageIDs: changedIDs)) }
     }
 
     private func updateCachedHighestModSeq(_ newModSeq: UInt64, folderID: Folder.ID) async {
@@ -5227,6 +5281,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         } else {
             await localSearchIndex?.clearAccount(account)
         }
+        await state.recordCacheReset()
     }
 
     private func pendingMutationCount() async -> (count: Int, errorDescription: String?) {

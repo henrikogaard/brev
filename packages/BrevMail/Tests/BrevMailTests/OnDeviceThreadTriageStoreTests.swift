@@ -917,8 +917,8 @@ struct OnDeviceThreadTriageStoreTests {
             backend: backend,
             cachedBodyProvider: bodyProvider
         )
-        let initialReady = try await waitUntil { store.insightsByKey[key] != nil }
-        #expect(initialReady)
+        await store.waitForScheduledTriage(ownerID: "list-race", key: key)
+        try #require(store.insightsByKey[key]?.summary == "Initial snippet summary.")
 
         // Second pass pauses inside cachedBody (read #2) after observing nil.
         await bodyProvider.pauseNextRead(onCall: 2)
@@ -954,10 +954,8 @@ struct OnDeviceThreadTriageStoreTests {
         // Release paused read #2 (which returns its pre-write nil snapshot).
         // The store must run one coalesced recheck and upgrade the summary automatically.
         await bodyProvider.releasePausedCall()
-        let upgraded = try await waitUntil {
-            store.insightsByKey[key]?.summary == "Upgraded after in-flight cache check."
-        }
-        #expect(upgraded)
+        await store.waitForScheduledTriage(ownerID: "list-race", key: key)
+        #expect(store.insightsByKey[key]?.summary == "Upgraded after in-flight cache check.")
         #expect(store.insightsByKey[key]?.priority == .urgent)
         let prompts = await backend.recordedPrompts
         try #require(prompts.count == 2)

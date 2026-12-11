@@ -219,6 +219,17 @@ public final class BrevLocalNotificationCenter {
         "brev.newMail.v2.\(encodedIdentifierPart(accountID)).\(encodedIdentifierPart(messageID))"
     }
 
+    /// Reads routes for the new-mail alerts that are still visible in Notification Center.
+    func deliveredNewMailRoutes() async -> [NotificationMailRoute] {
+        guard let center else { return [] }
+        return await center.deliveredNotifications().compactMap { notification in
+            let content = notification.request.content
+            guard content.categoryIdentifier == Self.newMailCategoryIdentifier ||
+                content.categoryIdentifier == Self.newMailReplyCategoryIdentifier else { return nil }
+            return NotificationRoutingPolicy.route(from: content.userInfo)
+        }
+    }
+
     /// Removes already-delivered new-mail notifications for messages that were
     /// read, archived, trashed, or deleted locally or on another device.
     public func dismissDeliveredNewMailNotifications(

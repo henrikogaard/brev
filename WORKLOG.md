@@ -9787,3 +9787,39 @@ buttons, and package-aware localization.
   - `tools/push-wake-relay/` & `docs/design/push-wake-relay.md`: Added audited zero-content Cloudflare Worker (`worker.mjs`), `wrangler.toml.example`, `README.md`, Node test suite (`worker.test.mjs`), and design spec; updated `scripts/test-remote-push-retired.sh`, `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/design/providers.md`, `docs/design/README.md`, and `CHANGELOG.md`.
 - **Verification:** `BrevBackendTests`, `BrevGmailTests`, `BrevSettingsTests`, `node --test tools/push-wake-relay/worker.test.mjs`, `scripts/format.sh`, `scripts/lint.sh`, and `tuist generate` cleanliness check.
 - **Skipped:** Live physical-device APNs delivery and live GCP Pub/Sub end-to-end wake test (requires deploying the user's own Cloudflare Worker with Apple Developer APNs `.p8` key + GCP Pub/Sub topic).
+
+## 2026-12-11 — Agent — PR #430 (initial performance fixes)
+
+- Fixed cancellation during reader navigation, kept deep folder cursors when page one was unchanged, and batched optimistic read and flag updates. WebKit document wrapping and tracker counting moved outside the UI actor.
+- Scoped Gmail history comparisons to committed changes, grouped retention by source, and guarded sync publication across disconnects. Notification reconciliation now checks arrival watermarks and delivered alerts. Badge refreshes reuse unaffected account sections and SQLite label counts.
+- Verified formatting, strict lint, and both IMAP index stores. The Gmail suite includes a scan-count regression for empty history, a post-commit disconnect race, and label-count invalidation after a store write.
+- On the Mac mini at `33be51e2`, all 238 Gmail tests, 5 IMAP index tests (each using both stores), and 127 mail tests passed. The selected mail suites were `HTMLBodyDocumentTests|NewMailNotificationCoordinatorTests|ThreadConversationRenderPoolTests|MessageTrackerStripTests|MessageListAppearLoadTests|MailNavigationStateTests|MailRetentionSweepPlanTests|MessageListRefreshMergeTests`. BrevMail also built for arm64 and x86_64 iOS Simulator. The hosted macOS reader test mounted WebKit and verified that the replacement document rendered. The fixtures use synthetic mail. Live-account latency and physical-device frame times remain unmeasured.
+
+## 2026-12-11 — Agent — PR #430 (review fixes)
+
+- Reproduced two notification failures on the previous head. The stored Unix timestamp equalled the cutoff, and a failed default-mailbox lookup skipped the second cache read. Fixed both and covered an older-dated, higher-UID arrival and scoped dismissal.
+- Preserved displaced first-page rows, bounded pagination replay to two requests per action, and rejected responses from superseded loads. The hosted list test exercises insertion and deletion after paging.
+- Moved remote-asset inspection into document preparation. Retry and teardown now cancel obsolete work. Hosted WebKit tests replaced and remounted the reader. Tracker-note snapshots passed in light and dark appearances.
+- Coalesced badge invalidations across account lifecycle events. Silent pushes use bounded arrival queries and per-folder mutation revisions for off-page updates and removals. Backends without a revision retain full local comparisons. Gmail label counts use one SQL snapshot and retention uses a reader connection. SQLite's database-wide invalidation remains conservative across concurrent writers.
+- Mac mini, Xcode 27.2: 238 Gmail tests, 28 Graph tests, 49 JMAP tests and the focused IMAP `BoundedCachedHeaderTests` passed. BrevMail passed 165 tests in 14 suites with `--filter 'BodyRendererTests|HTMLBodyDocumentTests|MailNavigationStateTests|MessageListRefreshMergeTests|NewMailNotificationCoordinatorTests|ThreadConversationRenderPoolTests|MessageListAppearLoadTests|MessageRemoteContentDetectorTests|MessageHTMLRenderPolicyTests|MailRetentionSweepPlanTests|BrevLocalNotificationCenterTests|MessageDetailLoadResponsePolicyTests|PushWakeCoordinatorTests|MessageTrackerNoteSnapshotTests'`. The iOS Simulator BrevMail build succeeded and the output contained arm64 and x86_64.
+- Repository formatting, strict lint, lint coverage and whitespace checks passed. Tests used synthetic mail. Live-account latency, physical-device frame times and end-to-end APNs delivery were not measured.
+
+## 2026-12-11 — Agent — PR #430 (pagination, retry and IMAP revision regressions)
+
+- Off-page IMAP CONDSTORE flag updates publish the changed IDs with either cache implementation. An account cache clear advances the revision for every folder, including after UIDVALIDITY changes.
+- Refreshing an exhausted list checks older mail again. A stale tail cursor that errors or loses overlap falls back to the refreshed first-page continuation within the two-request budget. The manual paging row uses the shared theme and only appears in a folder. Message-detail responses and deferred enrichment check the retry attempt.
+- Fixed a CI timing failure in the background-indexing suite by awaiting the scheduled pass in the two affected tests.
+- On the previous head, the off-page flag tests failed with both caches, the UID reset left the revision unchanged, and the hosted list timed out waiting for an older moved message. All three regressions passed with the fixes.
+- Mac mini, Xcode 27.2: 43 tests across the hosted list, merge, reader response and push wake suites, 14 background-indexing tests, 14 IMAP legacy recovery tests and 8 UIDVALIDITY/CONDSTORE tests passed. BrevMail built for arm64 and x86_64 iOS Simulator. Repository format, strict lint, lint coverage and whitespace checks passed. The fixtures use synthetic mail. Live-provider timing and physical-device frame times remain unmeasured.
+
+## 2026-12-11 — Agent — PR #430 (interrupted refresh and return visits)
+
+- Retained the loaded folder window when a refresh rechecks the page boundary after an interrupted older-page fetch. The hosted test simulates a failed fetch and two successive arrivals. With the previous list implementation it dropped row A from the middle. With the fix all five rows stayed visible.
+- Scoped body responses, cancellation cleanup and deferred enrichment to the individual reader visit. The response-policy test reproduced a stale response being accepted on a return visit at 4a3ad9c1. Duplicate invite requests for an active selection are still suppressed.
+- Mac mini, Xcode 27.2: both regressions and all 32 tests across the hosted list, list merge, detail response policy and conversation render pool suites passed. BrevMail built for arm64 and x86_64 iOS Simulator. Repository format, strict lint, lint coverage and whitespace checks passed. These checks use synthetic messages. Live-account latency and physical-device frame times remain unmeasured.
+
+## 2026-12-11 — Agent — PR #430 (BrevMail CI timing failures)
+
+- The full BrevMail job on b5622e6a reported three failed assertions under concurrent load. The body lookup fixture could complete before cancellation, the permit timeout could fire before the test cancelled its waiter, and triage could finish after its eight-second polling deadline.
+- The reader fixture now stays suspended until cancellation. The permit test waits for a queued waiter, checks cancellation directly and verifies that the queue drains. The triage test awaits the scheduled task before checking both the initial snippet summary and the coalesced full-body upgrade.
+- Mac mini, Xcode 27.2: all 19 tests across ThreadConversationRenderPoolTests and OnDeviceThreadTriageStoreTests passed, including the three CI failures. Repository format, strict lint, lint coverage and whitespace checks passed. The full BrevMail CI job reruns on the new head. No user-visible behavior changed.

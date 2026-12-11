@@ -16,15 +16,18 @@ struct MessageListPageRequest: Equatable, Sendable {
     let folderID: String
     let sourceID: MailSourceID?
     let pageToken: String
+    let folderLoadGeneration: UInt64
 
     init(
         folderID: String,
         sourceID: MailSourceID? = nil,
-        pageToken: String
+        pageToken: String,
+        folderLoadGeneration: UInt64 = 0
     ) {
         self.folderID = folderID
         self.sourceID = sourceID
         self.pageToken = pageToken
+        self.folderLoadGeneration = folderLoadGeneration
     }
 }
 

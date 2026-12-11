@@ -50,68 +50,35 @@ enum MessageBodyLoadTimeoutRace {
     /// the loser task is cancelled. Used by the conversation reader to bound
     /// the whole permit-wait + backend-load span, so a stalled permit queue
     /// cannot pin a card at "Loading message…" forever (#51).
-    static func race<T>(
+    static func race<T: Sendable>(
         timeoutNanoseconds: UInt64,
         timeoutError: @escaping @Sendable () -> any Error,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            let state = FirstMessageBodyLoadResult<T>()
-            let bodyTask = Task.detached(priority: .userInitiated) {
-                do {
-                    let value = try await operation()
-                    state.resume(.success(value), continuation: continuation)
-                } catch {
-                    state.resume(.failure(error), continuation: continuation)
-                }
-            }
-            let timeoutTask = Task.detached {
-                do {
-                    try await Task.sleep(nanoseconds: timeoutNanoseconds)
-                    state.resume(.failure(timeoutError()), continuation: continuation)
-                } catch {
-                    // The timeout task is cancelled when the operation wins.
-                }
-            }
-
-            state.setOnComplete {
-                bodyTask.cancel()
-                timeoutTask.cancel()
+        try Task.checkCancellation()
+        let (results, continuation) = AsyncStream<Result<T, Error>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let bodyTask = Task.detached(priority: .userInitiated) {
+            do {
+                try Task.checkCancellation()
+                try await continuation.yield(.success(operation()))
+            } catch {
+                continuation.yield(.failure(error))
             }
         }
-    }
-}
-
-private final class FirstMessageBodyLoadResult<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var didComplete = false
-    private var onComplete: (@Sendable () -> Void)?
-
-    func setOnComplete(_ action: @escaping @Sendable () -> Void) {
-        lock.lock()
-        if didComplete {
-            lock.unlock()
-            action()
-            return
+        let timeoutTask = Task {
+            try await Task.sleep(nanoseconds: timeoutNanoseconds)
+            continuation.yield(.failure(timeoutError()))
         }
-        onComplete = action
-        lock.unlock()
-    }
-
-    func resume(
-        _ result: Result<T, any Error>,
-        continuation: CheckedContinuation<T, any Error>
-    ) {
-        lock.lock()
-        guard !didComplete else {
-            lock.unlock()
-            return
+        defer {
+            bodyTask.cancel()
+            timeoutTask.cancel()
+            continuation.finish()
         }
-        didComplete = true
-        let onComplete = onComplete
-        lock.unlock()
-
-        onComplete?()
-        continuation.resume(with: result)
+        // Iteration ends on caller cancellation even if the provider ignores it.
+        for await result in results {
+            try Task.checkCancellation()
+            return try result.get()
+        }
+        throw CancellationError()
     }
 }
