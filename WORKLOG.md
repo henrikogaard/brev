@@ -9868,3 +9868,9 @@ buttons, and package-aware localization.
 
 - The BrevMail job for `0a092fbb` exceeded the eight-second polling deadline before publishing the snippet summary. Await the scheduled pass for this owner and thread at each step. Keep the cache-read, summary, priority and inference-count checks and the separate gated race test.
 - All 14 on-device triage store tests passed on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting and whitespace checks passed. No production code changed, so no additional UI or provider run was needed. Carry this test change through #432 and check CI on both branches.
+
+## 2026-12-11 — Agent — PR #431 installer self-test
+
+- In job `150337018878` on `217ffbd1`, both valid test DMGs passed. The runner exhausted all six attempts to attach the malformed export-log image before checking its contents.
+- Extracted the existing mounted-directory validator unchanged. Both packaging paths still create and verify real DMGs. The four malformed layouts use that same validator directly and require their original diagnostics, avoiding four additional mounts. Release verification still checks the checksum and mounts each image read-only before validating its contents.
+- The Mac mini was reachable through Cua Spaces after SSH timed out. On macOS 27.0 the installer self-test passed, and a separate real DMG containing Packaging.log passed checksum validation and was rejected by the full verifier for unexpected contents. ShellCheck, shell syntax, a comparison with the previous validator and whitespace checks passed. No signing or publication was performed. The complete repository job runs on macOS 15 in CI.
