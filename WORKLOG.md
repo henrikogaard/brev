@@ -9888,3 +9888,9 @@ buttons, and package-aware localization.
 
 - Put the font-scaled width constraint on the shared plain reader so a single message, a thread and a blocked-content fallback wrap consistently. Removed the duplicate wrappers from thread cards.
 - On the Mac mini, a new hosted test failed all four wide-layout cases before the fix. Both spacing modes now wrap at the expected width at both font scales. All 290 focused BrevMail tests in 31 suites passed on macOS 27.0 with Xcode 27.2, including the triage fix from #431. BrevMail built for both iOS Simulator architectures. Formatting, strict lint and whitespace checks passed. No live accounts or physical devices were needed for the layout check.
+
+## 2026-12-11 — Agent — PR #432 reader recording check
+
+- The macOS 26 run on `d5f001d5` passed baseline and hosted-control verification. Its recording result contained 27 expected recording assertions and five passing interaction or layout cases. The validator counted those passes as missing images.
+- Keep all tests in verification. Select only the image-producing methods from the two mixed suites while recording and require all 27 cases. Changes to the shared reader controls now trigger this workflow.
+- Replayed the validator with the run’s legacy result JSON. The original 32-case input failed. Filtering the five non-recording cases preserved every recorded method and passed. A missing case, an unexpected assertion and a runner error each failed. Actionlint and whitespace checks passed. The SSH agent could not authenticate to the Mac mini, so the full Xcode run is pending on GitHub Actions. No app code or baselines changed.

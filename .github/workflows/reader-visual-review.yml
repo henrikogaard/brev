@@ -5,6 +5,7 @@ on:
       - '.github/workflows/reader-visual-review.yml'
       - 'packages/BrevMail/Sources/BrevMail/MessageBodyStyle.swift'
       - 'packages/BrevMail/Sources/BrevMail/MessageDetailView.swift'
+      - 'packages/BrevMail/Sources/BrevMail/ReaderTools.swift'
       - 'packages/BrevMail/Sources/BrevMail/ThreadMessageCard.swift'
       - 'packages/BrevMail/Sources/BrevMail/TodayPageView.swift'
       - 'packages/BrevMail/Sources/BrevMail/AllAttachmentsView.swift'
@@ -55,12 +56,20 @@ jobs:
           TEST_RUNNER_RECORD_SNAPSHOTS: 'YES'
         run: |
           set +e
+          # Hosted interaction and sizing tests run during verification only.
+          # Each case selected here must emit a snapshot recording assertion.
           xcodebuild -scheme BrevMail -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath "$RUNNER_TEMP/reader-visual-review" -skipMacroValidation \
             -resultBundlePath "$RUNNER_TEMP/reader-recording.xcresult" \
             -testLanguage en -testRegion en_US -parallel-testing-enabled NO \
-            -only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests \
-            -only-testing:BrevMailTests/ReaderMeasureSnapshotTests \
+            '-only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests/populated()' \
+            '-only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests/emptyState()' \
+            '-only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests/degraded()' \
+            '-only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests/queryFiltered()' \
+            '-only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests/noMatches()' \
+            '-only-testing:BrevMailTests/ReaderMeasureSnapshotTests/emptyFlaggedFolder(dark:)' \
+            '-only-testing:BrevMailTests/ReaderMeasureSnapshotTests/messageWithReplyAddressWarning(dark:)' \
+            '-only-testing:BrevMailTests/ReaderMeasureSnapshotTests/readingColumn(variant:)' \
             -only-testing:BrevMailTests/MessageListRowSnapshotTests test-without-building
           status=$?
           echo "exit_code=$status" >> "$GITHUB_OUTPUT"
@@ -83,7 +92,11 @@ jobs:
           metrics = result.get("metrics", {})
           count = int(metrics.get("testsCount", {}).get("_value", 0))
           failed = int(metrics.get("testsFailedCount", {}).get("_value", 0))
-          assert count == failed == len(failures) > 0, "Incomplete snapshot recording"
+          # Reject a missing selector even if all remaining snapshots were recorded.
+          expected = 5 + 8 + 14  # Attachments, reader, message rows.
+          assert count == failed == len(failures) == expected, (
+              f"Expected {expected} recordings, got {count} cases, {failed} failures and {len(failures)} assertions"
+          )
           for failure in failures:
               message = failure.get("message", {}).get("_value", "")
               assert message.startswith("Issue recorded: Record mode is on. Automatically recorded snapshot:"), message
