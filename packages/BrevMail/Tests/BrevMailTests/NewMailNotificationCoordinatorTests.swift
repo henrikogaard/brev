@@ -95,6 +95,9 @@ struct NewMailNotificationCoordinatorTests {
             dismissNotifications: { accountID, ids in
                 dismissed.append((accountID: accountID, messageIDs: ids))
             },
+            deliveredRoutes: {
+                [NotificationMailRoute(accountID: backend.account.id, folderID: inbox.id, messageID: oldUnread.id)]
+            },
             applyBadgeCount: { badges.append($0) },
             now: { now }
         )

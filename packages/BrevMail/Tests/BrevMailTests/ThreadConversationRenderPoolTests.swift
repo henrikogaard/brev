@@ -16,6 +16,25 @@ import Testing
 
 @Suite("Thread conversation render pool")
 struct ThreadConversationRenderPoolTests {
+    @Test("cancelling a reader stops an in-flight body lookup")
+    func cancellingReaderStopsBodyLookup() async {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let reader = Task {
+            try await MessageBodyLoadTimeoutRace.race(
+                timeoutNanoseconds: 3_000_000_000,
+                timeoutError: { URLError(.timedOut) }
+            ) {
+                signal.yield(())
+                try await Task.sleep(for: .seconds(2))
+            }
+        }
+        for await _ in started {
+            break
+        }
+        reader.cancel()
+        await #expect(throws: CancellationError.self) { try await reader.value }
+    }
+
     @Test("checkout returns the same store for a message and evicts LRU")
     @MainActor
     func checkoutReusesAndEvictsLRU() {

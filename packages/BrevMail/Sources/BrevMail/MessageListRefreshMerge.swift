@@ -13,6 +13,12 @@
 import BrevBackend
 
 enum MessageListRefreshMerge {
+    /// An unchanged first page can keep the cursor reached by scrolling, including an exhausted cursor.
+    static func preservesCursor(sameFolder: Bool, paged: Bool, previousIDs: Set<MessageHeader.ID>,
+                                refreshedIDs: Set<MessageHeader.ID>, previousToken: String?, refreshedToken: String?) -> Bool {
+        sameFolder && paged && previousIDs == refreshedIDs && previousToken == refreshedToken
+    }
+
     /// Merge a freshly fetched first page with the headers already loaded for a
     /// folder.
     ///

@@ -1351,7 +1351,13 @@ struct GmailAPIBackendTests {
         try await store.storeAttachment(Data("old".utf8), accountID: Self.account.id, attachmentID: "gmail-attachment:old:part")
         let backend = GmailAPIBackend(account: Self.account, transport: StubGmailTransport(), store: store)
 
-        await backend.applyRetention(folderID: "INBOX", retentionDays: 7, keepsBodies: true, keepingMessageIDs: [old.id])
+        try await backend.applyRetention(
+            policies: [
+                "INBOX": FolderBodyRetention(days: 7, keepsBodies: true),
+                "STARRED": FolderBodyRetention(days: nil, keepsBodies: false)
+            ],
+            sourceID: MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id), keepingMessageIDs: [old.id]
+        )
         #expect(try await store.cachedBody(accountID: Self.account.id, messageID: old.id) != nil)
 
         await backend.applyRetention(folderID: "INBOX", retentionDays: nil, keepsBodies: false, keepingMessageIDs: [])

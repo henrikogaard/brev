@@ -73,11 +73,6 @@ private final class MessageDetailRenderMemo {
         let policy: RemoteContentPolicy
     }
 
-    struct TrackerKey: Equatable {
-        let bodyRevision: Int
-        let htmlUTF8Count: Int
-    }
-
     struct SignInCodeKey: Equatable {
         let bodyRevision: Int
         let plainTextUTF8Count: Int?
@@ -94,7 +89,6 @@ private final class MessageDetailRenderMemo {
 
     var security: (key: SecurityKey, value: MessageSecurityAnalysis)?
     var remoteContent: (key: RemoteContentKey, value: MessageRemoteContentRenderState)?
-    var trackerCount: (key: TrackerKey, value: Int)?
     var signInCodeSettings: (revision: Int, value: SignInCodeSettings)?
     var signInCodeMatch: (key: SignInCodeKey, value: SignInCodeSurfaceMatch?)?
     var workflowState: (data: Data, value: LocalMessageWorkflowState)?
@@ -1154,19 +1148,6 @@ public struct MessageDetailView: View {
         )
         renderMemo.signInCodeMatch = (key, match)
         return match
-    }
-
-    private func memoizedTrackerCount(for html: String) -> Int {
-        let key = MessageDetailRenderMemo.TrackerKey(
-            bodyRevision: messageBodyRevision,
-            htmlUTF8Count: html.utf8.count
-        )
-        if let cached = renderMemo.trackerCount, cached.key == key {
-            return cached.value
-        }
-        let count = MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount
-        renderMemo.trackerCount = (key, count)
-        return count
     }
 
     /// "Open in New Window" from the reader: honest per platform and surface —
@@ -2314,8 +2295,12 @@ public struct MessageDetailView: View {
                     // the note counts candidates eligible for rendering. Keep
                     // it visible if tracker removal leaves nothing to import.
                     if let html {
-                        MessageTrackerNote(
-                            trackerCount: memoizedTrackerCount(for: html),
+                        MessageHTMLTrackerNote(
+                            html: html, identity: HTMLBodyContentIdentity(
+                                messageID: header.id,
+                                revision: messageBodyRevision,
+                                utf8Count: html.utf8.count
+                            ),
                             strippingEnabled: stripTrackingPixels
                         )
                     }
@@ -2414,8 +2399,12 @@ public struct MessageDetailView: View {
                     state: remoteContentState
                 )
             } else if remoteContentState.allowsRemoteContent {
-                MessageTrackerNote(
-                    trackerCount: memoizedTrackerCount(for: html),
+                MessageHTMLTrackerNote(
+                    html: html, identity: HTMLBodyContentIdentity(
+                        messageID: header.id,
+                        revision: messageBodyRevision,
+                        utf8Count: html.utf8.count
+                    ),
                     strippingEnabled: stripTrackingPixels
                 )
             }
@@ -2761,8 +2750,11 @@ public struct MessageDetailView: View {
             } else {
                 try await bodyWithReaderTimeout(for: header.id)
             }
+            try Task.checkCancellation()
+            guard canApplyOrFinishLoad(request) else { return }
             recordReadReceiptNotificationIfNeeded(loaded, header: header)
             let rendered = await bodyRenderer.render(loaded)
+            try Task.checkCancellation()
             guard canApplyOrFinishLoad(request) else { return }
             inlineCIDReferencedContentIDs = rendered.referencedInlineContentIDs
             setMessageBody(MessageDetailPresentation.displayBody(

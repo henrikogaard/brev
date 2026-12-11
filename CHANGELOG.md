@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Opening another message cancels the previous body request. Large HTML messages are prepared off the UI thread, and the blocked-image cache accounts for document size.
+- Scrolling a deep folder keeps its place across refreshes. Bulk read and flag actions update the navigation list once per batch.
+- Gmail polls compare affected messages, and retention checks all folder policies in one pass. A late sync completion can no longer reconnect a disconnected account. Background notifications use cached arrival watermarks, and live badge updates reuse counts from unaffected accounts.
+
 - Polished expanded inline mail thread lists on macOS and iOS so nested replies read unmistakably as grouped conversation items:
   - Added a continuous curved vertical thread connector rail descending from the expanded parent row's avatar (or unread-dot axis when avatars are hidden) with rounded `├─` / `╰─` branches into each nested child.
   - Indented nested child rows—including their unread indicator dots, smaller avatars, hover highlights, and rounded selection tiles—inside a unified subtly recessed container to the right of the connector rail, removing the legacy full-width leading selection bar on child rows.

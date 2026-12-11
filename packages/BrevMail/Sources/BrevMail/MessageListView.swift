@@ -90,6 +90,8 @@ public struct MessageListView: View {
     @State private var isLoadingMore = false
     @State private var nextPageToken: String?
     @State private var hasMore = false
+    @State private var firstPageToken: String?
+    @State private var hasPagedBeyondFirstPage = false
     @State private var firstPageHeaderIDs: Set<MessageHeader.ID> = []
     /// A successful first-page load remains meaningful even when it contains no
     /// headers: the next same-folder refresh may contain newly arrived mail.
@@ -1434,9 +1436,7 @@ public struct MessageListView: View {
         }
         let updatedIDs = Set(mutation.messageIDs)
         updateCachedHeaders(ids: updatedIDs, allowsInPlacePatch: true) { $0.isRead = mutation.isRead }
-        for id in updatedIDs {
-            navigation.updateHeader(id: id) { $0.isRead = mutation.isRead }
-        }
+        navigation.updateHeaders(ids: updatedIDs) { $0.isRead = mutation.isRead }
     }
 
     private func dateSectionHeaderRow(_ section: MessageListVisibleDateSection) -> some View {
@@ -3228,9 +3228,18 @@ public struct MessageListView: View {
                 navigationHeaders(for: mergedHeaders),
                 selectFirstIfNeeded: selectsFirstMessageWhenNeeded
             )
-            nextPageToken = page.nextPageToken
-            hasMore = page.nextPageToken != nil
-            firstPageHeaderIDs = Set(finalHeaders.map(\.id))
+            // Keep the paging frontier when refreshing an unchanged first page.
+            let refreshedIDs = Set(finalHeaders.map(\.id))
+            if !MessageListRefreshMerge.preservesCursor(
+                sameFolder: isSameFolder, paged: hasPagedBeyondFirstPage, previousIDs: firstPageHeaderIDs,
+                refreshedIDs: refreshedIDs, previousToken: firstPageToken, refreshedToken: page.nextPageToken
+            ) {
+                nextPageToken = page.nextPageToken
+                hasPagedBeyondFirstPage = false
+            }
+            hasMore = nextPageToken != nil
+            firstPageToken = page.nextPageToken
+            firstPageHeaderIDs = refreshedIDs
             hasLoadedFirstPage = true
             loadedFolderIdentity = request.identityKey
             MailUIPerformanceDiagnostics.logListFinished(
@@ -3333,17 +3342,33 @@ public struct MessageListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
-            let page = try await messages(in: folder, pageToken: token)
-            guard canApplyPageResponse(request) else { return }
-            // De-dupe by id in case of overlap at the page boundary.
-            let existing = Set(headers.map(\.id))
-            let new = page.headers.filter { !existing.contains($0.id) }
+            var cursor: String? = token
+            var visited = Set<String>()
+            var known = Set(headers.map(\.id))
+            var new: [MessageHeader] = []
+            repeat {
+                guard let current = cursor, visited.insert(current).inserted else {
+                    cursor = nil
+                    break
+                }
+                let page = try await messages(in: folder, pageToken: current)
+                guard canApplyPageResponse(request) else { return }
+                try Task.checkCancellation()
+                new = page.headers.filter { known.insert($0.id).inserted }
+                // Arrivals may have been published while this provider page was in flight.
+                if !new.isEmpty {
+                    let currentIDs = Set(headers.map(\.id))
+                    new.removeAll { currentIDs.contains($0.id) }
+                }
+                cursor = page.nextPageToken.flatMap { visited.contains($0) ? nil : $0 }
+            } while new.isEmpty && cursor != nil
             loadedFolderHeaders.append(contentsOf: new)
             headers.append(contentsOf: new)
             recordRecentRecipients(from: new)
             reconcileNavigationHeaders()
-            nextPageToken = page.nextPageToken
-            hasMore = page.nextPageToken != nil
+            hasPagedBeyondFirstPage = true
+            nextPageToken = cursor
+            hasMore = cursor != nil
             MailUIPerformanceDiagnostics.logListFinished(
                 surface: .messageList,
                 path: .loadMore,
@@ -3990,9 +4015,7 @@ public struct MessageListView: View {
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         let rollback = makeMutationRollback()
         mutationErrorStatus = nil
-        for id in idSet {
-            navigation.updateHeader(id: id) { $0.isRead = value }
-        }
+        navigation.updateHeaders(ids: idSet) { $0.isRead = value }
         updateCachedHeaders(ids: idSet, allowsInPlacePatch: true) {
             $0.isRead = value
         }
@@ -4041,9 +4064,7 @@ public struct MessageListView: View {
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         let rollback = makeMutationRollback()
         mutationErrorStatus = nil
-        for id in idSet {
-            navigation.updateHeader(id: id) { $0.isFlagged = value }
-        }
+        navigation.updateHeaders(ids: idSet) { $0.isFlagged = value }
         updateCachedHeaders(ids: idSet, allowsInPlacePatch: true) {
             $0.isFlagged = value
         }

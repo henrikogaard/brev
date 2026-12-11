@@ -11,7 +11,7 @@
  */
 
 import BrevBackend
-import BrevMail
+@testable import BrevMail
 import BrevThemes
 import Foundation
 import Observation
@@ -691,6 +691,13 @@ struct MailNavigationStateTests {
 
         state.updateHeader(id: "a") { $0.isRead = true }
         #expect(state.selectedHeader?.isRead == true)
+
+        state.updateHeaders(ids: ["x", "a", "missing"]) { $0.isRead = true }
+        #expect(state.currentFolderHeaders.map(\.isRead) == [true, true, duplicate.isRead])
+        state.updateHeader(id: "a") { $0 = Self.makeHeader(id: "renamed") }
+        #expect(state.selectedHeader?.isFlagged == true)
+        state.selectedMessageID = "renamed"
+        #expect(state.selectedHeader?.id == "renamed")
 
         state.currentFolderHeaders = [Self.makeHeader(id: "b")]
         #expect(state.selectedHeader == nil)

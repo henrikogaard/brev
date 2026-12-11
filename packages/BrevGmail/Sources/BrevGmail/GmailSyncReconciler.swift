@@ -154,6 +154,11 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     /// delta (ADR-0088 fresh-delivery provenance).
     @discardableResult
     public func deltaSyncWithProvenance() async throws -> GmailSyncOutcome {
+        try await deltaSyncWithProvenance(beforeCommit: { _ in })
+    }
+
+    /// Exposes the exact write set before the atomic commit so the event producer can capture prior membership.
+    func deltaSyncWithProvenance(beforeCommit: ([String]?) async throws -> Void) async throws -> GmailSyncOutcome {
         try Task.checkCancellation()
         guard let current = try await store.accountState(accountID: accountID),
               let historyID = current.historyID,
@@ -243,6 +248,9 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             lastDeltaSyncAt: Date(),
             metadataHeadersVersion: needsMetadataBackfill ? GmailAPIClient.metadataHeadersVersion : nil
         )
+        // Removing a label also rewrites cached members absent from this history page.
+        try await beforeCommit(delta.removedLabelIDs.isEmpty ? delta.upsertedMessages.map(\.id) + delta.removedMessageIDs : nil)
+        try Task.checkCancellation()
         do {
             try await store.apply(delta)
             guard let updated = try await store.accountState(accountID: accountID) else {

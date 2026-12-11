@@ -9787,3 +9787,10 @@ buttons, and package-aware localization.
   - `tools/push-wake-relay/` & `docs/design/push-wake-relay.md`: Added audited zero-content Cloudflare Worker (`worker.mjs`), `wrangler.toml.example`, `README.md`, Node test suite (`worker.test.mjs`), and design spec; updated `scripts/test-remote-push-retired.sh`, `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/design/providers.md`, `docs/design/README.md`, and `CHANGELOG.md`.
 - **Verification:** `BrevBackendTests`, `BrevGmailTests`, `BrevSettingsTests`, `node --test tools/push-wake-relay/worker.test.mjs`, `scripts/format.sh`, `scripts/lint.sh`, and `tuist generate` cleanliness check.
 - **Skipped:** Live physical-device APNs delivery and live GCP Pub/Sub end-to-end wake test (requires deploying the user's own Cloudflare Worker with Apple Developer APNs `.p8` key + GCP Pub/Sub topic).
+
+## 2026-12-11 — Agent — Mail performance and stability
+
+- Fixed cancellation during reader navigation, kept deep folder cursors across refreshes, and batched optimistic read and flag updates. HTML preparation and tracker counting run outside the UI actor.
+- Scoped Gmail history comparisons to committed changes, grouped retention by source, and guarded sync publication across disconnects. Notification reconciliation now checks arrival watermarks and delivered alerts. Badge refreshes reuse unaffected account sections and SQLite label counts.
+- Verified formatting, strict lint, and both IMAP index stores. The Gmail suite includes a scan-count regression for empty history, a post-commit disconnect race, and label-count invalidation after a store write.
+- On the Mac mini, all 238 Gmail tests, 5 IMAP index tests (each using both stores), and 127 focused mail tests passed. The hosted macOS reader test mounted WebKit and verified that the replacement document rendered. The fixtures use synthetic mail. Live-account latency and physical-device frame times remain unmeasured.

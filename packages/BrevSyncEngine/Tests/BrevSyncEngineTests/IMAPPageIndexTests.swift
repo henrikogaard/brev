@@ -150,6 +150,10 @@ struct IMAPPageIndexTests {
         try await store.upsertHeaders(headers, accountID: "synthetic")
         #expect(try await store.selectIMAPHeaders(.invalidDates, accountID: "synthetic", folderID: "INBOX")
             .map(\.id) == ["INBOX:1"])
+        #expect(try await store.selectIMAPHeaders(.highestUID, accountID: "synthetic", folderID: "INBOX")
+            .map(\.id) == ["INBOX:11"])
+        #expect(try await store.selectIMAPHeaders(.newerUIDs(than: 9), accountID: "synthetic", folderID: "INBOX")
+            .map(\.id) == ["INBOX:11", "INBOX:10"])
         for cutoff in [-2.5, -2.0, 0, 0.5, 2.5, 3.0].map({ Date(timeIntervalSince1970: $0) }) {
             let selected = try await store.selectIMAPHeaders(.olderThan(cutoff), accountID: "synthetic", folderID: "INBOX")
             #expect(Set(selected.map(\.id)) == Set(headers.filter { $0.date < cutoff }.map(\.id)))

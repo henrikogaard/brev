@@ -17,6 +17,19 @@ import Testing
 
 @Suite("MessageListRefreshMerge")
 struct MessageListRefreshMergeTests {
+    @Test("a refresh keeps the deep paging cursor only for the same provider page")
+    func preservesDeepCursor() {
+        func keeps(_ same: Bool = true, _ paged: Bool = true, _ ids: Set<String> = ["a"], _ token: String? = "next") -> Bool {
+            MessageListRefreshMerge.preservesCursor(sameFolder: same, paged: paged, previousIDs: ["a"],
+                                                    refreshedIDs: ids, previousToken: "next", refreshedToken: token)
+        }
+        #expect(keeps())
+        #expect(!keeps(false))
+        #expect(!keeps(true, false))
+        #expect(!keeps(true, true, ["b"]))
+        #expect(!keeps(true, true, ["a"], nil))
+    }
+
     @Test("refreshed first page replaces matching headers and preserves loaded older headers")
     func refreshedFirstPagePreservesLoadedOlderHeaders() {
         let updatedNewest = Self.makeHeader(

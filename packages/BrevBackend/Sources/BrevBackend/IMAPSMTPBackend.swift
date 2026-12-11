@@ -46,8 +46,16 @@ public extension BoundedCachedHeaderProviding {
     }
 }
 
+/// Reads the IMAP delivery watermark independently of sender-supplied message dates.
+public protocol CachedInboxUIDProviding: BackendExtensionService {
+    /// Returns the largest cached UID, or nil for an empty Inbox.
+    func highestCachedUID(in folder: Folder) async throws -> UInt32?
+    /// Reads cached arrivals above the pre-refresh UID watermark.
+    func cachedHeaders(in folder: Folder, afterUID: UInt32) async throws -> [MessageHeader]
+}
+
 public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, MutationApplying, CachedMessageHeaderProviding,
-    BoundedCachedHeaderProviding,
+    BoundedCachedHeaderProviding, CachedInboxUIDProviding,
     SyncHealthReporting, SyncConflictReviewing, SyncHealthRepairing, MailboxBackgroundRefreshing,
     OutboxManaging, ScheduledSendEditing, ProgressiveMailSearching, CardDAVContactSyncSupporting, MessageLabelManaging,
     CachedConversationProviding, RelatedConversationLoading, LocalDraftAttachmentProviding, @unchecked Sendable {
@@ -3940,7 +3948,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return self as? Service
         case ObjectIdentifier(ProgressiveMailSearching.self):
             return self as? Service
-        case ObjectIdentifier(CachedMessageHeaderProviding.self),
+        case ObjectIdentifier(CachedInboxUIDProviding.self), ObjectIdentifier(CachedMessageHeaderProviding.self),
              ObjectIdentifier(BoundedCachedHeaderProviding.self),
              ObjectIdentifier(CachedMessageBodyProviding.self),
              ObjectIdentifier(CachedListUnsubscribeProviding.self):
@@ -3990,6 +3998,27 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     public func setContactLookupProvider(_ provider: (any ContactLookupProviding)?) {
         contactLookupProvider = provider
+    }
+
+    /// Reads the largest cached UID without materializing the indexed folder.
+    public func highestCachedUID(in folder: Folder) async throws -> UInt32? {
+        if let indexed = headerCache as? IndexedIMAPMailboxHeaderCache {
+            try await indexed.prepare(folderID: folder.id)
+            let header = try await indexed.index.selectIMAPHeaders(.highestUID, folderID: folder.id, account: account).first
+            return try header.flatMap { try UInt32(exactly: Self.messageReference(from: $0.id).uid) }
+        }
+        return await cachedHeaders(folderID: folder.id)?
+            .compactMap { try? UInt32(exactly: Self.messageReference(from: $0.id).uid) }.max()
+    }
+
+    /// Returns only locally cached headers with UIDs above the previous Inbox watermark.
+    public func cachedHeaders(in folder: Folder, afterUID: UInt32) async throws -> [MessageHeader] {
+        if let indexed = headerCache as? IndexedIMAPMailboxHeaderCache {
+            try await indexed.prepare(folderID: folder.id)
+            return try await indexed.index.selectIMAPHeaders(.newerUIDs(than: afterUID), folderID: folder.id, account: account)
+        }
+        return await cachedHeaders(folderID: folder.id)?
+            .filter { ((try? Self.messageReference(from: $0.id).uid) ?? 0) > afterUID } ?? []
     }
 
     public func cachedMessageHeader(

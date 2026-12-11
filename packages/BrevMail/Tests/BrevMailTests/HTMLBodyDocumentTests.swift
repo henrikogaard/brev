@@ -15,6 +15,10 @@ import BrevDesign
 import BrevThemes
 import Foundation
 import Testing
+#if os(macOS)
+import SwiftUI
+import WebKit
+#endif
 
 @Suite("HTMLBodyDocument")
 struct HTMLBodyDocumentTests {
@@ -39,6 +43,31 @@ struct HTMLBodyDocumentTests {
     }
 
     #if os(macOS)
+    @MainActor
+    @Test("replacing a mounted HTML message displays the latest document")
+    func displaysReplacementDocument() async throws {
+        let store = HTMLBodyWebViewStore()
+        func reader(_ html: String) -> HTMLBodyWebView {
+            HTMLBodyWebView(store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
+                            fontFamily: .serif, textSize: .large, renderingMode: .original, onOpenURL: { _ in })
+        }
+        let host = NSHostingView(rootView: reader(String(repeating: "<p>Older message</p>", count: 2000)))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 300),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        host.rootView = reader("<p id='current'>Replacement message</p>")
+        for _ in 0 ..< 200 {
+            let value = try? await store.webView.evaluateJavaScript("document.getElementById('current')?.textContent")
+            if value as? String == "Replacement message" { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("WebKit did not display the replacement document")
+    }
+
     @MainActor
     @Test("reader requests a new body height when its mounted frame narrows")
     func mountedReaderRemeasuresAfterResize() throws {

@@ -4348,11 +4348,15 @@ struct UnifiedInboxListView: View {
             items.removeAll { targetIDs.contains($0.id) }
             reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: removedSelectedMessage)
         } else {
+            var replacements: [MessageHeader.ID: MessageHeader] = [:]
             for index in items.indices where targetIDs.contains(items[index].id) {
                 optimisticUpdate(&items[index])
-                navigation.updateHeader(id: items[index].header.id, sourceID: items[index].sourceID) { header in
-                    header = items[index].header
+                if items[index].sourceID == navigation.selectedSourceID {
+                    replacements[items[index].header.id] = items[index].header
                 }
+            }
+            navigation.updateHeaders(ids: Set(replacements.keys)) { header in
+                if let updated = replacements[header.id] { header = updated }
             }
         }
         subtractSelection(targetIDs)
