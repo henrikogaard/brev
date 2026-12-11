@@ -864,9 +864,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     return
                 }
                 // Apply flag changes for messages already in cache.
-                if !result.changes.isEmpty {
+                if !uidValidityChanged, !result.changes.isEmpty {
                     await applyCONDSTOREFlagChanges(result.changes, folderID: folder.id, newHighestModSeq: result.highestModSeq)
-                } else if let newModSeq = result.highestModSeq {
+                } else if !uidValidityChanged, let newModSeq = result.highestModSeq {
                     await updateCachedHighestModSeq(newModSeq, folderID: folder.id)
                 }
                 // Fall through to full fetch so new messages are picked up.
@@ -4976,44 +4976,37 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         folderID: Folder.ID,
         newHighestModSeq: UInt64?
     ) async {
+        // An unsolicited FETCH may repeat a UID. Its last flag set wins.
         let byUID = Dictionary(changes.map { ($0.uid, $0.flags) }, uniquingKeysWith: { _, newer in newer })
-        if await mutateIndexedHeaders(folderID: folderID, ids: Self.messageIDs(folderID: folderID, uids: Array(byUID.keys)),
-                                      transform: { header in
-                                          guard let ref = try? Self.messageReference(from: header.id),
-                                                let flags = byUID[ref.uid] else { return header }
-                                          let lower = flags.map { $0.lowercased() }
-                                          return Self.updatedHeader(Self.updatedHeader(header, isRead: lower.contains("\\seen")),
-                                                                    isFlagged: lower.contains("\\flagged"))
-                                      }) != nil {
+        func applyingFlags(to header: MessageHeader) -> MessageHeader {
+            guard let ref = try? Self.messageReference(from: header.id), let flags = byUID[ref.uid] else { return header }
+            let lower = flags.map { $0.lowercased() }
+            return Self.updatedHeader(Self.updatedHeader(header, isRead: lower.contains("\\seen")),
+                                      isFlagged: lower.contains("\\flagged"))
+        }
+
+        let changedIDs: [MessageHeader.ID]
+        if let indexedIDs = await mutateIndexedHeaders(
+            folderID: folderID,
+            ids: Self.messageIDs(folderID: folderID, uids: Array(byUID.keys)),
+            transform: applyingFlags
+        ) {
+            changedIDs = indexedIDs
             if let newHighestModSeq { await updateCachedHighestModSeq(newHighestModSeq, folderID: folderID) }
-            return
-        }
-        guard var snapshot = await cachedHeaderSnapshot(folderID: folderID) else { return }
-        // A server may emit more than one FETCH line for the same UID within one
-        // response (RFC 3501 §7.4.1 unsolicited updates / a flag change racing the
-        // CHANGEDSINCE fetch). `Dictionary(uniqueKeysWithValues:)` would TRAP on
-        // the duplicate; keep the last (newest modseq-ordered) flags instead.
-        let changesByUID = Dictionary(changes.map { ($0.uid, $0.flags) }, uniquingKeysWith: { _, newer in newer })
-        var changedHeaders: [MessageHeader] = []
-        snapshot.headers = snapshot.headers.map { header in
-            guard let ref = try? Self.messageReference(from: header.id),
-                  let newFlags = changesByUID[ref.uid] else { return header }
-            let rawFlagsLowered = newFlags.map { $0.lowercased() }
-            var updated = header
-            updated = Self.updatedHeader(updated, isRead: rawFlagsLowered.contains("\\seen"))
-            updated = Self.updatedHeader(updated, isFlagged: rawFlagsLowered.contains("\\flagged"))
-            if updated != header {
-                changedHeaders.append(updated)
+        } else {
+            guard var snapshot = await cachedHeaderSnapshot(folderID: folderID) else { return }
+            var changedHeaders: [MessageHeader] = []
+            snapshot.headers = snapshot.headers.map { header in
+                let updated = applyingFlags(to: header)
+                if updated != header { changedHeaders.append(updated) }
+                return updated
             }
-            return updated
+            if let newHighestModSeq { snapshot.highestModSeq = newHighestModSeq }
+            await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+            await localSearchIndex?.storeHeaders(changedHeaders, account: account)
+            changedIDs = changedHeaders.map(\.id)
         }
-        if let newModSeq = newHighestModSeq {
-            snapshot.highestModSeq = newModSeq
-        }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
-        // Only the touched headers need re-indexing; rewriting the whole
-        // folder into the search index made every flag delta O(folder).
-        await localSearchIndex?.storeHeaders(changedHeaders, account: account)
+        if !changedIDs.isEmpty { await state.emit(.messagesUpdated(folderID: folderID, messageIDs: changedIDs)) }
     }
 
     private func updateCachedHighestModSeq(_ newModSeq: UInt64, folderID: Folder.ID) async {
@@ -5288,6 +5281,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         } else {
             await localSearchIndex?.clearAccount(account)
         }
+        await state.recordCacheReset()
     }
 
     private func pendingMutationCount() async -> (count: Int, errorDescription: String?) {

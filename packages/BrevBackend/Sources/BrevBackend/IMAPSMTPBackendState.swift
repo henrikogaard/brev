@@ -519,7 +519,13 @@ actor IMAPSMTPBackendState {
 
     private var mutationRevisions = CachedFolderMutationRevisions()
 
-    func cachedMutationRevision(for folderID: String) -> UInt64 { mutationRevisions.revision(for: folderID) }
+    private var cacheResetRevision: UInt64 = 0
+
+    func recordCacheReset() { cacheResetRevision &+= 1 }
+
+    func cachedMutationRevision(for folderID: String) -> UInt64 {
+        cacheResetRevision &+ mutationRevisions.revision(for: folderID)
+    }
 
     func emit(_ event: MailEvent) {
         mutationRevisions.record(event)

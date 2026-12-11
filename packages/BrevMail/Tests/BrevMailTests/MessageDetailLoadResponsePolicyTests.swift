@@ -15,6 +15,19 @@ import Testing
 
 @Suite("MessageDetailLoadResponsePolicy")
 struct MessageDetailLoadResponsePolicyTests {
+    @Test("retrying the same message supersedes its in-flight request and pending enrichment")
+    func sameMessageRetry() {
+        let old = MessageDetailLoadRequest(messageID: "same", attempt: 0)
+        let retry = MessageDetailLoadRequest(messageID: "same", attempt: 1)
+        #expect(MessageDetailLoadStartPolicy.canStartLoad(request: retry, activeRequest: old, isBlocked: false))
+        #expect(!MessageDetailLoadResponsePolicy.canApplyLoadResponse(request: old, activeRequest: retry,
+                                                                      currentMessageID: "same", currentAttempt: 1))
+        #expect(!MessageDetailLoadResponsePolicy.canApplyLoadResponse(request: old, activeRequest: old,
+                                                                      currentMessageID: "same", currentAttempt: 1))
+        #expect(MessageDetailLoadResponsePolicy.canApplyLoadResponse(request: retry, activeRequest: retry,
+                                                                     currentMessageID: "same", currentAttempt: 1))
+    }
+
     @Test("message detail load can start when no body request is active")
     func messageDetailLoadCanStartWhenNoBodyRequestIsActive() {
         #expect(MessageDetailLoadStartPolicy.canStartLoad(

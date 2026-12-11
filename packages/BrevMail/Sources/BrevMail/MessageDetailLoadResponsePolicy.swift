@@ -15,8 +15,10 @@ import BrevBackend
 struct MessageDetailLoadRequest: Equatable, Sendable {
     let messageID: String
     let sourceID: MailSourceID?
+    let attempt: Int
 
-    init(messageID: String, sourceID: MailSourceID? = nil) {
+    init(messageID: String, sourceID: MailSourceID? = nil, attempt: Int = 0) {
+        self.attempt = attempt
         self.messageID = messageID
         self.sourceID = sourceID
     }
@@ -47,9 +49,11 @@ enum MessageDetailLoadResponsePolicy {
         request: MessageDetailLoadRequest,
         activeRequest: MessageDetailLoadRequest?,
         currentSourceID: MailSourceID? = nil,
-        currentMessageID: String?
+        currentMessageID: String?,
+        currentAttempt: Int = 0
     ) -> Bool {
         activeRequest == request
+            && currentAttempt == request.attempt
             && currentSourceID == request.sourceID
             && currentMessageID == request.messageID
     }

@@ -9807,6 +9807,7 @@ struct IMAPSMTPBackendTests {
 
         _ = try await backend.messages(in: inbox, pageToken: nil)
         let oldBody = try await backend.body(for: "INBOX:43")
+        let previousRevision = await backend.cachedMutationRevision(in: inbox)
         await listingRecorder.setPage(IMAPMessageListingPage(
             messages: [Self.messageListing(uid: 43, subject: "Replacement")],
             uidValidity: 200,
@@ -9815,6 +9816,7 @@ struct IMAPSMTPBackendTests {
         _ = try await backend.messages(in: inbox, pageToken: nil)
         let newBody = try await backend.body(for: "INBOX:43")
 
+        #expect(await backend.cachedMutationRevision(in: inbox) != previousRevision)
         #expect(oldBody.plainText?.trimmingCharacters(in: .whitespacesAndNewlines) == "Old body.")
         #expect(newBody.plainText?.trimmingCharacters(in: .whitespacesAndNewlines) == "New body.")
         #expect(await sourceRecorder.callCount == 2)

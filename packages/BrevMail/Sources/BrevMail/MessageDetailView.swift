@@ -2709,7 +2709,7 @@ public struct MessageDetailView: View {
             resetState(for: .messageUnavailable)
             return
         }
-        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID)
+        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID, attempt: reloadAttempt)
         guard canStartLoad(request) else {
             rememberReloadAfterWorkUnblocks()
             return
@@ -2814,7 +2814,8 @@ public struct MessageDetailView: View {
             request: request,
             activeRequest: activeLoadRequest,
             currentSourceID: navigation?.selectedSourceID ?? sourceID,
-            currentMessageID: navigation?.selectedMessageID ?? header?.id
+            currentMessageID: navigation?.selectedMessageID ?? header?.id,
+            currentAttempt: reloadAttempt
         )
     }
 
@@ -2831,7 +2832,8 @@ public struct MessageDetailView: View {
             request: request,
             activeRequest: request,
             currentSourceID: navigation?.selectedSourceID ?? sourceID,
-            currentMessageID: navigation?.selectedMessageID ?? header?.id
+            currentMessageID: navigation?.selectedMessageID ?? header?.id,
+            currentAttempt: reloadAttempt
         )
     }
 
@@ -3061,7 +3063,7 @@ public struct MessageDetailView: View {
     }
 
     private func retryInviteLoad(for header: MessageHeader) async {
-        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID)
+        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID, attempt: reloadAttempt)
         guard canStartLoad(request) else {
             rememberReloadAfterWorkUnblocks()
             return

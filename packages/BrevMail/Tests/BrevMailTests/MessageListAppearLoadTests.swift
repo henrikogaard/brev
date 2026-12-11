@@ -34,6 +34,17 @@ struct MessageListAppearLoadTests {
         #expect(list.backend.firstPageFetchCount == 3)
     }
 
+    @Test("refresh finds older mail moved into a fully loaded folder", .timeLimit(.minutes(1)))
+    func refreshExhaustedFolder() async throws {
+        let list = HostedList(pageSize: 2)
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        list.backend.appendOlder("d")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["a", "b", "c", "d"])
+        #expect(list.backend.firstPageFetchCount == 2)
+    }
+
     @Test("an appearance with empty search text fetches the first page once", .timeLimit(.minutes(1)))
     func appearFetchesFirstPageOnce() async throws {
         let list = HostedList()
@@ -172,6 +183,11 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     @MainActor func insertNewest(_ id: String) {
         headers.insert(MessageHeader(id: id, threadID: id, folderID: folder.id, from: Correspondent(email: "fixture@example.org"),
                                      subject: id, snippet: "", date: Date(timeIntervalSince1970: 500)), at: 0)
+    }
+
+    @MainActor func appendOlder(_ id: String) {
+        headers.append(MessageHeader(id: id, threadID: id, folderID: folder.id, from: Correspondent(email: "fixture@example.org"),
+                                     subject: id, snippet: "", date: Date(timeIntervalSince1970: 100)))
     }
 
     @MainActor func remove(_ id: String) { headers.removeAll { $0.id == id } }

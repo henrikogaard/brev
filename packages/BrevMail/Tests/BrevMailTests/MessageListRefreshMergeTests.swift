@@ -58,6 +58,34 @@ struct MessageListRefreshMergeTests {
     }
 
     @MainActor
+    @Test("a deep cursor detached by repeated deletions replays from the refreshed boundary", arguments: [false, true])
+    func cumulativeDeletions(rejectsOldCursor: Bool) async throws {
+        let mailbox = (61 ... 300).map { Self.makeHeader(id: String($0), subject: "", date: .distantPast) }
+        let visible = Array(mailbox.prefix(90))
+        var calls: [Int] = []
+        func fetch(_ token: String) throws -> (headers: [MessageHeader], nextPageToken: String?) {
+            let offset = try #require(Int(token))
+            calls.append(offset)
+            if rejectsOldCursor, calls == [100] { throw PageError.invalidCursor }
+            return (Array(mailbox.dropFirst(offset).prefix(50)), String(offset + 50))
+        }
+        let page = try await MessageListRefreshMerge.olderPage(start: "100", knownIDs: Set(visible.map(\.id)), visited: [],
+                                                               fallbackStart: "50", fetch: fetch)
+        #expect(calls == [100, 50])
+        #expect((visible + page.headers).map(\.id) == mailbox.prefix(100).map(\.id))
+        #expect(page.next == "100")
+        let next = try await MessageListRefreshMerge.olderPage(
+            start: #require(page.next),
+            knownIDs: Set((visible + page.headers).map(\.id)),
+            visited: page.visited,
+            fetch: fetch
+        )
+        #expect(next.headers.map(\.id) == mailbox[100 ..< 150].map(\.id))
+    }
+
+    private enum PageError: Error { case invalidCursor }
+
+    @MainActor
     @Test("overlap skipping has a request budget and detects cycles across continuations")
     func boundedOverlap() async throws {
         var calls: [String] = []
