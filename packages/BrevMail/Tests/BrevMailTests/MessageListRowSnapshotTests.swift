@@ -102,7 +102,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 84)),
-            named: "read-subject-emphasis",
+            named: mailChromeSnapshotName("read-subject-emphasis"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -154,7 +154,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 96)),
-            named: "attachment-match-badge",
+            named: mailChromeSnapshotName("attachment-match-badge"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -210,7 +210,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 280, height: 84)),
-            named: "narrow-single-line-timestamp",
+            named: mailChromeSnapshotName("narrow-single-line-timestamp"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -276,7 +276,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 100)),
-            named: "gmail-label-chips",
+            named: mailChromeSnapshotName("gmail-label-chips"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -330,7 +330,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 320, height: 72)),
-            named: "compact-primary-hierarchy",
+            named: mailChromeSnapshotName("compact-primary-hierarchy"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -392,7 +392,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 84)),
-            named: name,
+            named: mailChromeSnapshotName(name),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never,
             testName: testName
         )

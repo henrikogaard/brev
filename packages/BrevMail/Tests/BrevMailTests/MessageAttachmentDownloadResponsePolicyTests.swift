@@ -42,9 +42,14 @@ struct MessageAttachmentDownloadResponsePolicyTests {
 
     @Test("matching active message and attachment can apply a download response")
     func matchingActiveMessageAndAttachmentCanApplyDownloadResponse() {
+        let request = MessageAttachmentDownloadRequest(messageID: "message-1", attachmentID: "a1")
+        let returnVisit = MessageAttachmentDownloadRequest(messageID: "message-1", attachmentID: "a1")
+        #expect(!MessageAttachmentDownloadResponsePolicy.canApplyResponse(
+            request: request, activeRequest: returnVisit, currentMessageID: "message-1"
+        ))
         #expect(MessageAttachmentDownloadResponsePolicy.canApplyResponse(
-            request: MessageAttachmentDownloadRequest(messageID: "message-1", attachmentID: "a1"),
-            activeRequest: MessageAttachmentDownloadRequest(messageID: "message-1", attachmentID: "a1"),
+            request: request,
+            activeRequest: request,
             currentMessageID: "message-1"
         ))
     }

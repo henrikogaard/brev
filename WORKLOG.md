@@ -9831,3 +9831,13 @@ buttons, and package-aware localization.
 - Simplify preview-only and message-security notices. Localize the displayed and destination domains in Bokmål, preserve receipt column alignment, and give prose and long code blocks separate width behavior.
 - Mac mini, macOS 27.0 and Xcode 27.2: the final run passed all 161 focused tests in 23 suites. Checked native reader and empty-state renders in light and dark. The WebKit fixture confirmed that long preformatted content scrolls within its block and that the receipt's right-aligned total stays aligned. BrevMail built for arm64 and x86_64 iOS Simulator. Format, strict lint, lint coverage and whitespace checks passed.
 - Used synthetic messages. Live-provider recovery and physical-device UI were outside this pass.
+
+## 2026-12-11 — Agent — PR #431, mailbox responsiveness
+
+- Merge newly accepted search hits by source and keep the open reader stable during partial results. Reuse conversation headers, participant lists and command palette rankings when navigating.
+- Autosave now observes raw editor changes. Draft persistence still resolves recipients, managed signatures and inline images. Recipient lookup publishes recent addresses first and retains the keyboard selection as other sources arrive.
+- Show distinct attachment loading and filtered-empty states. Batch subscription metadata by source while retaining folder memberships. Stage attachment files off the main actor and defer the Drive read until upload confirmation.
+- Today offers every counted conversation from a separate list. Reply has a native primary action and alternate-action menu. Archive and Delete remain direct toolbar actions.
+- Reproduced the previous Today limit with a nine-conversation fixture. Fixed the obsolete row reference in the iOS baseline check. Reviewed the macOS 26 reader and row artifacts against macOS 27, and added renderer-specific references for 19 cases with glyph rasterization differences.
+- On the Mac mini (macOS 27.0, Xcode 27.2), 235 focused BrevMail tests passed across 22 suites, plus the Subscriptions archive/undo test, six backend tests and the Gmail batch-read test. BrevMail built for arm64 and x86_64 iOS Simulator. Inspected the native Reply split control in both themes and widths. All 22 macOS 26 reader and row references matched the CI artifact. Format, strict lint, lint coverage, iOS baseline integrity and whitespace checks passed.
+- Verification used synthetic or cached fixtures. Live-account timings, physical-device testing and a fresh macOS 26 CI run were outside local verification.

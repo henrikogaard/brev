@@ -186,7 +186,13 @@ struct MailCommandPaletteTests {
                 openSubscriptions: {}
             )
         )
-        let ranked = MailPaletteEntry.ranked(entries, for: "")
+        let ranking = MailPaletteRanking()
+        let (ranked, sections) = ranking.results(entries: entries, query: "")
+        #expect(!sections.isEmpty)
+        #expect(ranked.sharesRetainedBuffer(with: ranking.results(entries: entries, query: "").0))
+        let filtered = ranking.results(entries: entries, query: "reply")
+        #expect(filtered.1.isEmpty)
+        #expect(filtered.0.first?.title == "Reply")
         let titles = ranked.map(\.title)
 
         let newMessageIdx = try #require(titles.firstIndex(of: "New Message"))
@@ -217,7 +223,6 @@ struct MailCommandPaletteTests {
         let getMailEntry = ranked[getMailIdx]
         #expect(getMailEntry.shortcutKeycaps == ["⌥", "⌘", "R"])
 
-        let sections = MailPaletteEntry.groupedSections(from: ranked)
         #expect(sections.map(\.category) == [.mailActions, .jumpTo, .appAndWindow])
     }
 

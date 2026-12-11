@@ -468,10 +468,11 @@ final class GoogleDriveSaveModel {
         }
         guard let filename = payload.filename,
               let mimeType = payload.mimeType,
-              let data = payload.bytes,
               let files,
               lifetime.isCurrent(token)
         else { throw GoogleDriveSaveError.payloadUnavailable }
+        let data = try await payload.uploadBytes()
+        guard lifetime.isCurrent(token), isValid(), !Task.isCancelled else { throw CancellationError() }
         uploadActive = true
         let callback: @Sendable (Int64, Int64) -> Void = { [weak self] sent, total in
             guard total > 0 else { return }

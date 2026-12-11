@@ -49,11 +49,14 @@ struct TodayPageSnapshotTests {
             row("2", "Daniel Reyes", "daniel@example.com", "Onboarding copy", hoursAgo: 3),
             row("3", "Priya Natarajan", "priya@example.com", "Dinner on Saturday?", hoursAgo: 72, isRead: true),
         ]
-        digest.waitingOnYouCount = 25
+        digest.waitingOnYou += (4 ... 7).map {
+            row("waiting-\($0)", "Colleague \($0)", "team@example.org", "Quarterly review", hoursAgo: Double($0))
+        }
+        digest.waitingOnYouCount = digest.waitingOnYou.count
         digest.youreWaitingOn = [
             row("4", "Lena Fischer", "lena@example.com", "Re: Contract draft", hoursAgo: 30, isRead: true),
         ]
-        digest.youreWaitingOnCount = 4
+        digest.youreWaitingOnCount = digest.youreWaitingOn.count
         digest.unreadUpdatesCount = 43
         let view = TodayPageView(
             displayName: "Alex Chen",

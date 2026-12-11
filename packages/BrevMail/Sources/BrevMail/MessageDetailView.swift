@@ -349,7 +349,8 @@ public struct MessageDetailView: View {
                         },
                         onCancel: {
                             attachmentController.pendingDriveSave = nil
-                        }
+                        },
+                        isValid: pending.isValid
                     )
                 }
             }

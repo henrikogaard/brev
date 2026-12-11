@@ -55,7 +55,7 @@ struct TodayDigest: Equatable, Sendable {
 
 /// Builds a `TodayDigest` from cached Inbox and Sent headers.
 enum TodayDigestBuilder {
-    /// Rows per list; the counts above each list stay exact.
+    /// Rows shown in each overview section before opening the full list.
     static let rowLimit = 5
     /// Only mail from the last two weeks is "today" business.
     static let window: TimeInterval = 14 * 24 * 3600
@@ -177,9 +177,9 @@ enum TodayDigestBuilder {
         let newestFirst: (TodayDigest.Row, TodayDigest.Row)
             -> Bool = { ($0.dueAt ?? $0.header.date) > ($1.dueAt ?? $1.header.date) }
         digest.waitingOnYouCount = waiting.count
-        digest.waitingOnYou = Array(waiting.sorted(by: newestFirst).prefix(rowLimit))
+        digest.waitingOnYou = waiting.sorted(by: newestFirst)
         digest.youreWaitingOnCount = waitingOn.count
-        digest.youreWaitingOn = Array(waitingOn.sorted(by: newestFirst).prefix(rowLimit))
+        digest.youreWaitingOn = waitingOn.sorted(by: newestFirst)
         return digest
     }
 

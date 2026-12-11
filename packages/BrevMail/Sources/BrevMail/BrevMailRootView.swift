@@ -2720,21 +2720,21 @@ public struct BrevMailRootView: View {
             guard let unsubscribeProvider = owner.extensionService(CachedListUnsubscribeProviding.self) else {
                 continue
             }
+            var memberships: [MessageHeader] = []
             for folder in section.folders
                 where folder.role != .trash && folder.role != .spam && folder.role != .drafts && folder.role != .sent {
-                guard !Task.isCancelled,
-                      let headers = try? await owner.cachedMessageHeaders(in: folder, sourceID: section.id)
-                else { continue }
-                for header in headers {
-                    guard !Task.isCancelled else { return [] }
-                    if let options = await unsubscribeProvider.cachedListUnsubscribe(for: header.id, sourceID: section.id),
-                       !options.methods.isEmpty {
-                        candidates.append(SubscriptionsCandidate(
-                            sourceID: section.id,
-                            header: header,
-                            listUnsubscribe: options
-                        ))
-                    }
+                guard !Task.isCancelled else { return [] }
+                if let headers = try? await owner.cachedMessageHeaders(in: folder, sourceID: section.id) {
+                    memberships.append(contentsOf: headers)
+                }
+            }
+            let options = await unsubscribeProvider.cachedListUnsubscribe(
+                for: Set(memberships.map(\.id)), sourceID: section.id
+            )
+            guard !Task.isCancelled else { return [] }
+            for header in memberships {
+                if let value = options[header.id], !value.methods.isEmpty {
+                    candidates.append(SubscriptionsCandidate(sourceID: section.id, header: header, listUnsubscribe: value))
                 }
             }
         }
@@ -3921,7 +3921,6 @@ public struct BrevMailRootView: View {
         if let header = navigation.selectedHeader {
             if MailRootDetailToolbarPolicy.usesCondensedLayout(platform: toolbarPlatform) {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    #if os(iOS)
                     Menu {
                         Button {
                             presentReplyAll(to: header)
@@ -3954,42 +3953,6 @@ public struct BrevMailRootView: View {
                         String(localized: "Reply", bundle: .module),
                         enabled: showsSingleKeyHints
                     ))
-                    #else
-                    Button {
-                        presentReply(to: header)
-                    } label: {
-                        Image(systemName: "arrowshape.turn.up.left")
-                    }
-                    .disabled(!canPresentCompose())
-                    .accessibilityLabel(String(localized: "Reply", bundle: .module))
-                    .help(MailSingleKeyShortcut.reply.help(
-                        String(localized: "Reply", bundle: .module),
-                        enabled: showsSingleKeyHints
-                    ))
-                    #endif
-
-                    if MailRootDetailToolbarPolicy.showsExtendedResponseActions(
-                        platform: toolbarPlatform,
-                        readerWidth: readerPaneWidth
-                    ) {
-                        Button {
-                            presentReplyAll(to: header)
-                        } label: {
-                            Image(systemName: "arrowshape.turn.up.left.2")
-                        }
-                        .disabled(!canPresentCompose())
-                        .accessibilityLabel(String(localized: "Reply All", bundle: .module))
-                        .help(String(localized: "Reply All", bundle: .module))
-
-                        Button {
-                            presentForward(of: header)
-                        } label: {
-                            Image(systemName: "arrowshape.turn.up.right")
-                        }
-                        .disabled(!canPresentCompose())
-                        .accessibilityLabel(String(localized: "Forward", bundle: .module))
-                        .help(String(localized: "Forward", bundle: .module))
-                    }
                 }
                 // Reply and filing actions read as two capsules (#306); macOS 26
                 // and iPadOS 26 otherwise draw adjacent groups in one container.
@@ -4110,29 +4073,6 @@ public struct BrevMailRootView: View {
                             }
                             .disabled(!canStartCommandMutation())
 
-                            if !MailRootDetailToolbarPolicy.showsExtendedResponseActions(
-                                platform: toolbarPlatform,
-                                readerWidth: readerPaneWidth
-                            ) {
-                                // Secondary response actions stay reachable
-                                // without widening the primary cluster.
-                                Button {
-                                    presentReplyAll(to: header)
-                                } label: {
-                                    Label(
-                                        String(localized: "Reply All", bundle: .module),
-                                        systemImage: "arrowshape.turn.up.left.2"
-                                    )
-                                }
-                                .disabled(!canPresentCompose())
-
-                                Button {
-                                    presentForward(of: header)
-                                } label: {
-                                    Label(String(localized: "Forward", bundle: .module), systemImage: "arrowshape.turn.up.right")
-                                }
-                                .disabled(!canPresentCompose())
-                            }
                             #endif
 
                             if toolbarPlatform == .macOS,

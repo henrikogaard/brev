@@ -376,8 +376,7 @@ enum MailRootMailboxActionToolbarPolicy {
 
 enum MailRootDetailToolbarPolicy {
     static func usesCondensedLayout(platform _: MailRootToolbarPlatform) -> Bool {
-        // Secondary actions live in More; on macOS a wide reader brings some
-        // back as capsules (see `showsExtendedResponseActions`).
+        // Reply owns its alternate actions in a single native control.
         true
     }
 
@@ -401,19 +400,6 @@ enum MailRootDetailToolbarPolicy {
     /// field. Below it, the extra actions fold into More so the cluster never
     /// spills left across the divider into the message list.
     static let extendedActionsMinimumReaderWidth: CGFloat = 580
-
-    /// Whether Reply All and Forward join Reply in the macOS reply capsule.
-    ///
-    /// macOS always mounts the stable reply capsule and lets AppKit handle
-    /// ultra-narrow overflow instead of mutating `ToolbarItemGroup` children
-    /// after first layout (which breaks macOS 26/27 glass grouping and removes
-    /// actions when the AI Sidebar opens). iOS keeps them in More.
-    static func showsExtendedResponseActions(
-        platform: MailRootToolbarPlatform,
-        readerWidth _: CGFloat? = nil
-    ) -> Bool {
-        platform == .macOS
-    }
 
     /// Whether Move and Snooze join Archive and Delete in the macOS filing
     /// capsule. Always on for macOS to keep toolbar capsules stable across

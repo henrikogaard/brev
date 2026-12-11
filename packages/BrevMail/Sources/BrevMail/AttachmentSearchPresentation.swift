@@ -103,6 +103,12 @@ struct AttachmentSearchRow: Equatable, Sendable, Identifiable {
 }
 
 enum AttachmentSearchPresentation {
+    /// Run the potentially large filter and sort outside the UI actor for live queries.
+    static func filteredRows(records: [AttachmentSearchRecord], filter: AttachmentSearchFilter) async -> [AttachmentSearchRow] {
+        guard !Task.isCancelled else { return [] }
+        return rows(records: records, filter: filter)
+    }
+
     static func rows(
         records: [AttachmentSearchRecord],
         filter: AttachmentSearchFilter

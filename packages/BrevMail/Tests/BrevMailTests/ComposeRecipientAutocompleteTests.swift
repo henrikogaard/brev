@@ -100,6 +100,21 @@ struct ComposeRecipientAutocompleteTests {
         #expect(suggestions.last?.sourceLabel == "Recent")
     }
 
+    @Test("enrichment keeps the keyboard selection even when a local result falls below the limit")
+    func retainsHighlightedRecipient() throws {
+        let source = MailSourceID(accountID: "a", mailboxID: "a")
+        let candidates = (0 ... 8).map {
+            ContactLookupResult(id: String($0), email: "person\($0)@example.org", sourceID: source)
+        }
+        let first = ComposeRecipientAutocomplete.suggestions(from: [candidates[8]], existingRecipients: []).first
+        let enriched = ComposeRecipientAutocomplete.suggestions(from: candidates, existingRecipients: [])
+        let displayed = ComposeRecipientAutocomplete.preservingHighlight(first, in: enriched)
+        #expect(displayed.count == 8)
+        #expect(displayed.last == first)
+        #expect(ComposeRecipientAutocomplete.preservingHighlight(enriched.first, in: enriched) == enriched)
+        #expect(ComposeRecipientAutocomplete.preservingHighlight(first, in: []).isEmpty)
+    }
+
     @Test("provider lookup failures leave local candidates available")
     @MainActor
     func providerLookupFailuresLeaveLocalCandidatesAvailable() async {

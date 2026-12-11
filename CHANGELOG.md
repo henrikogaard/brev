@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Today opens the full list behind either conversation count. The macOS Reply button opens a reply draft with one click and offers Reply All and Forward in its menu. All Attachments distinguishes loading, an empty mailbox, and a search with no matches.
+- Unified search merges arriving results incrementally. Conversation readers and the command palette reuse their current ordering, and Subscriptions batches local lookups across folders.
+- Compose shows local recipient suggestions while the provider responds and keeps the keyboard selection by address. Autosave tracks edits without rescanning preserved quotes on each keystroke. Saving an attachment to Drive stages its file off the UI thread and reads it when the upload begins.
+
 - On macOS, Flagged explains how to add the first message, Today owns the inbox overview, and selecting a sender in the reader opens their details. Subjects stand out when scanning a folder. Sync interruptions offer retry and provider details in the mailbox sidebar.
 - The reader gives preview-only messages an inline retry, shows link warnings in the selected app language, and keeps long lines of preformatted HTML inside a scrollable code block. HTML receipts use row separators and retain the sender’s column alignment.
 

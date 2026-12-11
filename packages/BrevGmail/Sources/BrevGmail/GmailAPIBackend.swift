@@ -4582,6 +4582,38 @@ extension GmailAPIBackend: CachedMessageBodyProviding {
 }
 
 extension GmailAPIBackend: CachedListUnsubscribeProviding {
+    /// Reads bounded batches of local bodies and falls back to stored payload headers.
+    public func cachedListUnsubscribe(
+        for messageIDs: Set<MessageHeader.ID>, sourceID: MailSourceID
+    ) async -> [MessageHeader.ID: ListUnsubscribeOptions] {
+        guard let cache = store as? any GmailStoreAcceleratedRead else {
+            return await cachedListUnsubscribeIndividually(for: messageIDs, sourceID: sourceID)
+        }
+        var result: [MessageHeader.ID: ListUnsubscribeOptions] = [:]
+        var remaining = Array(messageIDs)[...]
+        while !remaining.isEmpty {
+            guard !Task.isCancelled else { return [:] }
+            let batch = Array(remaining.prefix(64))
+            remaining = remaining.dropFirst(batch.count)
+            do {
+                let bodies = try await cache.cachedBodies(accountID: account.id, messageIDs: batch)
+                for (id, body) in bodies {
+                    if let options = body.listUnsubscribe, !options.methods.isEmpty { result[id] = options }
+                }
+                let missing = batch.filter { result[$0] == nil }
+                guard !missing.isEmpty else { continue }
+                let records = try await cache.messages(accountID: account.id, messageIDs: missing)
+                for (id, message) in records {
+                    if let headers = message.payload?.headers { result[id] = Self.unsubscribeOptions(headers) }
+                }
+            } catch {
+                let fallback = await cachedListUnsubscribeIndividually(for: Set(batch), sourceID: sourceID)
+                result.merge(fallback) { _, new in new }
+            }
+        }
+        return result
+    }
+
     public func cachedListUnsubscribe(
         for messageID: MessageHeader.ID,
         sourceID _: MailSourceID
@@ -4594,6 +4626,10 @@ extension GmailAPIBackend: CachedListUnsubscribeProviding {
               let payloadHeaders = cached.payload?.headers else {
             return nil
         }
+        return Self.unsubscribeOptions(payloadHeaders)
+    }
+
+    private static func unsubscribeOptions(_ payloadHeaders: [GmailMessageHeader]) -> ListUnsubscribeOptions? {
         let headers = Self.headerMap(payloadHeaders)
         let parsed = ListUnsubscribeOptions.parse(
             listUnsubscribe: headers["list-unsubscribe"],

@@ -55,6 +55,16 @@ enum ComposeRecipientAutocomplete {
     static let minimumQueryLength = 2
     static let maxSuggestions = 8
 
+    /// Keep a keyboard-selected recent address reachable when a higher-priority source fills the list.
+    static func preservingHighlight(
+        _ selected: RecipientAutocompleteSuggestion?, in rows: [RecipientAutocompleteSuggestion]
+    ) -> [RecipientAutocompleteSuggestion] {
+        guard let selected, !rows.isEmpty,
+              !rows.contains(where: { $0.email.caseInsensitiveCompare(selected.email) == .orderedSame })
+        else { return rows }
+        return Array(rows.prefix(maxSuggestions - 1)) + [selected]
+    }
+
     static func shouldLookup(_ query: String) -> Bool {
         query.trimmingCharacters(in: .whitespacesAndNewlines).count >= minimumQueryLength
     }

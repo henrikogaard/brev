@@ -71,6 +71,7 @@ private struct ComposeAutoSaveFingerprint: Equatable {
     let subject: String
     let bodyText: String
     let bodyHTML: String?
+    let bodyFormat: ComposeBodyFormat
     let attachmentIDs: [UUID]
     let inlineImageCIDs: [String]
     let requestReadReceipt: Bool
@@ -2612,13 +2613,11 @@ public struct ComposeView: View {
 
     private func updateRecipientSuggestions(for field: ComposeRecipientField, query: String) {
         recipientLookupTask?.cancel()
+        clearRecipientSuggestions(for: field)
         guard let lookupQuery = ComposeRecipientAutocomplete.query(
             text: query,
             sourceID: activeComposeSourceID
-        ) else {
-            clearRecipientSuggestions(for: field)
-            return
-        }
+        ) else { return }
         let existingRecipients = recipients(for: field)
         let recentRecipientLookup = RecentRecipientLookup.shared
         let provider = selectedComposeBackend.extensionService(ContactLookupProviding.self)
@@ -2634,15 +2633,13 @@ public struct ComposeView: View {
                 )
                 guard !Task.isCancelled else { return }
 
-                var candidates: [RecipientAutocompleteCandidate] = []
-                if usesAppleContacts {
-                    let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
-                    guard !Task.isCancelled else { return }
-                    candidates += appleContacts.map {
-                        RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
-                    }
+                func publish(_ candidates: [RecipientAutocompleteCandidate]) {
+                    guard !Task.isCancelled, activeComposeSourceID == lookupQuery.sourceID else { return }
+                    recipientSuggestions[field] = ComposeRecipientAutocomplete.suggestions(
+                        from: candidates, existingRecipients: existingRecipients
+                    )
                 }
-                candidates += recentRecipients.map { recipient in
+                var candidates = recentRecipients.map { recipient in
                     RecipientAutocompleteCandidate(
                         result: ContactLookupResult(
                             id: "recent-recipient-\(recipient.id)",
@@ -2653,18 +2650,24 @@ public struct ComposeView: View {
                         source: .recentRecipients
                     )
                 }
+                publish(candidates)
+                if usesAppleContacts {
+                    let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
+                    guard !Task.isCancelled else { return }
+                    let contacts = appleContacts.map {
+                        RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
+                    }
+                    candidates.insert(contentsOf: contacts, at: 0)
+                    publish(candidates)
+                }
                 if let provider {
                     let providerCandidates = await ComposeRecipientAutocomplete.providerCandidates {
                         try await provider.contacts(matching: lookupQuery)
                     }
                     guard !Task.isCancelled else { return }
                     candidates += providerCandidates
+                    publish(candidates)
                 }
-                guard !Task.isCancelled else { return }
-                recipientSuggestions[field] = ComposeRecipientAutocomplete.suggestions(
-                    from: candidates,
-                    existingRecipients: existingRecipients
-                )
             } catch {
                 if !Task.isCancelled {
                     clearRecipientSuggestions(for: field)
@@ -4416,11 +4419,13 @@ public struct ComposeView: View {
     }
 
     private var activeInlineContentIDs: Set<String> {
-        ComposeInlineImageRegistry.contentIDs(inHTML: fullInlineCIDSourceHTML)
+        let editableHTML = composeBodyFormat == .richTextHTML ? (bodyHTML ?? bodyText) : bodyText
+        return ComposeInlineImageRegistry.contentIDs(inHTML: editableHTML).union(inlineImageRegistry.protectedContentIDs)
     }
 
     private var activeInlineImages: [ComposeInlineImage] {
-        inlineImageRegistry.referencedImages(keepingContentIDs: activeInlineContentIDs)
+        guard !inlineImageRegistry.staged.isEmpty else { return [] }
+        return inlineImageRegistry.referencedImages(keepingContentIDs: activeInlineContentIDs)
     }
 
     private var hasPersistedDraft: Bool {
@@ -4438,9 +4443,7 @@ public struct ComposeView: View {
 
     private var canSave: Bool {
         ComposeDraftBuilder.canSave(
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
             hasAttachments: !pendingAttachments.isEmpty,
@@ -4850,9 +4853,7 @@ public struct ComposeView: View {
             guard canStartComposeOperation(kind: .autoSaveDraft) else { return }
         }
         let hasContentToSave = ComposeDraftBuilder.canSave(
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
             hasAttachments: !pendingAttachments.isEmpty,
@@ -5141,14 +5142,15 @@ public struct ComposeView: View {
         ComposeAutoSaveFingerprint(
             senderID: selectedSenderID,
             identityID: selectedAliasID,
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText],
+            cc: cc + [ccInputText],
+            bcc: bcc + [bccInputText],
             subject: subject,
-            bodyText: bodyTextExcludingManagedSignature,
+            bodyText: bodyText,
             bodyHTML: composeBodyFormat == .richTextHTML ? bodyHTML : nil,
+            bodyFormat: composeBodyFormat,
             attachmentIDs: pendingAttachments.map(\.id),
-            inlineImageCIDs: activeInlineImages.map(\.contentID),
+            inlineImageCIDs: inlineImageRegistry.staged.map(\.contentID),
             requestReadReceipt: requestReadReceipt,
             remindIfNoReply: remindIfNoReply
         )

@@ -105,6 +105,7 @@ enum ThreadMessageAttachmentListPolicy {
 struct PendingDriveSave: Identifiable {
     let id = UUID()
     let payload: GoogleDriveStagedPayload
+    let isValid: @MainActor () -> Bool
 }
 
 /// Runs the attachment actions (preview, save, open, Save All, drag out,
@@ -141,6 +142,12 @@ final class MessageAttachmentController: ObservableObject {
     /// Drops the in-flight download so its reply is ignored (message change).
     func cancelActiveDownload() {
         activeRequest = nil
+        downloadingAttachmentID = nil
+        downloadedURLs.removeAll()
+        if let pendingDriveSave, !pendingDriveSave.isValid() {
+            pendingDriveSave.payload.clear()
+            self.pendingDriveSave = nil
+        }
     }
 
     /// Runs one card action.
@@ -164,17 +171,20 @@ final class MessageAttachmentController: ObservableObject {
     private func stageForDrive(_ attachment: Attachment, context: Context) async {
         do {
             let url = try await downloadFile(attachment, purpose: .savePanelStaging, context: context)
-            let data = try Data(contentsOf: url)
-            let payload = GoogleDriveStagedPayload()
-            payload.stage(
+            let isValid: @MainActor () -> Bool = {
+                let selected = context.currentSelection()
+                return selected.sourceID == context.sourceID && selected.messageID == context.messageID
+            }
+            guard isValid(), !Task.isCancelled else { return }
+            let payload = GoogleDriveStagedPayload(
                 filename: attachment.name,
                 mimeType: attachment.mimeType.isEmpty
                     ? "application/octet-stream"
                     : attachment.mimeType,
-                bytes: data
+                fileURL: url
             )
             pendingDriveSave?.payload.clear()
-            pendingDriveSave = PendingDriveSave(payload: payload)
+            pendingDriveSave = PendingDriveSave(payload: payload, isValid: isValid)
         } catch {
             // Error is already surfaced by the helper.
         }
@@ -323,8 +333,9 @@ final class MessageAttachmentController: ObservableObject {
             guard canApply(request, context: context) else {
                 throw CancellationError()
             }
-            let url = try Self.stage(data: data, suggestedName: attachment.name, purpose: purpose)
-            guard canApply(request, context: context) else {
+            let url = try await AttachmentStaging.shared.stage(data: data, suggestedName: attachment.name, purpose: purpose)
+            guard canApply(request, context: context), !Task.isCancelled else {
+                await AttachmentStaging.shared.discard(url)
                 throw CancellationError()
             }
             downloadedURLs[attachment.id] = url
@@ -360,33 +371,6 @@ final class MessageAttachmentController: ObservableObject {
         guard activeRequest == request else { return }
         activeRequest = nil
         downloadingAttachmentID = nil
-    }
-
-    /// Stage attachment bytes in app-owned temporary storage. Explicit
-    /// Save on macOS copies from this staging file through `NSSavePanel`,
-    /// which grants the sandbox permission for the user-selected destination.
-    private static func stage(
-        data: Data,
-        suggestedName: String,
-        purpose: MessageAttachmentDownloadStoragePurpose
-    ) throws -> URL {
-        let sanitized = MessageAttachmentDownloadFilenamePolicy.safeFilename(
-            suggestedName: suggestedName
-        )
-        let directory = MessageAttachmentDownloadStoragePolicy.directory(
-            purpose: purpose,
-            temporaryDirectory: FileManager.default.temporaryDirectory
-        )
-        let filename = MessageAttachmentDownloadFilenamePolicy.uniqueFilename(
-            baseName: sanitized
-        ) { candidate in
-            FileManager.default.fileExists(
-                atPath: directory.appendingPathComponent(candidate).path
-            )
-        }
-        let destination = directory.appendingPathComponent(filename)
-        try data.write(to: destination, options: .atomic)
-        return destination
     }
 
     #if os(macOS)
@@ -751,5 +735,40 @@ struct MessageAttachmentsSection: View {
             if utType.conforms(to: .plainText) { return "doc.plaintext" }
         }
         return "paperclip"
+    }
+}
+
+private actor AttachmentStaging {
+    static let shared = AttachmentStaging()
+
+    func discard(_ freshlyStagedFile: URL) {
+        try? FileManager.default.removeItem(at: freshlyStagedFile)
+    }
+
+    /// Stage attachment bytes in app-owned temporary storage. Explicit
+    /// Save on macOS copies from this staging file through `NSSavePanel`,
+    /// which grants the sandbox permission for the user-selected destination.
+    func stage(
+        data: Data,
+        suggestedName: String,
+        purpose: MessageAttachmentDownloadStoragePurpose
+    ) throws -> URL {
+        let sanitized = MessageAttachmentDownloadFilenamePolicy.safeFilename(
+            suggestedName: suggestedName
+        )
+        let directory = MessageAttachmentDownloadStoragePolicy.directory(
+            purpose: purpose,
+            temporaryDirectory: FileManager.default.temporaryDirectory
+        )
+        let filename = MessageAttachmentDownloadFilenamePolicy.uniqueFilename(
+            baseName: sanitized
+        ) { candidate in
+            FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent(candidate).path
+            )
+        }
+        let destination = directory.appendingPathComponent(filename)
+        try data.write(to: destination, options: .atomic)
+        return destination
     }
 }

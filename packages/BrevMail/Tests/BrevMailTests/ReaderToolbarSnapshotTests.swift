@@ -15,13 +15,14 @@ import AppKit
 import BrevBackend
 @testable import BrevMail
 import BrevSettings
+import BrevThemes
 import SnapshotTesting
 import SwiftUI
 import Testing
 
 /// The macOS mail window toolbar (#306 slice 3, #405), rendered in a real window:
 /// the list column hosts the mailbox title plus the Search and Filter buttons;
-/// the reader column hosts Compose, Reply / Reply All / Forward, Archive /
+/// the reader column hosts Compose, a primary Reply button with alternate replies, Archive /
 /// Delete / Move / Snooze / More, and the AI Sidebar toggle.
 /// A narrow window folds overflow actions into AppKit's overflow control.
 @Suite("Reader toolbar snapshots", .serialized)
@@ -29,9 +30,10 @@ import Testing
 struct ReaderToolbarSnapshotTests {
     @Test("reader toolbar capsules at wide and narrow window widths", arguments: [
         ("wide", CGFloat(1600)), ("narrow", CGFloat(1000)),
+        ("wide-dark", CGFloat(1600)), ("narrow-dark", CGFloat(1000)),
     ])
     func toolbar(_ name: String, width: CGFloat) async throws {
-        let image = try await Self.renderToolbar(windowWidth: width)
+        let image = try await Self.renderToolbar(windowWidth: width, dark: name.hasSuffix("-dark"))
         // A real window's titlebar picks up a faint tint from the desktop
         // behind it, so allow small colour shifts; moved or missing buttons
         // still fail.
@@ -41,19 +43,25 @@ struct ReaderToolbarSnapshotTests {
 
     /// Hosts the real root view with a mock message open, then crops the
     /// window's titlebar, where SwiftUI bridges the toolbar.
-    private static func renderToolbar(windowWidth: CGFloat) async throws -> NSImage {
+    private static func renderToolbar(windowWidth: CGFloat, dark: Bool) async throws -> NSImage {
         let defaults = try #require(UserDefaults(suiteName: "ReaderToolbarSnapshotTests-\(UUID().uuidString)"))
         var route: NotificationMailRoute?
         let routeBinding = Binding(get: { route }, set: { route = $0 })
-        let host = NSHostingController(rootView: BrevMailRootView(
-            backend: MockBackend(),
-            settingsStore: SettingsPersistenceStore(defaults: defaults),
-            pendingNotificationRoute: routeBinding
-        ))
+        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        func root() -> some View {
+            BrevMailRootView(
+                backend: MockBackend(),
+                settingsStore: SettingsPersistenceStore(defaults: defaults),
+                pendingNotificationRoute: routeBinding
+            )
+            .brevTheme(theme)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+        }
+        let host = NSHostingController(rootView: root())
         host.sceneBridgingOptions = [.toolbars]
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setContentSize(NSSize(width: windowWidth, height: 720))
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
         window.orderFrontRegardless()
@@ -61,11 +69,7 @@ struct ReaderToolbarSnapshotTests {
 
         await settle(seconds: 3)
         route = NotificationMailRoute(accountID: BrevAccount.preview.id, folderID: "inbox", messageID: "m1")
-        host.rootView = BrevMailRootView(
-            backend: MockBackend(),
-            settingsStore: SettingsPersistenceStore(defaults: defaults),
-            pendingNotificationRoute: routeBinding
-        )
+        host.rootView = root()
         await settle(seconds: 3)
 
         let frameView = try #require(window.contentView?.superview)

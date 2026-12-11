@@ -17,6 +17,28 @@ import Testing
 
 @Suite("Gmail API native mutations")
 struct GmailAPIMutationTests {
+    @Test("subscription batch combines parsed bodies and payload-only headers in one cache read")
+    func cachedSubscriptionBatch() async throws {
+        let opt = ListUnsubscribeOptions.parse(listUnsubscribe: "<mailto:leave@example.org>", listUnsubscribePost: nil)
+        let message = GmailMessage(id: "raw", threadID: "raw", labelIDs: ["INBOX"],
+                                   payload: GmailMessagePart(headers: [
+                                       GmailMessageHeader(name: "List-Unsubscribe", value: "<mailto:leave@example.org>")
+                                   ]))
+        let client = MutationClient(messages: [message])
+        let store = CountingAcceleratedGmailStore(base: InMemoryGmailAccountStore())
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: client.labelCatalog, messages: [message]
+        ))
+        try await store.storeBody(MessageBody(messageID: "parsed", listUnsubscribe: opt), accountID: Self.account.id)
+        let backend = GmailAPIBackend(account: Self.account, transport: client, store: store, client: client)
+        let options = await backend.cachedListUnsubscribe(for: ["raw", "parsed", "absent"],
+                                                          sourceID: .init(accountID: Self.account.id, mailboxID: Self.account.id))
+        #expect(options == ["raw": opt, "parsed": opt])
+        #expect(await store.cachedBodiesCallCount == 1)
+    }
+
     @Test("sets read/starred and preserves unrelated labels")
     func setsFlags() async throws {
         let client = MutationClient(messages: [Self.message(labels: ["INBOX", "IMPORTANT"])])

@@ -46,6 +46,12 @@ struct TodayPageView: View {
     /// True when the caller supplied a fixed reference date (e.g. snapshots).
     private let usesFixedClock: Bool
 
+    private enum Section: Int, Identifiable {
+        case waitingOnYou, youreWaitingOn
+        var id: Int { rawValue }
+    }
+
+    @State private var expandedSection: Section?
     @State private var digest: TodayDigest?
     @State private var followUpRefreshRevision = 0
 
@@ -100,14 +106,14 @@ struct TodayPageView: View {
                 if let digest {
                     if !digest.waitingOnYou.isEmpty {
                         section(
-                            title: String(localized: "Waiting on you", bundle: .module),
+                            group: .waitingOnYou, title: String(localized: "Waiting on you", bundle: .module),
                             count: digest.waitingOnYouCount,
                             rows: digest.waitingOnYou
                         )
                     }
                     if !digest.youreWaitingOn.isEmpty {
                         section(
-                            title: String(localized: "You're waiting on", bundle: .module),
+                            group: .youreWaitingOn, title: String(localized: "You're waiting on", bundle: .module),
                             count: digest.youreWaitingOnCount,
                             rows: digest.youreWaitingOn
                         )
@@ -126,6 +132,29 @@ struct TodayPageView: View {
             .padding(.horizontal, BrevSpacing.xl)
             .padding(.vertical, BrevSpacing.xxl)
             .frame(maxWidth: .infinity)
+        }
+        .sheet(item: $expandedSection) { section in
+            let waiting = section == .waitingOnYou
+            let rows = (waiting ? digest?.waitingOnYou : digest?.youreWaitingOn) ?? []
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                HStack {
+                    Text(waiting ? String(localized: "Waiting on you", bundle: .module)
+                        : String(localized: "You're waiting on", bundle: .module))
+                        .brevFont(.headline)
+                    Spacer()
+                    Button(String(localized: "Done", bundle: .module)) { expandedSection = nil }
+                        .keyboardShortcut(.cancelAction)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        ForEach(rows) { row in rowView(row) }
+                    }
+                }
+            }
+            .padding(BrevSpacing.lg)
+            #if os(macOS)
+                .frame(minWidth: 400, minHeight: 320)
+            #endif
         }
         .scrollContentBackground(.hidden)
         .task(id: "\(refreshKey)-\(followUpRefreshRevision)") {
@@ -203,7 +232,7 @@ struct TodayPageView: View {
             + String(localized: "\(digest.unreadUpdatesCount) updates are unread.", bundle: .module)
     }
 
-    private func section(title: String, count: Int, rows: [TodayDigest.Row]) -> some View {
+    private func section(group: Section, title: String, count: Int, rows: [TodayDigest.Row]) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.xs) {
                 Text(verbatim: title)
@@ -217,8 +246,12 @@ struct TodayPageView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            ForEach(rows) { row in
+            ForEach(rows.prefix(TodayDigestBuilder.rowLimit)) { row in
                 rowView(row)
+            }
+            if rows.count > TodayDigestBuilder.rowLimit {
+                Button(String(localized: "Show all \(count)", bundle: .module)) { expandedSection = group }
+                    .buttonStyle(.borderless)
             }
         }
     }
@@ -226,6 +259,7 @@ struct TodayPageView: View {
     private func rowView(_ row: TodayDigest.Row) -> some View {
         let person = row.person
         return Button {
+            expandedSection = nil
             onOpen(row)
         } label: {
             HStack(spacing: BrevSpacing.md) {

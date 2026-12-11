@@ -19,6 +19,12 @@ import SnapshotTesting
 import SwiftUI
 import Testing
 
+// The two supported renderers rasterize text and native glyphs differently.
+// Keep strict pixel comparisons for the fixtures where that difference is visible.
+func mailChromeSnapshotName(_ name: String) -> String {
+    ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26 ? "macOS26-" + name : name
+}
+
 @Suite("Reader measure snapshots")
 @MainActor
 struct ReaderMeasureSnapshotTests {
@@ -43,8 +49,12 @@ struct ReaderMeasureSnapshotTests {
         .background(theme.bgPrimary.color).brevTheme(theme)
         .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingController(rootView: view)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 520, height: 240)), named: dark ? "dark" : "light",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 520, height: 240)),
+            named: mailChromeSnapshotName(dark ? "dark" : "light"),
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never
+        )
     }
 
     @Test("the desktop reader aligns sender, warning and quoted text", arguments: [false, true])
@@ -71,8 +81,12 @@ struct ReaderMeasureSnapshotTests {
             .background(theme.bgPrimary.color).brevTheme(theme)
             .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingController(rootView: view)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 680, height: 480)), named: dark ? "dark" : "light",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 680, height: 480)),
+            named: mailChromeSnapshotName(dark ? "dark" : "light"),
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never
+        )
     }
 
     @Test("plain reading column stays leading aligned at narrow/wide widths and scaled typography", arguments: [0, 1, 2, 3])
@@ -95,8 +109,12 @@ struct ReaderMeasureSnapshotTests {
         .background(theme.bgPrimary.color).brevTheme(theme)
         .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingController(rootView: view)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: width, height: 480)), named: name,
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: width, height: 480)),
+            named: mailChromeSnapshotName(name),
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never
+        )
     }
 }
 #endif

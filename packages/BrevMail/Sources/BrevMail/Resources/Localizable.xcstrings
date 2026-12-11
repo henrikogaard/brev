@@ -9268,6 +9268,17 @@
         }
       }
     },
+    "Loading attachments…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster vedlegg…"
+          }
+        }
+      }
+    },
     "Loading contacts": {
       "extractionState": "manual",
       "localizations": {
@@ -10932,6 +10943,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ingen treff"
+          }
+        }
+      }
+    },
+    "No matching attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen vedlegg samsvarer"
           }
         }
       }
@@ -14400,6 +14422,17 @@
         }
       }
     },
+    "Show all %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis alle %lld"
+          }
+        }
+      }
+    },
     "Show all from sender": {
       "extractionState": "manual",
       "localizations": {
@@ -16654,6 +16687,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prøv igjen"
+          }
+        }
+      }
+    },
+    "Try a different search or clear your filters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøv et annet søk eller tøm filtrene."
           }
         }
       }

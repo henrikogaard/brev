@@ -18,6 +18,22 @@ import Testing
 @Suite("GoogleDriveSave")
 @MainActor
 struct GoogleDriveSaveTests {
+    @Test("a file-backed save opens the picker without reading bytes and releases its URL on clear")
+    func deferredAttachmentRead() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let payload = GoogleDriveStagedPayload(filename: "note.txt", mimeType: "text/plain", fileURL: url)
+        #expect(payload.isStaged)
+        #expect(payload.bytes == nil)
+        await #expect(throws: (any Error).self) { try await payload.uploadBytes() }
+        let bytes = Data("note".utf8)
+        try bytes.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(try await payload.uploadBytes() == bytes)
+        payload.clear()
+        #expect(!payload.isStaged)
+        #expect(payload.fileURL == nil)
+    }
+
     @Test("folder picks must be non-empty folders")
     func folderValidation() {
         #expect(

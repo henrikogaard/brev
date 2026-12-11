@@ -310,14 +310,12 @@ struct MailRootSettingsToolbarPolicyTests {
         let wide = MailRootDetailToolbarPolicy.extendedActionsMinimumReaderWidth
         let narrow = MailRootDetailToolbarPolicy.extendedActionsMinimumReaderWidth - 1
         for width in [wide, narrow, 420, nil] as [CGFloat?] {
-            #expect(MailRootDetailToolbarPolicy.showsExtendedResponseActions(platform: .macOS, readerWidth: width))
             #expect(MailRootDetailToolbarPolicy.showsFilingActions(platform: .macOS, readerWidth: width))
         }
     }
 
     @Test("iOS keeps secondary actions in More at every width")
     func iOSKeepsSecondaryActionsInMore() {
-        #expect(!MailRootDetailToolbarPolicy.showsExtendedResponseActions(platform: .iOS, readerWidth: 2000))
         #expect(!MailRootDetailToolbarPolicy.showsFilingActions(platform: .iOS, readerWidth: 2000))
     }
 

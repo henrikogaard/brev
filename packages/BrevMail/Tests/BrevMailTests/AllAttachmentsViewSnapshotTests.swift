@@ -10,20 +10,19 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if canImport(UIKit)
 import BrevBackend
 @testable import BrevMail
 import BrevThemes
 import SnapshotTesting
 import SwiftUI
 import Testing
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
-/// iOS-only snapshot coverage for the All Attachments surface: the populated
-/// list, the empty state, and a degraded (download-required, not-indexed) row.
-///
-/// Baselines are recorded later on a simulator; on macOS this file compiles
-/// out entirely because UIKit is unavailable.
+/// Snapshots for the attachment browser and its filtered empty state.
 @Suite("All Attachments snapshots")
 @MainActor
 struct AllAttachmentsViewSnapshotTests {
@@ -53,6 +52,11 @@ struct AllAttachmentsViewSnapshotTests {
         )
     }
 
+    @Test("A filter with no matches offers to restore all attachments")
+    func noMatches() throws {
+        try assert(records: Self.populatedRecords, filter: AttachmentSearchFilter(query: "missing"), named: "noMatches")
+    }
+
     private func assert(
         records: [AttachmentSearchRecord],
         filter: AttachmentSearchFilter = .allAttachments,
@@ -69,6 +73,7 @@ struct AllAttachmentsViewSnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
 
+        #if canImport(UIKit)
         let host = UIHostingController(rootView: view)
         host.view.backgroundColor = .clear
 
@@ -77,6 +82,12 @@ struct AllAttachmentsViewSnapshotTests {
             as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
             named: named
         )
+        #else
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 390, height: 700)), named: "mac-" + named,
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        #endif
     }
 
     private static let source = MailSourceID(accountID: "account-a", mailboxID: "mailbox-a")
@@ -193,4 +204,3 @@ struct AllAttachmentsViewSnapshotTests {
         )
     }
 }
-#endif

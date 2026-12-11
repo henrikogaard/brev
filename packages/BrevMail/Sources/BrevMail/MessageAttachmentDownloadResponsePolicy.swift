@@ -14,6 +14,7 @@ import BrevBackend
 import Foundation
 
 struct MessageAttachmentDownloadRequest: Equatable, Sendable {
+    let id = UUID()
     let messageID: String
     let sourceID: MailSourceID?
     let attachmentID: String
