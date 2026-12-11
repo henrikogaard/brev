@@ -628,7 +628,6 @@ struct ThreadMessageCard: View {
 
         case .plainText(let text):
             PlainReaderBody(text: text, revision: renderedBodyRevision, style: messageBodyStyle)
-                .modifier(MessageReadingColumn(style: messageBodyStyle))
 
         case .attributedHTML(let html):
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -659,7 +658,6 @@ struct ThreadMessageCard: View {
                 if isPlainText {
                     // The consent banner already separates this compact fallback from the header.
                     PlainReaderBody(text: text, revision: renderedBodyRevision, style: messageBodyStyle, compactSpacing: true)
-                        .modifier(MessageReadingColumn(style: messageBodyStyle))
                 } else {
                     ReaderText(text.isEmpty ? String(localized: "(No body)", bundle: .module) : text)
                         .font(messageBodyFont)

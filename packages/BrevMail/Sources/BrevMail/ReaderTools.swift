@@ -291,6 +291,7 @@ struct PlainReaderBody: View {
         .fontWeight(.regular)
         .lineSpacing(compactSpacing ? 0 : style.swiftUILineSpacing)
         .textSelection(.enabled)
+        .modifier(MessageReadingColumn(style: style))
     }
 }
 

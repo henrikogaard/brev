@@ -171,6 +171,25 @@ struct ReaderMeasureSnapshotTests {
         )
     }
 
+    @Test("The actual plain reader stops widening at the font-scaled reading measure", arguments: [false, true])
+    func plainBodyMeasure(compact: Bool) {
+        let text = String(repeating: "A line of text that wraps across a wide mailbox. ", count: 30)
+        for scale: CGFloat in [1, 1.5] {
+            let style = MessageBodyStyle.resolve(theme: .brevMonoLight, fontFamily: .system, textSize: .medium,
+                                                 renderingMode: .original, bodyInsetPoints: 0, bodyScale: scale)
+            func height(at width: CGFloat) -> CGFloat {
+                let body = PlainReaderBody(text: text, revision: 1, style: style, compactSpacing: compact)
+                    .frame(width: width)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .brevTheme(.brevMonoLight)
+                return NSHostingView(rootView: body).fittingSize.height
+            }
+            let atLimit = height(at: style.maximumReadingWidth)
+            #expect(height(at: 320) > atLimit)
+            #expect(height(at: 1400) == atLimit)
+        }
+    }
+
     @Test("plain reading column stays leading aligned at narrow/wide widths and scaled typography", arguments: [0, 1, 2, 3])
     func readingColumn(variant: Int) {
         let name = ["narrow-light", "wide-light", "wide-dark", "scaled-typography"][variant]
