@@ -71,6 +71,7 @@ private struct ComposeAutoSaveFingerprint: Equatable {
     let subject: String
     let bodyText: String
     let bodyHTML: String?
+    let bodyFormat: ComposeBodyFormat
     let attachmentIDs: [UUID]
     let inlineImageCIDs: [String]
     let requestReadReceipt: Bool
@@ -300,8 +301,8 @@ public struct ComposeView: View {
     @State private var toInputText = ""
     @State private var ccInputText = ""
     @State private var bccInputText = ""
-    @State private var recipientSuggestions: [ComposeRecipientField: [RecipientAutocompleteSuggestion]] = [:]
-    @State private var recipientLookupTask: Task<Void, Never>?
+    @State private var recipientSuggestions: [ComposeRecipientField: RecipientSuggestionBatch] = [:]
+    @State private var recipientLookupTasks: [ComposeRecipientField: Task<Void, Never>] = [:]
     @State private var showCc = false
     @State private var showBcc = false
     @State private var showFrom = false
@@ -851,7 +852,9 @@ public struct ComposeView: View {
                 cancelDraftRestoration()
                 cancelAutoSaveDraftTask()
                 pendingUndoSendTask?.cancel()
-                recipientLookupTask?.cancel()
+                for task in recipientLookupTasks.values {
+                    task.cancel()
+                }
             }
             .onChange(of: autoSaveFingerprint) {
                 scheduleAutoSaveAfterInactivity()
@@ -2603,15 +2606,21 @@ public struct ComposeView: View {
     }
 
     private func suggestions(for field: ComposeRecipientField) -> [RecipientAutocompleteSuggestion] {
-        recipientSuggestions[field] ?? []
+        let input = switch field {
+        case .to: toInputText
+        case .cc: ccInputText
+        case .bcc: bccInputText
+        }
+        return recipientSuggestions[field]?.visible(input: input, sourceID: activeComposeSourceID) ?? []
     }
 
     private func clearRecipientSuggestions(for field: ComposeRecipientField) {
-        recipientSuggestions[field] = []
+        recipientLookupTasks.removeValue(forKey: field)?.cancel()
+        recipientSuggestions[field] = nil
     }
 
     private func updateRecipientSuggestions(for field: ComposeRecipientField, query: String) {
-        recipientLookupTask?.cancel()
+        recipientLookupTasks.removeValue(forKey: field)?.cancel()
         guard let lookupQuery = ComposeRecipientAutocomplete.query(
             text: query,
             sourceID: activeComposeSourceID
@@ -2619,11 +2628,10 @@ public struct ComposeView: View {
             clearRecipientSuggestions(for: field)
             return
         }
-        let existingRecipients = recipients(for: field)
         let recentRecipientLookup = RecentRecipientLookup.shared
         let provider = selectedComposeBackend.extensionService(ContactLookupProviding.self)
         let usesAppleContacts = RecipientSuggestionSettings.load().useAppleContacts
-        recipientLookupTask = Task { @MainActor in
+        recipientLookupTasks[field] = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
@@ -2634,15 +2642,19 @@ public struct ComposeView: View {
                 )
                 guard !Task.isCancelled else { return }
 
-                var candidates: [RecipientAutocompleteCandidate] = []
-                if usesAppleContacts {
-                    let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
-                    guard !Task.isCancelled else { return }
-                    candidates += appleContacts.map {
-                        RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
+                func publish(_ candidates: [RecipientAutocompleteCandidate], isFinal: Bool) {
+                    let liveInput = switch field {
+                    case .to: toInputText
+                    case .cc: ccInputText
+                    case .bcc: bccInputText
                     }
+                    guard !Task.isCancelled, let rows = ComposeRecipientAutocomplete.updatedSuggestions(
+                        for: lookupQuery, input: liveInput, sourceID: activeComposeSourceID,
+                        candidates: candidates, recipients: recipients(for: field), isFinal: isFinal
+                    ) else { return }
+                    recipientSuggestions[field] = RecipientSuggestionBatch(request: lookupQuery, rows: rows)
                 }
-                candidates += recentRecipients.map { recipient in
+                var candidates = recentRecipients.map { recipient in
                     RecipientAutocompleteCandidate(
                         result: ContactLookupResult(
                             id: "recent-recipient-\(recipient.id)",
@@ -2653,18 +2665,24 @@ public struct ComposeView: View {
                         source: .recentRecipients
                     )
                 }
+                publish(candidates, isFinal: !usesAppleContacts && provider == nil)
+                if usesAppleContacts {
+                    let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
+                    guard !Task.isCancelled else { return }
+                    let contacts = appleContacts.map {
+                        RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
+                    }
+                    candidates.insert(contentsOf: contacts, at: 0)
+                    publish(candidates, isFinal: provider == nil)
+                }
                 if let provider {
                     let providerCandidates = await ComposeRecipientAutocomplete.providerCandidates {
                         try await provider.contacts(matching: lookupQuery)
                     }
                     guard !Task.isCancelled else { return }
                     candidates += providerCandidates
+                    publish(candidates, isFinal: true)
                 }
-                guard !Task.isCancelled else { return }
-                recipientSuggestions[field] = ComposeRecipientAutocomplete.suggestions(
-                    from: candidates,
-                    existingRecipients: existingRecipients
-                )
             } catch {
                 if !Task.isCancelled {
                     clearRecipientSuggestions(for: field)
@@ -4416,11 +4434,13 @@ public struct ComposeView: View {
     }
 
     private var activeInlineContentIDs: Set<String> {
-        ComposeInlineImageRegistry.contentIDs(inHTML: fullInlineCIDSourceHTML)
+        let editableHTML = composeBodyFormat == .richTextHTML ? (bodyHTML ?? bodyText) : bodyText
+        return ComposeInlineImageRegistry.contentIDs(inHTML: editableHTML).union(inlineImageRegistry.protectedContentIDs)
     }
 
     private var activeInlineImages: [ComposeInlineImage] {
-        inlineImageRegistry.referencedImages(keepingContentIDs: activeInlineContentIDs)
+        guard !inlineImageRegistry.staged.isEmpty else { return [] }
+        return inlineImageRegistry.referencedImages(keepingContentIDs: activeInlineContentIDs)
     }
 
     private var hasPersistedDraft: Bool {
@@ -4438,9 +4458,7 @@ public struct ComposeView: View {
 
     private var canSave: Bool {
         ComposeDraftBuilder.canSave(
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
             hasAttachments: !pendingAttachments.isEmpty,
@@ -4850,9 +4868,7 @@ public struct ComposeView: View {
             guard canStartComposeOperation(kind: .autoSaveDraft) else { return }
         }
         let hasContentToSave = ComposeDraftBuilder.canSave(
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
             hasAttachments: !pendingAttachments.isEmpty,
@@ -5141,14 +5157,15 @@ public struct ComposeView: View {
         ComposeAutoSaveFingerprint(
             senderID: selectedSenderID,
             identityID: selectedAliasID,
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText],
+            cc: cc + [ccInputText],
+            bcc: bcc + [bccInputText],
             subject: subject,
-            bodyText: bodyTextExcludingManagedSignature,
+            bodyText: bodyText,
             bodyHTML: composeBodyFormat == .richTextHTML ? bodyHTML : nil,
+            bodyFormat: composeBodyFormat,
             attachmentIDs: pendingAttachments.map(\.id),
-            inlineImageCIDs: activeInlineImages.map(\.contentID),
+            inlineImageCIDs: inlineImageRegistry.staged.map(\.contentID),
             requestReadReceipt: requestReadReceipt,
             remindIfNoReply: remindIfNoReply
         )
@@ -5595,6 +5612,10 @@ public struct ComposeView: View {
         )
         signMessage = updatedMode.requiresSigning
         encryptMessage = updatedMode.requiresEncryption
+        for task in recipientLookupTasks.values {
+            task.cancel()
+        }
+        recipientLookupTasks.removeAll()
         recipientSuggestions = [:]
         currentSignatureContext = nil
         applySignatureSelection(nil)

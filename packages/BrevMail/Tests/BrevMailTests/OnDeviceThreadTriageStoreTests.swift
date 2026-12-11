@@ -821,9 +821,8 @@ struct OnDeviceThreadTriageStoreTests {
             backend: backend,
             cachedBodyProvider: bodyProvider
         )
-        let initialReady = try await waitUntil { store.insightsByKey[key] != nil }
-        #expect(initialReady)
-        #expect(store.insightsByKey[key]?.summary == "Snippet-only summary before body cached.")
+        await store.waitForScheduledTriage(ownerID: "list-upgrade", key: key)
+        try #require(store.insightsByKey[key]?.summary == "Snippet-only summary before body cached.")
         #expect(await backend.recordedPrompts.count == 1)
 
         // 2. Rescheduling while body is still absent checks cache-only provider and avoids re-running the model.
@@ -837,14 +836,12 @@ struct OnDeviceThreadTriageStoreTests {
             backend: backend,
             cachedBodyProvider: bodyProvider
         )
-        let secondPassCheckedCache = try await waitUntil {
-            bodyProvider.requestedIDs.count > readsBeforeSecondPass
-        }
-        #expect(secondPassCheckedCache)
+        await store.waitForScheduledTriage(ownerID: "list-upgrade", key: key)
+        #expect(bodyProvider.requestedIDs.count > readsBeforeSecondPass)
         #expect(await backend.recordedPrompts.count == 1)
 
-        // 3. Body becomes locally cached -> scheduleVisibleThreads upgrades the insight automatically,
-        // even if step 2's cache check task is still unwinding.
+        // The separate gated test below covers a body arriving during the previous pass.
+        // 3. Rescheduling with a cached body upgrades the existing insight.
         bodyProvider.setBody(
             MessageBody(
                 messageID: "msg-upgrade",
@@ -861,10 +858,7 @@ struct OnDeviceThreadTriageStoreTests {
             backend: backend,
             cachedBodyProvider: bodyProvider
         )
-        let upgraded = try await waitUntil {
-            store.insightsByKey[key]?.summary == "Full cached body confirms Friday 3 PM deadline."
-        }
-        #expect(upgraded)
+        await store.waitForScheduledTriage(ownerID: "list-upgrade", key: key)
         #expect(store.insightsByKey[key]?.priority == .urgent)
         #expect(store.insightsByKey[key]?.summary == "Full cached body confirms Friday 3 PM deadline.")
         let prompts = await backend.recordedPrompts
@@ -882,7 +876,7 @@ struct OnDeviceThreadTriageStoreTests {
             backend: backend,
             cachedBodyProvider: bodyProvider
         )
-        try await Task.sleep(nanoseconds: 20_000_000)
+        await store.waitForScheduledTriage(ownerID: "list-upgrade", key: key)
         #expect(bodyProvider.requestedIDs.count == readsAfterUpgrade)
         #expect(await backend.recordedPrompts.count == 2)
     }

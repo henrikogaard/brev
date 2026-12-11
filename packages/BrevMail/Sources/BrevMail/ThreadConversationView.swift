@@ -134,6 +134,7 @@ public struct ThreadConversationView: View {
     @State private var menuMemo = ThreadConversationMenuMemo()
     @State private var followUpSettingsRevision = 0
     @State private var offlineRetentionRevision = 0
+    @State private var headerCache = ThreadHeaderProjectionCache()
     @State private var showUnreadOnly = false
     @State private var printExportErrorMessage: String?
     #if os(iOS)
@@ -265,28 +266,13 @@ public struct ThreadConversationView: View {
         MailboxThreadOrder(rawValue: threadMessageOrderRaw) ?? .oldestFirst
     }
 
-    private var visibleHeaders: [MessageHeader] {
-        // `threadHeaders` arrives oldest → newest; flip it for "Newest on top".
-        let ordered = threadMessageOrder == .newestFirst
-            ? Array(threadHeaders.reversed())
-            : threadHeaders
-        return showUnreadOnly ? ordered.filter { !$0.isRead } : ordered
+    private var projection: ThreadHeaderProjectionCache.Projection {
+        headerCache.project(threadHeaders, order: threadMessageOrder, unreadOnly: showUnreadOnly)
     }
 
-    private var hiddenReadCount: Int {
-        showUnreadOnly ? threadHeaders.filter { $0.isRead }.count : 0
-    }
-
-    private var uniqueParticipants: [Correspondent] {
-        var seen = Set<String>()
-        var result: [Correspondent] = []
-        for header in threadHeaders {
-            if seen.insert(header.from.email).inserted {
-                result.append(header.from)
-            }
-        }
-        return result
-    }
+    private var visibleHeaders: [MessageHeader] { projection.visible }
+    private var hiddenReadCount: Int { projection.hiddenReadCount }
+    private var uniqueParticipants: [Correspondent] { projection.participants }
 
     private var areAllExpanded: Bool {
         visibleHeaders.allSatisfy { expandedMessageIDs.contains($0.id) }
@@ -495,7 +481,7 @@ public struct ThreadConversationView: View {
                         }
                     }
                 }
-                .onChange(of: visibleHeaders.map(\.id)) { _, visibleIDs in
+                .onChange(of: projection.ids) { _, visibleIDs in
                     guard !visibleIDs.isEmpty,
                           expandedMessageIDs.isDisjoint(with: visibleIDs)
                     else { return }
@@ -1122,7 +1108,7 @@ public struct ThreadConversationView: View {
                     if areAllExpanded {
                         expandedMessageIDs.removeAll()
                     } else {
-                        expandedMessageIDs = Set(visibleHeaders.map(\.id))
+                        expandedMessageIDs = Set(projection.ids)
                     }
                 }
             } label: {
@@ -1492,5 +1478,37 @@ private struct ThreadAISummarySection: View {
                 }
             }
         }
+    }
+}
+
+/// Reuses the header projection when expanding a body or updating reader controls.
+final class ThreadHeaderProjectionCache {
+    struct Projection {
+        let visible: [MessageHeader]
+        let ids: [MessageHeader.ID]
+        let hiddenReadCount: Int
+        let participants: [Correspondent]
+    }
+
+    private var headers: [MessageHeader] = []
+    private var order: MailboxThreadOrder?
+    private var unreadOnly = false
+    private var cached: Projection?
+
+    func project(_ input: [MessageHeader], order: MailboxThreadOrder, unreadOnly: Bool) -> Projection {
+        if let cached, self.order == order, self.unreadOnly == unreadOnly, headers.sharesRetainedBuffer(with: input) {
+            return cached
+        }
+        var visible = unreadOnly ? input.filter { !$0.isRead } : input
+        if order == .newestFirst { visible.reverse() }
+        var seen = Set<String>()
+        let participants = input.compactMap { seen.insert($0.from.email).inserted ? $0.from : nil }
+        let result = Projection(visible: visible, ids: visible.map(\.id),
+                                hiddenReadCount: input.count - visible.count, participants: participants)
+        headers = input
+        self.order = order
+        self.unreadOnly = unreadOnly
+        cached = result
+        return result
     }
 }

@@ -320,7 +320,7 @@ struct ThreadMessageCard: View {
             refreshNativeHTMLImportIfNeeded()
         }
         .alert(
-            pendingSuspiciousLink?.confirmationTitle ?? "Open suspicious link?",
+            pendingSuspiciousLink?.confirmationTitle ?? String(localized: "Open suspicious link?", bundle: .module),
             isPresented: Binding(
                 get: { pendingSuspiciousLink != nil },
                 set: { if !$0 { pendingSuspiciousLink = nil } }

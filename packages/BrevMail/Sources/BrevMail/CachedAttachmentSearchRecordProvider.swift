@@ -33,11 +33,12 @@ struct CachedAttachmentSearchRecordProvider: AttachmentSearchRecordProviding {
     let enumerator: any CachedAttachmentEnumerating
     /// Optional local-index lookup for attachment *content* matches (ADR-0078).
     /// Must be cache-only; nil leaves the filter metadata-only.
-    let contentMatcher: (@Sendable (String, [MessageHeader.ID]) async -> [MessageHeader.ID: String])?
+    typealias ContentMatcher = @Sendable (String, MailSourceID, [MessageHeader.ID]) async -> Set<MessageHeader.ID>
+    let contentMatcher: ContentMatcher?
 
     init(
         enumerator: any CachedAttachmentEnumerating,
-        contentMatcher: (@Sendable (String, [MessageHeader.ID]) async -> [MessageHeader.ID: String])? = nil
+        contentMatcher: ContentMatcher? = nil
     ) {
         self.enumerator = enumerator
         self.contentMatcher = contentMatcher
@@ -45,10 +46,16 @@ struct CachedAttachmentSearchRecordProvider: AttachmentSearchRecordProviding {
 
     func attachmentContentMatchedMessageIDs(
         query: String,
-        candidateMessageIDs: [MessageHeader.ID]
-    ) async -> Set<MessageHeader.ID> {
+        candidateMessageIDs: [SourceMessageID]
+    ) async -> Set<SourceMessageID> {
         guard let contentMatcher, !query.isEmpty else { return [] }
-        return await Set(contentMatcher(query, candidateMessageIDs).keys)
+        var matches = Set<SourceMessageID>()
+        for (source, candidates) in Dictionary(grouping: Set(candidateMessageIDs), by: \.sourceID) {
+            guard !Task.isCancelled else { return [] }
+            let hits = await contentMatcher(query, source, candidates.map(\.messageID))
+            matches.formUnion(candidates.filter { hits.contains($0.messageID) })
+        }
+        return matches
     }
 
     func attachmentRecords() async -> [AttachmentSearchRecord] {

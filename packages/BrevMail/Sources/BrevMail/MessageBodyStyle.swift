@@ -203,7 +203,8 @@ struct MessageBodyStyle: Equatable, Sendable {
         .brev-blocked-img{display:inline-block;color:\(mutedTextColorCSS);\
         font-size:.85em;font-weight:500;letter-spacing:.01em;vertical-align:baseline}\
         img,video{max-width:100%;height:auto}\
-        p{margin:0 0 .85em}p:last-child{margin-bottom:0}\
+        :where(p){margin:0 0 .85em}:where(p:last-child){margin-bottom:0}\
+        :where(body>:is(p,ul,ol):not([style],[class],[width])){max-inline-size:72ch;overflow-wrap:break-word}\
         blockquote{border-left:3px solid \(borderColorCSS);\
         margin:0 0 0 4px;padding-left:10px;color:\(mutedTextColorCSS)}\
         a{color:\(linkColorHex)}\
@@ -216,20 +217,21 @@ struct MessageBodyStyle: Equatable, Sendable {
         .brev-mail-metadata b,.brev-mail-metadata strong{font-weight:600;\
         color:inherit}\
         pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;\
-        white-space:pre-wrap;word-break:break-word;\
+        white-space:pre-wrap;word-break:break-word;tab-size:4;\
         background:\(codeBackgroundCSS)}\
         pre{padding:10px 12px;border-radius:6px;border:1px solid \(borderColorCSS);\
-        margin:8px 0;overflow-x:auto}\
+        margin:8px 0;max-width:100%;box-sizing:border-box;white-space:pre;overflow-x:auto}\
         code{padding:1px 4px;border-radius:4px}\
-        pre code{padding:0;background:transparent;border:0}\
+        pre code{padding:0;background:transparent;border:0;white-space:inherit}\
         table{border-collapse:collapse;max-width:100%}\
         :where(\(dataTableSelector)){margin:8px 0}\
         td,th{vertical-align:top}\
-        :where(\(dataTableHeaderCellSelector)){border:1px solid \(borderColorCSS);padding:6px 10px;\
-        text-align:left;vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;\
+        :where(\(dataTableHeaderCellSelector)){border-bottom:1px solid \(borderColorCSS);padding:6px 10px;\
+        vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;\
         background:\(metadataBackgroundCSS)}\
-        :where(\(dataTableCellSelector)){border:1px solid \(borderColorCSS);\
-        padding:6px 10px;text-align:left;vertical-align:top;font-variant-numeric:tabular-nums}\
+        :where(\(dataTableHeaderCellSelector)):where(:not([align])){text-align:inherit}\
+        :where(\(dataTableCellSelector)){border-bottom:1px solid \(borderColorCSS);\
+        padding:6px 10px;vertical-align:top;font-variant-numeric:tabular-nums}\
         h1{font-size:1.5em;margin:.6em 0 .35em}\
         h2{font-size:1.3em;margin:.55em 0 .3em}\
         h3{font-size:1.15em;margin:.5em 0 .25em}\

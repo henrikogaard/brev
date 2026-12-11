@@ -73,10 +73,10 @@ enum BrevMailNativeToolbarItem: CaseIterable, Hashable {
         }
     }
 
+    static let replyMenuItems: [Self] = [.replyAll, .forward]
+
     static let moreMenuItems: [Self] = [
         .refresh,
-        .replyAll,
-        .forward,
         .read,
         .flag,
         .createTask,
@@ -403,9 +403,12 @@ struct BrevMailNativeToolbarBridge: NSViewRepresentable {
             }
 
             let item: NSToolbarItem
-            if toolbarItem == .more {
+            if toolbarItem == .more || toolbarItem == .reply {
                 let menuItem = NSMenuToolbarItem(itemIdentifier: identifier)
-                menuItem.menu = makeMoreMenu()
+                if toolbarItem == .reply {
+                    menuItem.target = self
+                    menuItem.action = selector(for: .reply)
+                }
                 menuItem.showsIndicator = true
                 item = menuItem
             } else {
@@ -613,14 +616,15 @@ struct BrevMailNativeToolbarBridge: NSViewRepresentable {
                 accessibilityDescription: label
             )?.withSymbolConfiguration(Self.symbolConfiguration)
             if let menuItem = item as? NSMenuToolbarItem {
-                menuItem.menu = makeMoreMenu()
+                menuItem.menu = makeMenu(for: toolbarItem)
             }
         }
 
-        private func makeMoreMenu() -> NSMenu {
-            let menu = NSMenu(title: BrevMailNativeToolbarItem.more.label)
-            for toolbarItem in BrevMailNativeToolbarItem.moreMenuItems {
-                if toolbarItem == .replyAll || toolbarItem == .createTask || toolbarItem == .mailContext {
+        private func makeMenu(for owner: BrevMailNativeToolbarItem) -> NSMenu {
+            let menu = NSMenu(title: owner.label)
+            let commands = owner == .reply ? BrevMailNativeToolbarItem.replyMenuItems : BrevMailNativeToolbarItem.moreMenuItems
+            for toolbarItem in commands {
+                if toolbarItem == .read || toolbarItem == .createTask || toolbarItem == .mailContext {
                     menu.addItem(.separator())
                 }
                 let item = NSMenuItem(

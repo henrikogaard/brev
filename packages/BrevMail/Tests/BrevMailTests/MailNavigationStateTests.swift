@@ -376,6 +376,22 @@ struct MailNavigationStateTests {
         #expect(state.selectedHeader == edited)
     }
 
+    @Test("the sender inspector observes selection presence only when the reader opens or closes")
+    func inspectorSelectionPresence() {
+        let state = MailNavigationState(selectedMessageID: "first")
+        var invalidations = 0
+        withObservationTracking {
+            #expect(state.hasSelectedMessage)
+        } onChange: { invalidations += 1 }
+        state.selectedMessageID = "second"
+        #expect(invalidations == 0)
+        state.selectedMessageID = nil
+        #expect(invalidations == 1)
+        #expect(!state.hasSelectedMessage)
+        state.selectedMessageID = "third"
+        #expect(state.hasSelectedMessage)
+    }
+
     @Test("hasActiveSearch only invalidates on empty-to-non-empty query transitions")
     func hasActiveSearchIgnoresMidQueryKeystrokes() {
         let state = MailNavigationState()
@@ -438,8 +454,10 @@ struct MailNavigationStateTests {
             currentFolderHeaders: [first, second]
         )
 
+        let before = state.readerSelectionRevision
         state.selectPreviousHeader()
         #expect(state.selectedMessageID == first.id)
+        #expect(state.readerSelectionRevision == before)
 
         state.selectedMessageID = second.id
         state.selectNextHeader()

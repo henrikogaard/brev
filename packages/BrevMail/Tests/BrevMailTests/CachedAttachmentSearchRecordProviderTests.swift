@@ -36,6 +36,18 @@ private func makeHeader(id: String, folderID: String = "inbox") -> MessageHeader
 
 @Suite("CachedAttachmentSearchRecordProvider")
 struct CachedAttachmentSearchRecordProviderTests {
+    @Test("Local attachment index receives unique IDs only from the owning source")
+    func isolatedContent() async {
+        let a = SourceMessageID(sourceID: .init(accountID: "a", mailboxID: "a"), messageID: "INBOX:42")
+        let b = SourceMessageID(sourceID: .init(accountID: "b", mailboxID: "b"), messageID: "INBOX:42")
+        let provider = CachedAttachmentSearchRecordProvider(enumerator: FakeEnumerator(sources: [])) { _, source, ids in
+            #expect(ids == ["INBOX:42"])
+            return source == a.sourceID ? ["INBOX:42"] : []
+        }
+        let hits = await provider.attachmentContentMatchedMessageIDs(query: "invoice", candidateMessageIDs: [a, a, b])
+        #expect(hits == [a])
+    }
+
     @Test("yields one record per non-inline attachment, skipping inline parts")
     func yieldsNonInlineOnly() async throws {
         let pdf = Attachment(id: "att-pdf", name: "report.pdf", mimeType: "application/pdf", sizeBytes: 1024, isInline: false)

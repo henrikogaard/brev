@@ -70,6 +70,10 @@ struct MailStatusCopyLocalizationTests {
         "Brev couldn't parse \"%@\" as a calendar invite.",
         "Couldn't download \"%@\": %@",
         "Unknown error.",
+        "Link destination differs",
+        "This link is shown as %@, but it opens %@.",
+        "This link opens %@.",
+        "%@, Show all %lld",
         "Showing a preview only",
         "The full message couldn't be downloaded.",
         // Empty states

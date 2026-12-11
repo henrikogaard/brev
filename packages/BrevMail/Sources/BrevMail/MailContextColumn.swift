@@ -47,6 +47,7 @@ struct MailContextColumn: View {
     /// Set by a host that shows the tabs in its own toolbar (the inspector);
     /// nil draws them at the top of the column.
     var tabSelection: Binding<MailContextColumnTab>?
+    var usesInlineTabs = false
 
     @State private var senderPanelState: SenderContextPanelState = .idle
     @State private var senderLoadGeneration = 0
@@ -69,8 +70,8 @@ struct MailContextColumn: View {
         // the full height, and the chat no longer starts in a sliver under a
         // long sender history.
         VStack(spacing: 0) {
-            if tabSelection == nil {
-                MailContextTabBar(selection: $inlineTab)
+            if usesInlineTabs || tabSelection == nil {
+                MailContextTabBar(selection: activeTab)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, BrevSpacing.md)
                     .padding(.vertical, BrevSpacing.xs)
@@ -512,6 +513,8 @@ enum SenderContextPanelStatePolicy {
 /// Applies the macOS AI Sidebar as an in-window trailing column.
 struct MailContextInspectorModifier: ViewModifier {
     @Binding var isPresented: Bool
+    @Binding var selectedTab: MailContextColumnTab
+    let onToggle: () -> Void
     let platform: MailPanePlatform
     /// Called in this modifier's body, so the selection read invalidates the
     /// modifier and not the window content it wraps (#269).
@@ -530,19 +533,12 @@ struct MailContextInspectorModifier: ViewModifier {
     var onOpenSettings: (() -> Void)?
     var contactActions: MailSenderContactActions?
 
-    // Scene-scoped so each mail window keeps its own tab. Held here because the
-    // tabs sit in the inspector's toolbar section, outside the column (#405).
-    @SceneStorage("mail.context.tab")
-    private var selectedTab = MailContextColumnTab.sender
-
     @ViewBuilder
     private var toggleButton: some View {
         let title = isPresented
             ? String(localized: "Hide AI Sidebar", bundle: .module)
             : String(localized: "AI Sidebar", bundle: .module)
-        return Button {
-            isPresented.toggle()
-        } label: {
+        return Button(action: onToggle) {
             Label(title, systemImage: MailContextColumnVisibility.toolbarSymbolName)
                 .labelStyle(.iconOnly)
         }
@@ -580,7 +576,8 @@ struct MailContextInspectorModifier: ViewModifier {
                         contactActions: contactActions,
                         // The opt-in AppKit toolbar has no SwiftUI items, so the
                         // column draws its own tabs there.
-                        tabSelection: BrevMailToolbarRuntime.usesNativeToolbar ? nil : $selectedTab
+                        tabSelection: $selectedTab,
+                        usesInlineTabs: BrevMailToolbarRuntime.usesNativeToolbar
                     )
                     .inspectorColumnWidth(
                         min: width.minimum,

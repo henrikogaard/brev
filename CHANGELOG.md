@@ -4,6 +4,19 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Compose only offers addresses for the current input and sender. Attachment content searches keep accounts separate even when two messages have the same local ID.
+- Keyboard navigation reuses the folder index. Incoming search pages retain the open conversation in a single update.
+
+- Stepping through mail with the Sender inspector open avoids refreshing the whole window. Compose keeps recipient suggestions steady as contacts arrive. Today opens the chosen conversation once after its full list closes, even on a double-click, and Retry stays readable in narrow mailboxes.
+- Receipt headings follow their column alignment. An unavailable staged Drive file asks for a fresh save and keeps the sheet title at the top. IMAP Subscriptions scans each account cache once per lookup.
+
+- Today opens the full list behind either conversation count. The macOS Reply button opens a reply draft with one click and offers Reply All and Forward in its menu. All Attachments distinguishes loading, an empty mailbox, and a search with no matches.
+- Unified search merges arriving results incrementally. Conversation readers and the command palette reuse their current ordering, and Subscriptions batches local lookups across folders.
+- Compose shows local recipient suggestions while the provider responds and keeps the keyboard selection by address. Autosave tracks edits without rescanning preserved quotes on each keystroke. Saving an attachment to Drive stages its file off the UI thread and reads it when the upload begins.
+
+- On macOS, Flagged explains how to add the first message, Today owns the inbox overview, and selecting a sender in the reader opens their details. Subjects stand out when scanning a folder. Sync interruptions offer retry and provider details in the mailbox sidebar.
+- The reader gives preview-only messages an inline retry, shows link warnings in the selected app language, and keeps long lines of preformatted HTML inside a scrollable code block. HTML receipts use row separators and retain the sender’s column alignment.
+
 - Returning to a message during rapid navigation starts a fresh reader load. A late response from the first visit can no longer leave the reader showing only a snippet. The reader checks HTML for remote assets and trackers off the UI thread, and the blocked-image cache accounts for document size.
 - An arrival or deletion on the first page of a folder preserves overlapping pages already loaded. Refreshing a fully loaded folder can reveal older mail moved into it, and repeated deletions no longer leave gaps when scrolling. Bulk read and flag actions update the navigation list once per batch.
 - Gmail polls compare affected messages, and retention checks all folder policies in one pass. A late sync completion can no longer reconnect a disconnected account. Background notifications and silent push wakes use cached arrival watermarks, and live badge updates reuse counts from unaffected accounts.

@@ -582,16 +582,20 @@ public struct FolderSidebar: View {
     private func sidebarFooter(_ footer: FolderSidebarFooter) -> some View {
         let statusHelp = footer.identity.map { "\($0.name) — \(footer.status.title)" } ?? footer.status.title
         return HStack(spacing: BrevSpacing.xs) {
-            HStack(spacing: BrevSpacing.xs) {
-                footerStatusIndicator(for: footer.status)
-                Text(verbatim: footer.status.title)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            if let notice = footer.retryNotice, let retry = footer.onRetry {
+                MailSyncRetryNotice(notice: notice, accountName: footer.accountName, onRetry: retry)
+            } else {
+                HStack(spacing: BrevSpacing.xs) {
+                    footerStatusIndicator(for: footer.status)
+                    Text(verbatim: footer.status.title)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textTertiary.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .accessibilityElement(children: .combine)
+                .help(statusHelp)
             }
-            .accessibilityElement(children: .combine)
-            .help(statusHelp)
             Spacer(minLength: BrevSpacing.xs)
             if let onOpenSettings = footer.onOpenSettings {
                 SidebarSettingsFooterButton(

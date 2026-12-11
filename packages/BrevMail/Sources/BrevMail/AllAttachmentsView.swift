@@ -32,6 +32,13 @@ struct AllAttachmentsView: View {
     /// few times a second while typing, not on every keystroke.
     @State private var appliedFilter = AttachmentSearchFilter.allAttachments
     @State private var isLoaded = false
+    @State private var rows: [AttachmentSearchRow] = []
+    @State private var hasResults = false
+
+    private struct FilterRequest: Equatable {
+        let filter: AttachmentSearchFilter
+        let isLoaded: Bool
+    }
 
     init(
         provider: any AttachmentSearchRecordProviding,
@@ -62,16 +69,24 @@ struct AllAttachmentsView: View {
         _filter = State(initialValue: filter)
         _appliedFilter = State(initialValue: filter)
         _isLoaded = State(initialValue: true)
-    }
-
-    private var rows: [AttachmentSearchRow] {
-        AttachmentSearchPresentation.rows(records: records, filter: appliedFilter)
+        _hasResults = State(initialValue: true)
+        _rows = State(initialValue: AttachmentSearchPresentation.rows(records: previewRecords, filter: filter))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             AttachmentSearchFilterBar(filter: $filter)
-            if rows.isEmpty {
+            if !hasResults {
+                ProgressView(String(localized: "Loading attachments…", bundle: .module))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if rows.isEmpty && !records.isEmpty {
+                MessageListEmptyStateView(status: MessageListStatus(
+                    title: String(localized: "No matching attachments", bundle: .module),
+                    icon: "magnifyingglass",
+                    subtitle: String(localized: "Try a different search or clear your filters.", bundle: .module),
+                    actionTitle: String(localized: "Clear Filters", bundle: .module)
+                ), onAction: { filter = .allAttachments })
+            } else if rows.isEmpty {
                 emptyState
             } else {
                 List(rows) { row in
@@ -85,27 +100,36 @@ struct AllAttachmentsView: View {
         .background(theme.bgPrimary.color)
         .task {
             guard !isLoaded else { return }
-            records = await provider.attachmentRecords()
+            let loaded = await provider.attachmentRecords()
+            guard !Task.isCancelled else { return }
+            records = loaded
             isLoaded = true
         }
-        .task(id: filter) {
-            // Debounce live filter edits before the (potentially large)
-            // filter+sort runs. Seeded equal, so the first pass is immediate.
-            guard appliedFilter != filter else { return }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled else { return }
-            var applied = filter
+        .task(id: FilterRequest(filter: filter, isLoaded: isLoaded)) {
+            guard isLoaded else { return }
+            let requested = filter
+            if hasResults, requested == appliedFilter { return }
+            if hasResults {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            }
+            var applied = requested
             // Attachment-content hits come from the local index, not record
             // fields; the provider resolves them cache-only (ADR-0078 §5).
-            let query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let query = requested.query.trimmingCharacters(in: .whitespacesAndNewlines)
             if !query.isEmpty {
                 applied.attachmentContentMessageIDs = await provider
                     .attachmentContentMatchedMessageIDs(
                         query: query,
-                        candidateMessageIDs: records.map(\.header.id)
+                        candidateMessageIDs: records.map(\.sourceMessageID)
                     )
             }
-            appliedFilter = applied
+            guard !Task.isCancelled, requested == filter else { return }
+            let result = await AttachmentSearchPresentation.filteredRows(records: records, filter: applied)
+            guard !Task.isCancelled, requested == filter else { return }
+            rows = result
+            appliedFilter = requested
+            hasResults = true
         }
     }
 

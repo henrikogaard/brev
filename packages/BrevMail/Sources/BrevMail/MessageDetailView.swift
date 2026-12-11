@@ -109,6 +109,7 @@ public struct MessageDetailView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.relatedConversationController) private var relatedConversation
     @Environment(\.localMessageWorkflowReaderState) private var injectedWorkflowState
+    @Environment(\.openReaderSender) private var openReaderSender
     @Environment(\.readerAskAIAction) private var askAIAction
     @Environment(\.messageReaderReferenceDate) private var referenceDate
     @Environment(\.trustedSenderEvaluator) private var trustedSenderEvaluator
@@ -348,7 +349,8 @@ public struct MessageDetailView: View {
                         },
                         onCancel: {
                             attachmentController.pendingDriveSave = nil
-                        }
+                        },
+                        isValid: pending.isValid
                     )
                 }
             }
@@ -371,7 +373,7 @@ public struct MessageDetailView: View {
                 }
             }
             .alert(
-                pendingSuspiciousLink?.confirmationTitle ?? "Open suspicious link?",
+                pendingSuspiciousLink?.confirmationTitle ?? String(localized: "Open suspicious link?", bundle: .module),
                 isPresented: suspiciousLinkAlertBinding,
                 presenting: pendingSuspiciousLink
             ) { warning in
@@ -713,19 +715,27 @@ public struct MessageDetailView: View {
         useRichRenderer
     }
 
+    private var readerHeaderSpacing: CGFloat {
+        #if os(macOS)
+        BrevSpacing.sm
+        #else
+        mailboxListDensity.metadataSpacing
+        #endif
+    }
+
     @ViewBuilder
     private func content(for header: MessageHeader) -> some View {
         let securityAnalysis = messageSecurityAnalysis(for: header)
         ScrollView {
             readerCanvas {
                 VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                    VStack(alignment: .leading, spacing: mailboxListDensity.metadataSpacing) {
+                    VStack(alignment: .leading, spacing: readerHeaderSpacing) {
                         #if os(iOS)
                         phoneHeader(for: header)
                         #else
                         Text(header.subject)
                             .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.bodyPointSize + 5,
+                                size: mailboxTextSize.bodyPointSize + 7,
                                 weight: .semibold
                             ))
                             .foregroundStyle(theme.textPrimary.color)
@@ -739,12 +749,17 @@ public struct MessageDetailView: View {
                             }
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: BrevSpacing.xs) {
-                                    Text(header.from.displayName)
-                                        .font(mailboxFontFamily.font(
-                                            size: mailboxTextSize.listTitlePointSize,
-                                            weight: .medium
-                                        ))
-                                        .foregroundStyle(theme.textPrimary.color)
+                                    Group {
+                                        if let openReaderSender {
+                                            Button(header.from.displayName, action: openReaderSender.perform)
+                                                .buttonStyle(.plain)
+                                                .help(Text("Show sender details", bundle: .module))
+                                        } else {
+                                            Text(header.from.displayName)
+                                        }
+                                    }
+                                    .font(mailboxFontFamily.font(size: mailboxTextSize.listTitlePointSize, weight: .medium))
+                                    .foregroundStyle(theme.textPrimary.color)
                                     Text(verbatim: "<\(header.from.email)>")
                                         .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
                                         .foregroundStyle(theme.textTertiary.color)
@@ -1441,25 +1456,17 @@ public struct MessageDetailView: View {
     @ViewBuilder
     private func messageSecurityWarningSection(_ analysis: MessageSecurityAnalysis) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            BrevInlineStatus(
-                message: analysis.summary ?? "Check this message before trusting it.",
-                tone: .warning,
-                lineLimit: nil
-            )
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                ForEach(analysis.warnings, id: \.kind) { warning in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(warning.title)
-                            .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.captionPointSize,
-                                weight: .semibold
-                            ))
-                            .foregroundStyle(theme.textPrimary.color)
+            ForEach(analysis.warnings, id: \.kind) { warning in
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(theme.warning.color)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                        Text(warning.title).brevFont(.headline)
                         Text(warning.message)
-                            .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                            .brevFont(.footnote)
                             .foregroundStyle(theme.textSecondary.color)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                     }
                 }
             }
@@ -2204,13 +2211,14 @@ public struct MessageDetailView: View {
     @ViewBuilder
     private var bodyLoadFallbackNoticeBanner: some View {
         if bodyLoadFallbackNotice != nil {
-            BrevStatusBanner(
-                style: .warning,
-                title: "Showing a preview only",
-                message: "The full message couldn't be downloaded.",
-                action: (label: "Try Again", handler: { reloadAttempt &+= 1 }),
-                bundle: .module
-            )
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                Label(String(localized: "Showing a preview only", bundle: .module), systemImage: "doc.text")
+                    .foregroundStyle(theme.textSecondary.color)
+                Button(String(localized: "Try Again", bundle: .module)) { reloadAttempt &+= 1 }
+                    .buttonStyle(.borderless)
+            }
+            .brevFont(.footnote)
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -2353,7 +2361,7 @@ public struct MessageDetailView: View {
                     .foregroundStyle(theme.textPrimary.color)
                     .textSelection(.enabled)
             } else {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     ForEach(segments.indices, id: \.self) { index in
                         switch segments[index] {
                         case .text(let run):

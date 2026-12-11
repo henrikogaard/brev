@@ -32,6 +32,7 @@ struct RecipientChipField<Accessory: View>: View {
     @Binding var recipients: [String]
     @Binding var inputText: String
     let suggestions: [RecipientAutocompleteSuggestion]
+    private let suggestionInput: String
     let onInputTextChanged: (String) -> Void
     let onSuggestionSelected: (RecipientAutocompleteSuggestion) -> Void
     let trailingAccessory: Accessory
@@ -43,6 +44,11 @@ struct RecipientChipField<Accessory: View>: View {
     @FocusState private var ownFocus: Bool
     /// Escape hides the suggestion list once; typing again reopens it.
     @State private var suggestionsDismissed = false
+    @State private var highlightedSuggestion: RecipientAutocompleteSuggestion?
+
+    private var displayedSuggestions: [RecipientAutocompleteSuggestion] {
+        ComposeRecipientAutocomplete.preservingHighlight(highlightedSuggestion, in: suggestions)
+    }
 
     init(
         label: String,
@@ -63,6 +69,7 @@ struct RecipientChipField<Accessory: View>: View {
         self.label = label
         self.labelWidth = labelWidth
         self.suggestions = suggestions
+        suggestionInput = inputText.wrappedValue
         self.onInputTextChanged = onInputTextChanged
         self.onSuggestionSelected = onSuggestionSelected
         self.trailingAccessory = trailingAccessory()
@@ -136,11 +143,20 @@ struct RecipientChipField<Accessory: View>: View {
                     .textInputAutocapitalization(.never)
                     .submitLabel(onSubmit == nil ? .return : .next)
                 #endif
+                    .onKeyPress(.downArrow) { moveHighlight(by: 1) }
+                    .onKeyPress(.upArrow) { moveHighlight(by: -1) }
                     .onSubmit {
+                        if !suggestionsDismissed, let highlightedSuggestion,
+                           let match = displayedSuggestions
+                           .first(where: { $0.email.caseInsensitiveCompare(highlightedSuggestion.email) == .orderedSame }) {
+                            selectSuggestion(match)
+                            return
+                        }
                         commitInput()
                         onSubmit?()
                     }
                     .onChange(of: inputText) { _, newValue in
+                        highlightedSuggestion = nil
                         suggestionsDismissed = false
                         switch RecipientChipFieldPresentation.commitAction(afterTyping: newValue) {
                         case .commit(let text):
@@ -149,6 +165,9 @@ struct RecipientChipField<Accessory: View>: View {
                         case .none:
                             onInputTextChanged(newValue)
                         }
+                    }
+                    .onChange(of: suggestions.isEmpty) { _, empty in
+                        if empty { highlightedSuggestion = nil }
                     }
                     .onChange(of: isFocused) { _, focused in
                         // Commit a half-typed address when focus leaves the
@@ -178,7 +197,10 @@ struct RecipientChipField<Accessory: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if isFocused, !suggestions.isEmpty, !suggestionsDismissed {
-                RecipientSuggestionList(suggestions: suggestions) { suggestion in
+                RecipientSuggestionList(
+                    suggestions: displayedSuggestions,
+                    highlightedEmail: highlightedSuggestion?.email.lowercased()
+                ) { suggestion in
                     selectSuggestion(suggestion)
                 }
             }
@@ -266,7 +288,17 @@ struct RecipientChipField<Accessory: View>: View {
         nil
     }
 
+    private func moveHighlight(by offset: Int) -> KeyPress.Result {
+        guard suggestionInput == inputText, isFocused, !suggestionsDismissed, !suggestions.isEmpty else { return .ignored }
+        let rows = displayedSuggestions
+        let current = rows.firstIndex { $0.email.lowercased() == highlightedSuggestion?.email.lowercased() }
+        let next = current.map { min(max(0, $0 + offset), rows.count - 1) }
+        highlightedSuggestion = rows[next ?? (offset > 0 ? 0 : rows.count - 1)]
+        return .handled
+    }
+
     private func selectSuggestion(_ suggestion: RecipientAutocompleteSuggestion) {
+        guard suggestionInput == inputText else { return }
         if !recipients.contains(where: { $0.caseInsensitiveCompare(suggestion.email) == .orderedSame }) {
             recipients.append(suggestion.email)
         }
@@ -367,6 +399,7 @@ struct RecipientSuggestionList: View {
     @Environment(\.brevTheme) private var theme
 
     let suggestions: [RecipientAutocompleteSuggestion]
+    var highlightedEmail: String?
     let onSelect: (RecipientAutocompleteSuggestion) -> Void
 
     var body: some View {
@@ -402,6 +435,8 @@ struct RecipientSuggestionList: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .background(highlightedEmail == suggestion.email.lowercased() ? theme.selection.color : Color.clear)
+                .accessibilityAddTraits(highlightedEmail == suggestion.email.lowercased() ? .isSelected : [])
                 .help(String(localized: "Add \(suggestion.email)", bundle: .module))
             }
         }
@@ -409,6 +444,7 @@ struct RecipientSuggestionList: View {
             RoundedRectangle(cornerRadius: BrevRadius.sm)
                 .fill(theme.bgSecondary.color)
         )
+        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
         .overlay(
             RoundedRectangle(cornerRadius: BrevRadius.sm)
                 .stroke(theme.border.color.opacity(0.7), lineWidth: 1)

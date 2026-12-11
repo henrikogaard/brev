@@ -123,6 +123,8 @@ struct MailContextColumnSnapshotTests {
             let view = Color.clear
                 .modifier(MailContextInspectorModifier(
                     isPresented: .constant(true),
+                    selectedTab: .constant(.sender),
+                    onToggle: {},
                     platform: .macOS,
                     selectedHeader: { nil },
                     sourceID: nil,
@@ -474,6 +476,8 @@ private struct SidebarWorkspaceHarness: View {
         }
         .modifier(MailContextInspectorModifier(
             isPresented: $presentation.isPresented,
+            selectedTab: .constant(.sender),
+            onToggle: { presentation.isPresented.toggle() },
             platform: .macOS,
             selectedHeader: { nil },
             sourceID: nil,

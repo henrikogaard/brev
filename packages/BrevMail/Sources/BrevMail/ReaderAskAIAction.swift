@@ -28,7 +28,24 @@ private struct ReaderAskAIActionKey: EnvironmentKey {
     static let defaultValue: ReaderAskAIAction? = nil
 }
 
+private struct OpenReaderSenderKey: EnvironmentKey {
+    static let defaultValue: OpenReaderSenderAction? = nil
+}
+
+/// The window owns this action, which is independent of the message being displayed.
+struct OpenReaderSenderAction: Equatable {
+    let perform: @MainActor () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
 extension EnvironmentValues {
+    /// Opens sender details in the desktop window that owns this reader.
+    var openReaderSender: OpenReaderSenderAction? {
+        get { self[OpenReaderSenderKey.self] }
+        set { self[OpenReaderSenderKey.self] = newValue }
+    }
+
     /// The pushed iPhone reader offers it from its single ••• menu; `nil` hides the item.
     var readerAskAIAction: ReaderAskAIAction? {
         get { self[ReaderAskAIActionKey.self] }

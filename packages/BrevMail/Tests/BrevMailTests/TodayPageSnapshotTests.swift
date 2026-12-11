@@ -49,11 +49,14 @@ struct TodayPageSnapshotTests {
             row("2", "Daniel Reyes", "daniel@example.com", "Onboarding copy", hoursAgo: 3),
             row("3", "Priya Natarajan", "priya@example.com", "Dinner on Saturday?", hoursAgo: 72, isRead: true),
         ]
-        digest.waitingOnYouCount = 25
+        digest.waitingOnYou += (4 ... 7).map {
+            row("waiting-\($0)", "Colleague \($0)", "team@example.org", "Quarterly review", hoursAgo: Double($0))
+        }
+        digest.waitingOnYouCount = digest.waitingOnYou.count
         digest.youreWaitingOn = [
             row("4", "Lena Fischer", "lena@example.com", "Re: Contract draft", hoursAgo: 30, isRead: true),
         ]
-        digest.youreWaitingOnCount = 4
+        digest.youreWaitingOnCount = digest.youreWaitingOn.count
         digest.unreadUpdatesCount = 43
         let view = TodayPageView(
             displayName: "Alex Chen",
@@ -73,6 +76,49 @@ struct TodayPageSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(of: host, as: .image(size: CGSize(width: 720, height: 640)), named: "today-" + mode,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("Show all opens the chosen conversation after its sheet dismisses")
+    func chooseFromFullList() async throws {
+        let person = Correspondent(name: "Sender", email: "sender@example.test")
+        let source = MailSourceID(accountID: "demo", mailboxID: "mail")
+        var digest = TodayDigest()
+        digest.waitingOnYou = (1 ... 7).map { number in
+            let id = String(number)
+            let header = MessageHeader(id: id, threadID: id, folderID: "inbox", from: person,
+                                       subject: "Conversation \(number)", snippet: "", date: .now)
+            return TodayDigest.Row(sourceID: source, header: header, person: person)
+        }
+        digest.waitingOnYouCount = digest.waitingOnYou.count
+        var opened: [String] = []
+        weak var presentedWindow: NSWindow?
+        let view = TodayPageView(displayName: nil, refreshKey: 0, load: { digest },
+                                 onOpen: { row in
+                                     #expect(presentedWindow?.attachedSheet == nil)
+                                     opened.append(row.header.id)
+                                 }, onAsk: nil, preloaded: digest)
+            .frame(width: 640, height: 600).brevTheme(.brevMonoDark)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        presentedWindow = window
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        let showAll = try await MailHostedControl.element(in: window, containing: "Waiting on you, Show all 7", role: .button)
+        #expect(showAll.press())
+        for _ in 0 ..< 100 where window.attachedSheet == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let sheet = try #require(window.attachedSheet)
+        let row = try await MailHostedControl.element(in: sheet, containing: "Conversation 7", role: .button)
+        #expect(row.press())
+        _ = row.press()
+        for _ in 0 ..< 100 where opened.isEmpty || window.attachedSheet != nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(opened == ["7"])
+        #expect(window.attachedSheet == nil)
     }
 
     @Test("summary sentence reads naturally for empty and busy days")

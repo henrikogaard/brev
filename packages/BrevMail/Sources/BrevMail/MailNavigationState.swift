@@ -93,11 +93,15 @@ public final class MailNavigationState {
     /// while nothing is open in the reading pane.
     public var selectedMessageID: MessageHeader.ID? {
         didSet {
+            if (oldValue == nil) != (selectedMessageID == nil) { hasSelectedMessage = selectedMessageID != nil }
             readerSelectionRevision &+= 1
             if oldValue != selectedMessageID { restoredSelectionHeader = nil }
             syncSelectedHeader()
         }
     }
+
+    /// Selection presence changes only when the reader opens or closes.
+    private(set) var hasSelectedMessage = false
 
     var readerExpansionSelectionID: MessageHeader.ID?
 
@@ -453,6 +457,7 @@ public final class MailNavigationState {
         self.selectedSourceID = selectedSourceID
         self.selectedFolderID = selectedFolderID
         self.selectedMessageID = selectedMessageID
+        hasSelectedMessage = selectedMessageID != nil
         readerExpansionSelectionID = selectedMessageID
         searchFreeText = searchText
         hasActiveSearch = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -997,33 +1002,23 @@ public final class MailNavigationState {
     /// Move the reading-pane selection to the next loaded header. If
     /// nothing is selected yet, start at the first loaded header.
     public func selectNextHeader() {
-        guard !currentFolderHeaders.isEmpty else {
-            selectedMessageID = nil
-            return
-        }
-        guard let selected = selectedMessageID,
-              let index = currentFolderHeaders.firstIndex(where: { $0.id == selected })
-        else {
-            selectedMessageID = currentFolderHeaders.first?.id
-            return
-        }
-        selectedMessageID = currentFolderHeaders[safe: index + 1]?.id ?? selected
+        stepSelection(by: 1)
     }
 
-    /// Move the reading-pane selection to the previous loaded header.
-    /// If nothing is selected yet, start at the first loaded header.
+    /// Move back one loaded header, starting at the first when nothing is selected.
     public func selectPreviousHeader() {
-        guard !currentFolderHeaders.isEmpty else {
-            selectedMessageID = nil
-            return
+        stepSelection(by: -1)
+    }
+
+    private func stepSelection(by offset: Int) {
+        let target: MessageHeader.ID?
+        if let selectedMessageID, let index = currentFolderIndex(of: selectedMessageID) {
+            guard let next = currentFolderHeaders[safe: index + offset] else { return }
+            target = next.id
+        } else {
+            target = currentFolderHeaders.first?.id
         }
-        guard let selected = selectedMessageID,
-              let index = currentFolderHeaders.firstIndex(where: { $0.id == selected })
-        else {
-            selectedMessageID = currentFolderHeaders.first?.id
-            return
-        }
-        selectedMessageID = currentFolderHeaders[safe: index - 1]?.id ?? selected
+        if target != selectedMessageID { selectedMessageID = target }
     }
 
     /// Move the reading-pane selection for a Home / End / Page Up / Page Down

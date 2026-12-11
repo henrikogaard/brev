@@ -150,6 +150,34 @@ struct MailSearchProgressTests {
         #expect(state.cachedSourceCount == 1)
     }
 
+    @MainActor
+    @Test("coalesced arrivals and replacements keep source ordering and remove superseded rows")
+    func unifiedProjection() throws {
+        let sources = try [source, other].map { id in
+            try #require(UnifiedInboxSearchSource(section: MailSourceSection(
+                id: id, account: .preview,
+                mailbox: .init(id: id.mailboxID, email: "team@example.org", displayName: "Team", isPrimary: true),
+                folders: [Folder(id: "INBOX", name: "Inbox", role: .inbox)]
+            )))
+        }
+        var state = MailSearchProgressState()
+        let request = state.begin(sources: [source, other])
+        let projection = UnifiedSearchProjection(sources: sources)
+        func accept(_ update: MailSearchUpdate, at index: Int) throws {
+            let changes = state.applyChanges(update, source: sources[index].sourceID, request: request)
+            try projection.accept(#require(changes), from: sources[index])
+        }
+        try accept(MailSearchUpdate(headers: [header("keep", 2)], coverage: .cached), at: 1)
+        try accept(MailSearchUpdate(headers: [header("remove", 3)], coverage: .cached), at: 0)
+        #expect(projection.publish().map(\.header.id) == ["remove", "keep"])
+        try accept(MailSearchUpdate(headers: [header("older", 1)], coverage: .cached), at: 0)
+        try accept(MailSearchUpdate(headers: [header("a", 2)], coverage: .server), at: 0)
+        try accept(MailSearchUpdate(headers: [header("b", 2)], coverage: .server), at: 0)
+        #expect(projection.publish().map(\.header.id) == ["b", "a", "keep"])
+        try accept(MailSearchUpdate(headers: [], coverage: .server, replacesResults: true), at: 0)
+        #expect(projection.publish().map(\.header.id) == ["keep"])
+    }
+
     @Test("stale progress cannot replace a newer query, including the same text repeated")
     func staleRequestIsIgnored() {
         var state = MailSearchProgressState()

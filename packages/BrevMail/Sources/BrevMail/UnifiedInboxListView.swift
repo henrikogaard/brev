@@ -3225,6 +3225,7 @@ struct UnifiedInboxListView: View {
         var firstError: (any Error)?
         let backendsByAccountID = Dictionary(backends.map { ($0.account.id, $0) }) { _, latest in latest }
         let throttleState = SearchPartialUpdateThrottle()
+        let projection = UnifiedSearchProjection(sources: searchPlans.map(\.source))
 
         let results = await MailConcurrentWork.map(searchPlans) { plan in
             let source = plan.source
@@ -3240,17 +3241,17 @@ struct UnifiedInboxListView: View {
                             guard loadOwnership.accepts(loadRequest), UnifiedInboxSearchResponsePolicy.canApplySearchResponse(
                                 request: request, activeRequest: activeSearchRequest, currentSearchText: navigation.searchText,
                                 currentSourceIDs: sourceSections.map(\.id)
-                            ), searchProgress.apply(update, source: source.sourceID, request: progressRequest) else { return }
+                            ), let changes = searchProgress.applyChanges(
+                                update,
+                                source: source.sourceID,
+                                request: progressRequest
+                            )
+                            else { return }
+                            projection.accept(changes, from: source)
                             guard update.isComplete || throttleState.shouldPublishNow() else { return }
-                            items = UnifiedInboxPagination.sortedItems(searchPlans.flatMap { plan in
-                                UnifiedInboxSearchPolicy.items(
-                                    from: searchProgress.headers(for: plan.source.sourceID),
-                                    source: plan.source
-                                )
-                            })
+                            items = projection.publish()
                             if let selectedSource = navigation.selectedSourceID {
-                                navigation
-                                    .installPartialSearchHeaders(items.filter { $0.sourceID == selectedSource }.map(\.header))
+                                navigation.installPartialSearchHeaders(searchProgress.headers(for: selectedSource))
                             }
                         }
                     }
@@ -3295,7 +3296,7 @@ struct UnifiedInboxListView: View {
             return
         }
 
-        items = UnifiedInboxPagination.sortedItems(loadedItems)
+        items = projection.finalItems(loadedItems)
         reconcileNavigationAfterItemsChanged()
         let skippedCount = sourceSections.count - searchPlans.count
         if items.isEmpty, let firstError {

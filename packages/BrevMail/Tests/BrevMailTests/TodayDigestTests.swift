@@ -250,11 +250,11 @@ struct TodayDigestTests {
         #expect(digest.isEmpty)
     }
 
-    @Test("lists are capped but counts are not")
-    func caps() {
+    @Test("every counted conversation remains available beyond the overview")
+    func fullResults() {
         let inbox = (0 ..< 9).map { Self.header("p\($0)", from: Self.maya, hoursAgo: Double($0) + 1) }
         let digest = Self.build(inbox: inbox)
-        #expect(digest.waitingOnYou.count == TodayDigestBuilder.rowLimit)
+        #expect(digest.waitingOnYou.map(\.header.id) == inbox.map(\.id))
         #expect(digest.waitingOnYouCount == 9)
     }
 

@@ -6589,6 +6589,19 @@ extension IMAPSMTPBackend: CachedMessageBodyProviding {
 }
 
 extension IMAPSMTPBackend: CachedListUnsubscribeProviding {
+    /// Enumerates the parsed and raw cache keys once per account, then reads only cached candidates.
+    public func cachedListUnsubscribe(
+        for messageIDs: Set<MessageHeader.ID>, sourceID: MailSourceID
+    ) async -> [MessageHeader.ID: ListUnsubscribeOptions] {
+        guard !messageIDs.isEmpty, !Task.isCancelled else { return [:] }
+        var cached = await bodyCache?.cachedMessageIDs(accountID: account.id, matching: messageIDs) ?? []
+        let missing = messageIDs.subtracting(cached)
+        if !missing.isEmpty, let sourceCache, !Task.isCancelled {
+            await cached.formUnion(sourceCache.cachedMessageIDs(accountID: account.id, matching: missing))
+        }
+        return await cachedListUnsubscribeIndividually(for: cached, sourceID: sourceID)
+    }
+
     public func cachedListUnsubscribe(
         for messageID: MessageHeader.ID,
         sourceID _: MailSourceID

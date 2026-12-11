@@ -14,6 +14,11 @@ import SwiftUI
 
 /// Constants and helpers for the macOS AI Sidebar inspector column.
 enum MailContextColumnVisibility {
+    /// An empty sender panel yields its space while an open mailbox chat stays available.
+    static func isPresented(requested: Bool, showsChat: Bool, hasMessage: @autoclosure () -> Bool) -> Bool {
+        requested && (showsChat || hasMessage())
+    }
+
     /// Character used with `keyboardShortcutModifiers` for the open/close chord.
     static let keyboardShortcutKey: Character = "i"
 

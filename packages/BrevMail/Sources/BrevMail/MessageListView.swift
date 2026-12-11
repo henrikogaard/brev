@@ -1271,7 +1271,8 @@ public struct MessageListView: View {
                 MessageListEmptyStateView(
                     status: MessageListPresentation.emptyStatus(
                         searchText: navigation.searchText,
-                        filtersActive: navigation.mailboxFilter.isActive
+                        filtersActive: navigation.mailboxFilter.isActive,
+                        folderRole: folder?.role
                     )
                 ) {
                     navigation.searchText = ""
@@ -5172,14 +5173,8 @@ struct MessageListThreadTogglePreference: PreferenceKey {
 
 /// Shared type weight for sender identity throughout the message list.
 enum MessageListSenderPresentation {
-    static let fontWeight: Font.Weight = .bold
-
-    /// Sender weight for a row. Where the row shows an iOS Mail style unread dot
-    /// (the phone), the sender is semibold only while unread so read and unread rows
-    /// differ at a glance (audit L2); the desktop rows keep the single bold weight.
-    static func fontWeight(isRead: Bool, usesUnreadDot: Bool) -> Font.Weight {
-        guard usesUnreadDot else { return fontWeight }
-        return isRead ? .regular : .semibold
+    static func fontWeight(isRead: Bool) -> Font.Weight {
+        isRead ? .regular : .semibold
     }
 
     static let preferredMinimumWidth: CGFloat = 144
@@ -5400,15 +5395,6 @@ struct MessageListRow: View {
     }
     #endif
 
-    /// Whether the sender weight reinforces the unread marker on this platform.
-    private var usesUnreadDot: Bool {
-        #if os(iOS)
-        true
-        #else
-        false
-        #endif
-    }
-
     private var selectionCircleSize: CGFloat {
         #if os(iOS)
         scaledSelectionCircleSize
@@ -5596,16 +5582,18 @@ struct MessageListRow: View {
                 // trailing column they competed with the arrival time for the
                 // same right edge, leaving the row with two end points.
                 HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-                    // The sender holds the row's only bold weight. The subject
-                    // keeps read state in its colour while the leading unread
-                    // bar carries the rest of the signal.
                     Text(header.subject)
+                    #if os(macOS)
+                        .font(fontFamily.font(size: senderPointSize, weight: .semibold))
+                        .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
+                    #else
                         .font(fontFamily.font(size: detailPointSize, weight: .regular))
                         .foregroundStyle(isSelected ? selectionPalette.text
                             .color : (header.isRead ? theme.textSecondary.color : theme.textPrimary.color))
-                        .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
-                            usesAccessibilityLayout: usesAccessibilityLayout
-                        ))
+                    #endif
+                            .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
+                                usesAccessibilityLayout: usesAccessibilityLayout
+                            ))
 
                     if contentPresentation.showsStatusIcons {
                         rowStatusIcons
@@ -5870,7 +5858,7 @@ struct MessageListRow: View {
     /// surfaces, whereas `bgTertiary` reads cleanly as an unfocused selection).
     private var rowSelectionFill: Color {
         #if os(macOS)
-        if isSelected, !isFocusedPane, controlActiveState != .inactive {
+        if isSelected, !isFocusedPane || controlActiveState == .inactive {
             return theme.bgTertiary.color
         }
         return selectionFill
@@ -6172,14 +6160,19 @@ struct MessageListRow: View {
         .layoutPriority(1)
     }
 
+    private var senderMetadataPointSize: CGFloat {
+        #if os(macOS)
+        detailPointSize
+        #else
+        senderPointSize
+        #endif
+    }
+
     private func senderName() -> some View {
         Text(header.from.displayName)
             .font(fontFamily.font(
-                size: senderPointSize,
-                weight: MessageListSenderPresentation.fontWeight(
-                    isRead: header.isRead,
-                    usesUnreadDot: usesUnreadDot
-                )
+                size: senderMetadataPointSize,
+                weight: MessageListSenderPresentation.fontWeight(isRead: header.isRead)
             ))
             .foregroundStyle(theme.textPrimary.color)
             .lineLimit(usesAccessibilityLayout ? nil : 1)

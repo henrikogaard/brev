@@ -73,12 +73,11 @@ private struct MailCommandPaletteView: View {
     let choose: (MailPaletteEntry?) -> Void
     @State private var query = ""
     @State private var cursor = 0
+    @State private var ranking = MailPaletteRanking()
     @FocusState private var searching: Bool
 
     var body: some View {
-        let isUnfiltered = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let matches = MailPaletteEntry.ranked(entries, for: query)
-        let sections = isUnfiltered ? MailPaletteEntry.groupedSections(from: matches) : []
+        let (matches, sections) = ranking.results(entries: entries, query: query)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.sm) {
                 Image(systemName: "magnifyingglass")
@@ -117,7 +116,7 @@ private struct MailCommandPaletteView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
-                            if isUnfiltered {
+                            if !sections.isEmpty {
                                 ForEach(Array(sections.enumerated()), id: \.element.id) { sectionOffset, section in
                                     Text(verbatim: section.title)
                                         .brevFont(.caption)
@@ -133,8 +132,8 @@ private struct MailCommandPaletteView: View {
                                     }
                                 }
                             } else {
-                                ForEach(Array(matches.enumerated()), id: \.element.id) { index, row in
-                                    paletteRow(row, index: index)
+                                ForEach(ranking.filteredRows, id: \.entry.id) { item in
+                                    paletteRow(item.entry, index: item.index)
                                 }
                             }
                         }
@@ -221,6 +220,27 @@ private struct MailCommandPaletteView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .id(row.id)
+    }
+}
+
+@MainActor
+final class MailPaletteRanking {
+    private var entries: [MailPaletteEntry] = []
+    private var query: String?
+    private var matches: [MailPaletteEntry] = []
+    private var sections: [MailPaletteSection] = []
+    private(set) var filteredRows: [(index: Int, entry: MailPaletteEntry)] = []
+
+    func results(entries: [MailPaletteEntry], query: String) -> ([MailPaletteEntry], [MailPaletteSection]) {
+        if self.query != query || !self.entries.sharesRetainedBuffer(with: entries) {
+            matches = MailPaletteEntry.ranked(entries, for: query)
+            let grouped = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            sections = grouped ? MailPaletteEntry.groupedSections(from: matches) : []
+            filteredRows = grouped ? [] : matches.enumerated().map { ($0.offset, $0.element) }
+            self.query = query
+            self.entries = entries
+        }
+        return (matches, sections)
     }
 }
 #endif
