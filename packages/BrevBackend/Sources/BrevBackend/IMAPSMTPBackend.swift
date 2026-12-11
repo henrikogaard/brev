@@ -1684,16 +1684,29 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// `requireConnected()` and never fetches or downloads: headers without a
     /// cached source, and messages without attachments, are simply skipped.
     public func cachedAttachmentMessages(in folders: [Folder]) async -> [CachedAttachmentMessage] {
+        var messages: [CachedAttachmentMessage] = []
+        await visitCachedMessages(in: folders) { messages.append($0) }
+        return Task.isCancelled ? [] : messages
+    }
+
+    /// Streams from the owning local cache without collecting parsed message bodies.
+    public func visitCachedAttachmentMessages(
+        in folders: [Folder], sourceID: MailSourceID, visit: (CachedAttachmentMessage) async -> Void
+    ) async {
+        guard (try? validateSourceID(sourceID)) != nil else { return }
+        await visitCachedMessages(in: folders, visit: visit)
+    }
+
+    private func visitCachedMessages(in folders: [Folder], visit: (CachedAttachmentMessage) async -> Void) async {
         // Enumerate from the header cache, or fall back to the local search index
         // when no header cache is wired — either can supply the cached headers.
-        guard headerCache != nil || localSearchIndex != nil else { return [] }
+        guard headerCache != nil || localSearchIndex != nil else { return }
         let parser = IMAPMessageBodyParser()
-        var results: [CachedAttachmentMessage] = []
         for folder in folders {
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return }
             let headers = await cachedHeadersForEnumeration(folder: folder)
             for header in headers {
-                guard !Task.isCancelled else { return [] }
+                guard !Task.isCancelled else { return }
                 // Prefer the structured body cache: it is already parsed and
                 // avoids reparsing the complete raw source for every
                 // attachment-enumeration pass. Keep the source-cache fallback
@@ -1708,10 +1721,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 }
                 guard let body else { continue }
                 guard !body.attachments.isEmpty else { continue }
-                results.append(CachedAttachmentMessage(folder: folder, header: header, body: body))
+                await visit(CachedAttachmentMessage(folder: folder, header: header, body: body))
             }
         }
-        return results
     }
 
     /// Cached headers for read-only enumeration, preferring the header cache and

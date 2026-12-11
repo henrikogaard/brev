@@ -28,7 +28,31 @@ private typealias BodyTestFont = UIFont
 #endif
 
 @Suite("MessageBodyStyle")
+@MainActor
 struct MessageBodyStyleTests {
+    @Test("Repeated renders reuse quote parsing and fold only long trailing history")
+    func quoteCache() {
+        let cache = PlainReaderCache()
+        let history = String(repeating: "> Previous reply\n", count: 7)
+        let text = "Answer\n" + history
+        let parts = cache.resolve(text, revision: 1)
+        #expect(cache.resolve(text, revision: 1).sharesRetainedBuffer(with: parts))
+        #expect(PlainReaderCache.folds(parts, at: 1))
+        #expect(!PlainReaderCache.folds([.quote(history)], at: 0))
+        #expect(!PlainReaderCache.folds([.text("answer"), .quote("short")], at: 1))
+        #expect(!PlainReaderCache.folds([.text("answer"), .quote(history), .text("more")], at: 1))
+        #expect(cache.resolve("Updated", revision: 2) == [.text("Updated")])
+    }
+
+    @Test("Find highlights every literal match while preserving message text")
+    func findMatches() {
+        let body = AttributedString("Åse and ASE")
+        let result = ReaderText.highlight(body, query: "ase", color: .clear)
+        #expect(result.characters.elementsEqual(body.characters))
+        #expect(result.runs.filter { $0.backgroundColor != nil }.count == 2)
+        #expect(ReaderText.highlight(body, query: "", color: .clear) == body)
+    }
+
     @Test("dark mode CSS uses theme hexes and bans legacy hardcoded palette")
     func darkModeUsesThemeHexes() {
         let theme = BrevTheme.brevSlate

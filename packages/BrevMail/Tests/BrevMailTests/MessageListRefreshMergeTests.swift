@@ -17,6 +17,19 @@ import Testing
 
 @Suite("MessageListRefreshMerge")
 struct MessageListRefreshMergeTests {
+    @Test("An identical first page retains the loaded buffer, but a preview change is visible")
+    func unchangedPrefix() {
+        let rows = ["a", "b"].map { Self.makeHeader(id: $0, subject: $0, date: .now) }
+        func refreshed(_ first: MessageHeader) -> [MessageHeader] {
+            MessageListRefreshMerge.headers(refreshedFirstPage: [first], previousLoadedHeaders: rows,
+                                            previousFirstPageHeaderIDs: ["a"], isSameFolder: true)
+        }
+        #expect(refreshed(rows[0]).sharesRetainedBuffer(with: rows))
+        var changed = rows[0]
+        changed.snippet = "Updated"
+        #expect(refreshed(changed) == [changed, rows[1]])
+    }
+
     @Test("a response for an old folder load cannot satisfy the same cursor after a refresh")
     func ignoresReusedCursorFromOldLoad() {
         let first = MessageListPageRequest(folderID: "inbox", pageToken: "p2", folderLoadGeneration: 1)

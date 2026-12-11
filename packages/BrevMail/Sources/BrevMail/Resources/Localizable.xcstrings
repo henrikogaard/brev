@@ -7075,6 +7075,17 @@
         }
       }
     },
+    "Exit Focus Reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avslutt fokuslesing"
+          }
+        }
+      }
+    },
     "Exit Triage": {
       "extractionState": "manual",
       "localizations": {
@@ -7388,6 +7399,17 @@
         }
       }
     },
+    "Find in Message": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finn i melding"
+          }
+        }
+      }
+    },
     "Find recent attachments": {
       "extractionState": "manual",
       "localizations": {
@@ -7561,6 +7583,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flaggede meldinger vises her."
+          }
+        }
+      }
+    },
+    "Focus Reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les i fokus"
           }
         }
       }
@@ -8356,6 +8389,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skjul sitert melding"
+          }
+        }
+      }
+    },
+    "Hide quoted text": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjul sitert tekst"
           }
         }
       }
@@ -9308,6 +9352,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Laster lokal avsender­historikk …"
+          }
+        }
+      }
+    },
+    "Loading mailboxes…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster postkasser…"
           }
         }
       }
@@ -12683,6 +12738,17 @@
         }
       }
     },
+    "Remote content is blocked.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eksternt innhold er blokkert."
+          }
+        }
+      }
+    },
     "Remove %@": {
       "extractionState": "manual",
       "localizations": {
@@ -14516,6 +14582,17 @@
         }
       }
     },
+    "Show quoted text": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis sitert tekst"
+          }
+        }
+      }
+    },
     "Show search options": {
       "extractionState": "manual",
       "localizations": {
@@ -15047,6 +15124,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Noen postkasser kunne ikke lastes. %@"
+          }
+        }
+      }
+    },
+    "Some mailboxes couldn’t refresh.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noen postkasser kunne ikke oppdateres."
           }
         }
       }
@@ -15975,6 +16063,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Navnet eller domenet ligner på en kjent avsender. Sjekk stavemåten før du svarer."
+          }
+        }
+      }
+    },
+    "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personvernfilteret var utilgjengelig. Les ren tekst eller tillat eksternt innhold hvis du stoler på avsenderen."
           }
         }
       }

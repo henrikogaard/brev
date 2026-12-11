@@ -307,6 +307,21 @@ public struct MailCommands: Commands {
         #if os(macOS)
         SidebarCommands()
         CommandGroup(after: .sidebar) {
+            Button(navigation?.isReadingFocused == true
+                ? String(localized: "Exit Focus Reading", bundle: .module)
+                : String(localized: "Focus Reading", bundle: .module)) {
+                    navigation?.isReadingFocused.toggle()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .control])
+                .disabled(navigation?.hasSelectedMessage != true)
+
+            Button(String(localized: "Find in Message", bundle: .module)) {
+                navigation?.isFindingInMessage = true
+            }
+            .keyboardShortcut("f", modifiers: [.command, .option, .shift])
+            .disabled(navigation?.hasSelectedMessage != true)
+            Divider()
+
             Toggle(String(localized: "Show Sidebar Icons", bundle: .module), isOn: $showSidebarIcons)
 
             Divider()

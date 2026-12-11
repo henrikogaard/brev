@@ -33,6 +33,16 @@ struct MailStatusCopyLocalizationTests {
     /// become `%@`/`%lld` format specifiers rather than the raw `\(name)`
     /// source text.
     private static let statusCopyKeys = [
+        "Focus Reading",
+        "Exit Focus Reading",
+        "Find in Message",
+        "Hide quoted text",
+        "Show quoted text",
+        "No matches",
+        "Loading mailboxes…",
+        "Some mailboxes couldn’t refresh.",
+        "Remote content is blocked.",
+        "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.",
         // Action titles
         "Try Again",
         "Refresh",

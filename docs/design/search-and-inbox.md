@@ -7,6 +7,8 @@
 - Threads group related messages into a stacked conversation in the reading pane (`ThreadConversationView`), auto-expanding unread/newest messages and collapsing read history with clear count indicators.
 - Collapsed conversations in the message list preserve logical selection when an older child message is selected and restore child highlight cleanly on re-expansion.
 - HTML bodies render through the shared sandboxed `WKWebView` pipeline with consistent typography, centered reading measure, attachment cards, and inline reply dock.
+- The folder list can reuse ordering, grouping and date sections when only snippets change. A changed sort or filter, an active category, ambiguous message IDs or other header changes require a fresh projection. A failed refresh keeps the loaded rows and selection for the same mailbox.
+- Today reads the cached Inbox and Sent folders together for each account. An account contributes only after both reads finish, so a missing Sent result cannot make a conversation appear unanswered. The digest marks incomplete results and offers a retry after loading.
 
 ## Inbox Classification & Subscriptions
 
@@ -25,5 +27,6 @@
 ## Attachment Search & Background Indexing (Relaxed from Former ADRs `0041`/`0060`)
 
 - **Metadata & content indexing:** `All Attachments` and PDF/attachment search combine cached attachment metadata (`CachedAttachmentMessage`) with local SQLite FTS indexing of downloaded attachment text (`BrevSyncEngine`).
+- The attachment browser collects metadata from up to 32 cached messages at a time, discarding the body after extracting attachment descriptors. Content matches are keyed by both source and message ID. A folder-local ID may be identical in two accounts.
 - **Explicit server fetch:** Users can trigger on-demand server attachment fetches when searching beyond the local cache, with stale-request cancellation if the query changes mid-flight.
 - **Background recent-mail indexing:** Opt-in **"Index recent mail & attachments in background"** (`BackgroundIndexingSettings`, strictly off by default, device-local and excluded from iCloud preference sync) in **Settings → Sync & Storage → Mail Storage**. When enabled, `BackgroundRecentIndexingCoordinator` politely backfills missing recent message bodies (30 / 90 / 365-day window, newest first, excluding Trash and Spam, never altering read flags) and optionally extracts text from eligible non-inline attachments up to 10 MiB (PDF, plain text, RTF, HTML) into the local SQLite FTS index (`LocalAttachmentTextIndexing`), automatically pausing on cellular/constrained networks or Low Power Mode when **Wi-Fi & power friendly** is enabled and cancelling cleanly on opt-out or account removal.

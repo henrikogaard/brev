@@ -44,6 +44,7 @@ Optional provider capabilities extend `MailBackend` through `backend.extensionSe
 - **Cache-only reads (`CachedMessageBodyProviding`, `CachedListUnsubscribeProviding`):** Let Triage preloading, Subscriptions, and the local MCP server read cached bodies/headers without ever triggering network fetches.
 - **Message copy & raw source (`MessageCopyProviding`, `RawMessageSourceProviding`):** Back context-menu actions (`Copy to Folder`, `View Source`, `Show Headers`, `Save As…`, full-folder export) cache-first and fail honestly when unsupported.
 - **Progressive search (`MailProgressiveSearchProviding`):** Streams cached hits first, then server pages, without destabilizing the active reader.
+- `MailBackend.visitCachedAttachmentMessages` enumerates a single source's cached messages with attachments. IMAP and Gmail await the consumer before continuing. The default implementation visits the existing cache-only array for other providers. Cancellation stops delivery without fetching mail.
 - **Cross-folder conversations, drafts, scheduled send, sign-in trust:** Exposed via dedicated extension protocols queried through `extensionService(_:)`.
 
 ## Settings Surface (`BrevSettings`)

@@ -44,6 +44,7 @@ struct TodayDigest: Equatable, Sendable {
     var youreWaitingOn: [Row] = []
     var youreWaitingOnCount = 0
     var unreadUpdatesCount = 0
+    var incomplete = false
 
     static let empty = TodayDigest()
 
@@ -191,6 +192,48 @@ enum TodayDigestBuilder {
     private struct ThreadKey: Hashable {
         let sourceID: MailSourceID
         let threadID: String
+    }
+}
+
+/// Read Inbox and Sent as one unit for each source. A partial account would mislabel answered mail.
+enum TodayDigestLoader {
+    struct Mail: Sendable {
+        var inbox: [MessageHeader] = []
+        var sent: [MessageHeader] = []
+    }
+
+    static func load(
+        sources: [MailSourceID], addresses: Set<String>, now: Date, reminders: [FollowUpReminder],
+        read: @escaping @Sendable (MailSourceID) async -> Mail?,
+        publish: @MainActor @Sendable (TodayDigest) -> Void
+    ) async -> TodayDigest? {
+        await withTaskGroup(of: (MailSourceID, Mail?).self) { group in
+            for source in sources {
+                group.addTask { await (source, read(source)) }
+            }
+            var loaded: [MailSourceID: Mail] = [:]
+            var result = TodayDigest()
+            let overrides = InboxCategoryOverrideStore()
+            for await (source, mail) in group {
+                guard !Task.isCancelled else { return nil }
+                guard let mail else { continue }
+                loaded[source] = mail
+                let ordered = sources.compactMap { id in loaded[id].map { (id, $0) } }
+                result = TodayDigestBuilder.build(
+                    inbox: ordered.map { ($0.0, $0.1.inbox) }, sent: ordered.map { ($0.0, $0.1.sent) },
+                    myAddresses: addresses, now: now, noReplyReminders: reminders,
+                    classify: { header, id in
+                        InboxClassificationPolicy.classification(for: header, sourceID: id, overrideStore: overrides).category
+                    }
+                )
+                if loaded.count < sources.count, !Task.isCancelled {
+                    result.incomplete = true
+                    await publish(result)
+                }
+            }
+            result.incomplete = loaded.count < sources.count
+            return Task.isCancelled ? nil : result
+        }
     }
 }
 

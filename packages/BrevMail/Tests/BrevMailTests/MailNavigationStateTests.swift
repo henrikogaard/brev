@@ -20,6 +20,18 @@ import Testing
 @Suite("MailNavigationState")
 @MainActor
 struct MailNavigationStateTests {
+    @Test("Reading focus follows navigation and ends with the selection")
+    func readerTools() {
+        let state = MailNavigationState(selectedMessageID: "a")
+        state.isReadingFocused = true
+        state.isFindingInMessage = true
+        state.selectedMessageID = "b"
+        #expect(state.isReadingFocused)
+        #expect(!state.isFindingInMessage)
+        state.selectedMessageID = nil
+        #expect(!state.isReadingFocused)
+    }
+
     @Test("a row selection repairs cleared reader headers without changing folder scope")
     func rowSelectionRestoresReaderContext() {
         let source = MailSourceID(accountID: "work", mailboxID: "work")

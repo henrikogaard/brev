@@ -32,7 +32,7 @@ struct TodayPageView: View {
     /// Changes whenever the cached mail behind the digest may have changed.
     let refreshKey: Int
     /// Reads the digest from the local cache; nil keeps the current one.
-    let load: () async -> TodayDigest?
+    let load: (@escaping @MainActor @Sendable (TodayDigest) -> Void) async -> TodayDigest?
     /// Opens one conversation in the reader.
     let onOpen: (TodayDigest.Row) -> Void
     /// Opens the assistant; nil hides the button (no AI configured).
@@ -54,6 +54,7 @@ struct TodayPageView: View {
     @State private var expandedSection: Section?
     @State private var pendingOpenRow: TodayDigest.Row?
     @State private var digest: TodayDigest?
+    @State private var refreshing = false
     @State private var followUpRefreshRevision = 0
 
     /// - Parameter preloaded: A digest to show before `load` returns
@@ -61,7 +62,7 @@ struct TodayPageView: View {
     init(
         displayName: String?,
         refreshKey: Int,
-        load: @escaping () async -> TodayDigest?,
+        load: @escaping (@escaping @MainActor @Sendable (TodayDigest) -> Void) async -> TodayDigest?,
         onOpen: @escaping (TodayDigest.Row) -> Void,
         onAsk: (() -> Void)?,
         onStartTriage: (() -> Void)? = nil,
@@ -174,8 +175,15 @@ struct TodayPageView: View {
         }
         .scrollContentBackground(.hidden)
         .task(id: "\(refreshKey)-\(followUpRefreshRevision)") {
-            guard let loaded = await load(), !Task.isCancelled else { return }
-            digest = loaded
+            refreshing = true
+            let hasPrevious = digest != nil
+            let loaded = await load { partial in
+                if !Task.isCancelled, !hasPrevious { digest = partial }
+            }
+            guard !Task.isCancelled else { return }
+            refreshing = false
+            if let loaded, !loaded.incomplete || !loaded.isEmpty || digest == nil { digest = loaded }
+            if loaded?.incomplete == true { digest?.incomplete = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)) { _ in
             followUpRefreshRevision &+= 1
@@ -198,7 +206,17 @@ struct TodayPageView: View {
             .brevFont(.largeTitle)
             .foregroundStyle(theme.textPrimary.color)
             .accessibilityAddTraits(.isHeader)
-            if let digest {
+            if refreshing, digest == nil || digest?.incomplete == true {
+                ProgressView(String(localized: "Loading mailboxes…", bundle: .module)).controlSize(.small)
+            } else if digest?.incomplete == true {
+                HStack {
+                    Text("Some mailboxes couldn’t refresh.", bundle: .module)
+                    Button(String(localized: "Try Again", bundle: .module)) { followUpRefreshRevision &+= 1 }
+                }
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+            }
+            if let digest, !digest.incomplete {
                 Text(verbatim: Self.summary(digest))
                     .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)

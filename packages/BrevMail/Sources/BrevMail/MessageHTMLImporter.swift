@@ -10,6 +10,9 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import SwiftUI
 
@@ -21,14 +24,27 @@ import SwiftUI
 /// the main thread stays free for UI interaction while a message body is
 /// being converted to `AttributedString`.
 actor MessageHTMLImportActor {
+    #if os(macOS)
+    private var preparedFonts = false
+    #endif
+
     /// Parses HTML into `NSAttributedString`, strips inline foreground and
     /// background colors so the active Brev theme owns text contrast, and
     /// returns the result. Returns `nil` for empty/oversized/unparseable
     /// input. Runs on the actor's executor — never the main thread.
-    func importAttributedHTML(_ html: String) -> AttributedString? {
+    func importAttributedHTML(_ html: String) async -> AttributedString? {
         guard !html.isEmpty else { return nil }
         guard html.utf8.count <= 1_048_576 else { return nil }
         guard let data = html.data(using: .utf8) else { return nil }
+
+        #if os(macOS)
+        // NSFont's first use posts defaults notifications synchronously. Initializing it
+        // here on a worker can deadlock a window waiting for the same class on main.
+        if !preparedFonts {
+            await MainActor.run { _ = NSFont.systemFont(ofSize: NSFont.systemFontSize) }
+            preparedFonts = true
+        }
+        #endif
 
         let options: [NSAttributedString.DocumentReadingOptionKey: Any] = [
             .documentType: NSAttributedString.DocumentType.html,

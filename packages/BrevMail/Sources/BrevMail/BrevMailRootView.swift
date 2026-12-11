@@ -258,7 +258,7 @@ public struct BrevMailRootView: View {
 
     private var showsMailInspector: Bool {
         MailContextColumnVisibility.isPresented(
-            requested: isMailContextColumnPresented,
+            requested: isMailContextColumnPresented && !navigation.isReadingFocused,
             showsChat: mailContextTab == .chat,
             hasMessage: navigation.hasSelectedMessage
         )
@@ -266,6 +266,10 @@ public struct BrevMailRootView: View {
 
     private func setMailInspector(_ presented: Bool) {
         // SwiftUI can echo the derived close when the selected sender disappears.
+        if navigation.isReadingFocused {
+            guard presented else { return }
+            navigation.isReadingFocused = false
+        }
         guard presented != showsMailInspector else { return }
         if presented, navigation.selectedMessageID == nil { mailContextTab = .chat }
         isMailContextColumnPresented = presented
@@ -1897,7 +1901,11 @@ public struct BrevMailRootView: View {
     private var mailSplitView: some View {
         mailSplitViewColumns
         #if os(macOS)
+        .modifier(ReaderFocusVisibility(
+            visibility: $splitViewVisibility, focused: navigation.isReadingFocused, columns: mailSplitColumnCount
+        ))
         .onChange(of: mailSplitColumnCount) { oldCount, newCount in
+            navigation.isReadingFocused = false
             splitViewVisibility = MailRootSidebarTogglePolicy.normalized(
                 splitViewVisibility,
                 fromColumnCount: oldCount,
@@ -1933,6 +1941,9 @@ public struct BrevMailRootView: View {
                     messageListPane
                 } detail: {
                     splitDetailPane
+                    #if os(macOS)
+                    .background(ReaderListCollapse(focused: navigation.isReadingFocused))
+                    #endif
                 }
             case .bottomStack:
                 NavigationSplitView(
@@ -2397,6 +2408,7 @@ public struct BrevMailRootView: View {
                 }
             }
         }
+        .modifier(ReaderTools(navigation: navigation))
         .modifier(SenderWarningHistoryModifier(
             backend: selectedBackend,
             sourceID: navigation.selectedSourceID,
@@ -2570,7 +2582,7 @@ public struct BrevMailRootView: View {
                 account.account.displayName
             },
             refreshKey: refreshKey,
-            load: { await loadTodayDigest(sections) },
+            load: { publish in await loadTodayDigest(sections, publish: publish) },
             onOpen: { row in
                 navigation.selectFolder(row.header.folderID, in: row.sourceID)
                 navigation.selectedMessageID = row.header.id
@@ -2586,6 +2598,7 @@ public struct BrevMailRootView: View {
             },
             activeSignInCode: todayActiveSignInCode
         )
+        .id(sections.map(\.id))
         .task(id: refreshKey) {
             todayActiveSignInCode = await loadTodayActiveSignInCode(sections)
         }
@@ -2601,7 +2614,7 @@ public struct BrevMailRootView: View {
             guard !Task.isCancelled else { return nil }
             let owner = backend(for: section.id)
             guard let inbox = section.folders.first(where: { $0.role == .inbox }),
-                  let headers = try? await cachedBoundedMessageHeaders(
+                  let headers = try? await Self.cachedBoundedMessageHeaders(
                       from: owner,
                       in: inbox,
                       sourceID: section.id,
@@ -2638,10 +2651,10 @@ public struct BrevMailRootView: View {
         return hasher.finalize()
     }
 
-    /// Reads cached Inbox and Sent headers for every visible source; no
-    /// network (ADR-0006). Returns nil when cancelled or when any read fails,
-    /// so the page keeps what it showed rather than claiming "nothing".
-    private func loadTodayDigest(_ sections: [MailSourceSection]) async -> TodayDigest? {
+    /// Publishes complete cached sources as they finish, without contacting the provider.
+    private func loadTodayDigest(
+        _ sections: [MailSourceSection], publish: @MainActor @Sendable (TodayDigest) -> Void
+    ) async -> TodayDigest? {
         let now = Date()
         let noReplyReminders = settingsStore.followUpSettings().reminders
         let defaultCutoff = now.addingTimeInterval(-TodayDigestBuilder.window)
@@ -2651,49 +2664,27 @@ public struct BrevMailRootView: View {
         }
         let earliestCutoff = min(defaultCutoff, activeNoReplyDates.min() ?? defaultCutoff)
 
-        var inbox: [(MailSourceID, [MessageHeader])] = []
-        var sent: [(MailSourceID, [MessageHeader])] = []
-        var addresses = Set(backends.map(\.account.emailAddress))
-        for section in sections {
-            addresses.insert(section.mailbox.email)
-            let owner = backend(for: section.id)
-            for folder in section.folders where folder.role == .inbox || folder.role == .sent {
-                guard !Task.isCancelled,
-                      let headers = try? await cachedBoundedMessageHeaders(
-                          from: owner,
-                          in: folder,
-                          sourceID: section.id,
-                          limit: Self.todayDigestHeaderLimit,
-                          since: earliestCutoff
-                      )
-                else { return nil }
-                if folder.role == .inbox { inbox.append((section.id, headers)) } else { sent.append((section.id, headers)) }
-            }
-        }
-        let myAddresses = addresses
-        let readInbox = inbox
-        let readSent = sent
-        // The rules and the keyword classifier walk every cached header, so
-        // keep them off the main actor.
-        let digest = await Task.detached(priority: .userInitiated) {
-            let overrides = InboxCategoryOverrideStore()
-            return TodayDigestBuilder.build(
-                inbox: readInbox,
-                sent: readSent,
-                myAddresses: myAddresses,
-                now: now,
-                noReplyReminders: noReplyReminders,
-                classify: { header, sourceID in
-                    InboxClassificationPolicy.classification(for: header, sourceID: sourceID, overrideStore: overrides)
-                        .category
+        let addresses = Set(backends.map(\.account.emailAddress) + sections.map(\.mailbox.email))
+        let inputs = Dictionary(sections.map { ($0.id, ($0, backend(for: $0.id))) }, uniquingKeysWith: { first, _ in first })
+        let limit = Self.todayDigestHeaderLimit
+        return await TodayDigestLoader.load(
+            sources: sections.map(\.id), addresses: addresses, now: now, reminders: noReplyReminders,
+            read: { source in
+                guard let (section, owner) = inputs[source], section.loadError == nil else { return nil }
+                var mail = TodayDigestLoader.Mail()
+                for folder in section.folders where folder.role == .inbox || folder.role == .sent {
+                    guard !Task.isCancelled, let headers = try? await Self.cachedBoundedMessageHeaders(
+                        from: owner, in: folder, sourceID: source, limit: limit, since: earliestCutoff
+                    ) else { return nil }
+                    if folder.role == .inbox { mail.inbox += headers } else { mail.sent += headers }
                 }
-            )
-        }.value
-        return Task.isCancelled ? nil : digest
+                return mail
+            }, publish: publish
+        )
     }
     #endif
 
-    private func cachedBoundedMessageHeaders(
+    private nonisolated static func cachedBoundedMessageHeaders(
         from owner: any MailBackend,
         in folder: Folder,
         sourceID: MailSourceID,
@@ -2827,7 +2818,9 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         VSplitView {
             messageListPane
-                .frame(minHeight: 220)
+                .frame(minHeight: navigation.isReadingFocused ? 0 : 220,
+                       maxHeight: navigation.isReadingFocused ? 0 : .infinity)
+                .accessibilityHidden(navigation.isReadingFocused)
             readingPaneDetailPane
                 .frame(minHeight: 260)
         }
@@ -2873,23 +2866,6 @@ public struct BrevMailRootView: View {
         return SmartMailboxSettings.load().mailboxes.first { $0.id == id && $0.isEnabled }
     }
 
-    /// Local attachment-content lookup for the All Attachments query field
-    /// (ADR-0078 §5). Queries only backends advertising `.localAttachmentIndex`
-    /// and only over rows already on device; nil when no backend qualifies.
-    private func attachmentContentMatcher() -> CachedAttachmentSearchRecordProvider.ContentMatcher? {
-        let indexingBackends = backends.filter { $0.extendedCapabilities.contains(.localAttachmentIndex) }
-        guard !indexingBackends.isEmpty else { return nil }
-        return { query, source, messageIDs in
-            guard let backend = indexingBackends.first(where: { $0.account.id == source.accountID }) else { return [] }
-            let names = await backend.matchedAttachmentNames(
-                matching: SearchQuery(text: query, execution: .cacheOnly),
-                account: backend.account,
-                messageIDs: messageIDs
-            )
-            return Set(names.keys)
-        }
-    }
-
     /// Executes a selected saved search: attachment searches open the All
     /// Attachments surface seeded with the saved filter; message searches reuse
     /// the unified list filtered by the saved query (ADR-0041).
@@ -2899,11 +2875,7 @@ public struct BrevMailRootView: View {
         case .attachmentSearch:
             AllAttachmentsView(
                 provider: CachedAttachmentSearchRecordProvider(
-                    enumerator: BackendCachedAttachmentEnumerator(
-                        backends: backends,
-                        sourceSections: visibleSourceSections
-                    ),
-                    contentMatcher: attachmentContentMatcher()
+                    backends: backends, sourceSections: visibleSourceSections
                 ),
                 navigation: navigation,
                 initialFilter: AttachmentSearchFilter(
@@ -2914,6 +2886,7 @@ public struct BrevMailRootView: View {
                 onOpen: { route in openAttachmentRoute(route) }
             )
             .id(mailbox.id)
+            .id(visibleSourceSections.map(\.id))
         case .messageSearch:
             UnifiedInboxListView(
                 navigation: navigation,
@@ -3018,15 +2991,12 @@ public struct BrevMailRootView: View {
                 } else if navigation.isAllAttachmentsSelected {
                     AllAttachmentsView(
                         provider: CachedAttachmentSearchRecordProvider(
-                            enumerator: BackendCachedAttachmentEnumerator(
-                                backends: backends,
-                                sourceSections: visibleSourceSections
-                            ),
-                            contentMatcher: attachmentContentMatcher()
+                            backends: backends, sourceSections: visibleSourceSections
                         ),
                         navigation: navigation,
                         onOpen: { route in openAttachmentRoute(route) }
                     )
+                    .id(visibleSourceSections.map(\.id))
                 } else if let savedSearch = selectedSavedSearch {
                     savedSearchPane(savedSearch)
                 } else if navigation.isUnifiedInboxSelected || navigation
@@ -3457,6 +3427,10 @@ public struct BrevMailRootView: View {
         let title = MailRootSidebarTogglePolicy.title(isSidebarHidden: isHidden)
         return Button {
             withAnimation {
+                if navigation.isReadingFocused {
+                    navigation.isReadingFocused = false
+                    return
+                }
                 splitViewVisibility = MailRootSidebarTogglePolicy.toggled(
                     splitViewVisibility,
                     columnCount: mailSplitColumnCount
@@ -8909,7 +8883,7 @@ public struct BrevMailRootView: View {
                 : nil
             for folder in sentFolders {
                 do {
-                    let cachedHeaders = try await cachedBoundedMessageHeaders(
+                    let cachedHeaders = try await Self.cachedBoundedMessageHeaders(
                         from: owner,
                         in: folder,
                         sourceID: section.id,
@@ -8941,7 +8915,7 @@ public struct BrevMailRootView: View {
                     where folder.role != .trash && folder.role != .spam && folder.role != .drafts
                     && !sentFolderIDs.contains(folder.id) {
                     do {
-                        let cachedHeaders = try await cachedBoundedMessageHeaders(
+                        let cachedHeaders = try await Self.cachedBoundedMessageHeaders(
                             from: owner,
                             in: folder,
                             sourceID: section.id,

@@ -94,11 +94,20 @@ public final class MailNavigationState {
     public var selectedMessageID: MessageHeader.ID? {
         didSet {
             if (oldValue == nil) != (selectedMessageID == nil) { hasSelectedMessage = selectedMessageID != nil }
+            if selectedMessageID == nil {
+                isReadingFocused = false
+                isFindingInMessage = false
+            } else if selectedMessageID != oldValue {
+                isFindingInMessage = false
+            }
             readerSelectionRevision &+= 1
             if oldValue != selectedMessageID { restoredSelectionHeader = nil }
             syncSelectedHeader()
         }
     }
+
+    var isReadingFocused = false
+    var isFindingInMessage = false
 
     /// Selection presence changes only when the reader opens or closes.
     private(set) var hasSelectedMessage = false

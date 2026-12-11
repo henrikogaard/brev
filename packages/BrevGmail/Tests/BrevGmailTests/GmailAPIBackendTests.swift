@@ -154,6 +154,12 @@ struct GmailAPIBackendTests {
         let matches = await backend.cachedAttachmentMessages(in: folders, sourceID: source)
         #expect(matches.map(\.header.id) == ["hit"])
         #expect(matches.first?.body.attachments.first?.name == "notes.pdf")
+        var streamed: [String] = []
+        await backend.visitCachedAttachmentMessages(in: folders, sourceID: source) { streamed.append($0.header.id) }
+        await backend.visitCachedAttachmentMessages(in: folders, sourceID: .init(accountID: "b", mailboxID: "b")) {
+            streamed.append($0.header.id)
+        }
+        #expect(streamed == ["hit"])
         #expect(await transport.networkCalls == 0)
     }
 

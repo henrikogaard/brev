@@ -63,7 +63,7 @@ struct NavigationSelectionProfileTests {
             }
             let projectionSpan = MailUIPerformanceDiagnostics.beginInterval("Selection Navigation Projection")
             let start = clock.now
-            // Refresh includes the invalidated list build in BOTH comparison arms.
+            // Include refreshing every derived row in the measured projection interval.
             if scenario == "refresh" { _ = fixture.presentation() }
             let projected = fixture.selectionHeaders()
             projectionTime += clock.now - start
@@ -86,7 +86,7 @@ struct NavigationSelectionProfileTests {
         #expect(iterations > 0)
         #expect(correct)
         #expect(checksum > 0)
-        #expect(fixture.builds == (scenario == "refresh" ? iterations + 1 : 1))
+        #expect(fixture.builds == 1)
     }
 
     private func memory() -> (heap: UInt, rss: UInt64) {

@@ -433,7 +433,12 @@ enum PlainBodyQuoteSegmentation {
                 textLines.append(line)
             }
         }
-        textLines.append(contentsOf: pendingGap)
+        // Keep a trailing newline with the quote instead of inserting an empty text run before it.
+        if quoteLines.isEmpty {
+            textLines.append(contentsOf: pendingGap)
+        } else {
+            quoteLines.append(contentsOf: pendingGap)
+        }
         flushText()
         flushQuote()
         return segments

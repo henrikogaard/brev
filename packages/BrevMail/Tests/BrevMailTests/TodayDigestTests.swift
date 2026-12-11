@@ -23,6 +23,21 @@ struct TodayDigestTests {
     private static let source = MailSourceID(accountID: "acct", mailboxID: "box")
     private static let me = Correspondent(name: "Alex Chen", email: "alex@example.org")
 
+    @Test("A failed source never publishes its inbox without the corresponding sent history")
+    func incompleteAccount() async {
+        let other = MailSourceID(accountID: "other", mailboxID: "other")
+        let mail = Self.header("hello", from: Correspondent(email: "person@example.org"), hoursAgo: 2)
+        let digest = await TodayDigestLoader.load(
+            sources: [Self.source, other], addresses: [Self.me.email], now: Self.now, reminders: [],
+            read: { source in
+                guard source == Self.source else { return nil }
+                return TodayDigestLoader.Mail(inbox: [mail], sent: [])
+            }, publish: { _ in }
+        )
+        #expect(digest?.waitingOnYou.map(\.id.sourceID) == [Self.source])
+        #expect(digest?.incomplete == true)
+    }
+
     private static func header(
         _ id: String,
         thread: String? = nil,

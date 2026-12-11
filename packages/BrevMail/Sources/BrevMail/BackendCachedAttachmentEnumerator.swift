@@ -16,7 +16,7 @@ import Foundation
 /// Production `CachedAttachmentEnumerating` for the All Attachments surface.
 ///
 /// For each visible source it asks the owning `MailBackend` for the messages
-/// it has already cached with attachments (`cachedAttachmentMessages`, a
+/// it has already cached with attachments (`visitCachedAttachmentMessages`, a
 /// read-only, cache-only seam — ADR-0044) and maps them to
 /// `CachedAttachmentSource` values, tagging each with its source identity and
 /// folder name. It never triggers a download or network call.
@@ -24,28 +24,22 @@ struct BackendCachedAttachmentEnumerator: CachedAttachmentEnumerating {
     let backends: [any MailBackend]
     let sourceSections: [MailSourceSection]
 
-    func cachedMessagesWithBodies() async -> [CachedAttachmentSource] {
-        var results: [CachedAttachmentSource] = []
+    func visitBatches(_ receive: ([CachedAttachmentSource]) async -> Void) async {
         for section in sourceSections {
-            guard let backend = backends.first(where: { $0.account.id == section.account.id }) else {
-                continue
+            guard !Task.isCancelled else { return }
+            guard let backend = backends.first(where: { $0.account.id == section.account.id }) else { continue }
+            var batch: [CachedAttachmentSource] = []
+            await backend.visitCachedAttachmentMessages(in: section.folders, sourceID: section.id) { message in
+                batch.append(CachedAttachmentSource(
+                    sourceID: section.id, sourceName: section.mailbox.displayName,
+                    folderName: message.folder.name, header: message.header, attachments: message.body.attachments
+                ))
+                if batch.count == 32 {
+                    await receive(batch)
+                    batch.removeAll(keepingCapacity: true)
+                }
             }
-            let messages = await backend.cachedAttachmentMessages(
-                in: section.folders,
-                sourceID: section.id
-            )
-            for message in messages {
-                results.append(
-                    CachedAttachmentSource(
-                        sourceID: section.id,
-                        sourceName: section.mailbox.displayName,
-                        folderName: message.folder.name,
-                        header: message.header,
-                        body: message.body
-                    )
-                )
-            }
+            if !Task.isCancelled, !batch.isEmpty { await receive(batch) }
         }
-        return results
     }
 }

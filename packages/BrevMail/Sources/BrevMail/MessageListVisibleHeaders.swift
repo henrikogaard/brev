@@ -33,8 +33,8 @@ extension Array {
 /// Reuses the folder-list projection across selection and other unrelated
 /// SwiftUI invalidations. The key includes every input that changes filtering,
 /// sorting, thread grouping, or date-section visibility. The header array is
-/// matched by buffer identity — comparing it element-by-element cost O(n) on
-/// every body evaluation even when nothing changed.
+/// matched by buffer identity on the hot path. Only a new buffer with a stable
+/// key and count needs comparison for a possible preview-only update.
 final class MessageListPresentationSnapshotCache {
     struct Key: Equatable {
         let groupByThread: Bool
@@ -73,15 +73,39 @@ final class MessageListPresentationSnapshotCache {
         headers: [MessageHeader],
         build: () -> MessageListPresentationSnapshot
     ) -> MessageListPresentationSnapshot {
-        if self.key == key, let storedHeaders = self.headers,
-           headers.sharesRetainedBuffer(with: storedHeaders), let value {
-            return value
+        if self.key == key, let stored = self.headers, let snapshot = value {
+            if headers.sharesRetainedBuffer(with: stored) { return snapshot }
+            if let patched = patchPreviews(key, from: stored, to: headers, snapshot: snapshot) {
+                self.headers = headers
+                value = patched
+                return patched
+            }
         }
         let value = build()
         self.key = key
         self.headers = headers
         self.value = value
         return value
+    }
+
+    /// Preview text can affect classification. A scoped inbox, a reordered page or
+    /// any other field change must run the complete projection.
+    private func patchPreviews(
+        _ key: Key, from old: [MessageHeader], to new: [MessageHeader], snapshot: MessageListPresentationSnapshot
+    ) -> MessageListPresentationSnapshot? {
+        guard old.count == new.count, key.activeInboxCategory == .all,
+              !key.showsPeopleUpdatesBar || key.activePeopleUpdatesTab == .all else { return nil }
+        var changes: [MessageHeader.ID: MessageHeader] = [:]
+        for index in new.indices where old[index] != new[index] {
+            var previous = old[index]
+            previous.snippet = new[index].snippet
+            guard previous == new[index] else { return nil }
+            changes[previous.id] = previous
+        }
+        guard !changes.isEmpty else { return snapshot }
+        // A patch is keyed by message ID. Duplicate IDs need the normal first-wins rebuild.
+        guard new.lazy.filter({ changes[$0.id] != nil }).count == changes.count else { return nil }
+        return snapshot.updatingMetadataInPlace(updatedByID: changes, unreadDelta: 0)
     }
 
     /// Patches read/flag metadata in place without re-sorting, re-grouping

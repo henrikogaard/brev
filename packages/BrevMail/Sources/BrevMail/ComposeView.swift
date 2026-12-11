@@ -2642,7 +2642,7 @@ public struct ComposeView: View {
                 )
                 guard !Task.isCancelled else { return }
 
-                func publish(_ candidates: [RecipientAutocompleteCandidate], isFinal: Bool) {
+                @MainActor func publish(_ candidates: [RecipientAutocompleteCandidate], isFinal: Bool) {
                     let liveInput = switch field {
                     case .to: toInputText
                     case .cc: ccInputText

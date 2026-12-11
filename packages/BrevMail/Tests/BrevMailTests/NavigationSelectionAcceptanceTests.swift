@@ -18,6 +18,26 @@ import Testing
 @Suite("Navigation projection acceptance")
 @MainActor
 struct NavigationSelectionAcceptanceTests {
+    @Test("Preview refresh updates all projected copies without a full build")
+    func previewRefresh() {
+        let fixture = NavigationSelectionAcceptanceFixture(count: 500)
+        defer { fixture.cleanup() }
+        fixture.configureWorkflow()
+        let first = fixture.presentation()
+        fixture.replaceHeader(at: 0, snippet: "Updated")
+        let result = fixture.presentation()
+        #expect(first.headers.first?.snippet == "Synthetic preview")
+        #expect(result.headers.first?.snippet == "Updated")
+        #expect(result.filteredUngroupedHeaders.first?.snippet == "Updated")
+        #expect(result.navigationHeaders.first?.snippet == "Updated")
+        #expect(result.dateSections.first?.visibleHeaders.first?.snippet == "Updated")
+        #expect(result.headersByThreadID[fixture.headers[0].threadID]?.contains(fixture.headers[0]) == true)
+        #expect(fixture.builds == 1)
+        fixture.replaceHeader(at: 1, snippet: "New child")
+        #expect(fixture.presentation().navigationHeaders[1].snippet == "New child")
+        #expect(fixture.builds == 1)
+    }
+
     @Test("acceptance fixture builds source-owned grouped selection representation")
     func fixtureRowRepresentation() {
         let fixture = NavigationSelectionAcceptanceFixture(count: 6)

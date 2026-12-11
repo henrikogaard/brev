@@ -57,6 +57,42 @@ struct AllAttachmentsViewSnapshotTests {
         try await assert(records: Self.populatedRecords, filter: AttachmentSearchFilter(query: "missing"), named: "noMatches")
     }
 
+    #if os(macOS)
+    private actor InterruptibleProvider: AttachmentSearchRecordProviding {
+        var interrupted = false
+
+        func visitRecords(_ receive: ([AttachmentSearchRecord]) async -> Void) async {
+            let records = await AllAttachmentsViewSnapshotTests.populatedRecords
+            await receive([records[interrupted ? 1 : 0]])
+            guard !interrupted else { return }
+            try? await Task.sleep(for: .seconds(10))
+            interrupted = Task.isCancelled
+        }
+    }
+
+    @Test("Reappearing after an interrupted scan replaces an equal-sized attachment batch")
+    func interruptedScan() async throws {
+        let provider = InterruptibleProvider()
+        let browser = AllAttachmentsView(provider: provider, navigation: MailNavigationState(), onOpen: { _ in })
+        let host = NSHostingView(rootView: browser.frame(width: 390, height: 700).brevTheme(Self.theme))
+        let window = NSWindow(contentRect: CGRect(x: -4000, y: 0, width: 390, height: 700),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        _ = try await MailHostedControl.element(in: window, containing: "report.pdf")
+        window.contentView = nil
+        for _ in 0 ..< 100 {
+            if await provider.interrupted { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try #require(await provider.interrupted)
+        window.contentView = host
+        _ = try await MailHostedControl.element(in: window, containing: "hero.png")
+    }
+    #endif
+
     private func assert(
         records: [AttachmentSearchRecord],
         filter: AttachmentSearchFilter = .allAttachments,
