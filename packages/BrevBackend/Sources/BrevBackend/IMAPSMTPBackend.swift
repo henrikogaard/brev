@@ -24,6 +24,10 @@ enum IMAPBackgroundRefreshPolicy {
 /// sender correspondence history, follow-up reconciliation) so callers never
 /// scan an entire folder with `limit: Int.max`.
 public protocol BoundedCachedHeaderProviding: BackendExtensionService {
+    /// Changes when cached messages in this folder are updated or removed, including off-page flag changes.
+    /// A nil revision requests full cache comparison on silent push wakes.
+    func cachedMutationRevision(in folder: Folder) async -> UInt64?
+
     /// Returns at most `limit` newest locally cached headers in `folder` for
     /// `sourceID` without connecting or performing network I/O. When `since` is
     /// non-nil, restricts results to headers dated on or after `since`.
@@ -36,6 +40,9 @@ public protocol BoundedCachedHeaderProviding: BackendExtensionService {
 }
 
 public extension BoundedCachedHeaderProviding {
+    /// Providers without mutation tracking retain the full-cache comparison.
+    func cachedMutationRevision(in _: Folder) async -> UInt64? { nil }
+
     /// Convenience overload with no date lower bound.
     func cachedMessageHeaders(
         in folder: Folder,
@@ -44,6 +51,26 @@ public extension BoundedCachedHeaderProviding {
     ) async throws -> [MessageHeader] {
         try await cachedMessageHeaders(in: folder, sourceID: sourceID, limit: limit, since: nil)
     }
+}
+
+/// Per-folder counters for updates/removals. Backfill additions are classified using arrival watermarks.
+public struct CachedFolderMutationRevisions: Sendable {
+    private var revisions: [String: UInt64] = [:]
+
+    /// Starts with no observed mutations.
+    public init() {}
+
+    /// Records an event under the same isolation as its provider's cache publication.
+    public mutating func record(_ event: MailEvent) {
+        switch event {
+        case .messagesUpdated(let folderID, let ids), .messagesRemoved(let folderID, let ids):
+            if !ids.isEmpty { revisions[folderID, default: 0] &+= 1 }
+        default: break
+        }
+    }
+
+    /// Reads the current change counter for a folder.
+    public func revision(for folderID: String) -> UInt64 { revisions[folderID] ?? 0 }
 }
 
 /// Reads the IMAP delivery watermark independently of sender-supplied message dates.
@@ -3998,6 +4025,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     public func setContactLookupProvider(_ provider: (any ContactLookupProviding)?) {
         contactLookupProvider = provider
+    }
+
+    /// Observes updates to cached messages without opening another IMAP IDLE subscription.
+    public func cachedMutationRevision(in folder: Folder) async -> UInt64? {
+        await state.cachedMutationRevision(for: folder.id)
     }
 
     /// Reads the largest cached UID without materializing the indexed folder.

@@ -638,12 +638,8 @@ struct ThreadMessageCard: View {
         case .attributedHTML(let html):
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 // Keep the count visible if tracker removal leaves nothing to import.
-                MessageHTMLTrackerNote(
-                    html: html, identity: HTMLBodyContentIdentity(
-                        messageID: header.id,
-                        revision: renderedBodyRevision,
-                        utf8Count: html.utf8.count
-                    ),
+                MessageTrackerNote(
+                    trackerCount: renderedBody?.htmlAnalysis.trackerCount ?? 0,
                     strippingEnabled: stripTrackingPixels
                 )
                 if let renderedHTML {
@@ -685,12 +681,8 @@ struct ThreadMessageCard: View {
                 if showsRemoteContentBanner {
                     remoteContentBlockedBanner
                 } else if allowRemoteContent {
-                    MessageHTMLTrackerNote(
-                        html: html, identity: HTMLBodyContentIdentity(
-                            messageID: header.id,
-                            revision: renderedBodyRevision,
-                            utf8Count: html.utf8.count
-                        ),
+                    MessageTrackerNote(
+                        trackerCount: renderedBody?.htmlAnalysis.trackerCount ?? 0,
                         strippingEnabled: stripTrackingPixels
                     )
                 }
@@ -925,7 +917,7 @@ struct ThreadMessageCard: View {
         ) {
         case .attributedHTML(let html):
             // This path runs with remote content allowed (or none present).
-            let importHTML = MessageHTMLImportPolicy.prepareForNativeImport(
+            let importHTML = await MessageHTMLImportPolicy.prepareForReaderImport(
                 html,
                 stripTrackingPixels: request.stripTrackingPixels
             )
@@ -966,7 +958,7 @@ struct ThreadMessageCard: View {
             }
         )
         guard resolvedHTML != rendered.html else { return rendered }
-        return rendered.replacingHTML(resolvedHTML)
+        return await bodyRenderer.replacingHTML(in: rendered, with: resolvedHTML)
     }
 
     private func syncRemoteContentPolicyFromDefaults() {

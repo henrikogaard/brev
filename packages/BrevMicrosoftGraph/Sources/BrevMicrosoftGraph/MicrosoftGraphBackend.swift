@@ -2065,19 +2065,17 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
 
         let liveIDs = Set(delta.upserted.map(\.id))
-        var removedIDs = Set(delta.removedIDs)
+        let previous: [MessageHeader]
         if isFullSnapshotReset {
-            let cachedInFolder = try await store.boundedMessages(
-                accountID: account.id,
-                mailboxKey: scope.mailboxKey,
-                folderID: folder.id,
-                since: nil,
-                limit: Int.max
-            )
-            for cached in cachedInFolder where !liveIDs.contains(cached.id) {
-                removedIDs.insert(cached.id)
-            }
+            previous = try await store.boundedMessages(accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                       folderID: folder.id, since: nil, limit: Int.max)
+        } else {
+            previous = try await store.messages(accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                ids: liveIDs.union(delta.removedIDs))
         }
+        let priorByID = Dictionary(uniqueKeysWithValues: previous.filter { $0.folderID == folder.id }.map { ($0.id, $0) })
+        let removedIDs = isFullSnapshotReset ? Set(priorByID.keys).subtracting(liveIDs) : Set(delta.removedIDs)
+            .intersection(priorByID.keys)
         if !removedIDs.isEmpty {
             let sortedRemovedIDs = removedIDs.sorted()
             try await store.removeMessages(
@@ -2089,17 +2087,27 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
         if !delta.upserted.isEmpty {
             let headers = delta.upserted.map { $0.toMessageHeader(fallbackFolderID: folder.id) }
+            var added: [String] = []
+            var updated: [String] = []
+            for header in headers {
+                let prior = priorByID[header.id]
+                if prior == nil {
+                    added.append(header.id)
+                } else if prior != header {
+                    updated.append(header.id)
+                }
+            }
             try await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
-            let ids = headers.map(\.id)
             if !isFullSnapshotReset {
                 let timestamp = now()
                 lock.withLock {
-                    for id in ids {
+                    for id in added {
                         freshDeliveries[id] = timestamp
                     }
                 }
             }
-            emit(.messagesAdded(folderID: folder.id, messageIDs: ids))
+            if !added.isEmpty { emit(.messagesAdded(folderID: folder.id, messageIDs: added)) }
+            if !updated.isEmpty { emit(.messagesUpdated(folderID: folder.id, messageIDs: updated)) }
         }
         if let newDeltaLink = delta.deltaLink {
             try await store.setMessageDeltaLink(
@@ -2315,8 +2323,18 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
     }
 
+    private var mutationRevisions = CachedFolderMutationRevisions()
+
+    /// Observes off-page updates without starting a live subscription.
+    public func cachedMutationRevision(in folder: Folder) async -> UInt64? {
+        lock.withLock { mutationRevisions.revision(for: folder.id) }
+    }
+
     private func emit(_ event: MailEvent) {
-        let continuations = lock.withLock { Array(subscribers.values) }
+        let continuations = lock.withLock {
+            mutationRevisions.record(event)
+            return Array(subscribers.values)
+        }
         for continuation in continuations {
             continuation.yield(event)
         }

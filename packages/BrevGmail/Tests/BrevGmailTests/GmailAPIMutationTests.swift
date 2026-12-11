@@ -590,8 +590,9 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     func createdLabelNames() -> [String] { createdNames }
 }
 
-private actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedRead {
+actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcceleratedRead {
     private let base: InMemoryGmailAccountStore
+    private(set) var accountScanCount = 0
     private(set) var newestCachedMessagesCallCount = 0
     private(set) var cachedBodiesCallCount = 0
     private var beforeNextDeltaHook: (@Sendable () async throws -> Void)?
@@ -616,7 +617,11 @@ private actor CountingAcceleratedGmailStore: GmailReadCacheStore, GmailStoreAcce
         return try await base.applyReturningVersionTransition(delta)
     }
 
-    func messages(accountID: String) async throws -> [GmailMessage] { try await base.messages(accountID: accountID) }
+    func messages(accountID: String) async throws -> [GmailMessage] {
+        accountScanCount += 1
+        return try await base.messages(accountID: accountID)
+    }
+
     func cachedSearchPage(accountID: String, afterMessageID: String?, limit: Int) async throws -> [GmailMessage] {
         try await base.cachedSearchPage(accountID: accountID, afterMessageID: afterMessageID, limit: limit)
     }

@@ -44,14 +44,14 @@ struct HTMLBodyDocumentTests {
 
     #if os(macOS)
     @MainActor
-    @Test("replacing a mounted HTML message displays the latest document")
-    func displaysReplacementDocument() async throws {
+    @Test("replacing or remounting a reader displays the latest document", arguments: [false, true])
+    func displaysReplacementDocument(remount: Bool) async throws {
         let store = HTMLBodyWebViewStore()
         func reader(_ html: String) -> HTMLBodyWebView {
             HTMLBodyWebView(store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
                             fontFamily: .serif, textSize: .large, renderingMode: .original, onOpenURL: { _ in })
         }
-        let host = NSHostingView(rootView: reader(String(repeating: "<p>Older message</p>", count: 2000)))
+        let host = NSHostingView(rootView: reader(String(repeating: "<p>Older message</p>", count: 2000)).id(0))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 300),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -59,10 +59,14 @@ struct HTMLBodyDocumentTests {
         defer { window.close() }
         window.orderBack(nil)
         host.layoutSubtreeIfNeeded()
-        host.rootView = reader("<p id='current'>Replacement message</p>")
+        let oldDelegate = try #require(store.webView.navigationDelegate)
+        host.rootView = reader("<p id='current'>Replacement message</p>").id(remount ? 1 : 0)
         for _ in 0 ..< 200 {
             let value = try? await store.webView.evaluateJavaScript("document.getElementById('current')?.textContent")
-            if value as? String == "Replacement message" { return }
+            if value as? String == "Replacement message" {
+                if remount { #expect(store.webView.navigationDelegate !== oldDelegate) }
+                return
+            }
             try await Task.sleep(for: .milliseconds(50))
         }
         Issue.record("WebKit did not display the replacement document")

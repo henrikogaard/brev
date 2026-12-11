@@ -17,17 +17,65 @@ import Testing
 
 @Suite("MessageListRefreshMerge")
 struct MessageListRefreshMergeTests {
-    @Test("a refresh keeps the deep paging cursor only for the same provider page")
-    func preservesDeepCursor() {
-        func keeps(_ same: Bool = true, _ paged: Bool = true, _ ids: Set<String> = ["a"], _ token: String? = "next") -> Bool {
-            MessageListRefreshMerge.preservesCursor(sameFolder: same, paged: paged, previousIDs: ["a"],
-                                                    refreshedIDs: ids, previousToken: "next", refreshedToken: token)
+    @Test("a response for an old folder load cannot satisfy the same cursor after a refresh")
+    func ignoresReusedCursorFromOldLoad() {
+        let first = MessageListPageRequest(folderID: "inbox", pageToken: "p2", folderLoadGeneration: 1)
+        let current = MessageListPageRequest(folderID: "inbox", pageToken: "p2", folderLoadGeneration: 2)
+        #expect(!MessageListPageResponsePolicy.canApplyPageResponse(request: first, activeRequest: current,
+                                                                    currentFolderID: "inbox", currentSearchText: ""))
+    }
+
+    @MainActor
+    @Test("a deep folder resumes at its tail after a first-page insertion or deletion", arguments: [true, false])
+    func resumesAfterChangedFirstPage(insertion: Bool) async throws {
+        func row(_ n: Int) -> MessageHeader { Self.makeHeader(
+            id: String(n),
+            subject: "",
+            date: Date(timeIntervalSince1970: Double(-n))
+        ) }
+        let previous = (1 ... 10).map(row)
+        let current = (insertion ? [0] + Array(1 ... 14) : Array(2 ... 14)).map(row)
+        let oldIDs = Set(previous.prefix(2).map(\.id))
+        let first = Array(current.prefix(2))
+        #expect(MessageListRefreshMerge.refreshBoundary(sameFolder: true, paged: true, previousIDs: oldIDs,
+                                                        refreshedIDs: Set(first.map(\.id)), previousToken: "2",
+                                                        refreshedToken: "2"))
+        let displaced = oldIDs.intersection(current[2 ..< 4].map(\.id))
+        let merged = MessageListRefreshMerge.headers(refreshedFirstPage: first, previousLoadedHeaders: previous,
+                                                     previousFirstPageHeaderIDs: oldIDs.subtracting(displaced),
+                                                     isSameFolder: true)
+        var requests: [Int] = []
+        let page = try await MessageListRefreshMerge
+            .olderPage(start: "8", knownIDs: Set(merged.map(\.id)), visited: []) { token in
+                let offset = try #require(Int(token))
+                requests.append(offset)
+                return (Array(current.dropFirst(offset).prefix(2)), String(offset + 2))
+            }
+        #expect(requests.count <= 2)
+        #expect(requests.first == 8)
+        #expect((merged + page.headers).map(\.id) == current.prefix(merged.count + page.headers.count).map(\.id))
+        #expect(page.headers.contains { $0.id == "11" })
+    }
+
+    @MainActor
+    @Test("overlap skipping has a request budget and detects cycles across continuations")
+    func boundedOverlap() async throws {
+        var calls: [String] = []
+        let next = ["a": "b", "b": "c", "c": "a"]
+        func fetch(_ token: String) -> (headers: [MessageHeader], nextPageToken: String?) {
+            calls.append(token)
+            return ([], next[token])
         }
-        #expect(keeps())
-        #expect(!keeps(false))
-        #expect(!keeps(true, false))
-        #expect(!keeps(true, true, ["b"]))
-        #expect(!keeps(true, true, ["a"], nil))
+        let first = try await MessageListRefreshMerge.olderPage(start: "a", knownIDs: [], visited: [], fetch: fetch)
+        #expect(calls == ["a", "b"])
+        let last = try await MessageListRefreshMerge.olderPage(
+            start: #require(first.next),
+            knownIDs: [],
+            visited: first.visited,
+            fetch: fetch
+        )
+        #expect(last.next == nil)
+        #expect(calls == ["a", "b", "c"])
     }
 
     @Test("refreshed first page replaces matching headers and preserves loaded older headers")

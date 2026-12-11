@@ -127,6 +127,8 @@ public protocol JMAPAccountStore: Sendable {
     ) async throws -> [MessageHeader]
     /// Returns one cached header in `folderID`, or `nil` when absent.
     func header(accountID: String, folderID: String, messageID: String) async throws -> MessageHeader?
+    /// Returns the cached headers in one folder for a set of changed message IDs.
+    func headers(accountID: String, folderID: String, ids: Set<String>) async throws -> [MessageHeader]
     /// Returns the cached `blobId` for `messageID`, if known.
     func blobID(accountID: String, messageID: String) async throws -> String?
     /// Returns all cached headers for `accountID` sharing `threadID`, ordered oldest-first.
@@ -526,6 +528,18 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                 throw JMAPAccountStoreError.malformedStoredRecord
             }
             return try decodeStoredHeader(data)
+        }
+    }
+
+    /// Bulk lookup for a delta touching headers outside the current in-memory page.
+    public func headers(accountID: String, folderID: String, ids: Set<String>) async throws -> [MessageHeader] {
+        try validateIdentifier(accountID)
+        try validateIdentifier(folderID)
+        return try lock.withLock {
+            try Self.chunked(Array(ids), maxSize: Self.sqlChunkSize).flatMap { chunk in
+                try readHeaderRowsUnlocked(accountID: accountID, messageIDs: chunk).map(\.header)
+                    .filter { $0.folderID == folderID }
+            }
         }
     }
 
@@ -1622,4 +1636,15 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         FOREIGN KEY (account_id) REFERENCES jmap_accounts(account_id) ON DELETE CASCADE
     );
     """
+}
+
+public extension JMAPAccountStore {
+    /// Retrieves changed headers by individual ID when a store has no bulk query.
+    func headers(accountID: String, folderID: String, ids: Set<String>) async throws -> [MessageHeader] {
+        var result: [MessageHeader] = []
+        for id in ids {
+            if let prior = try await header(accountID: accountID, folderID: folderID, messageID: id) { result.append(prior) }
+        }
+        return result
+    }
 }

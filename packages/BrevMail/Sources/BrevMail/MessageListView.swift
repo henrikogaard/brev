@@ -90,6 +90,10 @@ public struct MessageListView: View {
     @State private var isLoadingMore = false
     @State private var nextPageToken: String?
     @State private var hasMore = false
+    @State private var folderLoadGeneration: UInt64 = 0
+    @State private var lastOlderPageStart: String?
+    @State private var visitedOlderPageTokens: Set<String> = []
+    @State private var needsManualPageContinuation = false
     @State private var firstPageToken: String?
     @State private var hasPagedBeyondFirstPage = false
     @State private var firstPageHeaderIDs: Set<MessageHeader.ID> = []
@@ -1021,6 +1025,7 @@ public struct MessageListView: View {
             .listRowSeparator(.hidden)
             .messageListThemedRowBackground()
             .onAppear {
+                guard !needsManualPageContinuation else { return }
                 Task { await loadMore() }
             }
         }
@@ -1313,6 +1318,12 @@ public struct MessageListView: View {
                                 .padding(BrevSpacing.md)
                                 .listRowSeparator(.hidden)
                                 .messageListThemedRowBackground()
+                        } else if needsManualPageContinuation, loadMoreErrorStatus == nil,
+                                  !(showsPeopleUpdatesBar && activePeopleUpdatesTab != .all) {
+                            Button(String(localized: "Load older messages", bundle: .module)) {
+                                Task { await loadMore() }
+                            }
+                            .listRowSeparator(.hidden)
                         } else if let loadMoreErrorStatus {
                             MessageListFooterStatusView(status: loadMoreErrorStatus) {
                                 Task { await loadMore() }
@@ -1730,7 +1741,7 @@ public struct MessageListView: View {
                     header.id,
                     onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
                 )
-                guard shouldLoadMore(
+                guard !needsManualPageContinuation, shouldLoadMore(
                     afterAppearingAt: visibleIndex,
                     totalCount: visibleCount
                 ) else { return }
@@ -3097,6 +3108,10 @@ public struct MessageListView: View {
             navigation.currentFolderHeaders = []
             nextPageToken = nil
             hasMore = false
+            hasPagedBeyondFirstPage = false
+            lastOlderPageStart = nil
+            visitedOlderPageTokens.removeAll()
+            needsManualPageContinuation = false
             firstPageHeaderIDs = []
             hasLoadedFirstPage = false
             loadedFolderIdentity = nil
@@ -3128,6 +3143,7 @@ public struct MessageListView: View {
             hasLoadedFirstPage = false
         }
         needsReloadAfterWorkUnblocks = false
+        folderLoadGeneration &+= 1
         activeFolderLoadRequest = request
         activeSearchRequest = nil
         isLoading = true
@@ -3150,11 +3166,37 @@ public struct MessageListView: View {
                 headers: page.headers,
                 folder: folder
             )
+            let refreshedIDs = Set(finalHeaders.map(\.id))
+            let unchangedFirstPage = isSameFolder && firstPageHeaderIDs == refreshedIDs && firstPageToken == page.nextPageToken
+            let checksBoundary = MessageListRefreshMerge.refreshBoundary(
+                sameFolder: isSameFolder, paged: hasPagedBeyondFirstPage, previousIDs: firstPageHeaderIDs,
+                refreshedIDs: refreshedIDs, previousToken: firstPageToken, refreshedToken: page.nextPageToken
+            )
+            var displacedIDs = Set<MessageHeader.ID>()
+            if checksBoundary, !firstPageHeaderIDs.isSubset(of: refreshedIDs), let token = page.nextPageToken {
+                do {
+                    let boundary = try await messages(in: folder, pageToken: token)
+                    displacedIDs = firstPageHeaderIDs.intersection(boundary.headers.map(\.id))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    guard canApplyFolderLoadResponse(request) else { return }
+                    // Keep the last coherent window until its boundary can be read again.
+                    loadMoreErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
+                    finishFolderLoad(request)
+                    return
+                }
+            }
+            guard canApplyFolderLoadResponse(request) else {
+                restartFolderLoadIfSupersededBySourceRevision(request)
+                return
+            }
+            try Task.checkCancellation()
+            let keepOlderPages = isSameFolder && (!hasPagedBeyondFirstPage || unchangedFirstPage || checksBoundary)
+                && page.nextPageToken != nil
             var mergedHeaders = MessageListRefreshMerge.headers(
-                refreshedFirstPage: finalHeaders,
-                previousLoadedHeaders: loadedFolderHeaders,
-                previousFirstPageHeaderIDs: firstPageHeaderIDs,
-                isSameFolder: isSameFolder
+                refreshedFirstPage: finalHeaders, previousLoadedHeaders: loadedFolderHeaders,
+                previousFirstPageHeaderIDs: firstPageHeaderIDs.subtracting(displacedIDs), isSameFolder: keepOlderPages
             )
             let arrivalIDs = MessageListRefreshArrivalPolicy.arrivalIDs(
                 refreshedFirstPageIDs: finalHeaders.map(\.id),
@@ -3228,13 +3270,17 @@ public struct MessageListView: View {
                 navigationHeaders(for: mergedHeaders),
                 selectFirstIfNeeded: selectsFirstMessageWhenNeeded
             )
-            // Keep the paging frontier when refreshing an unchanged first page.
-            let refreshedIDs = Set(finalHeaders.map(\.id))
-            if !MessageListRefreshMerge.preservesCursor(
-                sameFolder: isSameFolder, paged: hasPagedBeyondFirstPage, previousIDs: firstPageHeaderIDs,
-                refreshedIDs: refreshedIDs, previousToken: firstPageToken, refreshedToken: page.nextPageToken
-            ) {
+            if checksBoundary, let lastOlderPageStart {
+                // Re-read the last loaded page: offset cursors may shift after a deletion.
+                // This also works with opaque keyset cursors, without parsing provider tokens.
+                nextPageToken = lastOlderPageStart
+                visitedOlderPageTokens.removeAll()
+                needsManualPageContinuation = false
+            } else if !unchangedFirstPage || !hasPagedBeyondFirstPage {
                 nextPageToken = page.nextPageToken
+                lastOlderPageStart = nil
+                visitedOlderPageTokens.removeAll()
+                needsManualPageContinuation = false
                 hasPagedBeyondFirstPage = false
             }
             hasMore = nextPageToken != nil
@@ -3261,6 +3307,10 @@ public struct MessageListView: View {
             navigation.replaceCurrentFolderHeaders([])
             nextPageToken = nil
             hasMore = false
+            hasPagedBeyondFirstPage = false
+            lastOlderPageStart = nil
+            visitedOlderPageTokens.removeAll()
+            needsManualPageContinuation = false
             firstPageHeaderIDs = []
             hasLoadedFirstPage = false
             loadedFolderIdentity = nil
@@ -3323,13 +3373,13 @@ public struct MessageListView: View {
     }
 
     private func loadMore() async {
-        guard navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard activeFolderLoadRequest == nil, navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let folder,
               let token = nextPageToken else { return }
         let request = MessageListPageRequest(
             folderID: folder.id,
             sourceID: sourceID,
-            pageToken: token
+            pageToken: token, folderLoadGeneration: folderLoadGeneration
         )
         guard canStartLoadMore(request) else {
             rememberReloadAfterWorkUnblocks()
@@ -3342,33 +3392,28 @@ public struct MessageListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
-            var cursor: String? = token
-            var visited = Set<String>()
-            var known = Set(headers.map(\.id))
-            var new: [MessageHeader] = []
-            repeat {
-                guard let current = cursor, visited.insert(current).inserted else {
-                    cursor = nil
-                    break
-                }
-                let page = try await messages(in: folder, pageToken: current)
-                guard canApplyPageResponse(request) else { return }
-                try Task.checkCancellation()
-                new = page.headers.filter { known.insert($0.id).inserted }
-                // Arrivals may have been published while this provider page was in flight.
-                if !new.isEmpty {
-                    let currentIDs = Set(headers.map(\.id))
-                    new.removeAll { currentIDs.contains($0.id) }
-                }
-                cursor = page.nextPageToken.flatMap { visited.contains($0) ? nil : $0 }
-            } while new.isEmpty && cursor != nil
-            loadedFolderHeaders.append(contentsOf: new)
-            headers.append(contentsOf: new)
-            recordRecentRecipients(from: new)
-            reconcileNavigationHeaders()
+            let result = try await MessageListRefreshMerge.olderPage(
+                start: token, knownIDs: Set(headers.map(\.id)), visited: visitedOlderPageTokens
+            ) { cursor in
+                let page = try await messages(in: folder, pageToken: cursor)
+                guard canApplyPageResponse(request) else { throw CancellationError() }
+                return page
+            }
+            guard canApplyPageResponse(request) else { return }
+            let currentIDs = Set(headers.map(\.id))
+            let new = result.headers.filter { !currentIDs.contains($0.id) }
+            if !new.isEmpty {
+                loadedFolderHeaders.append(contentsOf: new)
+                headers.append(contentsOf: new)
+                recordRecentRecipients(from: new)
+                reconcileNavigationHeaders()
+            }
+            lastOlderPageStart = result.lastStart
+            visitedOlderPageTokens = result.visited
+            needsManualPageContinuation = new.isEmpty && result.next != nil
             hasPagedBeyondFirstPage = true
-            nextPageToken = cursor
-            hasMore = cursor != nil
+            nextPageToken = result.next
+            hasMore = result.next != nil
             MailUIPerformanceDiagnostics.logListFinished(
                 surface: .messageList,
                 path: .loadMore,

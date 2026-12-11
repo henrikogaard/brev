@@ -150,6 +150,8 @@ public struct MessageDetailView: View {
     @State private var offlineRetentionRevision = 0
     @State private var followUpSettingsRevision = 0
     @State private var signInCodeSettingsRevision = 0
+    @State private var bodyHTMLAnalysis = ReaderHTMLAnalysis(nil)
+    @State private var reloadAttempt = 0
     @State private var messageBodyRevision = 0
     @State private var renderMemo = MessageDetailRenderMemo()
     @State private var messageBody: MessageBody?
@@ -278,7 +280,7 @@ public struct MessageDetailView: View {
         self.readerFooter = readerFooter
         quickReplyFooter = nil
         self.preloadedBody = preloadedBody
-        if let preloadedBody, let header, preloadedBody.messageID == header.id {
+        if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
@@ -317,7 +319,7 @@ public struct MessageDetailView: View {
         readerFooter = nil
         self.quickReplyFooter = quickReplyFooter
         self.preloadedBody = preloadedBody
-        if let preloadedBody, let header, preloadedBody.messageID == header.id {
+        if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
@@ -458,7 +460,7 @@ public struct MessageDetailView: View {
                 hasPendingReload: needsReloadAfterWorkUnblocks
             ) else { return }
             needsReloadAfterWorkUnblocks = false
-            Task { await reload() }
+            reloadAttempt &+= 1
         }
         .onChange(of: header?.id) { _, _ in
             resetHTMLRenderingModeOverride()
@@ -672,7 +674,7 @@ public struct MessageDetailView: View {
     }
 
     private var reloadKey: String {
-        "\(sourceKey):\(header?.id ?? "none")"
+        "\(sourceKey):\(header?.id ?? "none"):\(reloadAttempt)"
     }
 
     private var sourceKey: String {
@@ -2205,7 +2207,7 @@ public struct MessageDetailView: View {
                 style: .warning,
                 title: "Showing a preview only",
                 message: "The full message couldn't be downloaded.",
-                action: (label: "Try Again", handler: { Task { await reload() } }),
+                action: (label: "Try Again", handler: { reloadAttempt &+= 1 }),
                 bundle: .module
             )
         }
@@ -2267,7 +2269,7 @@ public struct MessageDetailView: View {
                 MessageDetailStatusView(
                     status: MessageDetailPresentation.bodyLoadErrorStatus(errorMessage)
                 ) {
-                    Task { await reload() }
+                    reloadAttempt &+= 1
                 }
             case .loading:
                 BrevSkeletonText(lineCount: 8)
@@ -2294,15 +2296,8 @@ public struct MessageDetailView: View {
                     // Native mode imports only allowed or remote-free HTML, so
                     // the note counts candidates eligible for rendering. Keep
                     // it visible if tracker removal leaves nothing to import.
-                    if let html {
-                        MessageHTMLTrackerNote(
-                            html: html, identity: HTMLBodyContentIdentity(
-                                messageID: header.id,
-                                revision: messageBodyRevision,
-                                utf8Count: html.utf8.count
-                            ),
-                            strippingEnabled: stripTrackingPixels
-                        )
+                    if html != nil {
+                        MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
                     }
                     if let renderedHTML {
                         Text(messageBodyStyle.nativeAttributedBody(renderedHTML))
@@ -2399,14 +2394,7 @@ public struct MessageDetailView: View {
                     state: remoteContentState
                 )
             } else if remoteContentState.allowsRemoteContent {
-                MessageHTMLTrackerNote(
-                    html: html, identity: HTMLBodyContentIdentity(
-                        messageID: header.id,
-                        revision: messageBodyRevision,
-                        utf8Count: html.utf8.count
-                    ),
-                    strippingEnabled: stripTrackingPixels
-                )
+                MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
             }
             ZStack(alignment: .topLeading) {
                 // The web view's document is transparent until its first
@@ -2460,7 +2448,7 @@ public struct MessageDetailView: View {
             return cached.value
         }
         let state = MessageRemoteContentRenderPolicy.state(
-            html: html,
+            html: html, report: bodyHTMLAnalysis.assets,
             senderEmail: header.from.email,
             useRichRenderer: usesRichHTMLBodyRenderer,
             allowRemoteContentDefault: allowRemoteContentDefault,
@@ -2484,7 +2472,7 @@ public struct MessageDetailView: View {
         let authResults = authenticationResults ?? messageBody?.authenticationResults
         guard let html else { return usesRichHTMLBodyRenderer && allowRemoteContentDefault }
         return MessageRemoteContentRenderPolicy.state(
-            html: html,
+            html: html, report: bodyHTMLAnalysis.assets,
             senderEmail: senderEmail,
             useRichRenderer: usesRichHTMLBodyRenderer,
             allowRemoteContentDefault: allowRemoteContentDefault,
@@ -2736,7 +2724,8 @@ public struct MessageDetailView: View {
         activeInviteResponseRequest = nil
         beginMessageOpenTiming(messageID: header.id)
         let matchingPreload = preloadedBody?.messageID == header.id ? preloadedBody : nil
-        if matchingPreload == nil {
+        // A preloaded HTML document still needs its own privacy analysis before display.
+        if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
             resetState(for: .messageLoadStarted)
             htmlBodyPainted = false
             if let previewText = MessageDetailPresentation.previewFallbackPlainText(header.snippet) {
@@ -2761,7 +2750,7 @@ public struct MessageDetailView: View {
                 loaded: loaded,
                 rendered: rendered,
                 fallbackSnippet: header.snippet
-            ))
+            ), analysis: rendered.htmlAnalysis)
             messageSecurityState = rendered.securityState
             isLoading = false
             if !usesRichHTMLBodyRenderer {
@@ -2863,11 +2852,13 @@ public struct MessageDetailView: View {
             }
             guard !Task.isCancelled, canApplyPostVisibleResponse(request) else { return }
             if resolvedHTML != rendered.html {
+                let enriched = await bodyRenderer.replacingHTML(in: rendered, with: resolvedHTML)
+                guard !Task.isCancelled, canApplyPostVisibleResponse(request) else { return }
                 setMessageBody(MessageDetailPresentation.displayBody(
                     loaded: loaded,
-                    rendered: rendered.replacingHTML(resolvedHTML),
+                    rendered: enriched,
                     fallbackSnippet: header.snippet
-                ))
+                ), analysis: enriched.htmlAnalysis)
                 if !usesRichHTMLBodyRenderer {
                     let importRequest = nextNativeHTMLImportRequest()
                     let importedHTML = await Self.renderHTML(
@@ -2940,7 +2931,8 @@ public struct MessageDetailView: View {
         messageOpenMessageID = nil
     }
 
-    private func setMessageBody(_ body: MessageBody?) {
+    private func setMessageBody(_ body: MessageBody?, analysis: ReaderHTMLAnalysis = ReaderHTMLAnalysis(nil)) {
+        bodyHTMLAnalysis = analysis
         messageBody = body
         messageBodyRevision &+= 1
     }
@@ -3268,8 +3260,7 @@ public struct MessageDetailView: View {
     /// (rare but possible with malformed payloads), or when the
     /// payload is implausibly large (>1 MiB) — at that point the
     /// importer cost dwarfs any reading benefit.
-    @MainActor
-    private static func renderHTML(
+    private nonisolated static func renderHTML(
         _ html: String?,
         useRichRenderer: Bool,
         allowRemoteContent: Bool,

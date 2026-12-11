@@ -23,13 +23,46 @@ import WebKit
 /// Lightweight `MailBackend` double exposing `BoundedCachedHeaderProviding` so
 /// unit tests can assert bounded vs unbounded cache read counts without network
 /// or SQLite setup.
-private final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProviding, @unchecked Sendable {
+final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProviding, CachedMessageHeaderProviding,
+    CachedInboxUIDProviding,
+    @unchecked Sendable {
     let account: BrevAccount
     let capabilities: BackendCapabilities = []
     let extendedCapabilities: BackendExtendedCapabilities = [.cachedMessageHeaders]
 
     private let lock = NSLock()
     private var headersByFolderID: [Folder.ID: [MessageHeader]]
+    private var mutations = CachedFolderMutationRevisions()
+    func insert(_ header: MessageHeader) {
+        lock.withLock { headersByFolderID[header.folderID, default: []].append(header) }
+    }
+
+    func highestCachedUID(in folder: Folder) async throws -> UInt32? {
+        lock.withLock { headersByFolderID[folder.id]?.compactMap { UInt32($0.id.split(separator: ":").last ?? "") }.max() }
+    }
+
+    func cachedHeaders(in folder: Folder, afterUID: UInt32) async throws -> [MessageHeader] {
+        lock.withLock {
+            (headersByFolderID[folder.id] ?? []).filter { (UInt32($0.id.split(separator: ":").last ?? "") ?? 0) > afterUID }
+        }
+    }
+
+    func markRead(_ id: String, in folderID: String) {
+        lock.withLock {
+            guard let index = headersByFolderID[folderID]?.firstIndex(where: { $0.id == id }),
+                  headersByFolderID[folderID]?[index].isRead == false else { return }
+            headersByFolderID[folderID]?[index].isRead = true
+            mutations.record(.messagesUpdated(folderID: folderID, messageIDs: [id]))
+        }
+    }
+
+    func cachedMutationRevision(in folder: Folder) async -> UInt64? {
+        lock.withLock { mutations.revision(for: folder.id) }
+    }
+
+    var failsMailboxRead = false
+    private var folderCalls = 0
+    var folderReadCount: Int { lock.withLock { folderCalls } }
     private var unboundedCallCountStorage = 0
     private var boundedRequestsStorage: [(folderID: Folder.ID, limit: Int, since: Date?)] = []
 
@@ -48,7 +81,22 @@ private final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHead
     }
 
     func selectMailbox(id: Mailbox.ID) async throws {}
-    func folders() async throws -> [Folder] { [] }
+    func currentMailbox() async throws -> Mailbox {
+        if failsMailboxRead { throw MailBackendError.notConnected }
+        return Mailbox(id: account.id, email: account.emailAddress, displayName: account.displayName)
+    }
+
+    func folders() async throws -> [Folder] {
+        lock.withLock {
+            folderCalls += 1
+            return headersByFolderID.keys.map { Folder(id: $0, name: $0, role: .inbox) }
+        }
+    }
+
+    func cachedMessageHeader(messageID: String, folderID: String) async -> MessageHeader? {
+        lock.withLock { headersByFolderID[folderID]?.first { $0.id == messageID } }
+    }
+
     func refresh(folder: Folder) async throws {}
     func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
         ([], nil)
@@ -151,7 +199,8 @@ private final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHead
     func setContactLookupProvider(_ provider: (any ContactLookupProviding)?) {}
 
     func extensionService<Service>(_ type: Service.Type) -> Service? {
-        if ObjectIdentifier(type) == ObjectIdentifier(BoundedCachedHeaderProviding.self) {
+        if type == BoundedCachedHeaderProviding.self || type == CachedMessageHeaderProviding
+            .self || type == CachedInboxUIDProviding.self {
             return self as? Service
         }
         return nil

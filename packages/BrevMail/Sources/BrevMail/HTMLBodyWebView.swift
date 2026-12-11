@@ -491,6 +491,11 @@ extension WebViewRepresentable: NSViewRepresentable {
         return webView
     }
 
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.cancelLoad()
+        if webView.navigationDelegate === coordinator { webView.navigationDelegate = nil }
+    }
+
     func updateNSView(_ webView: WKWebView, context: Context) {
         update(webView, coordinator: context.coordinator)
     }
@@ -501,6 +506,11 @@ extension WebViewRepresentable: UIViewRepresentable {
         let webView = store.webView
         configure(webView, coordinator: context.coordinator)
         return webView
+    }
+
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.cancelLoad()
+        if webView.navigationDelegate === coordinator { webView.navigationDelegate = nil }
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
@@ -528,6 +538,13 @@ extension WebViewRepresentable {
 
         init(parent: WebViewRepresentable) {
             self.parent = parent
+        }
+
+        func cancelLoad() {
+            loadGeneration &+= 1
+            loadTask?.cancel()
+            loadTask = nil
+            pendingRemeasureWorkItem?.cancel()
         }
 
         func load(

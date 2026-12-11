@@ -19,11 +19,13 @@ struct ThreadConversationRenderPoolTests {
     @Test("cancelling a reader stops an in-flight body lookup")
     func cancellingReaderStopsBodyLookup() async {
         let (started, signal) = AsyncStream<Void>.makeStream()
+        let (cancelled, cancellationSignal) = AsyncStream<Bool>.makeStream()
         let reader = Task {
             try await MessageBodyLoadTimeoutRace.race(
                 timeoutNanoseconds: 3_000_000_000,
                 timeoutError: { URLError(.timedOut) }
             ) {
+                defer { cancellationSignal.yield(Task.isCancelled); cancellationSignal.finish() }
                 signal.yield(())
                 try await Task.sleep(for: .seconds(2))
             }
@@ -33,6 +35,8 @@ struct ThreadConversationRenderPoolTests {
         }
         reader.cancel()
         await #expect(throws: CancellationError.self) { try await reader.value }
+        var iterator = cancelled.makeAsyncIterator()
+        #expect(await iterator.next() == true)
     }
 
     @Test("checkout returns the same store for a message and evicts LRU")
@@ -112,8 +116,8 @@ struct ThreadConversationRenderPoolTests {
         // it is suspended — this is the collapse/thread-switch path from
         // #51 that used to leave the card loading forever.
         let waiter = Task { @MainActor in
-            try await pool.withBodyLoadPermit {
-                "acquired"
+            try await MessageBodyLoadTimeoutRace.race(timeoutNanoseconds: 2_000_000_000, timeoutError: { URLError(.timedOut) }) {
+                try await pool.withBodyLoadPermit { "acquired" }
             }
         }
         try await Task.sleep(nanoseconds: 50_000_000)

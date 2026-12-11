@@ -164,6 +164,7 @@ public final class PushWakeCoordinator {
     private let customNotifyArrivedMail: (@MainActor (any MailBackend, PushWakePayload) async -> Void)?
     private let deliverNotification: @MainActor (PushWakeArrivedMessage) async -> Void
     private let dismissNotifications: @MainActor (_ accountID: String, _ messageIDs: [String]) -> Void
+    private let deliveredRoutes: @MainActor () async -> [NotificationMailRoute]
     private let now: @Sendable () -> Date
 
     /// Creates a wake coordinator with injectable settings, backend, refresh, clock, and notification seams.
@@ -189,6 +190,7 @@ public final class PushWakeCoordinator {
         notifyArrivedMail: (@MainActor (any MailBackend, PushWakePayload) async -> Void)? = nil,
         deliverNotification: (@MainActor (PushWakeArrivedMessage) async -> Void)? = nil,
         dismissNotifications: (@MainActor (_ accountID: String, _ messageIDs: [String]) -> Void)? = nil,
+        deliveredRoutes: (@MainActor () async -> [NotificationMailRoute])? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.settingsProvider = settingsProvider
@@ -223,6 +225,7 @@ public final class PushWakeCoordinator {
                 messageIDs: messageIDs
             )
         }
+        self.deliveredRoutes = deliveredRoutes ?? { await BrevLocalNotificationCenter().deliveredNewMailRoutes() }
         self.now = now
     }
 
@@ -280,7 +283,7 @@ public final class PushWakeCoordinator {
         let wakeStartedAt = now()
 
         for targetBackend in matchedBackends {
-            let baseline: CachedInboxBaseline? = if customNotifyArrivedMail == nil {
+            let baseline: PushBaseline? = if customNotifyArrivedMail == nil {
                 await Self.snapshotCachedInboxBaseline(for: targetBackend)
             } else {
                 nil
@@ -368,9 +371,14 @@ public final class PushWakeCoordinator {
         let subject: String
     }
 
-    private struct CachedInboxBaseline {
+    private enum PushBaseline {
+        case bounded(CachedInboxBaseline, revision: UInt64)
+        case full(CachedInboxSnapshot)
+    }
+
+    private struct CachedInboxSnapshot {
         let inboxFolderID: String
-        let usesFullLocalCache: Bool
+        let sourceID: MailSourceID
         let messageIDs: Set<String>
         let headerStates: [String: CachedHeaderState]
         let latestCachedDate: Date?
@@ -393,25 +401,20 @@ public final class PushWakeCoordinator {
     ///
     /// Reading from the live server before refresh would already include the newly
     /// delivered message that triggered the push wake and suppress the arrival diff.
-    private static func snapshotCachedInboxBaseline(for backend: any MailBackend) async -> CachedInboxBaseline? {
-        guard let folders = try? await backend.folders(),
-              let inbox = folders.first(where: { $0.role == .inbox })
-        else {
-            return nil
+    private static func snapshotCachedInboxBaseline(for backend: any MailBackend) async -> PushBaseline? {
+        guard backend.extendedCapabilities.contains(.cachedMessageHeaders),
+              let folders = try? await backend.folders(),
+              let inbox = folders.first(where: { $0.role == .inbox }) else { return nil }
+        let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
+        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
+        if let bounded = backend.extensionService(BoundedCachedHeaderProviding.self),
+           backend.extensionService(CachedMessageHeaderProviding.self) != nil,
+           let revision = await bounded.cachedMutationRevision(in: inbox) {
+            guard let baseline = await CachedInboxBaseline.snapshot(for: backend, inbox: inbox, sourceID: sourceID)
+            else { return nil }
+            return .bounded(baseline, revision: revision)
         }
-        let headers: [MessageHeader]
-        let usesFullLocalCache: Bool
-        if backend.extendedCapabilities.contains(.cachedMessageHeaders) {
-            let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
-            let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
-            guard let cachedHeaders = try? await backend.cachedMessageHeaders(in: inbox, sourceID: sourceID) else {
-                return nil
-            }
-            headers = cachedHeaders
-            usesFullLocalCache = true
-        } else {
-            return nil
-        }
+        guard let headers = try? await backend.cachedMessageHeaders(in: inbox, sourceID: sourceID) else { return nil }
 
         var states: [String: CachedHeaderState] = [:]
         states.reserveCapacity(headers.count)
@@ -419,14 +422,14 @@ public final class PushWakeCoordinator {
             states[header.id] = headerState(for: header)
         }
         let maxUID = headers.compactMap { extractIMAPUID(from: $0.id, folderID: inbox.id) }.max()
-        return CachedInboxBaseline(
+        return .full(CachedInboxSnapshot(
             inboxFolderID: inbox.id,
-            usesFullLocalCache: usesFullLocalCache,
+            sourceID: sourceID,
             messageIDs: Set(headers.map(\.id)),
             headerStates: states,
             latestCachedDate: headers.map(\.date).max(),
             maxCachedIMAPUID: maxUID
-        )
+        ))
     }
 
     /// Determines whether a post-refresh message absent from `baseline.messageIDs` is a
@@ -434,7 +437,7 @@ public final class PushWakeCoordinator {
     private static func isGenuineNewArrival(
         _ header: MessageHeader,
         inboxFolderID: String,
-        baseline: CachedInboxBaseline,
+        baseline: CachedInboxSnapshot,
         freshDeliveryIDs: Set<MessageHeader.ID>,
         wakeStartedAt: Date
     ) -> Bool {
@@ -457,18 +460,12 @@ public final class PushWakeCoordinator {
         return false
     }
 
-    /// Reconciles post-refresh Inbox state against the pre-refresh local-cache baseline:
-    /// - When the backend supports cached headers, reads the post-refresh snapshot from
-    ///   `cachedMessageHeaders` (zero extra live `enumerateMessages` network calls, full
-    ///   apples-to-apples Inbox diff including off-page CONDSTORE flag updates).
-    /// - Queries capability-gated `CachedMessageHeaderProviding.freshDeliveryMessageIDs(since:)`
-    ///   so delayed Gmail deliveries with older `Date:` headers are positively detected.
-    /// - Posts scene-less local alerts strictly on `.newMail` wakes for genuinely newly arrived
-    ///   unread Inbox messages, avoiding re-alerts and older uncached backfill spam.
+    /// Reads cached arrivals and delivered alert IDs after refresh. A folder revision captures off-page
+    /// updates and removals on indexed providers. Other providers compare their complete local snapshots.
     private func reconcilePostRefreshAndNotifyIfNeeded(
         for backend: any MailBackend,
         payload: PushWakePayload,
-        baseline: CachedInboxBaseline?,
+        baseline: PushBaseline?,
         wakeStartedAt: Date
     ) async -> Bool {
         guard let baseline,
@@ -478,23 +475,39 @@ public final class PushWakeCoordinator {
             return false
         }
 
-        let postHeaders: [MessageHeader]
-        let comparedFullCache: Bool
-        if baseline.usesFullLocalCache, backend.extendedCapabilities.contains(.cachedMessageHeaders) {
-            let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
-            let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
-            guard let cachedHeaders = try? await backend.cachedMessageHeaders(in: inbox, sourceID: sourceID) else {
-                return false
-            }
-            postHeaders = cachedHeaders
-            comparedFullCache = true
-        } else {
-            guard let page = try? await backend.enumerateMessages(in: inbox, pageToken: nil) else {
-                return false
-            }
-            postHeaders = page.headers
-            comparedFullCache = false
+        let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
+        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
+        switch baseline {
+        case .bounded(let window, let revision):
+            guard window.sourceID == sourceID, inbox.id == window.inboxFolderID,
+                  let provider = backend.extensionService(CachedMessageHeaderProviding.self),
+                  let bounded = backend.extensionService(BoundedCachedHeaderProviding.self),
+                  let arrivals = try? await window.arrivals(
+                      in: inbox,
+                      backend: backend,
+                      provider: provider,
+                      refreshStartedAt: wakeStartedAt
+                  )
+            else { return false }
+            let dismissed = await window.dismissedAlerts(deliveredRoutes(), in: inbox, provider: provider)
+            if !dismissed.isEmpty { dismissNotifications(backend.account.id, dismissed) }
+            if payload.eventKind == .newMail { await deliverUnread(arrivals, backend: backend, inbox: inbox, sourceID: sourceID) }
+            return await bounded.cachedMutationRevision(in: inbox) != revision || !arrivals.isEmpty
+        case .full(let snapshot):
+            guard snapshot.sourceID == sourceID, snapshot.inboxFolderID == inbox.id else { return false }
+            return await reconcileFull(snapshot, backend: backend, inbox: inbox, payload: payload, wakeStartedAt: wakeStartedAt)
         }
+    }
+
+    private func reconcileFull(
+        _ baseline: CachedInboxSnapshot,
+        backend: any MailBackend,
+        inbox: Folder,
+        payload: PushWakePayload,
+        wakeStartedAt: Date
+    ) async -> Bool {
+        guard let postHeaders = try? await backend.cachedMessageHeaders(in: inbox, sourceID: baseline.sourceID)
+        else { return false }
 
         let freshDeliveryIDs: Set<MessageHeader.ID> = if backend.extendedCapabilities.contains(.cachedMessageHeaders),
                                                          let provider = backend.extensionService(
@@ -524,17 +537,7 @@ public final class PushWakeCoordinator {
             guard let prior = baseline.headerStates[header.id] else { return false }
             return prior != Self.headerState(for: header)
         }
-        let hasRemoval: Bool
-        if comparedFullCache {
-            hasRemoval = baseline.headerStates.keys.contains { postStates[$0] == nil }
-        } else {
-            let oldestPostDate = postHeaders.map(\.date).min()
-            hasRemoval = baseline.headerStates.contains { id, prior in
-                guard postStates[id] == nil else { return false }
-                guard let oldestPostDate else { return true }
-                return prior.date >= oldestPostDate
-            }
-        }
+        let hasRemoval = baseline.headerStates.keys.contains { postStates[$0] == nil }
         let didObserveNewData = hasGenuineAddition || hasFlagOrMetadataMutation || hasRemoval
 
         // Auto-dismiss delivered notifications for previously unread Inbox mail that was
@@ -559,45 +562,50 @@ public final class PushWakeCoordinator {
                         wakeStartedAt: wakeStartedAt
                     )
                 }
-                .sorted { $0.date > $1.date }
-            if !newlyArrivedUnread.isEmpty {
-                let notificationSettings = notificationSettingsProvider()
-                let decision = NewMailNotificationPolicy.decision(
-                    settings: notificationSettings,
-                    accountID: backend.account.id
-                )
-                if decision.shouldDeliver {
-                    let vipSettings = vipSettingsProvider()
-                    let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
-                    let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
-                    for header in newlyArrivedUnread.prefix(5) {
-                        guard NewMailNotificationPolicy.matchesAlertFilter(
-                            notificationSettings.alertFilter,
-                            header: header,
-                            sourceID: sourceID,
-                            vipSettings: vipSettings
-                        ) else {
-                            continue
-                        }
-                        let arrived = PushWakeArrivedMessage(
-                            messageID: header.id,
-                            threadID: header.threadID,
-                            from: header.from,
-                            subject: header.subject,
-                            snippet: header.snippet,
-                            receivedAt: header.date,
-                            accountID: backend.account.id,
-                            folderID: inbox.id,
-                            folderName: inbox.name,
-                            showPreviews: decision.showPreviews,
-                            playSound: decision.playSound
-                        )
-                        await deliverNotification(arrived)
-                    }
+            await deliverUnread(newlyArrivedUnread, backend: backend, inbox: inbox, sourceID: baseline.sourceID)
+        }
+        return didObserveNewData
+    }
+
+    private func deliverUnread(
+        _ arrivals: [MessageHeader],
+        backend: any MailBackend,
+        inbox: Folder,
+        sourceID: MailSourceID
+    ) async {
+        let newlyArrivedUnread = arrivals.filter { !$0.isRead }.sorted { $0.date > $1.date }
+        guard !newlyArrivedUnread.isEmpty else { return }
+        let notificationSettings = notificationSettingsProvider()
+        let decision = NewMailNotificationPolicy.decision(
+            settings: notificationSettings,
+            accountID: backend.account.id
+        )
+        if decision.shouldDeliver {
+            let vipSettings = vipSettingsProvider()
+            for header in newlyArrivedUnread.prefix(5) {
+                guard NewMailNotificationPolicy.matchesAlertFilter(
+                    notificationSettings.alertFilter,
+                    header: header,
+                    sourceID: sourceID,
+                    vipSettings: vipSettings
+                ) else {
+                    continue
                 }
+                let arrived = PushWakeArrivedMessage(
+                    messageID: header.id,
+                    threadID: header.threadID,
+                    from: header.from,
+                    subject: header.subject,
+                    snippet: header.snippet,
+                    receivedAt: header.date,
+                    accountID: backend.account.id,
+                    folderID: inbox.id,
+                    folderName: inbox.name,
+                    showPreviews: decision.showPreviews,
+                    playSound: decision.playSound
+                )
+                await deliverNotification(arrived)
             }
         }
-
-        return didObserveNewData
     }
 }

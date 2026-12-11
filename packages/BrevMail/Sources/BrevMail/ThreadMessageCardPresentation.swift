@@ -75,7 +75,7 @@ enum ThreadMessageBodyPresentation: Equatable {
 
         if context.useRichRenderer, let html = renderedBody.html, !html.isEmpty {
             let remoteState = MessageRemoteContentRenderPolicy.state(
-                html: html,
+                html: html, report: renderedBody.htmlAnalysis.assets,
                 senderEmail: context.senderEmail,
                 useRichRenderer: context.useRichRenderer,
                 allowRemoteContentDefault: context.allowRemoteContent,
@@ -97,7 +97,7 @@ enum ThreadMessageBodyPresentation: Equatable {
 
         if let html = renderedBody.html, !html.isEmpty {
             let remoteState = MessageRemoteContentRenderPolicy.state(
-                html: html,
+                html: html, report: renderedBody.htmlAnalysis.assets,
                 senderEmail: context.senderEmail,
                 useRichRenderer: context.useRichRenderer,
                 allowRemoteContentDefault: context.allowRemoteContent,
@@ -107,11 +107,7 @@ enum ThreadMessageBodyPresentation: Equatable {
                 loadOnce: context.showRemoteContent,
                 policy: context.remoteContentPolicy
             )
-            if MessageHTMLRenderPolicy.shouldImportAttributedHTML(
-                html,
-                useRichRenderer: context.useRichRenderer,
-                allowRemoteContent: remoteState.allowsRemoteContent
-            ) {
+            if remoteState.allowsRemoteContent {
                 return .attributedHTML(html)
             }
             if remoteState.isBlocked {

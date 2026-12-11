@@ -123,6 +123,9 @@ public protocol MicrosoftGraphAccountStore: Sendable {
     /// Looks up one cached message header by ID.
     func message(accountID: String, mailboxKey: String, messageID: String) async throws -> MessageHeader?
 
+    /// Reads only the cached headers named by a delta page.
+    func messages(accountID: String, mailboxKey: String, ids: Set<String>) async throws -> [MessageHeader]
+
     /// Returns at most `limit` newest cached headers in `folderID`, optionally bounded by `since`,
     /// backed by the composite folder index without scanning unrelated folders.
     func boundedMessages(
@@ -317,4 +320,17 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 
     /// Atomically purges all cached records (primary and shared mailboxes) owned by `accountID`.
     func removeAccount(accountID: String) async throws
+}
+
+public extension MicrosoftGraphAccountStore {
+    /// Provides individual indexed reads for stores without a bulk lookup.
+    func messages(accountID: String, mailboxKey: String, ids: Set<String>) async throws -> [MessageHeader] {
+        var headers: [MessageHeader] = []
+        for id in ids {
+            if let header = try await message(accountID: accountID, mailboxKey: mailboxKey, messageID: id) {
+                headers.append(header)
+            }
+        }
+        return headers
+    }
 }

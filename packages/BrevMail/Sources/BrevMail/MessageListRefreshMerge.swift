@@ -13,10 +13,35 @@
 import BrevBackend
 
 enum MessageListRefreshMerge {
-    /// An unchanged first page can keep the cursor reached by scrolling, including an exhausted cursor.
-    static func preservesCursor(sameFolder: Bool, paged: Bool, previousIDs: Set<MessageHeader.ID>,
-                                refreshedIDs: Set<MessageHeader.ID>, previousToken: String?, refreshedToken: String?) -> Bool {
-        sameFolder && paged && previousIDs == refreshedIDs && previousToken == refreshedToken
+    /// A changed first page with a shared row still belongs to the loaded window.
+    /// Re-read its lower boundary to distinguish displaced rows from actual removals.
+    static func refreshBoundary(
+        sameFolder: Bool, paged: Bool, previousIDs: Set<MessageHeader.ID>, refreshedIDs: Set<MessageHeader.ID>,
+        previousToken: String?, refreshedToken: String?
+    ) -> Bool {
+        sameFolder && paged && refreshedToken != nil && !previousIDs.isDisjoint(with: refreshedIDs)
+            && (previousIDs != refreshedIDs || previousToken != refreshedToken)
+    }
+
+    /// Follow at most two overlapping pages per action. Keep visited tokens for subsequent manual continuations.
+    @MainActor
+    static func olderPage(start: String, knownIDs: Set<MessageHeader.ID>, visited: Set<String>,
+                          fetch: (String) async throws -> (headers: [MessageHeader], nextPageToken: String?))
+        async throws -> (headers: [MessageHeader], next: String?, lastStart: String, visited: Set<String>) {
+        var seen = knownIDs
+        var tokens = visited
+        var token: String? = start
+        var lastStart = start
+        for _ in 0 ..< 2 {
+            guard let current = token, tokens.insert(current).inserted else { token = nil; break }
+            lastStart = current
+            let page = try await fetch(current)
+            try Task.checkCancellation()
+            let new = page.headers.filter { seen.insert($0.id).inserted }
+            token = page.nextPageToken.flatMap { tokens.contains($0) ? nil : $0 }
+            if !new.isEmpty { return (new, token, current, tokens) }
+        }
+        return ([], token, lastStart, tokens)
     }
 
     /// Merge a freshly fetched first page with the headers already loaded for a

@@ -47,31 +47,6 @@ struct MessageTrackerNote: View {
     }
 }
 
-/// Counts tracker candidates off the UI actor when the displayed document changes.
-struct MessageHTMLTrackerNote: View {
-    let html: String
-    let identity: HTMLBodyContentIdentity
-    let strippingEnabled: Bool
-    @State private var result: (identity: HTMLBodyContentIdentity, count: Int)?
-
-    var body: some View {
-        ZStack {
-            if let result, result.identity == identity {
-                MessageTrackerNote(trackerCount: result.count, strippingEnabled: strippingEnabled)
-            }
-        }
-        .task(id: identity) {
-            let count = await Self.countTrackers(in: html)
-            if !Task.isCancelled { result = (identity, count) }
-        }
-    }
-
-    private nonisolated static func countTrackers(in html: String) async -> Int {
-        guard !Task.isCancelled else { return 0 }
-        return MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount
-    }
-}
-
 enum MessageTrackingPixelPreference {
     static let storageKey = "body.stripTrackingPixels"
     static let enabledByDefault = true

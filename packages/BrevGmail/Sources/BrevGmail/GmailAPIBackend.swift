@@ -527,8 +527,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 initialSyncTask = Task { [weak self] in
                     guard let self else { return }
                     defer {
-                        lock.withLock {
-                            if connectionGeneration == generation { initialSyncTask = nil }
+                        self.lock.withLock {
+                            if self.connectionGeneration == generation { self.initialSyncTask = nil }
                         }
                     }
                     do {
@@ -3525,8 +3525,17 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try Task.checkCancellation()
         let after = try await messageSummaries(ids: changedIDs)
         let labels = try await store.labels(accountID: account.id)
+        let events = Self.diff(before: before, after: after, labels: labels)
+        // An archived message's update is routed to its new label.
+        let archivedInboxIDs = before.compactMap { id, prior in
+            prior.labelIDs.contains("INBOX") && after[id]?.labelIDs.contains("INBOX") == false ? id : nil
+        }
         let continuations = try lock.withLock {
             guard connectionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
+            for event in events {
+                mutationRevisions.record(event)
+            }
+            mutationRevisions.record(.messagesRemoved(folderID: "INBOX", messageIDs: archivedInboxIDs))
             if allowsFreshDeliveries, isConnected {
                 freshDeliveryRegistry.record(freshDeliveryIDs)
             }
@@ -3537,7 +3546,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             lastSuccessfulSyncAt = Date()
             return Array(subscribers.values)
         }
-        for event in Self.diff(before: before, after: after, labels: labels) {
+        for event in events {
             for continuation in continuations {
                 continuation.yield(event)
             }
@@ -3637,8 +3646,18 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
     }
 
+    private var mutationRevisions = CachedFolderMutationRevisions()
+
+    /// Observes off-page updates without starting a live subscription.
+    public func cachedMutationRevision(in folder: Folder) async -> UInt64? {
+        lock.withLock { mutationRevisions.revision(for: folder.id) }
+    }
+
     private func emit(_ event: MailEvent) {
-        let continuations = lock.withLock { Array(subscribers.values) }
+        let continuations = lock.withLock {
+            mutationRevisions.record(event)
+            return Array(subscribers.values)
+        }
         continuations.forEach { $0.yield(event) }
     }
 

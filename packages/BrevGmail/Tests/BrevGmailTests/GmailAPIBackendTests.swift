@@ -1332,7 +1332,7 @@ struct GmailAPIBackendTests {
         let old = Self.message(
             id: "old",
             threadID: "old-thread",
-            labels: ["INBOX"],
+            labels: ["INBOX", "STARRED"],
             payload: GmailMessagePart(mimeType: "text/plain"),
             internalDate: "0"
         )
@@ -1343,10 +1343,13 @@ struct GmailAPIBackendTests {
             payload: GmailMessagePart(mimeType: "text/plain"),
             internalDate: "4102444800000"
         )
-        let store = InMemoryGmailAccountStore()
-        try await store.replaceSnapshot(Self.snapshot(messages: [old, recent]))
+        let starred = Self.message(id: "star", threadID: "star-thread", labels: ["STARRED"],
+                                   payload: GmailMessagePart(mimeType: "text/plain"), internalDate: "4102444800000")
+        let store = CountingAcceleratedGmailStore(base: InMemoryGmailAccountStore())
+        try await store.replaceSnapshot(Self.snapshot(messages: [old, recent, starred]))
         try await store.storeBody(MessageBody(messageID: old.id, plainText: "old"), accountID: Self.account.id)
         try await store.storeBody(MessageBody(messageID: recent.id, plainText: "recent"), accountID: Self.account.id)
+        try await store.storeBody(MessageBody(messageID: starred.id, plainText: "star"), accountID: Self.account.id)
         try await store.storeRawSource("old", accountID: Self.account.id, messageID: old.id)
         try await store.storeAttachment(Data("old".utf8), accountID: Self.account.id, attachmentID: "gmail-attachment:old:part")
         let backend = GmailAPIBackend(account: Self.account, transport: StubGmailTransport(), store: store)
@@ -1359,6 +1362,10 @@ struct GmailAPIBackendTests {
             sourceID: MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id), keepingMessageIDs: [old.id]
         )
         #expect(try await store.cachedBody(accountID: Self.account.id, messageID: old.id) != nil)
+
+        #expect(await store.accountScanCount == 1)
+        #expect(try await store.cachedBody(accountID: Self.account.id, messageID: starred.id) == nil)
+        #expect(try await store.cachedBody(accountID: Self.account.id, messageID: recent.id) != nil)
 
         await backend.applyRetention(folderID: "INBOX", retentionDays: nil, keepsBodies: false, keepingMessageIDs: [])
         #expect(try await store.cachedBody(accountID: Self.account.id, messageID: old.id) == nil)
