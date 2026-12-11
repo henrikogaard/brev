@@ -44,6 +44,39 @@ struct HTMLBodyDocumentTests {
 
     #if os(macOS)
     @MainActor
+    @Test("HTML reply history expands for Find without replacing the document")
+    func findRevealsQuote() async throws {
+        let store = HTMLBodyWebViewStore()
+        let history = String(repeating: "An earlier message. ", count: 40)
+        let html = "<p>Original</p><blockquote type='cite' id='history'>\(history)</blockquote>"
+        func content(query: String) -> some View {
+            HTMLBodyWebView(store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
+                            fontFamily: .system, textSize: .medium, renderingMode: .dark, onOpenURL: { _ in })
+                .environment(\.readerFindQuery, query)
+        }
+        let host = NSHostingView(rootView: content(query: ""))
+        let window = NSWindow(contentRect: CGRect(x: -4000, y: 0, width: 480, height: 320),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        func waitForHistory(hidden: Bool) async throws {
+            for _ in 0 ..< 100 {
+                let value = try? await store.webView.evaluateJavaScript("document.getElementById('history')?.hidden")
+                if value as? Bool == hidden { return }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            Issue.record("Quoted text did not follow the reader search state")
+        }
+        try await waitForHistory(hidden: true)
+        host.rootView = content(query: "earlier")
+        try await waitForHistory(hidden: false)
+        host.rootView = content(query: "")
+        try await waitForHistory(hidden: true)
+    }
+
+    @MainActor
     @Test("WebKit keeps prose readable, code scrollable and receipt columns aligned")
     func renderedReceiptAndCode() async throws {
         let store = HTMLBodyWebViewStore()
@@ -52,6 +85,8 @@ struct HTMLBodyDocumentTests {
         <p id="intro">Order confirmation</p>
         <table style="width:100%"><tr><th id="itemHeading">Item</th><th id="priceHeading" align="right">Total</th></tr>
         <tr><td>Notebook</td><td id="total" align="right">42.00</td></tr></table>
+        <table id="wide" style="width:1400px;min-width:1400px"><tr><th>Item</th><th>Sum</th></tr>
+        <tr><td>Notebook</td><td id="amount">1 204,50 kr</td></tr></table>
         <pre id="log"><code>  receipt    processed
         \(longLine)</code></pre>
         """
@@ -75,12 +110,14 @@ struct HTMLBodyDocumentTests {
                   document.documentElement.scrollWidth <= document.documentElement.clientWidth,
                   getComputedStyle(document.getElementById('total')).textAlign.endsWith('right'),
                   ['start', 'left'].includes(getComputedStyle(document.getElementById('itemHeading')).textAlign),
-                  getComputedStyle(document.getElementById('priceHeading')).textAlign.endsWith('right')];
+                  getComputedStyle(document.getElementById('priceHeading')).textAlign.endsWith('right'),
+                  getComputedStyle(document.getElementById('amount')).textAlign.endsWith('right'),
+                  getComputedStyle(document.getElementById('wide').parentElement).overflowX === 'auto'];
         })()
         """
         for _ in 0 ..< 200 {
             if let checks = try? await store.webView.evaluateJavaScript(check) as? [Bool] {
-                #expect(checks == [true, true, true, true, true, true])
+                #expect(checks == [true, true, true, true, true, true, true, true])
                 return
             }
             try await Task.sleep(for: .milliseconds(50))

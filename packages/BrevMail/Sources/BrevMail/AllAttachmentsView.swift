@@ -34,10 +34,12 @@ struct AllAttachmentsView: View {
     @State private var isLoaded = false
     @State private var rows: [AttachmentSearchRow] = []
     @State private var hasResults = false
+    @State private var appliedCount = 0
 
     private struct FilterRequest: Equatable {
         let filter: AttachmentSearchFilter
         let isLoaded: Bool
+        let count: Int
     }
 
     init(
@@ -70,13 +72,14 @@ struct AllAttachmentsView: View {
         _appliedFilter = State(initialValue: filter)
         _isLoaded = State(initialValue: true)
         _hasResults = State(initialValue: true)
+        _appliedCount = State(initialValue: previewRecords.count)
         _rows = State(initialValue: AttachmentSearchPresentation.rows(records: previewRecords, filter: filter))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             AttachmentSearchFilterBar(filter: $filter)
-            if !hasResults {
+            if !hasResults || (!isLoaded && rows.isEmpty) {
                 ProgressView(String(localized: "Loading attachments…", bundle: .module))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty && !records.isEmpty {
@@ -99,17 +102,24 @@ struct AllAttachmentsView: View {
         }
         .background(theme.bgPrimary.color)
         .task {
-            guard !isLoaded else { return }
-            let loaded = await provider.attachmentRecords()
+            guard !isLoaded, !Task.isCancelled else { return }
+            // A cancelled scan can restart with different files but the same batch size.
+            hasResults = false
+            rows = []
+            records = []
+            await provider.visitRecords { batch in
+                guard !Task.isCancelled else { return }
+                records.append(contentsOf: batch)
+            }
             guard !Task.isCancelled else { return }
-            records = loaded
             isLoaded = true
         }
-        .task(id: FilterRequest(filter: filter, isLoaded: isLoaded)) {
-            guard isLoaded else { return }
+        .task(id: FilterRequest(filter: filter, isLoaded: isLoaded, count: records.count)) {
+            guard isLoaded || !records.isEmpty else { return }
             let requested = filter
-            if hasResults, requested == appliedFilter { return }
-            if hasResults {
+            let count = records.count
+            if hasResults, requested == appliedFilter, appliedCount == count { return }
+            if hasResults, requested != appliedFilter || !isLoaded {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
             }
@@ -121,13 +131,14 @@ struct AllAttachmentsView: View {
                 applied.attachmentContentMessageIDs = await provider
                     .attachmentContentMatchedMessageIDs(
                         query: query,
-                        candidateMessageIDs: records.map(\.sourceMessageID)
+                        candidates: records
                     )
             }
             guard !Task.isCancelled, requested == filter else { return }
             let result = await AttachmentSearchPresentation.filteredRows(records: records, filter: applied)
             guard !Task.isCancelled, requested == filter else { return }
             rows = result
+            appliedCount = count
             appliedFilter = requested
             hasResults = true
         }

@@ -132,6 +132,10 @@ final class HTMLBodyWebViewStore: ObservableObject {
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = false
         config.defaultWebpagePreferences = prefs
+        config.userContentController.addUserScript(WKUserScript(
+            source: HTMLBodyDocument.readerLayout, injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true, in: .defaultClient
+        ))
         config.suppressesIncrementalRendering = false
         return config
     }
@@ -186,7 +190,7 @@ final class ScrollForwardingWebView: WKWebView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        if forwardsScrollWheel {
+        if forwardsScrollWheel, abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
             nextResponder?.scrollWheel(with: event)
         } else {
             super.scrollWheel(with: event)
@@ -307,6 +311,10 @@ struct HTMLBodyWebView: View {
     @Environment(\.htmlBodyRenderTarget) private var renderTarget
     @ScaledMetric(relativeTo: .body) private var scaledBodyMetric: CGFloat = 100
     @State private var measuredHeight: CGFloat = 200
+    @Environment(\.readerFindQuery) private var findQuery
+    @State private var hasQuote = false
+    @State private var found = false
+    @State private var expanded = false
 
     private var bodyScale: CGFloat {
         #if os(iOS)
@@ -350,10 +358,12 @@ struct HTMLBodyWebView: View {
                     stripTrackingPixels: stripTrackingPixels,
                     style: style,
                     measuredHeight: $measuredHeight,
+                    findQuery: findQuery, found: $found, hasQuote: $hasQuote, expanded: $expanded,
                     onOpenURL: onOpenURL,
                     onDidFinishRendering: onDidFinishRendering
                 )
                 .frame(height: measuredHeight)
+                .preference(key: ReaderMatchPreference.self, value: !findQuery.isEmpty && found)
                 if style.forcesOriginalLightCanvas {
                     webView
                         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
@@ -363,6 +373,9 @@ struct HTMLBodyWebView: View {
                         )
                 } else {
                     webView
+                }
+                if hasQuote, findQuery.isEmpty {
+                    ReaderQuoteToggle(expanded: $expanded)
                 }
             case .staticSnapshot:
                 Text(HTMLBodyStaticSnapshot.plainText(from: html))
@@ -425,6 +438,10 @@ private struct WebViewRepresentable {
     let stripTrackingPixels: Bool
     let style: MessageBodyStyle
     @Binding var measuredHeight: CGFloat
+    let findQuery: String
+    @Binding var found: Bool
+    @Binding var hasQuote: Bool
+    @Binding var expanded: Bool
     let onOpenURL: (URL) -> Void
     let onDidFinishRendering: () -> Void
 
@@ -479,6 +496,8 @@ private struct WebViewRepresentable {
                 stripTrackingPixels: stripTrackingPixels,
                 style: style
             )
+        } else {
+            coordinator.updateReaderTools(webView)
         }
     }
 }
@@ -535,6 +554,9 @@ extension WebViewRepresentable {
         private var loadGeneration = 0
         private var pendingRemeasureWorkItem: DispatchWorkItem?
         private var installedBlockerActive: Bool?
+        private var painted = false
+        private var lastQuery = ""
+        private var quoteOpen = false
 
         init(parent: WebViewRepresentable) {
             self.parent = parent
@@ -557,6 +579,9 @@ extension WebViewRepresentable {
         ) {
             loadGeneration &+= 1
             let generation = loadGeneration
+            painted = false
+            lastQuery = ""
+            quoteOpen = false
             hasLoadedContent = true
             lastContentIdentity = contentIdentity
             lastHTMLUTF8Count = html.utf8.count
@@ -655,8 +680,39 @@ extension WebViewRepresentable {
                 parent.store.completePrewarmNavigation()
                 return
             }
+            painted = true
+            parent.expanded = false
+            parent.hasQuote = false
+            let generation = loadGeneration
+            if parent.html.localizedCaseInsensitiveContains("blockquote") || parent.html.contains("gmail_quote") {
+                webView.evaluateJavaScript("!!globalThis.brevHistory", in: nil, in: .defaultClient) { [weak self] result in
+                    guard let self, generation == loadGeneration, case .success(let value) = result else { return }
+                    parent.hasQuote = value as? Bool == true
+                }
+            }
+            updateReaderTools(webView)
             remeasure(webView)
             parent.onDidFinishRendering()
+        }
+
+        func updateReaderTools(_ webView: WKWebView) {
+            guard painted else { return }
+            let query = parent.findQuery
+            let reveal = parent.expanded || !query.isEmpty
+            if reveal != quoteOpen {
+                quoteOpen = reveal
+                webView.callAsyncJavaScript(
+                    "if (globalThis.brevHistory) globalThis.brevHistory.hidden = !reveal",
+                    arguments: ["reveal": reveal], in: nil, in: .defaultClient
+                ) { [weak self, weak webView] _ in self?.scheduleRemeasure(webView) }
+            }
+            guard lastQuery != query else { return }
+            lastQuery = query
+            let generation = loadGeneration
+            webView.find(query, configuration: WKFindConfiguration()) { [weak self] match in
+                guard let self, generation == loadGeneration, lastQuery == query else { return }
+                parent.found = match.matchFound
+            }
         }
 
         func scheduleRemeasure(_ webView: WKWebView?) {
@@ -766,15 +822,39 @@ enum HTMLBodyLoadPlan: Equatable {
 }
 
 enum HTMLBodyDocument {
+    /// Runs in WebKit's isolated client world. Sender scripts stay disabled.
+    /// Touch only semantic tables and trailing reply history after original text.
+    static let readerLayout = #"""
+    const tables = Array.from(document.querySelectorAll('table'))
+        .filter(table => getComputedStyle(table).getPropertyValue('--brev-data').trim() === '1');
+    for (const table of tables) {
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = 'overflow-x:auto;max-width:100%;min-width:0';
+        table.before(wrapper);
+        wrapper.append(table);
+        for (const row of table.rows) {
+            const cell = row.cells[row.cells.length - 1];
+            if (!cell || cell.tagName !== 'TD' || row.cells.length < 2 || cell.hasAttribute('align')
+                || cell.style.textAlign || cell.className || cell.children.length > 1) continue;
+            if (/^(?:[A-Z]{3}\s*|[$€£]\s*)?[-−]?\d[\d\s.,]*[.,]\d{2}(?:\s*(?:kr|[A-Z]{3}|[$€£]))?$/u
+                .test(cell.textContent.trim())) cell.setAttribute('data-brev-amount', '');
+        }
+    }
+    const quote = document.querySelector('body > :is(blockquote[type="cite"],.gmail_quote):last-child');
+    if (quote && quote.previousElementSibling && quote.previousElementSibling.textContent.trim() &&
+        (quote.textContent.length > 600 || quote.innerText.split('\n').length >= 6)) {
+        globalThis.brevHistory = quote;
+        quote.hidden = true;
+    }
+    """#
+
     static func remoteContentBlockedFallback() -> String {
-        """
-        <section role="note" aria-label="Remote content blocked">\
-        <strong>Remote content is blocked.</strong> Brev could not prepare \
-        its WebKit privacy blocker, so it did not render this HTML body. \
-        Use the plain-text view or explicitly allow remote content for this \
-        message if you trust the sender.\
-        </section>
-        """
+        let title = String(localized: "Remote content is blocked.", bundle: .module)
+        let detail = String(
+            localized: "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.",
+            bundle: .module
+        )
+        return "<section role=\"note\"><strong>\(escapeHTML(title))</strong> \(escapeHTML(detail))</section>"
     }
 
     static func wrap(

@@ -61,7 +61,7 @@ struct TodayPageSnapshotTests {
         let view = TodayPageView(
             displayName: "Alex Chen",
             refreshKey: 0,
-            load: { digest },
+            load: { _ in digest },
             onOpen: { _ in },
             onAsk: {},
             now: now,
@@ -92,7 +92,7 @@ struct TodayPageSnapshotTests {
         digest.waitingOnYouCount = digest.waitingOnYou.count
         var opened: [String] = []
         weak var presentedWindow: NSWindow?
-        let view = TodayPageView(displayName: nil, refreshKey: 0, load: { digest },
+        let view = TodayPageView(displayName: nil, refreshKey: 0, load: { _ in digest },
                                  onOpen: { row in
                                      #expect(presentedWindow?.attachedSheet == nil)
                                      opened.append(row.header.id)

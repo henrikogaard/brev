@@ -20,6 +20,25 @@ import Testing
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    @Test("A failed same-folder refresh preserves loaded mail, reader and retry", .timeLimit(.minutes(1)))
+    func failedRefreshKeepsReader() async throws {
+        let list = HostedList(pageSize: 2)
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        list.navigation.selectedMessageID = "b"
+        list.backend.rejectFirstPage = true
+        list.navigation.requestReload()
+        try await list.settle()
+        #expect(list.backend.firstPageFetchCount == 2)
+        #expect(list.navigation.currentFolderHeaders.map(\.id) == ["a", "b", "c"])
+        #expect(list.navigation.selectedHeader?.id == "b")
+        list.backend.rejectFirstPage = false
+        list.backend.insertNewest("new")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["new", "a", "b", "c"])
+        #expect(list.navigation.selectedHeader?.id == "b")
+    }
+
     @Test("a paged folder refresh keeps displaced rows and removes a deleted first-page row", .timeLimit(.minutes(1)))
     func pagedRefreshKeepsLoadedRows() async throws {
         let list = HostedList(pageSize: 2)
@@ -196,6 +215,7 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     private let folder: Folder
     @MainActor private var headers: [MessageHeader]
     private let pageSize: Int?
+    @MainActor var rejectFirstPage = false
     @MainActor var rejectOlderPage: (String?) -> Bool = { _ in false }
     @MainActor private(set) var rejectedPageCount = 0
     @MainActor private(set) var firstPageFetchCount = 0
@@ -233,7 +253,10 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
             rejectedPageCount += 1
             throw URLError(.networkConnectionLost)
         }
-        if pageToken == nil { firstPageFetchCount += 1 }
+        if pageToken == nil {
+            firstPageFetchCount += 1
+            if rejectFirstPage { throw URLError(.networkConnectionLost) }
+        }
         guard let pageSize else { return (headers, nil) }
         let start = pageToken.flatMap(Int.init) ?? 0
         let page = Array(headers.dropFirst(start).prefix(pageSize))

@@ -28,6 +28,88 @@ func mailChromeSnapshotName(_ name: String) -> String {
 @Suite("Reader measure snapshots")
 @MainActor
 struct ReaderMeasureSnapshotTests {
+    private struct Workspace: View {
+        let navigation: MailNavigationState
+        let measure: (CGFloat) -> Void
+        @State private var visibility = NavigationSplitViewVisibility.all
+
+        var body: some View {
+            NavigationSplitView(columnVisibility: $visibility) {
+                Color.clear.navigationSplitViewColumnWidth(190)
+            } content: {
+                Color.clear.navigationSplitViewColumnWidth(250)
+            } detail: {
+                Color.clear
+                    .background(ReaderListCollapse(focused: navigation.isReadingFocused))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measure($0) }
+            }
+            .modifier(ReaderFocusVisibility(visibility: $visibility, focused: navigation.isReadingFocused, columns: 3))
+            .frame(width: 1060, height: 600)
+        }
+    }
+
+    @Test("Focus uses the full split width and restores both mail columns")
+    func workspaceFocus() async throws {
+        let navigation = MailNavigationState(selectedMessageID: "order")
+        var width: CGFloat = 0
+        let host = NSHostingController(rootView: Workspace(navigation: navigation) { width = $0 })
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        for _ in 0 ..< 100 where !(500 ... 700).contains(width) {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let initial = width
+        #expect((500 ... 700).contains(initial))
+        navigation.isReadingFocused = true
+        for _ in 0 ..< 100 where width < 1050 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(width >= 1050)
+        navigation.isReadingFocused = false
+        for _ in 0 ..< 100 where abs(width - initial) > 1 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(abs(width - initial) <= 1)
+    }
+
+    @Test("Reader controls reveal history, open Find and restore the workspace")
+    func focusReading() async throws {
+        let navigation = MailNavigationState(selectedMessageID: "invoice")
+        navigation.isReadingFocused = true
+        let style = MessageBodyStyle.resolve(theme: .brevMonoDark, fontFamily: .system, textSize: .medium,
+                                             renderingMode: .dark, bodyInsetPoints: 0)
+        let text = "Your order is on its way.\n\nDelivery is scheduled for Monday.\n\n"
+            + String(repeating: "> An earlier reply in the conversation.\n", count: 8)
+        let view = PlainReaderBody(text: text, revision: 1, style: style)
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .modifier(ReaderTools(navigation: navigation))
+            .frame(width: 460, height: 400)
+            .background(BrevTheme.brevMonoDark.bgPrimary.color)
+            .brevTheme(.brevMonoDark).environment(\.colorScheme, .dark)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        let reveal = try await MailHostedControl.element(in: window, containing: "Show quoted text", role: .button)
+        #expect(reveal.press())
+        let hide = try await MailHostedControl.element(in: window, containing: "Hide quoted text", role: .button)
+        #expect(hide.press())
+        let find = try await MailHostedControl.element(in: window, containing: "Find in Message", role: .button)
+        #expect(find.press())
+        let done = try await MailHostedControl.element(in: window, containing: "Done", role: .button)
+        #expect(navigation.isFindingInMessage)
+        #expect(done.press())
+        let exit = try await MailHostedControl.element(in: window, containing: "Exit Focus Reading", role: .button)
+        #expect(exit.press())
+        #expect(!navigation.isFindingInMessage)
+        #expect(!navigation.isReadingFocused)
+    }
+
     @Test("Flagged empty state and account retry remain readable in both appearances", arguments: [false, true])
     func emptyFlaggedFolder(dark: Bool) {
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight

@@ -3158,7 +3158,7 @@ public struct MessageListView: View {
         isLoadingMore = false
         activeLoadMoreRequest = nil
         activeMutationRequest = nil
-        let loadedHeaderIDsAtLoadStart = Set(loadedFolderHeaders.map(\.id))
+        let headersAtLoadStart = loadedFolderHeaders
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Reload")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
@@ -3203,7 +3203,7 @@ public struct MessageListView: View {
                 refreshedFirstPage: finalHeaders, previousLoadedHeaders: loadedFolderHeaders,
                 previousFirstPageHeaderIDs: firstPageHeaderIDs.subtracting(displacedIDs), isSameFolder: keepOlderPages
             )
-            let arrivalIDs = MessageListRefreshArrivalPolicy.arrivalIDs(
+            let arrivalIDs = unchangedFirstPage ? [] : MessageListRefreshArrivalPolicy.arrivalIDs(
                 refreshedFirstPageIDs: finalHeaders.map(\.id),
                 previousLoadedIDs: Set(loadedFolderHeaders.map(\.id)),
                 previousFirstPageWasLoaded: hasLoadedFirstPage,
@@ -3259,13 +3259,15 @@ public struct MessageListView: View {
                     loadMoreErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
                 }
             }
-            mergedHeaders = MessageListRefreshMerge.preservingConcurrentAppends(
-                refreshedHeaders: mergedHeaders,
-                currentLoadedHeaders: loadedFolderHeaders,
-                baselineHeaderIDs: loadedHeaderIDsAtLoadStart
-            )
-            loadedFolderHeaders = mergedHeaders
-            headers = mergedHeaders
+            if !loadedFolderHeaders.sharesRetainedBuffer(with: headersAtLoadStart) {
+                mergedHeaders = MessageListRefreshMerge.preservingConcurrentAppends(
+                    refreshedHeaders: mergedHeaders,
+                    currentLoadedHeaders: loadedFolderHeaders,
+                    baselineHeaderIDs: Set(headersAtLoadStart.map(\.id))
+                )
+            }
+            if !loadedFolderHeaders.sharesRetainedBuffer(with: mergedHeaders) { loadedFolderHeaders = mergedHeaders }
+            if !headers.sharesRetainedBuffer(with: mergedHeaders) { headers = mergedHeaders }
             // Learn only the refreshed first page. Older loaded rows are
             // already indexed by their own page load, so scanning the complete
             // visible cache here makes recipient suggestions scale with mailbox
@@ -3311,6 +3313,14 @@ public struct MessageListView: View {
             finishFolderLoad(request)
         } catch {
             guard canApplyFolderLoadResponse(request) else { return }
+            if isSameFolder, hasLoadedFirstPage, !loadedFolderHeaders.isEmpty {
+                mutationErrorStatus = MessageListFooterStatus(
+                    message: MessageListPresentation.loadErrorMessage(for: error),
+                    actionTitle: String(localized: "Try Again", bundle: .module)
+                )
+                finishFolderLoad(request)
+                return
+            }
             errorMessage = MessageListPresentation.loadErrorMessage(for: error)
             loadedFolderHeaders = []
             headers = []

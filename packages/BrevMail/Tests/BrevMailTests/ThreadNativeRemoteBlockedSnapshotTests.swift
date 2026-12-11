@@ -76,7 +76,9 @@ struct ThreadNativeRemoteBlockedSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 560, height: 190)),
-            named: "thread-native-remote-blocked-" + mode,
+            // The native button border rasterizes differently on macOS 27.
+            named: (ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 ? "macOS27-" : "")
+                + "thread-native-remote-blocked-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

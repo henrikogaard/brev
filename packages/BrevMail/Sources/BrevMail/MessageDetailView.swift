@@ -2294,7 +2294,7 @@ public struct MessageDetailView: View {
                     if let plainText {
                         quotedPlainBody(plainText)
                     } else {
-                        Text(htmlFallback(html))
+                        ReaderText(htmlFallback(html))
                             .font(messageBodyFont)
                             .foregroundStyle(theme.textSecondary.color)
                             .textSelection(.enabled)
@@ -2309,13 +2309,13 @@ public struct MessageDetailView: View {
                         MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
                     }
                     if let renderedHTML {
-                        Text(messageBodyStyle.nativeAttributedBody(renderedHTML))
+                        ReaderText(messageBodyStyle.nativeAttributedBody(renderedHTML))
                             .font(messageBodyFont)
                             .foregroundStyle(theme.textPrimary.color)
                             .textSelection(.enabled)
                             .tint(theme.accent.color)
                     } else if let html {
-                        Text(htmlFallback(html))
+                        ReaderText(htmlFallback(html))
                             .font(messageBodyFont)
                             .foregroundStyle(theme.textSecondary.color)
                             .textSelection(.enabled)
@@ -2324,7 +2324,7 @@ public struct MessageDetailView: View {
             case .plainText(let text):
                 quotedPlainBody(text)
             case .htmlFallback(let html):
-                Text(htmlFallback(html))
+                ReaderText(htmlFallback(html))
                     .font(messageBodyFont)
                     .foregroundStyle(theme.textSecondary.color)
                     .textSelection(.enabled)
@@ -2351,45 +2351,8 @@ public struct MessageDetailView: View {
     /// instead of showing literal angle brackets.
     @ViewBuilder
     private func quotedPlainBody(_ text: String) -> some View {
-        let segments = PlainBodyQuoteSegmentation.segments(of: text)
-        Group {
-            if segments.count == 1, case .text(let only) = segments[0] {
-                Text(only)
-                    .font(messageBodyFont)
-                    .fontWeight(.regular)
-                    .lineSpacing(messageBodyStyle.swiftUILineSpacing)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .textSelection(.enabled)
-            } else {
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    ForEach(segments.indices, id: \.self) { index in
-                        switch segments[index] {
-                        case .text(let run):
-                            Text(run)
-                                .font(messageBodyFont)
-                                .fontWeight(.regular)
-                                .lineSpacing(messageBodyStyle.swiftUILineSpacing)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .textSelection(.enabled)
-                        case .quote(let run):
-                            HStack(spacing: BrevSpacing.sm) {
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(theme.textTertiary.color)
-                                    .frame(width: 3)
-                                Text(run)
-                                    .font(messageBodyFont)
-                                    .fontWeight(.regular)
-                                    .lineSpacing(messageBodyStyle.swiftUILineSpacing)
-                                    .foregroundStyle(theme.textSecondary.color)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .modifier(MessageReadingColumn(style: messageBodyStyle))
+        PlainReaderBody(text: text, revision: messageBodyRevision, style: messageBodyStyle)
+            .id(header?.id)
     }
 
     @ViewBuilder

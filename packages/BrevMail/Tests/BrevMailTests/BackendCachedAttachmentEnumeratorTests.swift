@@ -78,15 +78,28 @@ struct BackendCachedAttachmentEnumeratorTests {
             sourceSections: [sectionA, sectionB]
         )
 
-        let sources = await enumerator.cachedMessagesWithBodies()
+        var sources: [CachedAttachmentSource] = []
+        await enumerator.visitBatches { sources.append(contentsOf: $0) }
 
         #expect(sources.count == 1)
         #expect(sources.first?.sourceID == sectionA.id)
         #expect(sources.first?.folderName == "Inbox")
         #expect(sources.first?.header.id == "INBOX:1")
-        #expect(sources.first?.body.attachments.first?.name == "report.pdf")
+        #expect(sources.first?.attachments.first?.name == "report.pdf")
         // The backend is asked for exactly the section's folders.
         #expect(backendA.requestedFolderIDs == [["INBOX"]])
+    }
+
+    @Test("A large cache yields metadata batches before the last message")
+    func streamingBatches() async {
+        let folder = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let section = Self.source("first", folders: [folder])
+        let messages = (1 ... 65).map { Self.attachmentMessage(folder: folder, headerID: "INBOX:\($0)") }
+        let backend = StubAttachmentBackend(account: section.account, messages: messages)
+        let enumerator = BackendCachedAttachmentEnumerator(backends: [backend], sourceSections: [section])
+        var sizes: [Int] = []
+        await enumerator.visitBatches { sizes.append($0.count) }
+        #expect(sizes == [32, 32, 1])
     }
 
     @Test("skips source sections that have no matching backend")
@@ -99,7 +112,8 @@ struct BackendCachedAttachmentEnumeratorTests {
             sourceSections: [orphan]
         )
 
-        let sources = await enumerator.cachedMessagesWithBodies()
+        var sources: [CachedAttachmentSource] = []
+        await enumerator.visitBatches { sources.append(contentsOf: $0) }
         #expect(sources.isEmpty)
     }
 

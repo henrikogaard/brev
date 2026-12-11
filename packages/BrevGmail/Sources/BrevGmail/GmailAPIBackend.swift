@@ -927,10 +927,23 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     /// Reads attachment metadata from locally stored payloads or parsed bodies, without fetching a message.
     public func cachedAttachmentMessages(in folders: [Folder]) async -> [CachedAttachmentMessage] {
-        guard !folders.isEmpty else { return [] }
+        var messages: [CachedAttachmentMessage] = []
+        await visitCachedMessages(in: folders) { messages.append($0) }
+        return Task.isCancelled ? [] : messages
+    }
+
+    /// Streams from the owning local cache without collecting parsed message bodies.
+    public func visitCachedAttachmentMessages(
+        in folders: [Folder], sourceID: MailSourceID, visit: (CachedAttachmentMessage) async -> Void
+    ) async {
+        guard sourceID.accountID == account.id, sourceID.mailboxID == account.id else { return }
+        await visitCachedMessages(in: folders, visit: visit)
+    }
+
+    private func visitCachedMessages(in folders: [Folder], visit: (CachedAttachmentMessage) async -> Void) async {
+        guard !folders.isEmpty else { return }
         let labels = await (try? store.labels(accountID: account.id)) ?? []
         var cursor: String?
-        var result: [CachedAttachmentMessage] = []
         while !Task.isCancelled, let page = try? await store.cachedSearchPage(
             accountID: account.id,
             afterMessageID: cursor,
@@ -939,7 +952,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             let lastID = page.last?.id, cursor.map({ $0 < lastID }) ?? true {
             cursor = lastID
             for message in page {
-                guard !Task.isCancelled else { return [] }
+                guard !Task.isCancelled else { return }
                 let matches = folders.filter { folder in
                     folder.id == "ALL_MAIL" ? !message.labelIDs.contains("SPAM") && !message.labelIDs.contains("TRASH")
                         : message.labelIDs.contains(folder.id)
@@ -953,7 +966,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 } else { continue }
                 guard !body.attachments.isEmpty else { continue }
                 for folder in matches {
-                    result.append(CachedAttachmentMessage(
+                    await visit(CachedAttachmentMessage(
                         folder: folder,
                         header: Self.header(from: message, folderID: folder.id, labels: labels),
                         body: body
@@ -961,7 +974,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 }
             }
         }
-        return result
     }
 
     /// Restricts cache reads to this Gmail account's mailbox.

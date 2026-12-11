@@ -386,6 +386,11 @@ public protocol MailBackend: AnyObject, Sendable {
         sourceID: MailSourceID
     ) async -> [CachedAttachmentMessage]
 
+    /// Visits cached messages one at a time, with backpressure and no network access.
+    func visitCachedAttachmentMessages(
+        in folders: [Folder], sourceID: MailSourceID, visit: (CachedAttachmentMessage) async -> Void
+    ) async
+
     // MARK: Calendar — capability-gated
 
     /// Render an `ICS` attachment into a structured event. Backends
@@ -685,6 +690,16 @@ public extension MailBackend {
     ) async -> [CachedAttachmentMessage] {
         _ = sourceID
         return await cachedAttachmentMessages(in: folders)
+    }
+
+    /// Compatibility for stores that expose only the cache-only array API.
+    func visitCachedAttachmentMessages(
+        in folders: [Folder], sourceID: MailSourceID, visit: (CachedAttachmentMessage) async -> Void
+    ) async {
+        for message in await cachedAttachmentMessages(in: folders, sourceID: sourceID) {
+            guard !Task.isCancelled else { return }
+            await visit(message)
+        }
     }
 
     /// Matched attachment names for results that hit only the local

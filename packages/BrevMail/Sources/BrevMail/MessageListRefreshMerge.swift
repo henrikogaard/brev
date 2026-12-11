@@ -82,6 +82,12 @@ enum MessageListRefreshMerge {
     ) -> [MessageHeader] {
         guard !refreshedFirstPage.isEmpty else { return [] }
         guard isSameFolder else { return refreshedFirstPage }
+        // An unchanged prefix already has the right tail, including any paged-in rows.
+        if previousFirstPageHeaderIDs.count == refreshedFirstPage.count,
+           previousLoadedHeaders.starts(with: refreshedFirstPage),
+           previousFirstPageHeaderIDs == Set(refreshedFirstPage.map(\.id)) {
+            return previousLoadedHeaders
+        }
         var seenIDs = Set(refreshedFirstPage.map(\.id))
         var merged = refreshedFirstPage
         for header in previousLoadedHeaders

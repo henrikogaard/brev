@@ -4,6 +4,12 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On Mac, opening a window while the first HTML message loads no longer risks a stall during font initialization.
+- Large folders reuse their sorted list when just the preview text changes. If a refresh fails, the folder keeps its messages and selection while you retry.
+- All Attachments shows cached files in batches. Today shows each account as it finishes loading and offers a retry if some mailboxes could not refresh.
+- On Mac, use Focus Reading (⌃⌘R) to temporarily hide the mail columns and Find in Message (⇧⌥⌘F) to highlight text. Long quoted replies can be expanded, and search reveals them automatically.
+- The reader gives paragraphs more space and lets wide receipt tables scroll separately from the message. Unaligned totals line up on the right. The new controls and privacy fallback include Norwegian Bokmål.
+
 - Compose only offers addresses for the current input and sender. Attachment content searches keep accounts separate even when two messages have the same local ID.
 - Keyboard navigation reuses the folder index. Incoming search pages retain the open conversation in a single update.
 

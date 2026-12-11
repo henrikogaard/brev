@@ -203,7 +203,7 @@ struct MessageBodyStyle: Equatable, Sendable {
         .brev-blocked-img{display:inline-block;color:\(mutedTextColorCSS);\
         font-size:.85em;font-weight:500;letter-spacing:.01em;vertical-align:baseline}\
         img,video{max-width:100%;height:auto}\
-        :where(p){margin:0 0 .85em}:where(p:last-child){margin-bottom:0}\
+        :where(p){margin:0 0 .95em}:where(p:last-child){margin-bottom:0}\
         :where(body>:is(p,ul,ol):not([style],[class],[width])){max-inline-size:72ch;overflow-wrap:break-word}\
         blockquote{border-left:3px solid \(borderColorCSS);\
         margin:0 0 0 4px;padding-left:10px;color:\(mutedTextColorCSS)}\
@@ -223,8 +223,10 @@ struct MessageBodyStyle: Equatable, Sendable {
         margin:8px 0;max-width:100%;box-sizing:border-box;white-space:pre;overflow-x:auto}\
         code{padding:1px 4px;border-radius:4px}\
         pre code{padding:0;background:transparent;border:0;white-space:inherit}\
+        :where(td[data-brev-amount]){text-align:right}\
+        :where(table){--brev-data:0}\
         table{border-collapse:collapse;max-width:100%}\
-        :where(\(dataTableSelector)){margin:8px 0}\
+        :where(\(dataTableSelector)){--brev-data:1;margin:8px 0}\
         td,th{vertical-align:top}\
         :where(\(dataTableHeaderCellSelector)){border-bottom:1px solid \(borderColorCSS);padding:6px 10px;\
         vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;\

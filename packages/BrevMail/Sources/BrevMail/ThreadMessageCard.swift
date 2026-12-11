@@ -627,12 +627,7 @@ struct ThreadMessageCard: View {
                 .padding(BrevSpacing.md)
 
         case .plainText(let text):
-            Text(text)
-                .font(messageBodyFont)
-                .fontWeight(.regular)
-                .lineSpacing(messageBodyStyle.swiftUILineSpacing)
-                .foregroundStyle(theme.textPrimary.color)
-                .textSelection(.enabled)
+            PlainReaderBody(text: text, revision: renderedBodyRevision, style: messageBodyStyle)
                 .modifier(MessageReadingColumn(style: messageBodyStyle))
 
         case .attributedHTML(let html):
@@ -643,14 +638,14 @@ struct ThreadMessageCard: View {
                     strippingEnabled: stripTrackingPixels
                 )
                 if let renderedHTML {
-                    Text(messageBodyStyle.nativeAttributedBody(renderedHTML))
+                    ReaderText(messageBodyStyle.nativeAttributedBody(renderedHTML))
                         .font(messageBodyFont)
                         .foregroundStyle(theme.textPrimary.color)
                         .textSelection(.enabled)
                         .tint(theme.accent.color)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Text(ThreadMessageBodyPresentation.htmlFallback(html, plainText: renderedBody?.plainText))
+                    ReaderText(ThreadMessageBodyPresentation.htmlFallback(html, plainText: renderedBody?.plainText))
                         .font(messageBodyFont)
                         .foregroundStyle(theme.textSecondary.color)
                         .textSelection(.enabled)
@@ -662,13 +657,11 @@ struct ThreadMessageCard: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 remoteContentBlockedBanner
                 if isPlainText {
-                    Text(text)
-                        .font(messageBodyFont)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .textSelection(.enabled)
+                    // The consent banner already separates this compact fallback from the header.
+                    PlainReaderBody(text: text, revision: renderedBodyRevision, style: messageBodyStyle, compactSpacing: true)
                         .modifier(MessageReadingColumn(style: messageBodyStyle))
                 } else {
-                    Text(text.isEmpty ? String(localized: "(No body)", bundle: .module) : text)
+                    ReaderText(text.isEmpty ? String(localized: "(No body)", bundle: .module) : text)
                         .font(messageBodyFont)
                         .foregroundStyle(theme.textSecondary.color)
                         .textSelection(.enabled)
@@ -706,7 +699,7 @@ struct ThreadMessageCard: View {
             }
 
         case .htmlFallback(let text):
-            Text(text.isEmpty ? "(No body)" : text)
+            ReaderText(text.isEmpty ? String(localized: "(No body)", bundle: .module) : text)
                 .font(messageBodyFont)
                 .foregroundStyle(theme.textSecondary.color)
                 .textSelection(.enabled)

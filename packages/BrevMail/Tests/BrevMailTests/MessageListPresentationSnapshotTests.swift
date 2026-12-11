@@ -243,13 +243,12 @@ struct MessageListPresentationSnapshotTests {
         }
         #expect(buildCount == 1)
 
-        // An equal-valued but different buffer is a miss — identity, not
-        // deep equality, is the reuse check.
+        // A refresh can provide a new buffer with identical values. It needs no regrouping.
         _ = cache.snapshot(for: key, headers: headers.map { $0 }) {
             buildCount += 1
             return Self.snapshot(headers: headers, collapsedDateSectionIDs: [])
         }
-        #expect(buildCount == 2)
+        #expect(buildCount == 1)
 
         _ = cache.snapshot(
             for: Self.key(collapsedDateSectionIDs: ["Today"]),
@@ -258,7 +257,20 @@ struct MessageListPresentationSnapshotTests {
             buildCount += 1
             return Self.snapshot(headers: headers, collapsedDateSectionIDs: ["Today"])
         }
-        #expect(buildCount == 3)
+        #expect(buildCount == 2)
+    }
+
+    @Test("a snippet that can change a People filter rebuilds the projection")
+    func classifiedRefresh() {
+        let cache = MessageListPresentationSnapshotCache()
+        var key = Self.key(collapsedDateSectionIDs: [])
+        key.showsPeopleUpdatesBar = true
+        key.activePeopleUpdatesTab = .people
+        var headers = [Self.header(id: "first", date: .now)]
+        _ = cache.snapshot(for: key, headers: headers) { Self.snapshot(headers: headers, collapsedDateSectionIDs: []) }
+        headers[0].snippet = "Automated notification"
+        let result = cache.snapshot(for: key, headers: headers) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        #expect(result.headers.isEmpty)
     }
 
     @Test("unread and pinned tallies are derived over the source headers")

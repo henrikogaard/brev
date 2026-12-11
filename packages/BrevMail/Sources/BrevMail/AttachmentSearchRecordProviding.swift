@@ -17,24 +17,30 @@ import Foundation
 /// Implementations MUST be read-only and MUST NOT trigger downloads or
 /// network calls (ADR-0041).
 protocol AttachmentSearchRecordProviding: Sendable {
-    func attachmentRecords() async -> [AttachmentSearchRecord]
+    func visitRecords(_ receive: ([AttachmentSearchRecord]) async -> Void) async
 
     /// Message IDs whose indexed attachment *content* matches `query`
     /// (ADR-0078 §5). Read-only and cache-only; default returns empty for
     /// providers without an attachment index.
     func attachmentContentMatchedMessageIDs(
         query: String,
-        candidateMessageIDs: [SourceMessageID]
+        candidates: [AttachmentSearchRecord]
     ) async -> Set<SourceMessageID>
 }
 
 extension AttachmentSearchRecordProviding {
+    func attachmentRecords() async -> [AttachmentSearchRecord] {
+        var records: [AttachmentSearchRecord] = []
+        await visitRecords { records.append(contentsOf: $0) }
+        return records
+    }
+
     func attachmentContentMatchedMessageIDs(
         query: String,
-        candidateMessageIDs: [SourceMessageID]
+        candidates: [AttachmentSearchRecord]
     ) async -> Set<SourceMessageID> {
         _ = query
-        _ = candidateMessageIDs
+        _ = candidates
         return []
     }
 }
@@ -42,5 +48,5 @@ extension AttachmentSearchRecordProviding {
 /// Fixed records, for previews and snapshot tests.
 struct StubAttachmentSearchRecordProvider: AttachmentSearchRecordProviding {
     let records: [AttachmentSearchRecord]
-    func attachmentRecords() async -> [AttachmentSearchRecord] { records }
+    func visitRecords(_ receive: ([AttachmentSearchRecord]) async -> Void) async { await receive(records) }
 }
