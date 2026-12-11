@@ -9863,3 +9863,8 @@ buttons, and package-aware localization.
 
 - Restrict visible and actionable suggestions to their input, source and field. Group local attachment-content lookups by source and isolate the state of saved searches. Step through loaded headers by index and publish retained search context atomically.
 - On the Mac mini, the previous code failed the cross-account attachment and end-of-list selection tests. With these changes, 79 tests passed in seven suites, including the hosted attachment snapshots and autocomplete policies. Strict lint, formatting and whitespace checks passed. Live accounts and physical devices were not used. The broader reader and refresh changes follow on a dependent branch.
+
+## 2026-12-11 — Agent — PR #431 triage test
+
+- The BrevMail job for `0a092fbb` exceeded the eight-second polling deadline before publishing the snippet summary. Await the scheduled pass for this owner and thread at each step. Keep the cache-read, summary, priority and inference-count checks and the separate gated race test.
+- All 14 on-device triage store tests passed on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting and whitespace checks passed. No production code changed, so no additional UI or provider run was needed. Carry this test change through #432 and check CI on both branches.
