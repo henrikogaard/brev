@@ -3276,11 +3276,11 @@ public struct MessageListView: View {
             )
             let recheckExhausted = unchangedFirstPage && hasPagedBeyondFirstPage && nextPageToken == nil && page
                 .nextPageToken != nil
-            if checksBoundary, let lastOlderPageStart {
+            if checksBoundary {
                 // Re-read the last loaded page: offset cursors may shift after a deletion.
                 // This also works with opaque keyset cursors, without parsing provider tokens.
                 pageReplayFallback = page.nextPageToken
-                nextPageToken = lastOlderPageStart
+                nextPageToken = lastOlderPageStart ?? page.nextPageToken
                 visitedOlderPageTokens.removeAll()
                 needsManualPageContinuation = false
             } else if recheckExhausted || !unchangedFirstPage || !hasPagedBeyondFirstPage {

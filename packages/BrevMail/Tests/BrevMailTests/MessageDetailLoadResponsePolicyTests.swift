@@ -15,6 +15,17 @@ import Testing
 
 @Suite("MessageDetailLoadResponsePolicy")
 struct MessageDetailLoadResponsePolicyTests {
+    @Test("a late response from the first visit to a message cannot finish the return visit")
+    func returnVisitRejectsFirstVisit() {
+        let firstVisit = MessageDetailLoadRequest(messageID: "A")
+        let returnVisit = MessageDetailLoadRequest(messageID: "A")
+        #expect(firstVisit != returnVisit)
+        #expect(!MessageDetailLoadResponsePolicy.canApplyLoadResponse(request: firstVisit, activeRequest: returnVisit,
+                                                                      currentMessageID: "A"))
+        #expect(MessageDetailLoadResponsePolicy.canApplyLoadResponse(request: returnVisit, activeRequest: returnVisit,
+                                                                     currentMessageID: "A"))
+    }
+
     @Test("retrying the same message supersedes its in-flight request and pending enrichment")
     func sameMessageRetry() {
         let old = MessageDetailLoadRequest(messageID: "same", attempt: 0)
@@ -43,7 +54,7 @@ struct MessageDetailLoadResponsePolicyTests {
 
         #expect(!MessageDetailLoadStartPolicy.canStartLoad(
             request: request,
-            activeRequest: request,
+            activeRequest: MessageDetailLoadRequest(messageID: "message-1"),
             isBlocked: false
         ))
     }
@@ -96,9 +107,10 @@ struct MessageDetailLoadResponsePolicyTests {
 
     @Test("matching active message can apply a body response")
     func matchingActiveMessageCanApplyBodyResponse() {
+        let request = MessageDetailLoadRequest(messageID: "message-1")
         #expect(MessageDetailLoadResponsePolicy.canApplyLoadResponse(
-            request: MessageDetailLoadRequest(messageID: "message-1"),
-            activeRequest: MessageDetailLoadRequest(messageID: "message-1"),
+            request: request,
+            activeRequest: request,
             currentMessageID: "message-1"
         ))
     }

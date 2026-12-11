@@ -169,6 +169,7 @@ public struct MessageDetailView: View {
     @State private var bodyLoadFallbackNotice: String?
     @State private var needsReloadAfterWorkUnblocks = false
     @State private var activeLoadRequest: MessageDetailLoadRequest?
+    @State private var latestBodyLoadRequest: MessageDetailLoadRequest?
     @State private var activeOpenReadRequest: MessageOpenReadRequest?
     @State private var activeInviteResponseRequest: CalendarInviteResponseRequest?
     @State private var postVisibleEnrichmentTask: Task<Void, Never>?
@@ -2697,11 +2698,13 @@ public struct MessageDetailView: View {
 
     @MainActor
     private func reload() async {
+        guard !Task.isCancelled else { return }
         guard let header else {
             nativeHTMLImportGeneration &+= 1
             postVisibleEnrichmentTask?.cancel()
             postVisibleEnrichmentTask = nil
             activeLoadRequest = nil
+            latestBodyLoadRequest = nil
             activeOpenReadRequest = nil
             attachmentController.cancelActiveDownload()
             activeInviteResponseRequest = nil
@@ -2709,11 +2712,13 @@ public struct MessageDetailView: View {
             resetState(for: .messageUnavailable)
             return
         }
-        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID, attempt: reloadAttempt)
-        guard canStartLoad(request) else {
+        // Each SwiftUI task owns a new visit, even when it returns to the same message.
+        guard !isWorkBlocked else {
             rememberReloadAfterWorkUnblocks()
             return
         }
+        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID, attempt: reloadAttempt)
+        latestBodyLoadRequest = request
         nativeHTMLImportGeneration &+= 1
         needsReloadAfterWorkUnblocks = false
         postVisibleEnrichmentTask?.cancel()
@@ -2774,6 +2779,8 @@ public struct MessageDetailView: View {
                 usesRichRenderer: usesRichHTMLBodyRenderer
             ) == .bodyState {
                 await Task.yield()
+                try Task.checkCancellation()
+                guard canApplyOrFinishLoad(request) else { return }
                 finishMessageOpenTiming(messageID: header.id, renderer: .bodyState)
             }
             applyOpenReadPolicy(to: header)
@@ -2830,7 +2837,7 @@ public struct MessageDetailView: View {
     private func canApplyPostVisibleResponse(_ request: MessageDetailLoadRequest) -> Bool {
         MessageDetailLoadResponsePolicy.canApplyLoadResponse(
             request: request,
-            activeRequest: request,
+            activeRequest: latestBodyLoadRequest,
             currentSourceID: navigation?.selectedSourceID ?? sourceID,
             currentMessageID: navigation?.selectedMessageID ?? header?.id,
             currentAttempt: reloadAttempt

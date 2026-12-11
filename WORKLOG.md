@@ -9811,3 +9811,9 @@ buttons, and package-aware localization.
 - Fixed a CI timing failure in the background-indexing suite by awaiting the scheduled pass in the two affected tests.
 - On the previous head, the off-page flag tests failed with both caches, the UID reset left the revision unchanged, and the hosted list timed out waiting for an older moved message. All three regressions passed with the fixes.
 - Mac mini, Xcode 27.2: 43 tests across the hosted list, merge, reader response and push wake suites, 14 background-indexing tests, 14 IMAP legacy recovery tests and 8 UIDVALIDITY/CONDSTORE tests passed. BrevMail built for arm64 and x86_64 iOS Simulator. Repository format, strict lint, lint coverage and whitespace checks passed. The fixtures use synthetic mail. Live-provider timing and physical-device frame times remain unmeasured.
+
+## 2026-12-11 — Agent — PR #430 (interrupted refresh and return visits)
+
+- Retained the loaded folder window when a refresh rechecks the page boundary after an interrupted older-page fetch. The hosted test simulates a failed fetch and two successive arrivals. With the previous list implementation it dropped row A from the middle. With the fix all five rows stayed visible.
+- Scoped body responses, cancellation cleanup and deferred enrichment to the individual reader visit. The response-policy test reproduced a stale response being accepted on a return visit at 4a3ad9c1. Duplicate invite requests for an active selection are still suppressed.
+- Mac mini, Xcode 27.2: both regressions and all 32 tests across the hosted list, list merge, detail response policy and conversation render pool suites passed. BrevMail built for arm64 and x86_64 iOS Simulator. Repository format, strict lint, lint coverage and whitespace checks passed. These checks use synthetic messages. Live-account latency and physical-device frame times remain unmeasured.

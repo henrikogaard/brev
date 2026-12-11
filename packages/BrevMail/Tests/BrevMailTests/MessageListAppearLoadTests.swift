@@ -34,6 +34,31 @@ struct MessageListAppearLoadTests {
         #expect(list.backend.firstPageFetchCount == 3)
     }
 
+    @Test("successive arrivals preserve displaced rows after an exhausted-folder recheck fails", .timeLimit(.minutes(1)))
+    func interruptedExhaustedRefresh() async throws {
+        let list = HostedList(pageSize: 2)
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        // Allow the boundary read inside a refresh. Fail scroll-triggered reads after the
+        // first page is published so they cannot repair a row the refresh itself dropped.
+        let navigation = list.navigation
+        list.backend.rejectOlderPage = { newest in navigation.currentFolderHeaders.first?.id == newest }
+        navigation.requestReload()
+        while list.backend.rejectedPageCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        list.backend.insertNewest("first")
+        list.navigation.requestReload()
+        try await list.waitForHeaders(["first", "a", "b", "c"])
+        list.backend.insertNewest("second")
+        list.navigation.requestReload()
+        while navigation.currentFolderHeaders.first?.id != "second" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(navigation.currentFolderHeaders.map(\.id) == ["second", "first", "a", "b", "c"])
+    }
+
     @Test("refresh finds older mail moved into a fully loaded folder", .timeLimit(.minutes(1)))
     func refreshExhaustedFolder() async throws {
         let list = HostedList(pageSize: 2)
@@ -171,6 +196,8 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     private let folder: Folder
     @MainActor private var headers: [MessageHeader]
     private let pageSize: Int?
+    @MainActor var rejectOlderPage: (String?) -> Bool = { _ in false }
+    @MainActor private(set) var rejectedPageCount = 0
     @MainActor private(set) var firstPageFetchCount = 0
     @MainActor private(set) var searchCount = 0
 
@@ -181,8 +208,15 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     }
 
     @MainActor func insertNewest(_ id: String) {
-        headers.insert(MessageHeader(id: id, threadID: id, folderID: folder.id, from: Correspondent(email: "fixture@example.org"),
-                                     subject: id, snippet: "", date: Date(timeIntervalSince1970: 500)), at: 0)
+        headers.insert(MessageHeader(
+            id: id,
+            threadID: id,
+            folderID: folder.id,
+            from: Correspondent(email: "fixture@example.org"),
+            subject: id,
+            snippet: "",
+            date: Date(timeIntervalSince1970: (headers.first?.date.timeIntervalSince1970 ?? 0) + 1)
+        ), at: 0)
     }
 
     @MainActor func appendOlder(_ id: String) {
@@ -195,6 +229,10 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     @MainActor
     func messages(in _: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
+        if pageToken != nil, rejectOlderPage(headers.first?.id) {
+            rejectedPageCount += 1
+            throw URLError(.networkConnectionLost)
+        }
         if pageToken == nil { firstPageFetchCount += 1 }
         guard let pageSize else { return (headers, nil) }
         let start = pageToken.flatMap(Int.init) ?? 0
