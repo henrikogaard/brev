@@ -4,8 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
-- Stepping through mail with the Sender inspector open avoids refreshing the whole window. Compose keeps recipient suggestions steady as contacts arrive. Today opens a conversation after its themed list closes, and Retry stays readable in narrow mailboxes.
-- Receipt headings follow their column alignment. An unavailable staged Drive file now asks for a fresh save. IMAP Subscriptions scans each account cache once per lookup.
+- Stepping through mail with the Sender inspector open avoids refreshing the whole window. Compose keeps recipient suggestions steady as contacts arrive. Today opens the chosen conversation once after its full list closes, even on a double-click, and Retry stays readable in narrow mailboxes.
+- Receipt headings follow their column alignment. An unavailable staged Drive file asks for a fresh save and keeps the sheet title at the top. IMAP Subscriptions scans each account cache once per lookup.
 
 - Today opens the full list behind either conversation count. The macOS Reply button opens a reply draft with one click and offers Reply All and Forward in its menu. All Attachments distinguishes loading, an empty mailbox, and a search with no matches.
 - Unified search merges arriving results incrementally. Conversation readers and the command palette reuse their current ordering, and Subscriptions batches local lookups across folders.

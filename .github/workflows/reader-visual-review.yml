@@ -6,6 +6,15 @@ on:
       - 'packages/BrevMail/Sources/BrevMail/MessageBodyStyle.swift'
       - 'packages/BrevMail/Sources/BrevMail/MessageDetailView.swift'
       - 'packages/BrevMail/Sources/BrevMail/ThreadMessageCard.swift'
+      - 'packages/BrevMail/Sources/BrevMail/TodayPageView.swift'
+      - 'packages/BrevMail/Sources/BrevMail/AllAttachmentsView.swift'
+      - 'packages/BrevMail/Sources/BrevMail/MailRootChromePresentationState.swift'
+      - 'packages/BrevMail/Sources/BrevMail/FolderSidebar.swift'
+      - 'packages/BrevMail/Tests/BrevMailTests/TodayPageSnapshotTests.swift'
+      - 'packages/BrevMail/Tests/BrevMailTests/FolderSidebarSnapshotTests.swift'
+      - 'packages/BrevMail/Tests/BrevMailTests/AllAttachmentsViewSnapshotTests.swift'
+      - 'packages/BrevMail/Tests/BrevMailTests/MailHostedControl.swift'
+      - 'packages/BrevMail/Tests/BrevMailTests/__Snapshots__/AllAttachmentsViewSnapshotTests/**'
       - 'packages/BrevMail/Tests/BrevMailTests/ReaderMeasureSnapshotTests.swift'
       - 'packages/BrevMail/Tests/BrevMailTests/MessageListRowSnapshotTests.swift'
       - 'packages/BrevMail/Tests/BrevMailTests/__Snapshots__/ReaderMeasureSnapshotTests/**'
@@ -22,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       # Verify before recording: generated candidates must never satisfy this gate.
-      - name: Verify committed reader and row baselines
+      - name: Verify mail baselines and hosted controls
         id: verify
         working-directory: packages/BrevMail
         env:
@@ -32,7 +41,10 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/reader-visual-review" -skipMacroValidation \
             -resultBundlePath "$RUNNER_TEMP/reader-verification.xcresult" \
             -testLanguage en -testRegion en_US -parallel-testing-enabled NO \
+            -only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests \
             -only-testing:BrevMailTests/ReaderMeasureSnapshotTests \
+            '-only-testing:BrevMailTests/TodayPageSnapshotTests/chooseFromFullList()' \
+            '-only-testing:BrevMailTests/FolderSidebarSnapshotTests/localizedRetryFits()' \
             -only-testing:BrevMailTests/MessageListRowSnapshotTests test
       - name: Record synthetic candidates, not accepted baselines
         id: record
@@ -47,6 +59,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/reader-visual-review" -skipMacroValidation \
             -resultBundlePath "$RUNNER_TEMP/reader-recording.xcresult" \
             -testLanguage en -testRegion en_US -parallel-testing-enabled NO \
+            -only-testing:BrevMailTests/AllAttachmentsViewSnapshotTests \
             -only-testing:BrevMailTests/ReaderMeasureSnapshotTests \
             -only-testing:BrevMailTests/MessageListRowSnapshotTests test-without-building
           status=$?
@@ -91,6 +104,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           path: |
+            packages/BrevMail/Tests/BrevMailTests/__Snapshots__/AllAttachmentsViewSnapshotTests/*.png
             packages/BrevMail/Tests/BrevMailTests/__Snapshots__/ReaderMeasureSnapshotTests/*.png
             packages/BrevMail/Tests/BrevMailTests/__Snapshots__/MessageListRowSnapshotTests/*.png
             ${{ runner.temp }}/reader-verification.xcresult

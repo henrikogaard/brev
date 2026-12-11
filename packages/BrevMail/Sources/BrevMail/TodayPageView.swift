@@ -134,10 +134,13 @@ struct TodayPageView: View {
             .padding(.vertical, BrevSpacing.xxl)
             .frame(maxWidth: .infinity)
         }
+        #if os(macOS)
+        .background(TodaySheetDismissalObserver(onDismiss: openPendingRow))
+        #endif
         .sheet(item: $expandedSection, onDismiss: {
-            guard let row = pendingOpenRow else { return }
-            pendingOpenRow = nil
-            onOpen(row)
+            #if os(iOS)
+            openPendingRow()
+            #endif
         }) { section in
             let waiting = section == .waitingOnYou
             let rows = (waiting ? digest?.waitingOnYou : digest?.youreWaitingOn) ?? []
@@ -153,7 +156,13 @@ struct TodayPageView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading) {
-                        ForEach(rows) { row in rowView(row) }
+                        ForEach(rows) { row in
+                            rowView(row) {
+                                guard expandedSection == section else { return }
+                                pendingOpenRow = row
+                                expandedSection = nil
+                            }
+                        }
                     }
                 }
             }
@@ -254,7 +263,7 @@ struct TodayPageView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             ForEach(rows.prefix(TodayDigestBuilder.rowLimit)) { row in
-                rowView(row)
+                rowView(row) { onOpen(row) }
             }
             if rows.count > TodayDigestBuilder.rowLimit {
                 Button(String(localized: "Show all \(count)", bundle: .module)) { expandedSection = group }
@@ -264,16 +273,15 @@ struct TodayPageView: View {
         }
     }
 
-    private func rowView(_ row: TodayDigest.Row) -> some View {
+    private func openPendingRow() {
+        guard let row = pendingOpenRow else { return }
+        pendingOpenRow = nil
+        onOpen(row)
+    }
+
+    private func rowView(_ row: TodayDigest.Row, onSelect: @escaping () -> Void) -> some View {
         let person = row.person
-        return Button {
-            if expandedSection != nil {
-                pendingOpenRow = row
-                expandedSection = nil
-            } else {
-                onOpen(row)
-            }
-        } label: {
+        return Button(action: onSelect) {
             HStack(spacing: BrevSpacing.md) {
                 Text(verbatim: InitialsAvatar.initials(displayName: person.name, email: person.email))
                     .brevFont(.caption)
@@ -316,6 +324,32 @@ struct TodayPageView: View {
             : date.formatted(.dateTime.day().month(.abbreviated).locale(locale))
     }
 }
+
+#if os(macOS)
+/// SwiftUI's onDismiss can run while the AppKit sheet is still attached to its window.
+private struct TodaySheetDismissalObserver: NSViewRepresentable {
+    let onDismiss: () -> Void
+
+    func makeNSView(context: Context) -> ObserverView { ObserverView() }
+
+    func updateNSView(_ view: ObserverView, context: Context) { view.onDismiss = onDismiss }
+
+    final class ObserverView: NSView {
+        var onDismiss: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didEndSheetNotification, object: nil)
+            if let window {
+                center.addObserver(self, selector: #selector(sheetEnded), name: NSWindow.didEndSheetNotification, object: window)
+            }
+        }
+
+        @objc private func sheetEnded(_ notification: Notification) { onDismiss?() }
+    }
+}
+#endif
 
 /// A quiet hover/press fill for Today rows.
 private struct TodayRowButtonStyle: ButtonStyle {

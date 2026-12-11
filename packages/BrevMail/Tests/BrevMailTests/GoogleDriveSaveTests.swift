@@ -14,10 +14,35 @@ import BrevBackend
 @testable import BrevMail
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 
 @Suite("GoogleDriveSave")
 @MainActor
 struct GoogleDriveSaveTests {
+    #if os(macOS)
+    @Test("short Drive sheet content keeps its title at the top")
+    func shortContentKeepsTitleAtTop() async throws {
+        let view = GoogleDriveSheetChrome(title: "Save to Google Drive") {
+            Button("Close", action: {})
+        }
+        let rect = CGRect(x: 100, y: 100, width: 560, height: 420)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        let title = try await MailHostedControl.element(in: window, containing: "Save to Google Drive", role: .staticText)
+        let topInset = window.frame.maxY - title.frame.maxY
+        #expect(title.frame.height > 0)
+        #expect((0 ..< 48).contains(topInset))
+    }
+    #endif
+
     @Test("a file-backed save opens the picker without reading bytes and releases its URL on clear")
     func deferredAttachmentRead() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

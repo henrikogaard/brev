@@ -91,16 +91,21 @@ struct TodayPageSnapshotTests {
         }
         digest.waitingOnYouCount = digest.waitingOnYou.count
         var opened: [String] = []
+        weak var presentedWindow: NSWindow?
         let view = TodayPageView(displayName: nil, refreshKey: 0, load: { digest },
-                                 onOpen: { opened.append($0.header.id) }, onAsk: nil, preloaded: digest)
+                                 onOpen: { row in
+                                     #expect(presentedWindow?.attachedSheet == nil)
+                                     opened.append(row.header.id)
+                                 }, onAsk: nil, preloaded: digest)
             .frame(width: 640, height: 600).brevTheme(.brevMonoDark)
         let host = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: host)
+        presentedWindow = window
         window.isReleasedWhenClosed = false
         window.setFrameOrigin(CGPoint(x: -4000, y: 0))
         window.orderBack(nil)
         defer { window.close() }
-        let showAll = try await MailHostedControl.element(in: window, containing: "Show all 7", role: .button)
+        let showAll = try await MailHostedControl.element(in: window, containing: "Waiting on you, Show all 7", role: .button)
         #expect(showAll.press())
         for _ in 0 ..< 100 where window.attachedSheet == nil {
             try await Task.sleep(for: .milliseconds(25))
@@ -108,6 +113,7 @@ struct TodayPageSnapshotTests {
         let sheet = try #require(window.attachedSheet)
         let row = try await MailHostedControl.element(in: sheet, containing: "Conversation 7", role: .button)
         #expect(row.press())
+        _ = row.press()
         for _ in 0 ..< 100 where opened.isEmpty || window.attachedSheet != nil {
             try await Task.sleep(for: .milliseconds(25))
         }

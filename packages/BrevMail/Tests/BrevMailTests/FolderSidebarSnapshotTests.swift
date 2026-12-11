@@ -28,6 +28,7 @@ struct FolderSidebarSnapshotTests {
     @Test("Bokmål Retry fits at the minimum sidebar width beside Settings")
     func localizedRetryFits() async throws {
         let title = "Synkronisering avbrutt"
+        let minimumWidth = try #require(MailPaneColumnWidthPolicy.folderSidebar(platform: .macOS)?.minimum)
         var didRetry = false
         let notice = ImportProgressBannerPresentation(
             phase: .recoverableFailure, title: title, message: "Kvoten er midlertidig oppbrukt.",
@@ -49,11 +50,11 @@ struct FolderSidebarSnapshotTests {
             window.orderBack(nil)
             defer { window.close() }
             let retry = try await MailHostedControl.element(in: window, containing: "Prøv igjen", role: .button)
-            if width == 208 { #expect(retry.press()) }
-            return retry.width
+            if width == minimumWidth { #expect(retry.press()) }
+            return retry.frame.width
         }
         let wide = try await retryWidth(in: 380)
-        let narrow = try await retryWidth(in: 208)
+        let narrow = try await retryWidth(in: minimumWidth)
         #expect(wide > 0)
         #expect(narrow >= wide - 1)
         #expect(didRetry)

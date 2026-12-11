@@ -169,7 +169,8 @@ struct GoogleDriveSheetChrome<Content: View>: View {
             }
             .padding(BrevSpacing.md)
             BrevDivider()
-            content()
+            VStack(spacing: 0) { content() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 560, minHeight: 420)
         #endif

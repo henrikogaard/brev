@@ -20,7 +20,7 @@ import Testing
 struct MailHostedControl {
     private let object: AnyObject
 
-    var width: CGFloat { object.accessibilityFrame?().width ?? 0 }
+    var frame: CGRect { object.accessibilityFrame?() ?? .zero }
 
     func press() -> Bool { object.accessibilityPerformPress?() ?? false }
 
