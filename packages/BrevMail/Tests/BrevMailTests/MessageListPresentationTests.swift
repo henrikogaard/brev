@@ -180,11 +180,19 @@ struct MessageListPresentationTests {
             searchText: "",
             smartView: .flagged
         ) == MessageListStatus(
-            title: "No messages",
+            title: "No flagged messages",
             icon: "flag",
-            subtitle: "Flagged messages will appear here.",
+            subtitle: "Flag a message to find it here.",
             actionTitle: nil
         ))
+    }
+
+    @Test("the account Flagged folder uses the same empty state as the smart view")
+    func starredFolderEmptyState() {
+        #expect(MessageListPresentation.emptyStatus(searchText: "", folderRole: .starred)
+            == MessageListPresentation.emptyStatus(searchText: "", smartView: .flagged))
+        #expect(MessageListPresentation.emptyStatus(searchText: "train", folderRole: .starred)
+            == MessageListPresentation.emptyStatus(searchText: "train"))
     }
 
     @Test("saved searches get their own empty-state copy")

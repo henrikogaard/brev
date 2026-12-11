@@ -148,6 +148,8 @@ final class MailRootWatchdogStateBox {
 /// `syncProgress`, `importSyncHealth`, `rootStatus`, or `monitor.isOnline`
 /// re-evaluate only this banner strip rather than `BrevMailRootView`.
 struct MailRootTopChromeStatusRail: View {
+    var accountName: String?
+    var placesRetryInSidebar = false
     let statusBannerState: MailRootStatusBannerState
     let monitor: NetworkReachabilityMonitor
     let onRetryRootStatus: () -> Void
@@ -198,6 +200,12 @@ struct MailRootTopChromeStatusRail: View {
                 onDismiss: nil,
                 inset: isInsetBanner
             )
+        case .importProgress(let notice) where !isInsetBanner && notice.action == .retry:
+            if !placesRetryInSidebar {
+                MailSyncRetryNotice(notice: notice, accountName: accountName) { onImportBannerAction(.retry) }
+                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.vertical, BrevSpacing.xs)
+            }
         case .importProgress(let presentation):
             ImportProgressBanner(
                 presentation: presentation,
@@ -210,6 +218,36 @@ struct MailRootTopChromeStatusRail: View {
         case nil:
             EmptyView()
         }
+    }
+}
+
+/// A compact account status with a separate retry target and inspectable provider details.
+struct MailSyncRetryNotice: View {
+    let notice: ImportProgressBannerPresentation
+    let accountName: String?
+    let onRetry: () -> Void
+    @State private var showsDetails = false
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            Button {
+                showsDetails.toggle()
+            } label: {
+                Label(notice.title, systemImage: "exclamationmark.triangle")
+                    .lineLimit(1)
+            }
+            .popover(isPresented: $showsDetails) {
+                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                    Text(accountName ?? notice.title).brevFont(.headline)
+                    if let message = notice.message { Text(message).textSelection(.enabled) }
+                }
+                .padding()
+                .frame(idealWidth: 280)
+            }
+            Button(String(localized: "Retry", bundle: .module), action: onRetry)
+        }
+        .buttonStyle(.borderless)
+        .brevFont(.caption)
     }
 }
 

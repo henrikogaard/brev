@@ -44,6 +44,49 @@ struct HTMLBodyDocumentTests {
 
     #if os(macOS)
     @MainActor
+    @Test("WebKit keeps prose readable, code scrollable and receipt columns aligned")
+    func renderedReceiptAndCode() async throws {
+        let store = HTMLBodyWebViewStore()
+        let longLine = String(repeating: "0123456789", count: 24)
+        let html = """
+        <p id="intro">Order confirmation</p>
+        <table style="width:100%"><tr><th>Item</th><th>Total</th></tr>
+        <tr><td>Notebook</td><td id="total" align="right">42.00</td></tr></table>
+        <pre id="log"><code>  receipt    processed
+        \(longLine)</code></pre>
+        """
+        let host = NSHostingView(rootView: HTMLBodyWebView(
+            store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
+            fontFamily: .system, textSize: .medium, renderingMode: .dark, onOpenURL: { _ in }
+        ))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 880, height: 320),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        let check = """
+        (() => {
+          const log = document.getElementById('log');
+          if (!log || !log.clientWidth) return null;
+          return [document.getElementById('intro').clientWidth < document.body.clientWidth,
+                  log.scrollWidth > log.clientWidth && getComputedStyle(log).overflowX === 'auto',
+                  document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+                  getComputedStyle(document.getElementById('total')).textAlign.endsWith('right')];
+        })()
+        """
+        for _ in 0 ..< 200 {
+            if let checks = try? await store.webView.evaluateJavaScript(check) as? [Bool] {
+                #expect(checks == [true, true, true, true])
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("The receipt did not finish laying out in WebKit")
+    }
+
+    @MainActor
     @Test("replacing or remounting a reader displays the latest document", arguments: [false, true])
     func displaysReplacementDocument(remount: Bool) async throws {
         let store = HTMLBodyWebViewStore()

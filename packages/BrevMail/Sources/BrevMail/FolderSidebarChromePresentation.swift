@@ -477,6 +477,9 @@ struct FolderSidebarFooterIdentity: Equatable, Sendable {
 struct FolderSidebarFooter {
     let identity: FolderSidebarFooterIdentity?
     let status: FolderSidebarSyncStatus
+    var retryNotice: ImportProgressBannerPresentation?
+    var accountName: String?
+    var onRetry: (() -> Void)?
     let onOpenSettings: (() -> Void)?
 }
 

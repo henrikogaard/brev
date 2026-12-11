@@ -16,17 +16,10 @@ import Testing
 
 @Suite("Message list sender presentation")
 struct MessageListSenderPresentationTests {
-    @Test("sender identity stays bold for read and unread rows")
-    func senderIdentityStaysBold() {
-        #expect(MessageListSenderPresentation.fontWeight == .bold)
-    }
-
-    @Test("rows with an unread dot carry read state in the sender weight too")
-    func unreadDotRowsVarySenderWeight() {
-        #expect(MessageListSenderPresentation.fontWeight(isRead: false, usesUnreadDot: true) == .semibold)
-        #expect(MessageListSenderPresentation.fontWeight(isRead: true, usesUnreadDot: true) == .regular)
-        #expect(MessageListSenderPresentation.fontWeight(isRead: true, usesUnreadDot: false) == .bold)
-        #expect(MessageListSenderPresentation.fontWeight(isRead: false, usesUnreadDot: false) == .bold)
+    @Test("unread sender weight distinguishes unread messages")
+    func senderWeightTracksReadState() {
+        #expect(MessageListSenderPresentation.fontWeight(isRead: false) == .semibold)
+        #expect(MessageListSenderPresentation.fontWeight(isRead: true) == .regular)
     }
 
     @Test("compact rows keep the sender and subject while removing secondary metadata")

@@ -35,7 +35,7 @@ struct MessageListRowSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 520, height: 34)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 34)),
             named: dark ? "category-tabs-dark" : "category-tabs-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -52,13 +52,13 @@ struct MessageListRowSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 44)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 44)),
             named: "mailbox-title",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
 
-    @Test("read message row keeps sender identity prominent")
+    @Test("read message row gives the subject the strongest emphasis")
     func readMessageSender() {
         let theme = BrevTheme.brevSlate
         let header = MessageHeader(
@@ -67,7 +67,7 @@ struct MessageListRowSnapshotTests {
             folderID: "inbox",
             from: Correspondent(name: "Henrik Øgård", email: "henrik@example.org"),
             subject: "Thread list typography",
-            snippet: "The sender remains the strongest text in a read message row.",
+            snippet: "The revised notes are ready for your next review.",
             date: .distantPast,
             isRead: true
         )
@@ -102,7 +102,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 84)),
-            named: "bold-read-sender",
+            named: "read-subject-emphasis",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

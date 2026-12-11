@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On macOS, Flagged explains how to add the first message, Today owns the inbox overview, and selecting a sender in the reader opens their details. Subjects stand out when scanning a folder. Sync interruptions offer retry and provider details in the mailbox sidebar.
+- The reader gives preview-only messages an inline retry, shows link warnings in the selected app language, and keeps long lines of preformatted HTML inside a scrollable code block. HTML receipts use row separators and retain the sender’s column alignment.
+
 - Returning to a message during rapid navigation starts a fresh reader load. A late response from the first visit can no longer leave the reader showing only a snippet. The reader checks HTML for remote assets and trackers off the UI thread, and the blocked-image cache accounts for document size.
 - An arrival or deletion on the first page of a folder preserves overlapping pages already loaded. Refreshing a fully loaded folder can reveal older mail moved into it, and repeated deletions no longer leave gaps when scrolling. Bulk read and flag actions update the navigation list once per batch.
 - Gmail polls compare affected messages, and retention checks all folder policies in one pass. A late sync completion can no longer reconnect a disconnected account. Background notifications and silent push wakes use cached arrival watermarks, and live badge updates reuse counts from unaffected accounts.

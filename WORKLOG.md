@@ -9823,3 +9823,11 @@ buttons, and package-aware localization.
 - The full BrevMail job on b5622e6a reported three failed assertions under concurrent load. The body lookup fixture could complete before cancellation, the permit timeout could fire before the test cancelled its waiter, and triage could finish after its eight-second polling deadline.
 - The reader fixture now stays suspended until cancellation. The permit test waits for a queued waiter, checks cancellation directly and verifies that the queue drains. The triage test awaits the scheduled task before checking both the initial snippet summary and the coalesced full-body upgrade.
 - Mac mini, Xcode 27.2: all 19 tests across ThreadConversationRenderPoolTests and OnDeviceThreadTriageStoreTests passed, including the three CI failures. Repository format, strict lint, lint coverage and whitespace checks passed. The full BrevMail CI job reruns on the new head. No user-visible behavior changed.
+
+## 2026-12-11 — Agent — Desktop mailbox and reader
+
+- Scope the macOS digest to Today and show a single folder-specific empty state in Flagged. Preserve the saved inspector preference when the sender disappears, open sender details from the message header, and allow mailbox chat without a selection.
+- Give subjects priority over sender metadata. Move recoverable sync status and retry into the account sidebar, with provider details in a popover and a fallback when the sidebar is hidden. Keep reconnect and offline actions in the priority rail.
+- Simplify preview-only and message-security notices. Localize the displayed and destination domains in Bokmål, preserve receipt column alignment, and give prose and long code blocks separate width behavior.
+- Mac mini, macOS 27.0 and Xcode 27.2: the final run passed all 161 focused tests in 23 suites. Checked native reader and empty-state renders in light and dark. The WebKit fixture confirmed that long preformatted content scrolls within its block and that the receipt's right-aligned total stays aligned. BrevMail built for arm64 and x86_64 iOS Simulator. Format, strict lint, lint coverage and whitespace checks passed.
+- Used synthetic messages. Live-provider recovery and physical-device UI were outside this pass.

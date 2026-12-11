@@ -100,6 +100,17 @@
         }
       }
     },
+    "%@ uses an internationalized domain spelling. Check it carefully before opening.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bruker et internasjonalisert domenenavn. Sjekk stavemåten før du åpner lenken."
+          }
+        }
+      }
+    },
     "%@ uses encrypted-password challenge authentication, which Brev does not support yet. Change it to Password or App Password over TLS/STARTTLS before adding the account.": {
       "extractionState": "manual",
       "localizations": {
@@ -7504,6 +7515,17 @@
         }
       }
     },
+    "Flag a message to find it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flagg en melding for å finne den her."
+          }
+        }
+      }
+    },
     "Flagged": {
       "extractionState": "manual",
       "localizations": {
@@ -9186,6 +9208,28 @@
         }
       }
     },
+    "Link destination differs": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken går til et annet domene"
+          }
+        }
+      }
+    },
+    "Link uses a look-alike domain spelling": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken bruker et domenenavn som kan være forvekslingsbart"
+          }
+        }
+      }
+    },
     "List": {
       "extractionState": "manual",
       "localizations": {
@@ -10826,6 +10870,17 @@
         }
       }
     },
+    "No flagged messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen flaggede meldinger"
+          }
+        }
+      }
+    },
     "No folder selected": {
       "extractionState": "manual",
       "localizations": {
@@ -11377,6 +11432,17 @@
         }
       }
     },
+    "Open %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne %@"
+          }
+        }
+      }
+    },
     "Open Brev": {
       "extractionState": "manual",
       "localizations": {
@@ -11505,6 +11571,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Åpne innloggingslenke?"
+          }
+        }
+      }
+    },
+    "Open suspicious link?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne mistenkelig lenke?"
           }
         }
       }
@@ -12804,6 +12881,28 @@
         }
       }
     },
+    "Replies go somewhere else": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar sendes til en annen adresse"
+          }
+        }
+      }
+    },
+    "Replies would go to %@, not %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar sendes til %1$@ i stedet for %2$@."
+          }
+        }
+      }
+    },
     "Reply": {
       "extractionState": "manual",
       "localizations": {
@@ -14039,6 +14138,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Avsenderadresse: %@"
+          }
+        }
+      }
+    },
+    "Sender name and address differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avsendernavnet og adressen er ulike"
           }
         }
       }
@@ -15902,6 +16012,17 @@
         }
       }
     },
+    "The sender name mentions %@, but the message came from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avsendernavnet viser til %1$@, men meldingen kom fra %2$@."
+          }
+        }
+      }
+    },
     "The sender’s domain could not be verified": {
       "extractionState": "manual",
       "localizations": {
@@ -16136,6 +16257,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dette er en gjentakende hendelse. Endringen kan gjelde hele serien eller starte en ny serie fra denne datoen."
+          }
+        }
+      }
+    },
+    "This link is shown as %@, but it opens %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken vises som %1$@, men åpner %2$@."
+          }
+        }
+      }
+    },
+    "This link opens %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken åpner %@."
           }
         }
       }

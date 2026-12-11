@@ -31,12 +31,6 @@ struct MessageSecurityAnalysis: Equatable, Sendable {
         !warnings.isEmpty || !linkWarnings.isEmpty
     }
 
-    var summary: String? {
-        hasWarnings
-            ? "Sender or link details look unusual. Check the highlighted details before trusting this message."
-            : nil
-    }
-
     func warning(for url: URL) -> MessageSecurityLinkWarning? {
         linkWarnings.first { $0.matches(url) }
     }
@@ -67,23 +61,29 @@ struct MessageSecurityLinkWarning: Equatable, Sendable {
     let reason: MessageSecurityLinkWarningReason
 
     var confirmationTitle: String {
-        "Open suspicious link?"
+        String(localized: "Open suspicious link?", bundle: .module)
     }
 
     var confirmationMessage: String {
         switch reason {
         case .deceptiveText:
             if let displayedHost {
-                return "This link is shown as \(displayedHost), but it opens \(destinationHost)."
+                return String(
+                    localized: "This link is shown as \(displayedHost), but it opens \(destinationHost).",
+                    bundle: .module
+                )
             }
-            return "This link opens \(destinationHost)."
+            return String(localized: "This link opens \(destinationHost).", bundle: .module)
         case .internationalizedDomain:
-            return "\(destinationHost) uses an internationalized domain spelling. Check it carefully before opening."
+            return String(
+                localized: "\(destinationHost) uses an internationalized domain spelling. Check it carefully before opening.",
+                bundle: .module
+            )
         }
     }
 
     var openButtonTitle: String {
-        "Open \(destinationHost)"
+        String(localized: "Open \(destinationHost)", bundle: .module)
     }
 
     func matches(_ other: URL) -> Bool {
@@ -171,8 +171,11 @@ enum MessageSecurityWarningPolicy {
                 displayedDomain: displayedDomain,
                 senderDomain: senderDomain
             ),
-            title: "Sender name and address differ",
-            message: "The sender name mentions \(displayedDomain), but the message came from \(senderDomain)."
+            title: String(localized: "Sender name and address differ", bundle: .module),
+            message: String(
+                localized: "The sender name mentions \(displayedDomain), but the message came from \(senderDomain).",
+                bundle: .module
+            )
         )
     }
 
@@ -191,8 +194,8 @@ enum MessageSecurityWarningPolicy {
                 senderDomain: senderDomain,
                 replyToDomain: replyToDomain
             ),
-            title: "Replies go somewhere else",
-            message: "Replies would go to \(replyToDomain), not \(senderDomain)."
+            title: String(localized: "Replies go somewhere else", bundle: .module),
+            message: String(localized: "Replies would go to \(replyToDomain), not \(senderDomain).", bundle: .module)
         )
     }
 
@@ -232,13 +235,13 @@ enum MessageSecurityWarningPolicy {
                     displayedDomain: linkWarning.displayedHost ?? "unknown",
                     destinationDomain: linkWarning.destinationHost
                 ),
-                title: "Link destination differs",
+                title: String(localized: "Link destination differs", bundle: .module),
                 message: linkWarning.confirmationMessage
             )
         case .internationalizedDomain:
             return MessageSecurityWarning(
                 kind: .internationalizedLink(destinationDomain: linkWarning.destinationHost),
-                title: "Link uses a look-alike domain spelling",
+                title: String(localized: "Link uses a look-alike domain spelling", bundle: .module),
                 message: linkWarning.confirmationMessage
             )
         }

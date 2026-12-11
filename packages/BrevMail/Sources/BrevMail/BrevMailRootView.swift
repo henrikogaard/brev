@@ -253,6 +253,29 @@ public struct BrevMailRootView: View {
     /// restored window frame (see `brevRestoresWindowFrame`).
     @AppStorage("mail.aiSidebar.presented")
     private var isMailContextColumnPresented = false
+    #if os(macOS)
+    @SceneStorage("mail.context.tab") private var mailContextTab = MailContextColumnTab.sender
+
+    private var showsMailInspector: Bool {
+        MailContextColumnVisibility.isPresented(
+            requested: isMailContextColumnPresented,
+            showsChat: mailContextTab == .chat,
+            hasMessage: navigation.selectedMessageID != nil
+        )
+    }
+
+    private func setMailInspector(_ presented: Bool) {
+        // SwiftUI can echo the derived close when the selected sender disappears.
+        guard presented != showsMailInspector else { return }
+        if presented, navigation.selectedMessageID == nil { mailContextTab = .chat }
+        isMailContextColumnPresented = presented
+    }
+
+    private func toggleMailInspector() {
+        setMailInspector(!showsMailInspector)
+    }
+    #endif
+
     /// User's explicit open/close of the in-pane macOS list search bar. The
     /// rendered state also accounts for an active query via
     /// `MessageListSearchExpansionPolicy.isSearchBarVisible`.
@@ -813,7 +836,14 @@ public struct BrevMailRootView: View {
     /// The status rail rendered inside its own child view so transitions and
     /// sync-progress ticks remain isolated from the 3-pane split hierarchy.
     private var animatedTopChromeStatusRail: some View {
-        MailRootTopChromeStatusRail(
+        #if os(macOS)
+        let placesRetryInSidebar = !isMailSidebarHidden && triageSession == nil
+        #else
+        let placesRetryInSidebar = false
+        #endif
+        return MailRootTopChromeStatusRail(
+            accountName: selectedSourceSection?.mailbox.email,
+            placesRetryInSidebar: placesRetryInSidebar,
             statusBannerState: statusBannerState,
             monitor: monitor,
             onRetryRootStatus: {
@@ -1433,9 +1463,13 @@ public struct BrevMailRootView: View {
     #endif
 
     private var mailContextCommandAction: MailContextColumnAction {
+        #if os(macOS)
+        MailContextColumnAction(isPresented: showsMailInspector, action: toggleMailInspector)
+        #else
         MailContextColumnAction(isPresented: isMailContextColumnPresented) {
             isMailContextColumnPresented.toggle()
         }
+        #endif
     }
 
     private var mailTriageAction: MailTriageAction {
@@ -1995,7 +2029,9 @@ public struct BrevMailRootView: View {
                 #if os(macOS)
                 mailSplitView
                     .modifier(MailContextInspectorModifier(
-                        isPresented: $isMailContextColumnPresented,
+                        isPresented: Binding(get: { showsMailInspector }, set: setMailInspector),
+                        selectedTab: $mailContextTab,
+                        onToggle: toggleMailInspector,
                         platform: mailPanePlatform,
                         selectedHeader: { navigation.selectedHeader },
                         sourceID: navigation.selectedSourceID,
@@ -2014,6 +2050,10 @@ public struct BrevMailRootView: View {
                         onOpenSettings: onOpenSettings,
                         contactActions: senderContactActions
                     ))
+                    .environment(\.openReaderSender, OpenReaderSenderAction {
+                        mailContextTab = .sender
+                        isMailContextColumnPresented = true
+                    })
                 #else
                 mailSplitView
                 #endif
@@ -2148,6 +2188,9 @@ public struct BrevMailRootView: View {
             footer: FolderSidebarFooter(
                 identity: FolderSidebarFooterIdentity(accounts: backends.map(\.account)),
                 status: sidebarSyncStatus,
+                retryNotice: sidebarRetryNotice,
+                accountName: selectedSourceSection?.mailbox.email,
+                onRetry: { Task { await runImportBannerAction(.retry) } },
                 onOpenSettings: onOpenSettings
             )
         )
@@ -2475,7 +2518,13 @@ public struct BrevMailRootView: View {
                   !navigation.isAwaitingFolderHeaders,
                   hasValidSelectedSourceBackend,
                   !sidebarSourceSections.isEmpty {
-            todayPage
+            if navigation.isTodaySmartViewSelected {
+                todayPage
+            } else if navigation.hasCurrentFolderHeaders {
+                readingPaneContent()
+            } else {
+                Color.clear
+            }
         } else {
             readingPaneContent()
         }
@@ -2512,7 +2561,7 @@ public struct BrevMailRootView: View {
         }
     }
 
-    /// The empty reader shows what needs you instead of a placeholder (#292).
+    /// The Today smart view shows the digest until a message is selected.
     private var todayPage: some View {
         let sections = sidebarSourceSections
         let refreshKey = Self.todayRefreshKey(sections)
@@ -3129,7 +3178,7 @@ public struct BrevMailRootView: View {
                     canFollowUp: navigation.presentedSheet == nil,
                     canMove: !folders.isEmpty && !isMessageWorkBlocked,
                     usesExternalSettingsWindow: onOpenSettings != nil,
-                    isMailContextPresented: isMailContextColumnPresented
+                    isMailContextPresented: showsMailInspector
                 ),
                 actions: BrevMailNativeToolbarActions(
                     compose: {
@@ -3171,15 +3220,25 @@ public struct BrevMailRootView: View {
                     settings: {
                         presentSettings()
                     },
-                    toggleMailContext: {
-                        isMailContextColumnPresented.toggle()
-                    }
+                    toggleMailContext: toggleMailInspector
                 )
             )
             .frame(width: 0, height: 0)
         }
         #endif
     }
+
+    #if os(macOS)
+    private var sidebarRetryNotice: ImportProgressBannerPresentation? {
+        guard case .importProgress(let notice) = MailRootChromeStatusPolicy.resolve(
+            rootStatus: rootStatus,
+            isOnline: monitor.isOnline,
+            importHealth: importSyncHealth,
+            folderSyncProgress: syncProgress
+        ), notice.action == .retry else { return nil }
+        return notice
+    }
+    #endif
 
     private var sidebarSyncStatus: FolderSidebarSyncStatus {
         FolderSidebarSyncStatus(
