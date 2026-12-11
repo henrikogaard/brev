@@ -812,6 +812,11 @@ public final class OnDeviceThreadTriageStore {
         }
     }
 
+    /// Awaits the currently scheduled pass, including its coalesced body upgrade, for one thread.
+    func waitForScheduledTriage(ownerID: String, key: String) async {
+        await activeTasksByOwner[ownerID]?[key]?.task.value
+    }
+
     /// Enqueues a bounded window of visible threads for one viewport owner for background on-device triage.
     public func scheduleVisibleThreads(
         ownerID: String = "default",

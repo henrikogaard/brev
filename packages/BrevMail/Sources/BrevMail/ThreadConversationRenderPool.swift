@@ -57,6 +57,9 @@ final class ThreadConversationRenderPool {
     /// Number of stores currently tracked by the pool (testing hook).
     var pooledStoreCount: Int { stores.count }
 
+    /// Number of callers currently suspended waiting for a body-load permit.
+    var waitingBodyLoadCount: Int { bodyLoadWaiters.count }
+
     /// Returns the pooled store for `messageID`, evicting and releasing the
     /// least-recently-used slot once the pool is full. The returned store
     /// belongs to the caller; eviction only drops the pool's own reference,
