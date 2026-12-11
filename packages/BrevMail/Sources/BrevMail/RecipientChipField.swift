@@ -32,6 +32,7 @@ struct RecipientChipField<Accessory: View>: View {
     @Binding var recipients: [String]
     @Binding var inputText: String
     let suggestions: [RecipientAutocompleteSuggestion]
+    private let suggestionInput: String
     let onInputTextChanged: (String) -> Void
     let onSuggestionSelected: (RecipientAutocompleteSuggestion) -> Void
     let trailingAccessory: Accessory
@@ -68,6 +69,7 @@ struct RecipientChipField<Accessory: View>: View {
         self.label = label
         self.labelWidth = labelWidth
         self.suggestions = suggestions
+        suggestionInput = inputText.wrappedValue
         self.onInputTextChanged = onInputTextChanged
         self.onSuggestionSelected = onSuggestionSelected
         self.trailingAccessory = trailingAccessory()
@@ -287,7 +289,7 @@ struct RecipientChipField<Accessory: View>: View {
     }
 
     private func moveHighlight(by offset: Int) -> KeyPress.Result {
-        guard isFocused, !suggestionsDismissed, !suggestions.isEmpty else { return .ignored }
+        guard suggestionInput == inputText, isFocused, !suggestionsDismissed, !suggestions.isEmpty else { return .ignored }
         let rows = displayedSuggestions
         let current = rows.firstIndex { $0.email.lowercased() == highlightedSuggestion?.email.lowercased() }
         let next = current.map { min(max(0, $0 + offset), rows.count - 1) }
@@ -296,6 +298,7 @@ struct RecipientChipField<Accessory: View>: View {
     }
 
     private func selectSuggestion(_ suggestion: RecipientAutocompleteSuggestion) {
+        guard suggestionInput == inputText else { return }
         if !recipients.contains(where: { $0.caseInsensitiveCompare(suggestion.email) == .orderedSame }) {
             recipients.append(suggestion.email)
         }

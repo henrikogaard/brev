@@ -173,11 +173,13 @@ struct AttachmentSearchPresentationTests {
             contentIndexState: .notIndexed
         )
 
+        var otherAccount = contentHit
+        otherAccount.sourceID = MailSourceID(accountID: "other", mailboxID: "inbox")
         let rows = AttachmentSearchPresentation.rows(
-            records: [contentHit, miss],
+            records: [contentHit, miss, otherAccount],
             filter: AttachmentSearchFilter(
                 query: "quarterly",
-                attachmentContentMessageIDs: ["content-hit"]
+                attachmentContentMessageIDs: [contentHit.sourceMessageID]
             )
         )
 

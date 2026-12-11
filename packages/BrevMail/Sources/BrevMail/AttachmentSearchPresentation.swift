@@ -33,7 +33,7 @@ struct AttachmentSearchFilter: Equatable, Sendable {
     var endDate: Date?
     /// Messages whose indexed attachment content matched `query` (ADR-0078).
     /// Populated by the view, not by filter controls.
-    var attachmentContentMessageIDs: Set<MessageHeader.ID>
+    var attachmentContentMessageIDs: Set<SourceMessageID>
 
     init(
         query: String = "",
@@ -42,7 +42,7 @@ struct AttachmentSearchFilter: Equatable, Sendable {
         folderID: Folder.ID? = nil,
         startDate: Date? = nil,
         endDate: Date? = nil,
-        attachmentContentMessageIDs: Set<MessageHeader.ID> = []
+        attachmentContentMessageIDs: Set<SourceMessageID> = []
     ) {
         self.query = query
         self.fileType = fileType
@@ -66,6 +66,7 @@ enum AttachmentSearchContentIndexState: Equatable, Sendable {
 }
 
 struct AttachmentSearchRecord: Equatable, Sendable {
+    var sourceMessageID: SourceMessageID { SourceMessageID(sourceID: sourceID, messageID: header.id) }
     var sourceID: MailSourceID
     var sourceName: String
     var header: MessageHeader
@@ -168,7 +169,7 @@ enum AttachmentSearchPresentation {
 
         return haystacks.contains { value in
             value.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        } || filter.attachmentContentMessageIDs.contains(record.header.id)
+        } || filter.attachmentContentMessageIDs.contains(record.sourceMessageID)
     }
 
     private static func row(for record: AttachmentSearchRecord) -> AttachmentSearchRow {

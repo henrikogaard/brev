@@ -24,15 +24,15 @@ protocol AttachmentSearchRecordProviding: Sendable {
     /// providers without an attachment index.
     func attachmentContentMatchedMessageIDs(
         query: String,
-        candidateMessageIDs: [MessageHeader.ID]
-    ) async -> Set<MessageHeader.ID>
+        candidateMessageIDs: [SourceMessageID]
+    ) async -> Set<SourceMessageID>
 }
 
 extension AttachmentSearchRecordProviding {
     func attachmentContentMatchedMessageIDs(
         query: String,
-        candidateMessageIDs: [MessageHeader.ID]
-    ) async -> Set<MessageHeader.ID> {
+        candidateMessageIDs: [SourceMessageID]
+    ) async -> Set<SourceMessageID> {
         _ = query
         _ = candidateMessageIDs
         return []

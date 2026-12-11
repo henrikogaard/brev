@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Compose only offers addresses for the current input and sender. Attachment content searches keep accounts separate even when two messages have the same local ID.
+- Keyboard navigation reuses the folder index. Incoming search pages retain the open conversation in a single update.
+
 - Stepping through mail with the Sender inspector open avoids refreshing the whole window. Compose keeps recipient suggestions steady as contacts arrive. Today opens the chosen conversation once after its full list closes, even on a double-click, and Retry stays readable in narrow mailboxes.
 - Receipt headings follow their column alignment. An unavailable staged Drive file asks for a fresh save and keeps the sheet title at the top. IMAP Subscriptions scans each account cache once per lookup.
 

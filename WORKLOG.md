@@ -9858,3 +9858,8 @@ buttons, and package-aware localization.
 - Keep the Drive sheet header at the top and center short content in the space below it. Check the Bokmål Retry control at the sidebar width policy's actual 180-point minimum.
 - The macOS 26 visual-review job now verifies the hosted Today and sidebar controls and all five attachment snapshots. It publishes candidate images for inspection alongside the reader and row evidence.
 - On the Mac mini (macOS 27.0, Xcode 27.2), 22 affected tests and a broader run of 156 tests in 17 suites passed. Inspected the rendered Drive sheet and built BrevMail for arm64 and x86_64 iOS Simulator. Format, strict lint, lint coverage, actionlint and whitespace checks passed. The new macOS 26 verification runs on GitHub Actions.
+
+## 2026-12-11 — Agent — PR #431 selection and source isolation
+
+- Restrict visible and actionable suggestions to their input, source and field. Group local attachment-content lookups by source and isolate the state of saved searches. Step through loaded headers by index and publish retained search context atomically.
+- On the Mac mini, the previous code failed the cross-account attachment and end-of-list selection tests. With these changes, 79 tests passed in seven suites, including the hosted attachment snapshots and autocomplete policies. Strict lint, formatting and whitespace checks passed. Live accounts and physical devices were not used. The broader reader and refresh changes follow on a dependent branch.

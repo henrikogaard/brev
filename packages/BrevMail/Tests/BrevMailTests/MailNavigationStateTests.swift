@@ -454,8 +454,10 @@ struct MailNavigationStateTests {
             currentFolderHeaders: [first, second]
         )
 
+        let before = state.readerSelectionRevision
         state.selectPreviousHeader()
         #expect(state.selectedMessageID == first.id)
+        #expect(state.readerSelectionRevision == before)
 
         state.selectedMessageID = second.id
         state.selectNextHeader()

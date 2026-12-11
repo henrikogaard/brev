@@ -121,7 +121,7 @@ struct AllAttachmentsView: View {
                 applied.attachmentContentMessageIDs = await provider
                     .attachmentContentMatchedMessageIDs(
                         query: query,
-                        candidateMessageIDs: records.map(\.header.id)
+                        candidateMessageIDs: records.map(\.sourceMessageID)
                     )
             }
             guard !Task.isCancelled, requested == filter else { return }

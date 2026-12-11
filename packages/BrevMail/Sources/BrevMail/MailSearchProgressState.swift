@@ -184,10 +184,15 @@ enum MailSearchExecution {
 extension MailNavigationState {
     /// Keeps the open reader stable until the search has definitive final coverage.
     func installPartialSearchHeaders(_ headers: [MessageHeader]) {
-        let selected = selectedMessageID.flatMap { id in currentFolderHeaders.first { $0.id == id } }
-        let retained = selected.map { selected in currentFolderHeaders.filter { $0.threadID == selected.threadID } } ?? []
-        currentFolderHeaders = headers
-        let included = Set(headers.map(\.id))
-        currentFolderHeaders.append(contentsOf: retained.filter { !included.contains($0.id) })
+        guard !currentFolderHeaders.sharesRetainedBuffer(with: headers) else { return }
+        var merged = headers
+        if let selectedHeader {
+            let included = Set(headers.map(\.id))
+            merged.append(contentsOf: currentFolderHeaders.lazy.filter {
+                $0.threadID == selectedHeader.threadID && !included.contains($0.id)
+            })
+        }
+        // Publish once so observers never see the retained thread disappear between pages.
+        currentFolderHeaders = merged
     }
 }

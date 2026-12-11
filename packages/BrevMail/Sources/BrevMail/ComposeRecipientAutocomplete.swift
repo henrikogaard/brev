@@ -51,6 +51,16 @@ enum ComposeRecipientField: Hashable {
     case bcc
 }
 
+/// Rows are interactive only while the field still represents the lookup that produced them.
+struct RecipientSuggestionBatch {
+    let request: ContactLookupQuery
+    let rows: [RecipientAutocompleteSuggestion]
+
+    func visible(input: String, sourceID: MailSourceID) -> [RecipientAutocompleteSuggestion] {
+        ComposeRecipientAutocomplete.query(text: input, sourceID: sourceID) == request ? rows : []
+    }
+}
+
 enum ComposeRecipientAutocomplete {
     static let minimumQueryLength = 2
     static let maxSuggestions = 8

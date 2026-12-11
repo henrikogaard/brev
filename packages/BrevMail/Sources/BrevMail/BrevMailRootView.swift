@@ -2876,24 +2876,17 @@ public struct BrevMailRootView: View {
     /// Local attachment-content lookup for the All Attachments query field
     /// (ADR-0078 §5). Queries only backends advertising `.localAttachmentIndex`
     /// and only over rows already on device; nil when no backend qualifies.
-    private func attachmentContentMatcher() -> (
-        @Sendable (String, [MessageHeader.ID]) async -> [MessageHeader.ID: String]
-    )? {
-        let indexingBackends = backends.filter {
-            $0.extendedCapabilities.contains(.localAttachmentIndex)
-        }
+    private func attachmentContentMatcher() -> CachedAttachmentSearchRecordProvider.ContentMatcher? {
+        let indexingBackends = backends.filter { $0.extendedCapabilities.contains(.localAttachmentIndex) }
         guard !indexingBackends.isEmpty else { return nil }
-        return { query, messageIDs in
-            var result: [MessageHeader.ID: String] = [:]
-            for backend in indexingBackends {
-                let names = await backend.matchedAttachmentNames(
-                    matching: SearchQuery(text: query, execution: .cacheOnly),
-                    account: backend.account,
-                    messageIDs: messageIDs
-                )
-                result.merge(names) { _, new in new }
-            }
-            return result
+        return { query, source, messageIDs in
+            guard let backend = indexingBackends.first(where: { $0.account.id == source.accountID }) else { return [] }
+            let names = await backend.matchedAttachmentNames(
+                matching: SearchQuery(text: query, execution: .cacheOnly),
+                account: backend.account,
+                messageIDs: messageIDs
+            )
+            return Set(names.keys)
         }
     }
 
@@ -2920,6 +2913,7 @@ public struct BrevMailRootView: View {
                 ),
                 onOpen: { route in openAttachmentRoute(route) }
             )
+            .id(mailbox.id)
         case .messageSearch:
             UnifiedInboxListView(
                 navigation: navigation,

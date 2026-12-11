@@ -31,12 +31,18 @@ struct ComposeRecipientAutocompleteTests {
                                                             candidates: candidates, recipients: recipients, isFinal: final)?
                 .map(\.email)
         }
+        let batch = RecipientSuggestionBatch(
+            request: request, rows: ComposeRecipientAutocomplete.suggestions(from: [ada], existingRecipients: [])
+        )
+        #expect(batch.visible(input: "ad", sourceID: source).count == 1)
+        #expect(batch.visible(input: "bo", sourceID: source).isEmpty)
+        #expect(batch.visible(input: "ad", sourceID: other).isEmpty)
         #expect(update("ad", source, []) == nil)
         #expect(update("ad", source, [ada]) == ["ada@example.org"])
         #expect(update("", source, [ada], final: true) == nil)
         #expect(update("ada", source, [ada], final: true) == nil)
         #expect(update("ad", other, [ada], final: true) == nil)
-        #expect(update("ad", source, [ada], recipients: ["ADA@example.org"], final: true) == [])
+        #expect(update("ad", source, [ada], recipients: ["ADA@example.org"], final: true)?.isEmpty == true)
     }
 
     @Test("short queries do not trigger lookup")

@@ -301,7 +301,7 @@ public struct ComposeView: View {
     @State private var toInputText = ""
     @State private var ccInputText = ""
     @State private var bccInputText = ""
-    @State private var recipientSuggestions: [ComposeRecipientField: [RecipientAutocompleteSuggestion]] = [:]
+    @State private var recipientSuggestions: [ComposeRecipientField: RecipientSuggestionBatch] = [:]
     @State private var recipientLookupTasks: [ComposeRecipientField: Task<Void, Never>] = [:]
     @State private var showCc = false
     @State private var showBcc = false
@@ -2606,12 +2606,17 @@ public struct ComposeView: View {
     }
 
     private func suggestions(for field: ComposeRecipientField) -> [RecipientAutocompleteSuggestion] {
-        recipientSuggestions[field] ?? []
+        let input = switch field {
+        case .to: toInputText
+        case .cc: ccInputText
+        case .bcc: bccInputText
+        }
+        return recipientSuggestions[field]?.visible(input: input, sourceID: activeComposeSourceID) ?? []
     }
 
     private func clearRecipientSuggestions(for field: ComposeRecipientField) {
         recipientLookupTasks.removeValue(forKey: field)?.cancel()
-        recipientSuggestions[field] = []
+        recipientSuggestions[field] = nil
     }
 
     private func updateRecipientSuggestions(for field: ComposeRecipientField, query: String) {
@@ -2647,7 +2652,7 @@ public struct ComposeView: View {
                         for: lookupQuery, input: liveInput, sourceID: activeComposeSourceID,
                         candidates: candidates, recipients: recipients(for: field), isFinal: isFinal
                     ) else { return }
-                    recipientSuggestions[field] = rows
+                    recipientSuggestions[field] = RecipientSuggestionBatch(request: lookupQuery, rows: rows)
                 }
                 var candidates = recentRecipients.map { recipient in
                     RecipientAutocompleteCandidate(
