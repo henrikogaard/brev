@@ -163,6 +163,14 @@ struct AIProviderPresetsAndMemorySettingsTests {
         noQueryDraft.updateEndpointURLString("https://example.org/v1")
         #expect(!noQueryDraft.matchesModelDiscoveryBinding(tenantABinding))
 
+        // Percent-encoded '?' in the path (/v1%3Ftenant=A) must NOT collide with a real query (/v1?tenant=A).
+        var encodedPathDraft = tenantADraft
+        encodedPathDraft.updateEndpointURLString("https://example.org/v1%3Ftenant=A")
+        let encodedPathBinding = try #require(encodedPathDraft.modelDiscoveryBinding())
+        #expect(encodedPathBinding != tenantABinding)
+        #expect(!encodedPathDraft.matchesModelDiscoveryBinding(tenantABinding))
+        #expect(!tenantADraft.matchesModelDiscoveryBinding(encodedPathBinding))
+
         // Switching to a different provider ID invalidates the binding.
         var otherDraft = AIProviderSettingsDraft.new(kind: .openAIResponses)
         otherDraft.id = AIProviderID("different-provider")

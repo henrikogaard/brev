@@ -142,14 +142,19 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         modelDiscoveryBinding() == binding
     }
 
-    /// Normalizes a URL to `scheme://host:port[/trimmed-path][?query]` for model-discovery binding.
+    /// Normalizes a URL to a collision-free identity using `URLComponents`
+    /// (`scheme://host:port` + `percentEncodedPath` with trailing `/` trimmed + optional `?percentEncodedQuery`)
+    /// so encoded path characters like `/v1%3Ftenant=A` and real queries like `/v1?tenant=A` never collide.
     static func normalizedEndpointIdentity(url: URL) -> String? {
-        guard let origin = normalizedOrigin(url: url) else { return nil }
-        let trimmedPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let base = trimmedPath.isEmpty ? origin : "\(origin)/\(trimmedPath)"
-        if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery,
-           !query.isEmpty {
-            return "\(base)?\(query)"
+        guard let origin = normalizedOrigin(url: url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else {
+            return nil
+        }
+        let trimmedEncodedPath = components.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let base = trimmedEncodedPath.isEmpty ? origin : "\(origin)/\(trimmedEncodedPath)"
+        if let encodedQuery = components.percentEncodedQuery, !encodedQuery.isEmpty {
+            return "\(base)?\(encodedQuery)"
         }
         return base
     }
