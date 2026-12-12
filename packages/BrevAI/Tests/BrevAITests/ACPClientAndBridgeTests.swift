@@ -525,6 +525,72 @@ struct ACPClientAndBridgeTests {
         #expect(hungTransport.sessionCreationCount == 2)
         await hungClient.close()
     }
+
+    @Test(
+        "ACPAgentBackend partitions external sessions per account/scope and invalidates affected account sessions on consent change"
+    )
+    func sessionPartitioningAndConsentInvalidation() async throws {
+        let transport = SerializedConcurrencyTransport()
+        let client = ACPClient(transport: transport)
+        let mcpProviderCalled = AccountRecorder()
+        let backend = ACPAgentBackend(
+            identifier: "acp-partitioned",
+            displayName: "Partitioned Harness",
+            client: client,
+            sessionCWD: "/tmp/scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock"),
+            sessionMCPServerProvider: { accountID in
+                await mcpProviderCalled.record(accountID ?? "nil")
+                return ACPMCPServerSpec(
+                    name: "brev-mcp",
+                    command: "/bin/brev-mcp",
+                    args: ["--socket", "/tmp/m.sock", "--session-token", "tok-\(accountID ?? "none")"]
+                )
+            }
+        )
+
+        // Account A creates session 1; Account B creates separate session 2.
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Account A turn 1")],
+            sessionPartitionKey: "account|acc-a#0",
+            sessionAccountID: "acc-a"
+        )) {}
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Account B turn 1")],
+            sessionPartitionKey: "account|acc-b#0",
+            sessionAccountID: "acc-b"
+        )) {}
+        // Reusing Account A's same partition reuses session 1 (no extra session/new).
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Account A turn 2")],
+            sessionPartitionKey: "account|acc-a#0",
+            sessionAccountID: "acc-a"
+        )) {}
+        #expect(transport.counts().newSession == 2)
+
+        // Invalidating Account A forces a fresh session for Account A while leaving Account B intact.
+        await backend.invalidateSessions(forAccountID: "acc-a")
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Account B turn 2")],
+            sessionPartitionKey: "account|acc-b#0",
+            sessionAccountID: "acc-b"
+        )) {}
+        #expect(transport.counts().newSession == 2)
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Account A turn 3")],
+            sessionPartitionKey: "account|acc-a#0",
+            sessionAccountID: "acc-a"
+        )) {}
+        #expect(transport.counts().newSession == 3)
+        let recordedAccounts = await mcpProviderCalled.accounts
+        #expect(recordedAccounts == ["acc-a", "acc-b", "acc-a"])
+        await client.close()
+    }
+}
+
+private actor AccountRecorder {
+    private(set) var accounts: [String] = []
+    func record(_ accountID: String) { accounts.append(accountID) }
 }
 
 private final class CancelContaminationTransport: ACPTransport, @unchecked Sendable {
@@ -685,9 +751,14 @@ private final class SerializedConcurrencyTransport: ACPTransport, @unchecked Sen
             try? await Task.sleep(for: .milliseconds(25))
             emit(["jsonrpc": "2.0", "id": id as Any, "result": ["protocolVersion": 1]])
         case "session/new":
-            lock.withLock { newSessionCount += 1 }
-            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["sessionId": "sess-shared"]])
+            let sessionNumber = lock.withLock { () -> Int in
+                newSessionCount += 1
+                return newSessionCount
+            }
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["sessionId": "sess-\(sessionNumber)"]])
         case "session/prompt":
+            let params = obj["params"] as? [String: Any]
+            let targetSession = params?["sessionId"] as? String ?? "sess-1"
             let turnIndex = lock.withLock { () -> Int in
                 promptCount += 1
                 return promptCount
@@ -697,7 +768,7 @@ private final class SerializedConcurrencyTransport: ACPTransport, @unchecked Sen
                 "jsonrpc": "2.0",
                 "method": "session/update",
                 "params": [
-                    "sessionId": "sess-shared",
+                    "sessionId": targetSession,
                     "update": [
                         "sessionUpdate": "agent_message_chunk",
                         "content": ["type": "text", "text": "Reply-\(turnIndex)"],

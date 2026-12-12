@@ -97,9 +97,23 @@ enum BrevMCPHelperCLI {
         return String(format: "%06x", hash & 0x00FF_FFFF)
     }
 
+    static func resolveSessionToken(arguments: [String] = CommandLine.arguments) -> String? {
+        if let index = arguments.firstIndex(of: "--session-token"), index + 1 < arguments.count {
+            let value = arguments[index + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+        if let env = ProcessInfo.processInfo.environment["BREV_MCP_SESSION_TOKEN"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !env.isEmpty {
+            return env
+        }
+        return nil
+    }
+
     static func run() {
         #if os(macOS)
         let socketPath = resolveSocketPath()
+        let sessionToken = resolveSessionToken()
         let stdinHandle = FileHandle.standardInput
         let stdoutHandle = FileHandle.standardOutput
         var persistentFD: Int32 = -1
@@ -116,7 +130,8 @@ enum BrevMCPHelperCLI {
                 pending.removeSubrange(0 ... newlineIndex)
                 guard !lineData.isEmpty else { continue }
 
-                if let response = forwardLine(lineData, toSocketPath: socketPath, persistentFD: &persistentFD) {
+                let stampedLine = stampSessionToken(sessionToken, onto: lineData)
+                if let response = forwardLine(stampedLine, toSocketPath: socketPath, persistentFD: &persistentFD) {
                     stdoutHandle.write(response)
                     if response.last != 0x0A {
                         stdoutHandle.write(Data([0x0A]))
@@ -125,6 +140,15 @@ enum BrevMCPHelperCLI {
             }
         }
         #endif
+    }
+
+    private static func stampSessionToken(_ token: String?, onto lineData: Data) -> Data {
+        guard let token, !token.isEmpty else { return lineData }
+        guard var object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
+            return lineData
+        }
+        object["_brevSessionToken"] = token
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? lineData
     }
 
     #if os(macOS)
