@@ -121,12 +121,13 @@ public final class AppSession {
     #if os(macOS)
     /// App-sandbox-safe reverse-mux Unix domain socket host for `brev-agent-bridge` (Slice 5).
     /// Inert until explicitly started by the user's Local CLI Agents workflow.
-    public let acpBridgeHost = ACPBridgeHost()
+    public private(set) var acpBridgeHost = ACPBridgeHost()
     private var activeACPClient: ACPClient?
     private var activeACPSessionID: String?
     private var activeACPHarnessID: String?
     private var activeACPBackend: ACPAgentBackend?
     private var acpBridgeHandlersRegistered = false
+    private var lastObservedAgentAccessSettings: AgentAccessSettings?
 
     /// Sweeps unlocked/abandoned private local-AI prompt temp directories on macOS launch (#304).
     public static func cleanupAbandonedLocalAIPromptFiles() {
@@ -211,6 +212,7 @@ public final class AppSession {
     /// calls `start(interval:)` with the configured fetch interval.
     public let pimSyncScheduler: PIMSyncScheduler
     private let themeDefaults: UserDefaults
+    private let aiSettingsDefaults: UserDefaults
 
     public struct LoginResult {
         public let backend: any MailBackend
@@ -549,8 +551,10 @@ public final class AppSession {
         pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in },
         backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
         spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer(),
-        agentMemoryStore: AgentMemoryStore? = nil
+        agentMemoryStore: AgentMemoryStore? = nil,
+        aiSettingsDefaults: UserDefaults = .standard
     ) {
+        self.aiSettingsDefaults = aiSettingsDefaults
         let useIsolatedMemory = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
         self.agentMemoryStore = agentMemoryStore ?? (
             useIsolatedMemory
@@ -708,7 +712,7 @@ public final class AppSession {
         )
         let broker = LocalMCPBroker(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
-            settingsProvider: { AgentAccessSettings.load(from: .standard) },
+            settingsProvider: { [aiSettingsDefaults] in AgentAccessSettings.load(from: aiSettingsDefaults) },
             auditStore: .shared,
             approvalCoordinator: mcpApprovalCoordinator,
             calendarProvider: calendarSnapshotProvider,
@@ -717,7 +721,7 @@ public final class AppSession {
         localMCPBroker = broker
         #if os(macOS)
         localMCPServer = LocalMCPUnixSocketServer(broker: broker)
-        agentAccessSettingsObserver = NotificationCenter.default.addObserver(
+        agentAccessSettingsObserver = notificationCenter.addObserver(
             forName: .brevAgentAccessSettingsDidChange,
             object: nil,
             queue: .main
@@ -1380,36 +1384,45 @@ public final class AppSession {
                 }
             )
         }
-        let localACPSettings = LocalACPAgentSettings.load()
+        let localACPSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
         if localACPSettings.isBridgeListenerEnabled {
             // Restore bridge listener automatically on app startup without requiring Settings to open first.
             try? await acpBridgeHost.start()
             if let persistedHarnessID = localACPSettings.activeHarnessID,
                !persistedHarnessID.isEmpty {
-                let bridgeConnected = await acpBridgeHost.isBridgeConnected
-                let isLiveReusable: Bool
-                if bridgeConnected,
-                   let liveBackend = activeACPBackend,
-                   activeACPHarnessID == persistedHarnessID {
-                    isLiveReusable = await liveBackend.isHealthy()
-                } else {
-                    isLiveReusable = false
+                let participatingAccountIDs = backends.keys.filter {
+                    localACPSettings.includes(accountID: $0)
                 }
+                let bridgeConnected = await acpBridgeHost.isBridgeConnected
+                if !backends.isEmpty, participatingAccountIDs.isEmpty {
+                    if activeACPClient != nil || activeACPBackend != nil {
+                        await teardownActiveACPSession(clearPersistedSelection: false)
+                    }
+                } else {
+                    let isLiveReusable: Bool
+                    if bridgeConnected,
+                       let liveBackend = activeACPBackend,
+                       activeACPHarnessID == persistedHarnessID {
+                        isLiveReusable = await liveBackend.isHealthy()
+                    } else {
+                        isLiveReusable = false
+                    }
 
-                if isLiveReusable, let liveBackend = activeACPBackend {
-                    for accountID in backends.keys {
-                        resolved[accountID] = liveBackend
+                    if isLiveReusable, let liveBackend = activeACPBackend {
+                        for accountID in participatingAccountIDs {
+                            resolved[accountID] = liveBackend
+                        }
+                    } else if bridgeConnected,
+                              let rehydrated = try? await spawnAndStoreACPHarness(
+                                  persistedHarnessID,
+                                  settings: localACPSettings
+                              ) {
+                        for accountID in participatingAccountIDs {
+                            resolved[accountID] = rehydrated
+                        }
+                    } else if activeACPClient != nil || activeACPBackend != nil {
+                        await teardownActiveACPSession(clearPersistedSelection: false)
                     }
-                } else if bridgeConnected,
-                          let rehydrated = try? await spawnAndStoreACPHarness(
-                              persistedHarnessID,
-                              settings: localACPSettings
-                          ) {
-                    for accountID in backends.keys {
-                        resolved[accountID] = rehydrated
-                    }
-                } else if activeACPClient != nil || activeACPBackend != nil {
-                    await teardownActiveACPSession(clearPersistedSelection: false)
                 }
             } else if activeACPClient != nil || activeACPBackend != nil {
                 await teardownActiveACPSession(clearPersistedSelection: false)
@@ -1419,11 +1432,7 @@ public final class AppSession {
         }
         #endif
         aiBackends = resolved
-        #if os(macOS)
-        aiBackend = backend.flatMap { aiBackends[$0.account.id] } ?? activeACPBackend
-        #else
         aiBackend = backend.flatMap { aiBackends[$0.account.id] }
-        #endif
         onDeviceThreadTriageStore.clearAll()
     }
 
@@ -1431,13 +1440,28 @@ public final class AppSession {
     public func selectActiveAIProvider(_ providerID: AIProviderID, forAccountID accountID: String? = nil) async {
         guard let selectedBackend = await aiProviderBackendResolver.backend(for: providerID) else { return }
         if let targetAccountID = accountID ?? backend?.account.id {
+            let assignmentStore = AIProviderAccountAssignmentStore(defaults: aiSettingsDefaults)
+            var assignments = (try? assignmentStore.load()) ?? AIProviderAccountAssignments()
+            assignments.assign(providerID: providerID, toAccountID: targetAccountID)
+            try? assignmentStore.save(assignments)
+
             #if os(macOS)
-            let otherAccountsStillUseACP: Bool = if let liveACP = activeACPBackend {
-                aiBackends.contains { $0.key != targetAccountID && $0.value.identifier == liveACP.identifier }
-            } else {
-                false
-            }
-            if !otherAccountsStillUseACP, activeACPClient != nil || activeACPBackend != nil {
+            var acpSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+            if acpSettings.activeHarnessID != nil {
+                let othersStillParticipate = acpSettings.exclude(
+                    accountID: targetAccountID,
+                    knownAccountIDs: backends.keys
+                )
+                acpSettings.save(to: aiSettingsDefaults)
+                if !othersStillParticipate {
+                    if activeACPClient != nil || activeACPBackend != nil {
+                        await teardownActiveACPSession(clearPersistedSelection: true)
+                    }
+                } else {
+                    await activeACPBackend?.invalidateSessions(forAccountID: targetAccountID)
+                    await localMCPBroker?.revokeSessionScopes(forAccountID: targetAccountID)
+                }
+            } else if activeACPClient != nil || activeACPBackend != nil {
                 await teardownActiveACPSession(clearPersistedSelection: true)
             }
             #endif
@@ -1472,7 +1496,6 @@ public final class AppSession {
             }
             aiBackends = rebuilt
             aiBackend = selectedBackend
-            aiBackendsGeneration &+= 1
         }
     }
 
@@ -1491,12 +1514,13 @@ public final class AppSession {
                 guard let self else {
                     return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
                 }
-                var settings = LocalACPAgentSettings.load()
+                var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
                 settings.isBridgeListenerEnabled = enabled
                 if !enabled {
                     settings.activeHarnessID = nil
+                    settings.participatingAccountIDs = nil
                 }
-                settings.save()
+                settings.save(to: aiSettingsDefaults)
                 if enabled {
                     try await acpBridgeHost.start()
                 } else {
@@ -1529,10 +1553,11 @@ public final class AppSession {
                 return try await authenticateLocalACPHarness(harnessID)
             },
             updateSettings: { [weak self] updated in
-                updated.save()
                 guard let self else {
+                    updated.save()
                     return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false, settings: updated)
                 }
+                updated.save(to: aiSettingsDefaults)
                 return await buildLocalCLIAgentsSnapshot(probeServers: false)
             },
             attachLocalServer: { [weak self] server in
@@ -1543,7 +1568,7 @@ public final class AppSession {
     }
 
     private func buildLocalCLIAgentsSnapshot(probeServers: Bool) async -> LocalCLIAgentsSettingsSnapshot {
-        let settings = LocalACPAgentSettings.load()
+        let settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
         if settings.isBridgeListenerEnabled {
             try? await acpBridgeHost.start()
         }
@@ -1568,10 +1593,13 @@ public final class AppSession {
     private func teardownActiveACPSession(clearPersistedSelection: Bool) async {
         let client = activeACPClient
         let sessionID = activeACPSessionID
+        let backendToInvalidate = activeACPBackend
         activeACPClient = nil
         activeACPSessionID = nil
         activeACPHarnessID = nil
         activeACPBackend = nil
+        await localMCPBroker?.revokeAllSessionScopes()
+        await backendToInvalidate?.invalidateAllSessions()
         if let client {
             await client.close()
         }
@@ -1579,10 +1607,11 @@ public final class AppSession {
             await acpBridgeHost.stopAgent(sessionID: sessionID)
         }
         if clearPersistedSelection {
-            var settings = LocalACPAgentSettings.load()
-            if settings.activeHarnessID != nil {
+            var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+            if settings.activeHarnessID != nil || settings.participatingAccountIDs != nil {
                 settings.activeHarnessID = nil
-                settings.save()
+                settings.participatingAccountIDs = nil
+                settings.save(to: aiSettingsDefaults)
             }
         }
     }
@@ -1608,16 +1637,31 @@ public final class AppSession {
         let displayName = match?.displayName
             ?? ACPHarnessCatalog.descriptor(for: harnessID)?.displayName
             ?? spec.command
-        let mcpSpec = ACPMCPServerSpec.brevMCP(
-            helperPath: AgentAccessSocketConfiguration.defaultHelperPath(),
-            socketPath: AgentAccessSocketConfiguration.defaultSocketURL().path
+        let helperPath = AgentAccessSocketConfiguration.defaultHelperPath()
+        let socketPath = AgentAccessSocketConfiguration.defaultSocketURL().path
+        let fallbackMCPSpec = ACPMCPServerSpec.brevMCP(
+            helperPath: helperPath,
+            socketPath: socketPath
         )
+        let broker = localMCPBroker
+        let sessionMCPServerProvider: @Sendable (String?) async -> ACPMCPServerSpec = { accountID in
+            guard let broker else { return fallbackMCPSpec }
+            // Session-scoped account allow-list (empty set fails closed when no account is bound).
+            let allowed: Set<String> = accountID.map { [$0] } ?? []
+            let token = await broker.registerSessionScope(allowedAccountIDs: allowed)
+            return ACPMCPServerSpec.brevMCP(
+                helperPath: helperPath,
+                socketPath: socketPath,
+                sessionToken: token
+            )
+        }
         let acpBackend = ACPAgentBackend(
             identifier: "acp-\(harnessID)",
             displayName: displayName,
             client: client,
             sessionCWD: scratchCWD,
-            brevMCPServer: mcpSpec
+            brevMCPServer: fallbackMCPSpec,
+            sessionMCPServerProvider: sessionMCPServerProvider
         )
         activeACPClient = client
         activeACPSessionID = sessionID
@@ -1627,22 +1671,23 @@ public final class AppSession {
     }
 
     private func activateLocalACPHarness(_ harnessID: String) async throws -> LocalCLIAgentsSettingsSnapshot {
-        var settings = LocalACPAgentSettings.load()
+        var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
         let acpBackend = try await spawnAndStoreACPHarness(harnessID, settings: settings)
         settings.activeHarnessID = harnessID
-        settings.save()
+        settings.participatingAccountIDs = backends.isEmpty ? nil : Set(backends.keys)
+        settings.save(to: aiSettingsDefaults)
 
         var updated = aiBackends
         for accountID in backends.keys {
             updated[accountID] = acpBackend
         }
         aiBackends = updated
-        aiBackend = acpBackend
+        aiBackend = backend.flatMap { aiBackends[$0.account.id] }
         return await buildLocalCLIAgentsSnapshot(probeServers: false)
     }
 
     private func authenticateLocalACPHarness(_ harnessID: String) async throws -> String {
-        let settings = LocalACPAgentSettings.load()
+        let settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
         let detected = await (try? acpBridgeHost.detectAgents()) ?? []
         let match = detected.first { $0.id == harnessID }
         let sessionID = "auth-\(UUID().uuidString.prefix(8))"
@@ -1696,7 +1741,7 @@ public final class AppSession {
         }
         await teardownActiveACPSession(clearPersistedSelection: true)
 
-        let store = AIProviderConfigurationStore()
+        let store = AIProviderConfigurationStore(defaults: aiSettingsDefaults)
         var configs = (try? store.load()) ?? []
         let id = AIProviderID("local-server-\(server.id)")
         configs.removeAll { $0.id == id }
@@ -2292,6 +2337,9 @@ public final class AppSession {
         await spotlightIndexer.purgeAccount(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
+        #if os(macOS)
+        await cleanupACPAndBrokerState(forRemovedAccountID: account.id)
+        #endif
     }
 
     public func signOut() async {
@@ -2320,14 +2368,84 @@ public final class AppSession {
 
     #if os(macOS)
     /// Starts or stops the user-private Unix domain socket server to match
-    /// `AgentAccessSettings.isEnabled` (off by default, ADR-0095 §1).
+    /// `AgentAccessSettings.isEnabled` (off by default, ADR-0095 §1), and
+    /// revokes/invalidates external ACP sessions whenever consent changes.
     public func reconcileLocalMCPServer() {
-        let settings = AgentAccessSettings.load(from: .standard)
+        let settings = AgentAccessSettings.load(from: aiSettingsDefaults)
+        let previous = lastObservedAgentAccessSettings
+        lastObservedAgentAccessSettings = settings
         if settings.isEnabled {
             try? localMCPServer?.start()
         } else {
             localMCPServer?.stop()
         }
+        if let previous, previous != settings {
+            Task { @MainActor [weak self] in
+                await self?.invalidateExternalAgentSessionsForConsentChange(
+                    previous: previous,
+                    current: settings
+                )
+            }
+        }
+    }
+
+    /// Reconciles local MCP state and awaits ACP session/token invalidation immediately.
+    func reconcileLocalMCPServerAndSessions() async {
+        let settings = AgentAccessSettings.load(from: aiSettingsDefaults)
+        let previous = lastObservedAgentAccessSettings
+        lastObservedAgentAccessSettings = settings
+        if settings.isEnabled {
+            try? localMCPServer?.start()
+        } else {
+            localMCPServer?.stop()
+        }
+        if let previous, previous != settings {
+            await invalidateExternalAgentSessionsForConsentChange(
+                previous: previous,
+                current: settings
+            )
+        }
+    }
+
+    private func invalidateExternalAgentSessionsForConsentChange(
+        previous: AgentAccessSettings,
+        current: AgentAccessSettings
+    ) async {
+        let globalPermissionsChanged =
+            !current.isEnabled
+                || previous.isEnabled != current.isEnabled
+                || previous.allowCalendarAndTasksRead != current.allowCalendarAndTasksRead
+                || previous.allowAgentMemoryRead != current.allowAgentMemoryRead
+        if globalPermissionsChanged {
+            await localMCPBroker?.revokeAllSessionScopes()
+            await activeACPBackend?.invalidateAllSessions()
+            return
+        }
+        let changedAccounts = previous.enabledAccountIDs.symmetricDifference(current.enabledAccountIDs)
+        for accountID in changedAccounts {
+            await localMCPBroker?.revokeSessionScopes(forAccountID: accountID)
+            await activeACPBackend?.invalidateSessions(forAccountID: accountID)
+        }
+    }
+
+    private func cleanupACPAndBrokerState(forRemovedAccountID accountID: String) async {
+        var acpSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        if acpSettings.activeHarnessID != nil {
+            let remaining = acpSettings.exclude(accountID: accountID, knownAccountIDs: backends.keys)
+            acpSettings.save(to: aiSettingsDefaults)
+            if !remaining, activeACPClient != nil || activeACPBackend != nil {
+                await teardownActiveACPSession(clearPersistedSelection: true)
+                return
+            }
+        }
+        await activeACPBackend?.invalidateSessions(forAccountID: accountID)
+        await localMCPBroker?.revokeSessionScopes(forAccountID: accountID)
+    }
+
+    /// Replaces the bridge host instance for isolated unit testing.
+    func setACPBridgeHostForTesting(_ host: ACPBridgeHost) {
+        acpBridgeHost = host
+        acpBridgeHandlersRegistered = false
     }
     #endif
 
@@ -2681,6 +2799,9 @@ public final class AppSession {
         await spotlightIndexer.purgeAccount(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
+        #if os(macOS)
+        await cleanupACPAndBrokerState(forRemovedAccountID: account.id)
+        #endif
         await removeLinkedPIMSources(
             for: account.id,
             deleteCachedContent: deleteLinkedSourceCache

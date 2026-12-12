@@ -1,0 +1,444 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+#if os(macOS)
+import BrevAI
+import BrevBackend
+@testable import BrevMail
+import BrevSettings
+import Darwin
+import Foundation
+import Testing
+
+@Suite("AppSession ACP Per-Account Routing & Broker Session Isolation")
+@MainActor
+struct AppSessionACPRoutingTests {
+    private actor InMemorySecretStore: AIProviderSecretStore {
+        private var keys: [AIProviderID: String] = [:]
+
+        func apiKey(for providerID: AIProviderID) async throws -> String? {
+            keys[providerID]
+        }
+
+        func setAPIKey(_ apiKey: String, for providerID: AIProviderID) async throws {
+            keys[providerID] = apiKey
+        }
+
+        func deleteAPIKey(for providerID: AIProviderID) async throws {
+            keys.removeValue(forKey: providerID)
+        }
+    }
+
+    private actor StubTokenStore: TokenStore {
+        private var tokens: [String: Token] = [:]
+
+        func token(for accountID: String) async -> Token? {
+            tokens[accountID]
+        }
+
+        func setToken(_ token: Token, for accountID: String) async throws {
+            tokens[accountID] = token
+        }
+
+        func clearToken(for accountID: String) async {
+            tokens.removeValue(forKey: accountID)
+        }
+    }
+
+    /// Minimal fake `brev-agent-bridge` peer handling `bridge/detect_agents`, `bridge/spawn`,
+    /// `bridge/stop`, and forwarded ACP `initialize` / `session/new` / `session/prompt` frames.
+    private final class FakeACPBridgePeer: @unchecked Sendable {
+        private let fd: Int32
+        private let lock = NSLock()
+        private var capturedSessionMCPArgs: [[String]] = []
+        private var nextSessionCounter = 0
+        private var readerTask: Task<Void, Never>?
+
+        init(socketURL: URL) throws {
+            let clientFD = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard clientFD >= 0 else {
+                throw NSError(domain: "FakeACPBridgePeer", code: Int(errno))
+            }
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            let pathBytes = Array(socketURL.path.utf8)
+            withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+                raw.initializeMemory(as: UInt8.self, repeating: 0)
+                for (index, byte) in pathBytes.enumerated() {
+                    raw[index] = byte
+                }
+            }
+            let result = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                    connect(clientFD, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            guard result == 0 else {
+                let err = errno
+                close(clientFD)
+                throw NSError(domain: "FakeACPBridgePeer", code: Int(err))
+            }
+            fd = clientFD
+            sendJSON([
+                "jsonrpc": "2.0",
+                "method": "bridge/hello",
+                "params": ["bridgeVersion": "1.0.0", "bridgePID": 4242, "protocolVersion": 1],
+            ])
+            readerTask = Task.detached { [weak self] in
+                self?.readLoop()
+            }
+        }
+
+        func snapshotSessionMCPArgs() -> [[String]] {
+            lock.lock()
+            defer { lock.unlock() }
+            return capturedSessionMCPArgs
+        }
+
+        func closePeer() {
+            readerTask?.cancel()
+            shutdown(fd, SHUT_RDWR)
+            close(fd)
+        }
+
+        private func readLoop() {
+            var buffer = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = read(fd, &chunk, chunk.count)
+                if count <= 0 { break }
+                buffer.append(contentsOf: chunk[0 ..< count])
+                while let newline = buffer.firstIndex(of: 0x0A) {
+                    let line = buffer.subdata(in: 0 ..< newline)
+                    buffer.removeSubrange(0 ... newline)
+                    guard !line.isEmpty,
+                          let frame = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
+                    else { continue }
+                    handleFrame(frame)
+                }
+            }
+        }
+
+        private func handleFrame(_ frame: [String: Any]) {
+            guard let method = frame["method"] as? String else { return }
+            let id = frame["id"]
+            let params = (frame["params"] as? [String: Any]) ?? [:]
+            switch method {
+            case "bridge/detect_agents":
+                sendJSON([
+                    "jsonrpc": "2.0",
+                    "id": id as Any,
+                    "result": [
+                        "agents": [[
+                            "id": "opencode",
+                            "displayName": "OpenCode",
+                            "command": "opencode",
+                            "arguments": ["acp"],
+                            "resolvedPath": "/opt/homebrew/bin/opencode",
+                            "isInstalled": true,
+                        ]],
+                    ],
+                ])
+            case "bridge/spawn_agent":
+                sendJSON([
+                    "jsonrpc": "2.0",
+                    "id": id as Any,
+                    "result": ["cwd": "/tmp/brev-fake-scratch"],
+                ])
+            case "bridge/stop_agent":
+                sendJSON([
+                    "jsonrpc": "2.0",
+                    "id": id as Any,
+                    "result": ["stopped": true],
+                ])
+            case "acp/send":
+                guard let sessionID = params["sessionID"] as? String,
+                      let lineStr = params["line"] as? String,
+                      let payloadData = lineStr.data(using: .utf8),
+                      let acpObj = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
+                      let acpMethod = acpObj["method"] as? String
+                else { return }
+                handleACPFrame(bridgeSessionID: sessionID, acpObj: acpObj, method: acpMethod)
+            default:
+                break
+            }
+        }
+
+        private func handleACPFrame(bridgeSessionID: String, acpObj: [String: Any], method: String) {
+            let acpID = acpObj["id"]
+            let params = (acpObj["params"] as? [String: Any]) ?? [:]
+            switch method {
+            case "initialize":
+                emitACP(bridgeSessionID: bridgeSessionID, payload: [
+                    "jsonrpc": "2.0",
+                    "id": acpID as Any,
+                    "result": [
+                        "protocolVersion": 1,
+                        "agentInfo": ["name": "fake-opencode", "version": "1.0.0"],
+                        "authMethods": [],
+                    ],
+                ])
+            case "session/new":
+                let mcpServers = (params["mcpServers"] as? [[String: Any]]) ?? []
+                let args = (mcpServers.first?["args"] as? [String]) ?? []
+                let assignedSessionID: String
+                lock.lock()
+                capturedSessionMCPArgs.append(args)
+                nextSessionCounter += 1
+                assignedSessionID = "acp-sess-\(nextSessionCounter)"
+                lock.unlock()
+                emitACP(bridgeSessionID: bridgeSessionID, payload: [
+                    "jsonrpc": "2.0",
+                    "id": acpID as Any,
+                    "result": ["sessionId": assignedSessionID],
+                ])
+            case "session/prompt":
+                let sid = (params["sessionId"] as? String) ?? "acp-sess-0"
+                emitACP(bridgeSessionID: bridgeSessionID, payload: [
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": [
+                        "sessionId": sid,
+                        "update": [
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": ["type": "text", "text": "Reply from \(sid)"],
+                        ],
+                    ],
+                ])
+                emitACP(bridgeSessionID: bridgeSessionID, payload: [
+                    "jsonrpc": "2.0",
+                    "id": acpID as Any,
+                    "result": ["stopReason": "end_turn"],
+                ])
+            default:
+                break
+            }
+        }
+
+        private func emitACP(bridgeSessionID: String, payload: [String: Any]) {
+            guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let text = String(data: data, encoding: .utf8)
+            else { return }
+            sendJSON([
+                "jsonrpc": "2.0",
+                "method": "acp/receive",
+                "params": ["sessionID": bridgeSessionID, "line": text],
+            ])
+        }
+
+        private func sendJSON(_ object: [String: Any]) {
+            guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+            data.append(0x0A)
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                _ = write(fd, base, raw.count)
+            }
+        }
+    }
+
+    @Test(
+        "M-04 & H-03: per-account ACP participation survives reload, ACP sessions bind scoped MCP tokens, and consent change revokes/invalidates them"
+    )
+    func perAccountACPRoutingAndBrokerSessionScope() async throws {
+        let suiteName = "AppSessionACPRouting-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let socketDir = URL(fileURLWithPath: "/tmp/brev-s6t-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: socketDir) }
+        let socketURL = socketDir.appendingPathComponent("ab.sock", isDirectory: false)
+        let host = ACPBridgeHost(socketURL: socketURL)
+
+        let secretStore = InMemorySecretStore()
+        let hostedProviderID = AIProviderID("hosted-openai")
+        let hostedConfig = try #require(AIProviderConfiguration(
+            id: hostedProviderID,
+            kind: .openAICompatible,
+            displayName: "OpenAI Hosted",
+            endpointURL: URL(string: "https://api.openai.com/v1")!,
+            modelID: "gpt-4.1-mini",
+            isEnabled: true,
+            isDefault: false,
+            assignedAccountID: nil
+        ))
+        try AIProviderConfigurationStore(defaults: defaults).save([hostedConfig])
+        try await secretStore.setAPIKey("sk-hosted-test", for: hostedProviderID)
+
+        let resolver = AIProviderBackendResolver(defaults: defaults, secretStore: secretStore)
+
+        let accountA = BrevAccount(id: "acct-a", displayName: "Account A", emailAddress: "a@example.org")
+        let accountB = BrevAccount(id: "acct-b", displayName: "Account B", emailAddress: "b@example.org")
+        let backendA = MockBackend(account: accountA)
+        let backendB = MockBackend(account: accountB)
+
+        AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: ["acct-a", "acct-b"],
+            allowCalendarAndTasksRead: false,
+            allowAgentMemoryRead: false
+        ).save(to: defaults)
+
+        let session = AppSession(
+            backend: backendA,
+            accountStore: InMemoryAccountStore(accounts: [accountA], current: accountA),
+            tokenStore: StubTokenStore(),
+            loginCoordinator: {
+                AppSession.LoginResult(backend: backendB, account: accountB)
+            },
+            aiProviderBackendResolver: resolver,
+            agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            aiSettingsDefaults: defaults
+        )
+        session.setACPBridgeHostForTesting(host)
+        await session.signIn(requestInitialMailboxSelection: false)
+        #expect(session.visibleBackends.count == 2)
+
+        // Start bridge listener and connect our fake peer.
+        let controller = session.localCLIAgentsController()
+        _ = try await controller.setBridgeListenerEnabled(true)
+        let peer = try FakeACPBridgePeer(socketURL: socketURL)
+        defer {
+            peer.closePeer()
+            Task { await host.stop() }
+        }
+        for _ in 0 ..< 40 {
+            if await host.isBridgeConnected { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await host.isBridgeConnected)
+
+        // Activate OpenCode ACP -> both acct-a and acct-b participate.
+        _ = try await controller.activateHarness("opencode")
+        #expect(session.aiBackends["acct-a"]?.identifier == "acp-opencode")
+        #expect(session.aiBackends["acct-b"]?.identifier == "acp-opencode")
+
+        // Switch ONLY acct-a to hosted OpenAI -> acct-b remains on ACP.
+        await session.selectActiveAIProvider(hostedProviderID, forAccountID: "acct-a")
+        #expect(session.aiBackends["acct-a"]?.identifier.contains("hosted-openai") == true)
+        #expect(session.aiBackends["acct-b"]?.identifier == "acp-opencode")
+
+        // M-04: Reloading routes (e.g. after bridge reconnect or restart) must NOT overwrite acct-a back to ACP.
+        await session.reloadConfiguredAIBackends()
+        #expect(session.aiBackends["acct-a"]?.identifier.contains("hosted-openai") == true)
+        #expect(session.aiBackends["acct-b"]?.identifier == "acp-opencode")
+
+        // H-03: Stream a prompt on acct-b via ACP and verify session/new received a scoped --session-token.
+        let acpBackend = try #require(session.aiBackends["acct-b"])
+        var replyText = ""
+        for try await event in acpBackend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Summarize B")],
+            sessionPartitionKey: "acct-b::inbox",
+            sessionAccountID: "acct-b"
+        )) {
+            if case .textDelta(let delta) = event {
+                replyText += delta
+            }
+        }
+        #expect(replyText == "Reply from acp-sess-1")
+
+        let capturedArgs = peer.snapshotSessionMCPArgs()
+        #expect(capturedArgs.count == 1)
+        let tokenFlagIdx = try #require(capturedArgs[0].firstIndex(of: "--session-token"))
+        let sessionToken = capturedArgs[0][tokenFlagIdx + 1]
+        #expect(!sessionToken.isEmpty)
+
+        // Verify the minted broker token restricts list_accounts strictly to acct-b (cannot see acct-a!).
+        let broker = try #require(session.localMCPBroker)
+        let listPayload = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "_brevSessionToken": sessionToken,
+            "method": "tools/call",
+            "params": ["name": "list_accounts", "arguments": [:]],
+        ])
+        let listResponseData = try #require(
+            await broker.handleJSONRPCData(listPayload, client: MCPClientContext(processName: "brev-mcp-test"))
+        )
+        let listResponse = try #require(
+            JSONSerialization.jsonObject(with: listResponseData) as? [String: Any]
+        )
+        let listResult = try #require(listResponse["result"] as? [String: Any])
+        let listContent = try #require(listResult["content"] as? [[String: Any]])
+        let firstItem = try #require(listContent.first)
+        let listText = try #require(firstItem["text"] as? String)
+        #expect(listText.contains("acct-b"))
+        #expect(!listText.contains("acct-a"))
+
+        // H-03: Changing AgentAccessSettings for acct-b revokes its broker token AND invalidates its ACP session.
+        AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: ["acct-a"],
+            allowCalendarAndTasksRead: false,
+            allowAgentMemoryRead: false
+        ).save(to: defaults)
+        await session.reconcileLocalMCPServerAndSessions()
+
+        // The previously minted session token must now fail closed at the broker (sees zero accounts & rejects folder reads).
+        let revokedPayload = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 2,
+            "_brevSessionToken": sessionToken,
+            "method": "tools/call",
+            "params": ["name": "list_accounts", "arguments": [:]],
+        ])
+        let revokedResponseData = try #require(
+            await broker.handleJSONRPCData(revokedPayload, client: MCPClientContext(processName: "brev-mcp-test"))
+        )
+        let revokedResponse = try #require(
+            JSONSerialization.jsonObject(with: revokedResponseData) as? [String: Any]
+        )
+        let revokedResult = try #require(revokedResponse["result"] as? [String: Any])
+        let revokedContent = try #require(revokedResult["content"] as? [[String: Any]])
+        let revokedFirst = try #require(revokedContent.first)
+        let revokedText = try #require(revokedFirst["text"] as? String)
+        #expect(!revokedText.contains("acct-a"))
+        #expect(!revokedText.contains("acct-b"))
+
+        let revokedFoldersPayload = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 3,
+            "_brevSessionToken": sessionToken,
+            "method": "tools/call",
+            "params": ["name": "list_folders", "arguments": ["account_id": "acct-b"]],
+        ])
+        let revokedFoldersData = try #require(
+            await broker.handleJSONRPCData(revokedFoldersPayload, client: MCPClientContext(processName: "brev-mcp-test"))
+        )
+        let revokedFoldersResponse = try #require(
+            JSONSerialization.jsonObject(with: revokedFoldersData) as? [String: Any]
+        )
+        #expect(revokedFoldersResponse["error"] != nil)
+
+        // Re-enabling acct-b and sending another prompt on the same partition must open a brand-new ACP session (acp-sess-2).
+        AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: ["acct-a", "acct-b"],
+            allowCalendarAndTasksRead: false,
+            allowAgentMemoryRead: false
+        ).save(to: defaults)
+        await session.reconcileLocalMCPServerAndSessions()
+
+        var secondReply = ""
+        for try await event in acpBackend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Second prompt")],
+            sessionPartitionKey: "acct-b::inbox",
+            sessionAccountID: "acct-b"
+        )) {
+            if case .textDelta(let delta) = event {
+                secondReply += delta
+            }
+        }
+        #expect(secondReply == "Reply from acp-sess-2")
+        #expect(peer.snapshotSessionMCPArgs().count == 2)
+    }
+}
+#endif
