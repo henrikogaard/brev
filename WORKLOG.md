@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-21 Google local-day write, in-list move, and Tasks UI date-only findings on PR #439 (Astra 6.3 v21)
+
+- Goal: Fix all 3 remaining Round-21 findings on PR `#439` (`PIMTaskWriteService` truncating Google deadlines in UTC instead of preserving the selected local calendar day, Google in-list `move` online + offline branches skipping canonical date-only due normalization, and `TaskRowPresentation` / `TasksListView` / `TaskDetailView` comparing/formatting floating date-only tasks as local instants), cascade-rebase `#440`–`#445`, verify all gates/suites, push atomically, and launch Round-22 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `PIMTaskWriteService.swift`: injected `localTimeZone: @escaping @Sendable () -> TimeZone = { .current }` and added `normalizeGoogleDueForWrite(_:localTimeZone:)` so timed local deadlines selected for Google Tasks preserve the user's selected local Gregorian calendar day before encoding as UTC midnight (while already date-only tasks preserve their floating UTC day without shifting west of UTC); applied before online Google insert/patch and across all offline optimistic create/update/in-list move/cross-list move paths (including queued payloads); normalized Google in-list `move` (`performMove` + extracted shared `enqueueOptimisticMove`) to adopt canonical `due`, `dueIsDateOnly`, `completedAt`, and fresh `rawPayload` (and updated CalDAV `performMove` to persist `dueIsDateOnly` + `rawPayload`).
+    - `TaskRowPresentation.swift`, `TasksListView.swift`, `TaskDetailView.swift`: updated `TaskRowPresentation.isOverdue(_:now:calendar:)` to evaluate floating date-only tasks (`task.isDueDateOnly`) against the user's local Gregorian calendar day (matching `ProactiveAssistantEngine`), added floating-aware `TaskRowPresentation.dueText(for:calendar:)` / `dueText(_:isDateOnly:calendar:)` formatting floating dates in UTC so west-of-UTC zones never display the previous day, and wired both iOS/macOS `TaskRowView` and `TaskDetailView` through them.
+    - Added regressions in `PIMTaskWriteTests.swift` (`serviceGooglePreservesLocalCalendarDayWestOfUTC`, `serviceGoogleInListMoveAdoptsCanonicalDueAndPayload`) and `PIMNativeChromePresentationTests.swift` (`floatingDateOnlyTaskPresentationAcrossTimeZones`).
+  - PR `#440`–`#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (331/331), and 14-suite `BrevMail` sweep (including `AssistantDestinationSnapshotTests` + `TodayPageSnapshotTests` 9/9 on macOS 27.2.1, `PIMNativeChromePresentationTests`, `TasksEditingModelTests`, `TasksBrowsingModelTests`, `ProactiveAssistantEngineTests`, and all agent/MCP/attachment suites).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push updated branches `#439`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-22 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-20 task-write date-only findings on PR #439 (Astra 6.3 v20)
 
 - Goal: Fix all 3 remaining Round-20 findings on PR `#439` (`TasksEditingModel.update` retaining the old `dueIsDateOnly` flag when a deadline is changed, `PIMTaskICSWriter` ignoring the legacy `isDueDateOnly` fallback, and `PIMTaskWriteService` ignoring Google's canonical midnight-UTC `due` on insert/patch), cascade-rebase `#440`–`#445`, verify all gates/suites, push atomically, and launch Round-21 review (`gpt-6.3-astra`).
