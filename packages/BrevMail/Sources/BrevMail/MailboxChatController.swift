@@ -1232,7 +1232,8 @@ final class MailboxChatController: ObservableObject {
               !inFlightReceiptConfirmationKeys.contains(cardKey)
         else { return }
 
-        let generation = activeRequestGeneration
+        let startPartition = sessionPartitionKey
+        let startEpoch = conversationResetEpoch
         inFlightReceiptConfirmationKeys.insert(cardKey)
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1248,7 +1249,9 @@ final class MailboxChatController: ObservableObject {
                     scope: builtInToolScope
                 )
                 removeReceiptFilingCard(proposal: proposal, accountID: accountID)
-                guard activeRequestGeneration == generation else { return }
+                guard sessionPartitionKey == startPartition,
+                      conversationResetEpoch == startEpoch
+                else { return }
                 if result.failedCount > 0, result.movedCount > 0 {
                     turns.append(.clarification(
                         text: String(
@@ -1275,7 +1278,9 @@ final class MailboxChatController: ObservableObject {
                     ))
                 }
             } catch {
-                guard activeRequestGeneration == generation else { return }
+                guard sessionPartitionKey == startPartition,
+                      conversationResetEpoch == startEpoch
+                else { return }
                 turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
             }
         }
