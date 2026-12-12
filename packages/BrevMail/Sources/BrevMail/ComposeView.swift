@@ -278,6 +278,7 @@ public struct ComposeView: View {
     @State private var isDraftRestorationCancelled = false
     @State private var restoredBody: ComposeRestoredBody?
     private let aiBackend: (any AIBackend)?
+    private let memoryStore: AgentMemoryStore?
     private let backendSupportsAIWriter: Bool
     private let defaultSenderOptionID: String
     private let signatureContext: ComposeSignatureContext?
@@ -463,6 +464,7 @@ public struct ComposeView: View {
         existingDraftAttachments: [MIMEMessageAttachment] = [],
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
+        memoryStore: AgentMemoryStore? = nil,
         backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
@@ -487,6 +489,7 @@ public struct ComposeView: View {
             existingDraftAttachments: existingDraftAttachments,
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend,
+            memoryStore: memoryStore,
             backendSupportsAIWriter: backendSupportsAIWriter,
             signatureContext: signatureContext,
             composeSecurityDefaults: composeSecurityDefaults,
@@ -513,6 +516,7 @@ public struct ComposeView: View {
         existingDraftAttachments: [MIMEMessageAttachment] = [],
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
+        memoryStore: AgentMemoryStore? = nil,
         backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
@@ -540,6 +544,7 @@ public struct ComposeView: View {
             existingDraftAttachments: existingDraftAttachments,
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend,
+            memoryStore: memoryStore,
             backendSupportsAIWriter: backendSupportsAIWriter,
             signatureContext: signatureContext,
             composeSecurityDefaults: composeSecurityDefaults,
@@ -575,6 +580,7 @@ public struct ComposeView: View {
         existingDraftAttachments: [MIMEMessageAttachment] = [],
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
+        memoryStore: AgentMemoryStore? = nil,
         backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
@@ -620,6 +626,7 @@ public struct ComposeView: View {
         self.prefill = prefill
         self.recoveredDraft = recoveredDraft
         self.existingDraftIsServerSourced = existingDraftIsServerSourced
+        self.memoryStore = memoryStore
         _restoredDraft = State(initialValue: existingDraft)
         let draftRestorationError = existingDraft.flatMap {
             ComposeDraftRestoration.validationError(draft: $0, attachments: existingDraftAttachments)
@@ -3964,9 +3971,32 @@ public struct ComposeView: View {
         await executeAIRequest(preview, backend: backend)
     }
 
+    private func loadLocalVoiceStyleContext() async -> ComposeVoiceStyleContext {
+        let folders = await (try? selectedComposeBackend.folders()) ?? []
+        var cachedSentHeaders: [MessageHeader] = []
+        if let sentFolder = folders.first(where: { $0.role == .sent }) {
+            cachedSentHeaders = await (try? selectedComposeBackend.search(
+                SearchQuery(text: "", folderID: sentFolder.id, execution: .cacheOnly)
+            )) ?? []
+        }
+        var recipients = to + cc
+        if let replyFrom = replyingTo?.from.email, !replyFrom.isEmpty {
+            recipients.append(replyFrom)
+        }
+        return await ComposeVoiceStyleContext.loadLocal(
+            recipientEmails: recipients,
+            memoryStore: memoryStore,
+            cachedSentHeaders: cachedSentHeaders
+        )
+    }
+
     private func runAIPromptDraft(_ prompt: String, backend: any AIBackend) async {
-        guard let context = ComposeAIGenerativeContext.promptDraft(prompt: prompt) else { return }
         guard disabledReasonForPromptEntry() == nil else { return }
+        let voiceStyle = await loadLocalVoiceStyleContext()
+        guard let context = ComposeAIGenerativeContext.promptDraft(
+            prompt: prompt,
+            voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
+        ) else { return }
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
@@ -3991,17 +4021,21 @@ public struct ComposeView: View {
         let originalText: String?
         switch action {
         case .draftReply:
+            let voiceStyle = await loadLocalVoiceStyleContext()
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
-                draftBody: bodyText
+                draftBody: bodyText,
+                voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
             )
             applyTarget = .body
             originalText = context?.messages.map(\.content).joined(separator: "\n\n")
         case .replyStarter(let starter):
+            let voiceStyle = await loadLocalVoiceStyleContext()
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,
-                guidance: starter.guidance
+                guidance: starter.guidance,
+                voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
             )
             applyTarget = .body
             originalText = context?.messages.map(\.content).joined(separator: "\n\n")

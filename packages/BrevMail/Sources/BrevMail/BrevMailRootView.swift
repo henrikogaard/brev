@@ -1732,6 +1732,7 @@ public struct BrevMailRootView: View {
                         canFileLocally: localBackend != nil,
                         aiBackend: aiBackend(for: owner.account),
                         triageStore: onDeviceThreadTriageStore,
+                        calendarSnapshotProvider: calendarSnapshotProvider,
                         inviteReconciler: inviteReconciler,
                         readerFooter: nil
                     )
@@ -2590,6 +2591,7 @@ public struct BrevMailRootView: View {
                         canFileLocally: localBackend != nil,
                         aiBackend: selectedAIBackend,
                         triageStore: onDeviceThreadTriageStore,
+                        calendarSnapshotProvider: calendarSnapshotProvider,
                         inviteReconciler: inviteReconciler,
                         quickReplyFooter: quickReplyFooter
                     )
@@ -6434,6 +6436,7 @@ public struct BrevMailRootView: View {
             existingDraftAttachments: existingDraftAttachments,
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend(for: composeBackend.account),
+            memoryStore: agentMemoryStore,
             signatureContext: signatureContextProvider?(composeBackend.account),
             // Pass ungated S/MIME feature settings so ComposeView can enable
             // the Security menu when the user switches From Gmail -> IMAP,

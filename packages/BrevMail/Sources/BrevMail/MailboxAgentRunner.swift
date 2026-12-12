@@ -131,6 +131,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
     public let pendingCleanupPlan: MailboxToolCleanupPlan?
     public let pendingMemoryProposal: MailboxAgentMemoryProposal?
     public let pendingDraftProposal: MailboxAgentDraftProposal?
+    public let pendingRuleProposal: MailboxRuleProposal?
+    public let pendingSmartMailboxProposal: MailboxSmartMailboxProposal?
+    public let pendingCommitmentReminders: [ExtractedCommitment]
+    public let pendingReceiptFiling: ReceiptFilingProposal?
+    public let pendingReceiptFilingAccountID: String?
     /// When the turn paused on a tool call awaiting user confirmation, carries the exact paused `AIToolCall`
     /// so the chat controller can append a matching `.toolResult` upon approval, dismissal, or error.
     public let pendingApprovalToolCall: AIToolCall?
@@ -146,6 +151,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
         pendingCleanupPlan: MailboxToolCleanupPlan?,
         pendingMemoryProposal: MailboxAgentMemoryProposal?,
         pendingDraftProposal: MailboxAgentDraftProposal?,
+        pendingRuleProposal: MailboxRuleProposal? = nil,
+        pendingSmartMailboxProposal: MailboxSmartMailboxProposal? = nil,
+        pendingCommitmentReminders: [ExtractedCommitment] = [],
+        pendingReceiptFiling: ReceiptFilingProposal? = nil,
+        pendingReceiptFilingAccountID: String? = nil,
         pendingApprovalToolCall: AIToolCall? = nil,
         updatedHistory: [AIAgentMessage],
         didReadUntrustedContent: Bool,
@@ -156,6 +166,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
         self.pendingCleanupPlan = pendingCleanupPlan
         self.pendingMemoryProposal = pendingMemoryProposal
         self.pendingDraftProposal = pendingDraftProposal
+        self.pendingRuleProposal = pendingRuleProposal
+        self.pendingSmartMailboxProposal = pendingSmartMailboxProposal
+        self.pendingCommitmentReminders = pendingCommitmentReminders
+        self.pendingReceiptFiling = pendingReceiptFiling
+        self.pendingReceiptFilingAccountID = pendingReceiptFilingAccountID
         self.pendingApprovalToolCall = pendingApprovalToolCall
         self.updatedHistory = updatedHistory
         self.didReadUntrustedContent = didReadUntrustedContent
@@ -481,6 +496,8 @@ public final class MailboxAgentRunner {
         var usedToolCallIDs = Self.collectToolCallIDs(in: compactedHistory)
         var verifiedCitationsByID: [String: MailboxChatCitation] = [:]
         var citationOrder: [String] = []
+        var extractedCommitments: [ExtractedCommitment] = []
+        var stagedReceiptFiling: (proposal: ReceiptFilingProposal, accountID: String)?
         var latestAssistantText = ""
 
         // For streaming-only backends without native tool calling (e.g., on-device Apple Intelligence),
@@ -558,6 +575,9 @@ public final class MailboxAgentRunner {
                     pendingCleanupPlan: nil,
                     pendingMemoryProposal: nil,
                     pendingDraftProposal: nil,
+                    pendingCommitmentReminders: Array(extractedCommitments.prefix(5)),
+                    pendingReceiptFiling: stagedReceiptFiling?.proposal,
+                    pendingReceiptFilingAccountID: stagedReceiptFiling?.accountID,
                     updatedHistory: Self.stripSystemAndCompact(workingMessages),
                     didReadUntrustedContent: readUntrustedContentInSession,
                     reachedToolRoundLimit: false
@@ -574,7 +594,9 @@ public final class MailboxAgentRunner {
                     scope: scope,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
-                    citationOrder: &citationOrder
+                    citationOrder: &citationOrder,
+                    extractedCommitments: &extractedCommitments,
+                    stagedReceiptFiling: &stagedReceiptFiling
                 )
 
                 func appendDeferredSiblingResults() {
@@ -634,6 +656,36 @@ public final class MailboxAgentRunner {
                         didReadUntrustedContent: readUntrustedContentInSession,
                         reachedToolRoundLimit: false
                     )
+                case .pauseForRuleApproval(let proposal):
+                    appendDeferredSiblingResults()
+                    let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                    return MailboxAgentTurnOutcome(
+                        assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
+                        citations: groundedCitations,
+                        pendingCleanupPlan: nil,
+                        pendingMemoryProposal: nil,
+                        pendingDraftProposal: nil,
+                        pendingRuleProposal: proposal,
+                        pendingApprovalToolCall: call,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
+                        reachedToolRoundLimit: false
+                    )
+                case .pauseForSmartMailboxApproval(let proposal):
+                    appendDeferredSiblingResults()
+                    let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                    return MailboxAgentTurnOutcome(
+                        assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
+                        citations: groundedCitations,
+                        pendingCleanupPlan: nil,
+                        pendingMemoryProposal: nil,
+                        pendingDraftProposal: nil,
+                        pendingSmartMailboxProposal: proposal,
+                        pendingApprovalToolCall: call,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
+                        reachedToolRoundLimit: false
+                    )
                 }
             }
 
@@ -671,6 +723,8 @@ public final class MailboxAgentRunner {
         case pauseForCleanup(MailboxToolCleanupPlan)
         case pauseForMemoryApproval(MailboxAgentMemoryProposal)
         case pauseForDraftApproval(MailboxAgentDraftProposal)
+        case pauseForRuleApproval(MailboxRuleProposal)
+        case pauseForSmartMailboxApproval(MailboxSmartMailboxProposal)
     }
 
     private func executeToolCall(
@@ -679,7 +733,9 @@ public final class MailboxAgentRunner {
         scope: MailboxToolCallerScope,
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
-        citationOrder: inout [String]
+        citationOrder: inout [String],
+        extractedCommitments: inout [ExtractedCommitment],
+        stagedReceiptFiling: inout (proposal: ReceiptFilingProposal, accountID: String)?
     ) async -> ToolExecutionDisposition {
         let args = call.decodedArguments()
         do {
@@ -1083,6 +1139,7 @@ public final class MailboxAgentRunner {
                 ))
 
             case "extract_commitments":
+                readUntrustedContentInTurn = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let limit = (args["limit"] as? Int) ?? 15
                 let items = try await toolRuntime.extractCommitments(
@@ -1090,6 +1147,7 @@ public final class MailboxAgentRunner {
                     limit: limit,
                     scope: scope
                 )
+                extractedCommitments = items
                 let payload = items.map { item in
                     [
                         "direction": item.direction.rawValue,
@@ -1105,8 +1163,12 @@ public final class MailboxAgentRunner {
                 ))
 
             case "scan_invoices_and_receipts":
+                readUntrustedContentInTurn = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let scan = try await toolRuntime.scanInvoicesAndReceipts(accountID: accountID, scope: scope)
+                if let filing = scan.filingProposal {
+                    stagedReceiptFiling = (filing, accountID)
+                }
                 let payload = scan.items.prefix(20).map { item in
                     [
                         "category": item.category.rawValue,
@@ -1143,11 +1205,7 @@ public final class MailboxAgentRunner {
                     actions: [action],
                     scope: scope
                 )
-                return .toolResult(AIToolResult(
-                    toolCallID: call.id,
-                    name: call.name,
-                    content: "Prepared local rule proposal (not yet saved): \(proposal.humanSummary)"
-                ))
+                return .pauseForRuleApproval(proposal)
 
             case "propose_smart_mailbox":
                 let name = (args["name"] as? String) ?? ""
@@ -1163,11 +1221,7 @@ public final class MailboxAgentRunner {
                     isUnread: isUnread,
                     scope: scope
                 )
-                return .toolResult(AIToolResult(
-                    toolCallID: call.id,
-                    name: call.name,
-                    content: "Prepared Smart View proposal (not yet saved): \(proposal.humanSummary)"
-                ))
+                return .pauseForSmartMailboxApproval(proposal)
 
             default:
                 return .toolResult(AIToolResult(
