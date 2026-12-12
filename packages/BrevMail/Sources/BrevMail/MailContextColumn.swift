@@ -27,10 +27,14 @@ struct MailContextColumn: View {
     var sourceID: MailSourceID?
     var backend: (any MailBackend)?
     var aiBackend: (any AIBackend)?
+    var aiRouteRevision = 0
     var actionFolders: [Folder] = []
     var focusedFolder: Folder?
     var actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox
     var executeAction: MailboxChatActionExecute?
+    var toolRuntime: MailboxToolRuntime?
+    var memoryStore: AgentMemoryStore?
+    var undoQueue: UndoQueue?
     var folderNameByID: [String: String] = [:]
     var composeActions = MailComposePresentationActions(
         isBlocked: true,
@@ -123,11 +127,25 @@ struct MailContextColumn: View {
                         sourceID: sourceID,
                         senderDisplayName: resolvedSenderDisplayName,
                         aiBackend: aiBackend,
+                        aiRouteRevision: aiRouteRevision,
                         actionFolders: actionFolders,
                         focusedFolder: focusedFolder,
                         focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
                         actionSourceScope: actionSourceScope,
                         executeAction: executeAction,
+                        toolRuntime: toolRuntime,
+                        memoryStore: memoryStore,
+                        activeContext: MailboxAgentActiveContext(
+                            accountID: sourceID?.accountID,
+                            sourceID: sourceID,
+                            selectedMessageID: selectedHeader?.id,
+                            selectedThreadID: selectedHeader?.threadID,
+                            selectedSenderName: selectedHeader?.from.name,
+                            selectedSenderEmail: selectedHeader?.from.email,
+                            selectedFolderID: focusedFolder?.id,
+                            selectedFolderName: focusedFolder?.name
+                        ),
+                        undoQueue: undoQueue,
                         search: mailboxChatSearch,
                         onOpenCitation: { citation in
                             onOpenMessage(citation.recentItem)
@@ -522,6 +540,7 @@ struct MailContextInspectorModifier: ViewModifier {
     let sourceID: MailSourceID?
     let backend: (any MailBackend)?
     let aiBackend: (any AIBackend)?
+    var aiRouteRevision = 0
     let actionFolders: [Folder]
     let focusedFolder: Folder?
     let actionSourceScope: MailboxActionAgentSourceScope
@@ -532,6 +551,9 @@ struct MailContextInspectorModifier: ViewModifier {
     let onShowAllFromSender: (String) -> Void
     var onOpenSettings: (() -> Void)?
     var contactActions: MailSenderContactActions?
+    var toolRuntime: MailboxToolRuntime?
+    var memoryStore: AgentMemoryStore?
+    var undoQueue: UndoQueue?
 
     @ViewBuilder
     private var toggleButton: some View {
@@ -564,10 +586,14 @@ struct MailContextInspectorModifier: ViewModifier {
                         sourceID: sourceID,
                         backend: backend,
                         aiBackend: aiBackend,
+                        aiRouteRevision: aiRouteRevision,
                         actionFolders: actionFolders,
                         focusedFolder: focusedFolder,
                         actionSourceScope: actionSourceScope,
                         executeAction: columnExecuteAction,
+                        toolRuntime: toolRuntime,
+                        memoryStore: memoryStore,
+                        undoQueue: undoQueue,
                         folderNameByID: folderNameByID,
                         composeActions: composeActions,
                         onOpenMessage: onOpenMessage,

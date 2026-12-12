@@ -595,6 +595,8 @@ public struct BrevMailRootView: View {
     private let calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)?
     /// Zero-network on-device Daily Brief generator gated on `proactiveOnDeviceTriageEnabled`.
     private let proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator?
+    /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
+    private let mailboxToolRuntime: MailboxToolRuntime?
 
     private let unreadCountReconciler = UnreadCountReconciler()
 
@@ -640,7 +642,8 @@ public struct BrevMailRootView: View {
         spotlightIndexer: CoreSpotlightIndexer? = nil,
         agentMemoryStore: AgentMemoryStore? = nil,
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
-        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil
+        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
+        mailboxToolRuntime: MailboxToolRuntime? = nil
     ) {
         self.init(
             backends: [backend],
@@ -680,7 +683,8 @@ public struct BrevMailRootView: View {
             spotlightIndexer: spotlightIndexer,
             agentMemoryStore: agentMemoryStore,
             calendarSnapshotProvider: calendarSnapshotProvider,
-            proactiveDailyBriefGenerator: proactiveDailyBriefGenerator
+            proactiveDailyBriefGenerator: proactiveDailyBriefGenerator,
+            mailboxToolRuntime: mailboxToolRuntime
         )
     }
 
@@ -732,7 +736,8 @@ public struct BrevMailRootView: View {
         spotlightIndexer: CoreSpotlightIndexer? = nil,
         agentMemoryStore: AgentMemoryStore? = nil,
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
-        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil
+        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
+        mailboxToolRuntime: MailboxToolRuntime? = nil
     ) {
         let firstBackend = backends[0]
         backend = firstBackend
@@ -796,6 +801,7 @@ public struct BrevMailRootView: View {
         self.agentMemoryStore = agentMemoryStore
         self.calendarSnapshotProvider = calendarSnapshotProvider
         self.proactiveDailyBriefGenerator = proactiveDailyBriefGenerator
+        self.mailboxToolRuntime = mailboxToolRuntime
     }
 
     /// Internal test seam allowing unit tests to drive navigation state
@@ -1451,6 +1457,7 @@ public struct BrevMailRootView: View {
                     sourceID: navigation.selectedSourceID,
                     senderDisplayName: navigation.selectedHeader?.from.name,
                     aiBackend: selectedAIBackend,
+                    aiRouteRevision: aiBackendsGeneration,
                     actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
                     focusedFolder: selectedFolder,
                     focusedFolderDisplayName: selectedFolder.flatMap { mailContextFolderNameByID[$0.id] },
@@ -1458,6 +1465,19 @@ public struct BrevMailRootView: View {
                     executeAction: { plan in
                         try await executeMailboxAction(plan: plan)
                     },
+                    toolRuntime: mailboxToolRuntime,
+                    memoryStore: agentMemoryStore,
+                    activeContext: MailboxAgentActiveContext(
+                        accountID: navigation.selectedSourceID?.accountID,
+                        sourceID: navigation.selectedSourceID,
+                        selectedMessageID: navigation.selectedHeader?.id,
+                        selectedThreadID: navigation.selectedHeader?.threadID,
+                        selectedSenderName: navigation.selectedHeader?.from.name,
+                        selectedSenderEmail: navigation.selectedHeader?.from.email,
+                        selectedFolderID: selectedFolder?.id,
+                        selectedFolderName: selectedFolder?.name
+                    ),
+                    undoQueue: undoQueue,
                     search: { query, sourceID in
                         if let sourceID {
                             return try await chatBackend.search(query, sourceID: sourceID)
@@ -2004,6 +2024,7 @@ public struct BrevMailRootView: View {
             }
             return fallbackBackend
         }
+        let anchorHeader = navigation.selectedHeader ?? navigation.assistantAnchorHeader
         return AssistantDestinationView(
             sourceID: resolvedSource,
             aiBackend: resolvedAIBackend,
@@ -2015,6 +2036,19 @@ public struct BrevMailRootView: View {
             executeAction: { plan in
                 try await executeMailboxAction(plan: plan)
             },
+            toolRuntime: mailboxToolRuntime,
+            memoryStore: agentMemoryStore,
+            activeContext: MailboxAgentActiveContext(
+                accountID: resolvedSource?.accountID,
+                sourceID: resolvedSource,
+                selectedMessageID: anchorHeader?.id,
+                selectedThreadID: anchorHeader?.threadID,
+                selectedSenderName: anchorHeader?.from.name,
+                selectedSenderEmail: anchorHeader?.from.email,
+                selectedFolderID: selectedFolder?.id,
+                selectedFolderName: selectedFolder?.name
+            ),
+            undoQueue: undoQueue,
             search: assistantSearch,
             onOpenCard: { card in
                 openMailContextMessage(card.citation.recentItem)
@@ -2084,6 +2118,7 @@ public struct BrevMailRootView: View {
                         sourceID: navigation.selectedSourceID,
                         backend: selectedBackend,
                         aiBackend: selectedAIBackend,
+                        aiRouteRevision: aiBackendsGeneration,
                         actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
                         focusedFolder: selectedFolder,
                         actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
@@ -2095,7 +2130,10 @@ public struct BrevMailRootView: View {
                         onOpenMessage: openMailContextMessage,
                         onShowAllFromSender: showAllMailFromSender,
                         onOpenSettings: onOpenSettings,
-                        contactActions: senderContactActions
+                        contactActions: senderContactActions,
+                        toolRuntime: mailboxToolRuntime,
+                        memoryStore: agentMemoryStore,
+                        undoQueue: undoQueue
                     ))
                     .environment(\.openReaderSender, OpenReaderSenderAction {
                         mailContextTab = .sender

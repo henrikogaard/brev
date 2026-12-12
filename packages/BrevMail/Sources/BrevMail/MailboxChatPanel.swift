@@ -189,12 +189,17 @@ struct MailboxChatPanel: View {
     /// Display name of the sender in `scope`, shown on the sender chip.
     let senderDisplayName: String?
     let aiBackend: (any AIBackend)?
+    let aiRouteRevision: Int
     let actionFolders: [Folder]
     let focusedFolder: Folder?
     let focusedFolderDisplayName: String?
     let actionSourceScope: MailboxActionAgentSourceScope
     let actionProviderLabel: String
     let executeAction: MailboxChatActionExecute?
+    let toolRuntime: MailboxToolRuntime?
+    let memoryStore: AgentMemoryStore?
+    let activeContext: MailboxAgentActiveContext?
+    let undoQueue: UndoQueue?
     let search: MailboxChatSearch
     let onOpenCitation: (MailboxChatCitation) -> Void
     /// Absent when the host has no Settings surface to open; the notice's button
@@ -212,12 +217,17 @@ struct MailboxChatPanel: View {
         sourceID: MailSourceID? = nil,
         senderDisplayName: String? = nil,
         aiBackend: (any AIBackend)?,
+        aiRouteRevision: Int = 0,
         actionFolders: [Folder] = [],
         focusedFolder: Folder? = nil,
         focusedFolderDisplayName: String? = nil,
         actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox,
         actionProviderLabel: String = MailboxChatController.localActionProviderLabel,
         executeAction: MailboxChatActionExecute? = nil,
+        toolRuntime: MailboxToolRuntime? = nil,
+        memoryStore: AgentMemoryStore? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        undoQueue: UndoQueue? = nil,
         search: @escaping MailboxChatSearch = { _, _ in [] },
         initialTurns: [MailboxChatTurnKind] = [],
         onOpenCitation: @escaping (MailboxChatCitation) -> Void = { _ in },
@@ -238,12 +248,17 @@ struct MailboxChatPanel: View {
         self.sourceID = sourceID
         self.senderDisplayName = senderDisplayName
         self.aiBackend = aiBackend
+        self.aiRouteRevision = aiRouteRevision
         self.actionFolders = actionFolders
         self.focusedFolder = focusedFolder
         self.focusedFolderDisplayName = focusedFolderDisplayName
         self.actionSourceScope = actionSourceScope
         self.actionProviderLabel = actionProviderLabel
         self.executeAction = executeAction
+        self.toolRuntime = toolRuntime
+        self.memoryStore = memoryStore
+        self.activeContext = activeContext
+        self.undoQueue = undoQueue
         self.search = search
         self.onOpenCitation = onOpenCitation
         self.onOpenSettings = onOpenSettings
@@ -252,11 +267,16 @@ struct MailboxChatPanel: View {
             scope: initialScope,
             sourceID: sourceID,
             aiBackend: aiBackend,
+            aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
             actionSourceScope: actionSourceScope,
             actionProviderLabel: actionProviderLabel,
             executeAction: executeAction,
+            toolRuntime: toolRuntime,
+            memoryStore: memoryStore,
+            activeContext: activeContext,
+            undoQueue: undoQueue,
             turns: initialTurns,
             search: search
         ))
@@ -303,11 +323,16 @@ struct MailboxChatPanel: View {
                 scope: effectiveScope,
                 sourceID: sourceID,
                 aiBackend: aiBackend,
+                aiRouteRevision: aiRouteRevision,
                 actionFolders: actionFolders,
                 focusedFolder: focusedFolder,
                 actionSourceScope: actionSourceScope,
                 actionProviderLabel: actionProviderLabel,
                 executeAction: controllerExecuteAction,
+                toolRuntime: toolRuntime,
+                memoryStore: memoryStore,
+                activeContext: activeContext,
+                undoQueue: undoQueue,
                 search: controllerSearch
             )
         }
@@ -594,6 +619,12 @@ struct MailboxChatPanel: View {
                 fill: theme.accent.color.opacity(0.12),
                 border: theme.accent.color.opacity(0.3)
             )
+        case .streaming(let text, let status, let providerLabel):
+            MailboxAgentStreamingTurnView(
+                text: text,
+                status: status,
+                providerLabel: providerLabel
+            )
         case .answer(let text, let citations, let providerLabel):
             transcriptBubble(
                 text: text,
@@ -604,6 +635,52 @@ struct MailboxChatPanel: View {
             )
         case .actionReview(_, let providerLabel):
             actionReviewBubble(for: turn, providerLabel: providerLabel)
+        case .cleanupReview(let plan, let providerLabel):
+            MailboxAgentCleanupReviewCard(
+                plan: plan,
+                providerLabel: providerLabel,
+                isConfirming: controller.confirmingPlanID == plan.id,
+                isDisabled: controller.isSending,
+                onConfirm: { alsoBlock, phrase in
+                    Task {
+                        await controller.confirmCleanup(
+                            plan: plan,
+                            alsoBlockSender: alsoBlock,
+                            confirmationPhrase: phrase
+                        )
+                    }
+                },
+                onCancel: {
+                    controller.cancelCleanup(id: plan.id)
+                }
+            )
+        case .memoryReview(let proposal, let providerLabel):
+            MailboxAgentMemoryReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onApprove: {
+                    Task { await controller.approveMemory(proposal) }
+                },
+                onDismiss: {
+                    controller.dismissMemoryProposal(id: proposal.id)
+                }
+            )
+        case .memorySaved(let entry, let receiptID, _):
+            MailboxAgentMemorySavedPill(entry: entry) {
+                Task { await controller.undoSavedMemory(receiptID: receiptID) }
+            }
+        case .draftReview(let proposal, let providerLabel):
+            MailboxAgentDraftReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                isSaving: controller.confirmingPlanID == proposal.id,
+                onSave: {
+                    Task { await controller.saveDraftProposal(proposal) }
+                },
+                onCancel: {
+                    controller.cancelDraftProposal(id: proposal.id)
+                }
+            )
         case .clarification(let text, let providerLabel):
             transcriptBubble(
                 text: text,
@@ -640,7 +717,7 @@ struct MailboxChatPanel: View {
 
             if !citations.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    ForEach(citations) { citation in
+                    ForEach(citations, id: \.presentationID) { citation in
                         Button {
                             onOpenCitation(citation)
                         } label: {
@@ -853,9 +930,13 @@ struct MailboxChatPanel: View {
             scopeTitle: effectiveScopeTitle,
             sourceID: sourceID,
             aiBackendIdentifier: aiBackend?.identifier,
+            aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
-            actionSourceScope: actionSourceScope
+            actionSourceScope: actionSourceScope,
+            selectedMessageID: activeContext?.selectedMessageID,
+            selectedThreadID: activeContext?.selectedThreadID,
+            selectedSenderEmail: activeContext?.selectedSenderEmail
         )
     }
 
@@ -965,9 +1046,13 @@ struct MailboxChatPanel: View {
         scopeTitle: String,
         sourceID: MailSourceID?,
         aiBackendIdentifier: String?,
+        aiRouteRevision: Int = 0,
         actionFolders: [Folder],
         focusedFolder: Folder?,
-        actionSourceScope: MailboxActionAgentSourceScope
+        actionSourceScope: MailboxActionAgentSourceScope,
+        selectedMessageID: String? = nil,
+        selectedThreadID: String? = nil,
+        selectedSenderEmail: String? = nil
     ) -> String {
         return [
             selectedChipKind.rawValue,
@@ -975,6 +1060,10 @@ struct MailboxChatPanel: View {
             sourceID?.accountID ?? "no-account",
             sourceID?.mailboxID ?? "no-mailbox",
             aiBackendIdentifier ?? "no-ai",
+            String(aiRouteRevision),
+            selectedMessageID ?? "no-msg",
+            selectedThreadID ?? "no-thread",
+            selectedSenderEmail ?? "no-sender",
             actionFolders
                 .map { "\($0.id):\($0.name):\(String(describing: $0.role))" }
                 .joined(separator: ","),

@@ -21,8 +21,13 @@ enum MailboxChatScope: Equatable, Sendable {
 
 enum MailboxChatTurnKind: Equatable, Sendable {
     case user(String)
+    case streaming(text: String, status: String?, providerLabel: String)
     case answer(text: String, citations: [MailboxChatCitation], providerLabel: String)
     case actionReview(MailboxActionAgentPlan, providerLabel: String)
+    case cleanupReview(MailboxToolCleanupPlan, providerLabel: String)
+    case memoryReview(MailboxAgentMemoryProposal, providerLabel: String)
+    case memorySaved(AgentMemoryEntry, receiptID: UUID?, providerLabel: String)
+    case draftReview(MailboxAgentDraftProposal, providerLabel: String)
     case clarification(text: String, providerLabel: String)
     case error(text: String, providerLabel: String)
 }
@@ -39,6 +44,11 @@ struct MailboxChatCitation: Equatable, Identifiable, Sendable {
     var isRead: Bool
     var isFlagged: Bool
     var isAnswered: Bool
+
+    /// Source-qualified identity for SwiftUI lists so distinct accounts sharing a message ID never collide.
+    var presentationID: String {
+        "\(sourceID?.accountID ?? "")|\(sourceID?.mailboxID ?? "")|\(id)"
+    }
 
     init(
         id: String,
