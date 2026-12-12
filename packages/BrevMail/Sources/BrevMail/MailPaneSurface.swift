@@ -326,3 +326,36 @@ extension View {
         #endif
     }
 }
+
+#if os(macOS)
+struct ReaderEdgeKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// Paint over the native split rule without changing its drag target or the pane backgrounds.
+struct ReaderSplitHairline: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.layoutDirection) private var direction
+    let edge: Anchor<CGRect>
+
+    var body: some View {
+        GeometryReader { proxy in
+            let reader = proxy[edge]
+            let x = direction == .leftToRight ? reader.minX - 1 : proxy.size.width - reader.maxX - 1
+            if x > 0 {
+                theme.bgPrimary.color
+                    .overlay(BrevSeparator.color(for: theme))
+                    .frame(width: 1)
+                    .offset(x: x)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+#endif

@@ -61,7 +61,7 @@ struct MailboxViewSettings: Equatable, Sendable, Codable {
         groupByDate: true,
         showAbsoluteArrivalTime: false,
         showSenderAvatars: true,
-        previewLineCount: .one,
+        previewLineCount: .platformDefault,
         fontFamily: .system,
         textSize: .medium,
         listDensity: MailboxListDensity.platformDefault,

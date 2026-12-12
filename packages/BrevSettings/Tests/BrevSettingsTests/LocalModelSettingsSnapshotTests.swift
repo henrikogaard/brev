@@ -120,7 +120,7 @@ struct LocalModelSettingsSnapshotTests {
                 isLocalModelPlatformSupported: true,
                 isLocalInferenceRuntimeInstalled: false
             )
-            .frame(height: 296, alignment: .top)
+            .frame(height: 324, alignment: .top)
             .clipped()
 
             AIWriterSection(
@@ -130,11 +130,11 @@ struct LocalModelSettingsSnapshotTests {
                 isLocalModelPlatformSupported: true,
                 isLocalInferenceRuntimeInstalled: false
             )
-            .frame(height: 296, alignment: .top)
+            .frame(height: 324, alignment: .top)
             .clipped()
         }
         .padding(16)
-        .frame(width: 680, height: 648, alignment: .topLeading)
+        .frame(width: 810, height: 704, alignment: .topLeading)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .tint(theme.accent.color)
@@ -142,10 +142,11 @@ struct LocalModelSettingsSnapshotTests {
         .environment(\.locale, Locale(identifier: "en_US"))
         .defaultAppStorage(offDefaults)
 
-        let host = NSHostingController(rootView: combined)
+        // Keep the text width independent of the host Mac’s scrollbar preference.
+        let host = NSHostingController(rootView: combined.scrollIndicators(.hidden))
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 648)),
+            of: Self.retinaImage(of: host, size: CGSize(width: 810, height: 704)),
             as: .image(precision: 0.99),
             named: "local-model-missing-helper-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

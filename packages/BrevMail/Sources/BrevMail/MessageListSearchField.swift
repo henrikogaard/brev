@@ -229,7 +229,7 @@ struct MessageListSearchField: View {
             onEndEditing: onEndEditing,
             onCancel: onCancel
         )
-        .frame(height: configuration.chromeHeight ?? 24)
+        .frame(height: configuration.chromeHeight ?? 32)
         .dynamicTypeSize(MailDenseChromeDynamicType.compactRange)
     }
 }
@@ -247,8 +247,8 @@ private struct NativeSearchField: NSViewRepresentable {
         searchField.delegate = context.coordinator
         context.coordinator.startMonitoringOutsideClicks(of: searchField)
         searchField.placeholderString = prompt
-        searchField.controlSize = .small
-        searchField.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        searchField.controlSize = .large
+        searchField.font = .systemFont(ofSize: NSFont.systemFontSize(for: .regular))
         searchField.sendsSearchStringImmediately = true
         // Debouncing already happens downstream in the search task; AppKit's
         // own throttle would only add a second, invisible delay.

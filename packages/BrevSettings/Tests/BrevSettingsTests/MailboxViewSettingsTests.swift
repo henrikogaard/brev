@@ -30,16 +30,29 @@ struct MailboxViewSettingsTests {
         #expect(settings.groupByThread == true)
         #expect(settings.groupByDate == true)
         #expect(settings.showSenderAvatars == true)
+        #if os(macOS)
+        #expect(settings.previewLineCount == .two)
+        #else
         #expect(settings.previewLineCount == .one)
+        #endif
         #expect(settings.fontFamily == .system)
         #expect(settings.textSize == .medium)
-        // ADR-0085: the platform default is .compact on macOS, .comfortable on iOS.
         #expect(settings.listDensity == MailboxListDensity.platformDefault)
         #expect(settings.sortOrder == .newestFirst)
         #expect(settings.readingPanePlacement == .side)
         #expect(settings.showFolderStats == false)
         #expect(settings.folderStatsDetail == .compact)
         #expect(settings.showAbsoluteArrivalTime == false)
+    }
+
+    @Test("explicit compact rows and a single preview line survive the new defaults")
+    func preservesCompactChoice() throws {
+        let defaults = try Self.makeDefaults()
+        defaults.set("compact", forKey: MailboxViewPreferenceKey.listDensity)
+        defaults.set(1, forKey: MailboxViewPreferenceKey.previewLineCount)
+        let settings = MailboxViewSettings.load(from: defaults)
+        #expect(settings.listDensity == .compact)
+        #expect(settings.previewLineCount == .one)
     }
 
     @Test("saving and loading preserves every mailbox view option")
@@ -191,7 +204,11 @@ struct MailboxViewSettingsTests {
         #expect(settings.fontFamily == .system)
         #expect(settings.textSize == .medium)
         #expect(settings.listDensity == MailboxListDensity.platformDefault)
+        #if os(macOS)
+        #expect(settings.previewLineCount == .two)
+        #else
         #expect(settings.previewLineCount == .one)
+        #endif
         #expect(settings.sortOrder == .newestFirst)
         #expect(settings.readingPanePlacement == .side)
         #expect(settings.folderStatsDetail == .compact)

@@ -487,8 +487,10 @@ struct FolderSidebarFooter {
 #if os(macOS)
 extension View {
     /// Indicate the focused pane without shifting list content or swallowing clicks.
-    func mailPaneFocus(_ focused: Bool) -> some View {
-        focusEffectDisabled().overlay { MailPaneFocusOutline(focused: focused) }
+    func mailPaneFocus(_ focused: Bool, hasSelection: Bool) -> some View {
+        focusEffectDisabled().overlay {
+            MailPaneFocusOutline(focused: focused, hasSelection: hasSelection)
+        }
     }
 
     /// Applies the macOS sidebar backing surface: lets macOS 26's native
@@ -601,11 +603,12 @@ private struct MailPaneFocusOutline: View {
     @Environment(\.controlActiveState) private var active
     @Environment(\.colorSchemeContrast) private var contrast
     let focused: Bool
+    let hasSelection: Bool
 
     var body: some View {
-        if focused, active != .inactive {
+        if focused, active != .inactive, contrast == .increased || !hasSelection {
             RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .strokeBorder(theme.accent.color, lineWidth: contrast == .increased ? 3 : 1.5)
+                .strokeBorder(theme.semanticAccent.color, lineWidth: contrast == .increased ? 3 : 1)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

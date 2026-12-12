@@ -1165,7 +1165,7 @@ private struct AccountRow: View {
         }
     }
 
-    private static let badgeDiameter: CGFloat = 40
+    private static let badgeDiameter: CGFloat = 44
 
     private func conflictBanner(title: String) -> some View {
         HStack(spacing: BrevSpacing.sm) {
@@ -1241,7 +1241,7 @@ private struct AccountRow: View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             HStack(spacing: BrevSpacing.xs) {
                 Text(AccountsSectionPresentation.title(for: account))
-                    .settingsListTitle()
+                    .brevFont(.headline, desktopSize: 15)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)

@@ -22,7 +22,11 @@ struct SettingsMailPreview: View {
     /// Scales the preview's chosen point size and avatar with Dynamic Type,
     /// so the preview follows the same text styles as the real list.
     @ScaledMetric(relativeTo: .body) private var typeScale: CGFloat = 1
+    #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 30
+    #else
+    private var avatarSize: CGFloat { settings.listDensity.avatarSize }
+    #endif
     var settings: MailboxViewSettings = .defaults
 
     var body: some View {
@@ -65,16 +69,18 @@ struct SettingsMailPreview: View {
             if settings.showSenderAvatars {
                 avatar(for: sender)
             }
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(sender).fontWeight(.semibold)
+            VStack(alignment: .leading, spacing: settings.listDensity == .compact ? BrevSpacing.xxs : BrevSpacing.xs) {
+                Text(sender)
+                    .font(listFamily.font(size: senderSize * typeScale, weight: .semibold))
                 Text(subject)
+                    .font(listFamily.font(size: subjectSize * typeScale, weight: .medium))
                 if settings.previewLineCount.rawValue > 0 {
                     Text("Thanks for the update. I'll send the details before our next meeting.", bundle: .module)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(settings.previewLineCount.rawValue)
                 }
             }
-            .font(listFamily.font(size: settings.textSize.bodyPointSize * typeScale))
+            .font(listFamily.font(size: previewSize * typeScale))
             Spacer(minLength: 0)
             Text("10:30", bundle: .module).brevFont(.footnote).foregroundStyle(theme.textSecondary.color)
         }
@@ -129,6 +135,16 @@ struct SettingsMailPreview: View {
             .background(swatch.color, in: Circle())
         #endif
     }
+
+    #if os(macOS)
+    private var senderSize: CGFloat { settings.textSize.bodyPointSize }
+    private var subjectSize: CGFloat { settings.textSize.listTitlePointSize }
+    private var previewSize: CGFloat { settings.textSize.listDetailPointSize }
+    #else
+    private var senderSize: CGFloat { settings.textSize.listTitlePointSize + 3 }
+    private var subjectSize: CGFloat { settings.textSize.listDetailPointSize + 2 }
+    private var previewSize: CGFloat { subjectSize }
+    #endif
 
     private var verticalPadding: CGFloat {
         switch settings.listDensity {

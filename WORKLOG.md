@@ -9992,3 +9992,10 @@ buttons, and package-aware localization.
 - Local Xcode 27.2 with permission. Built the isolated Mac mock app and iOS app. Verified the four-column Mac view and search toggle, iPhone Settings → Accounts → Other → Outlook discovery → manual settings, and Duo landscape, portrait and cover-screen continuity with mock mail. No messages sent.
 - Passed 285 BrevMail and 27 BrevSettings tests, 18 focused iOS tests, lint including format, snapshot metadata and diff checks. Reviewed Mac references including the existing native-toolbar migration. The broader iOS 27.2 run found 16 unrelated render mismatches identical to 1d8f42b1. Left those references intact. iOS 27.0 was unavailable.
 - Feature parity remains a review gate. Live provider authorization and delivery, real Keychain persistence, full keyboard and VoiceOver passes, every appearance combination and physical Duo hardware remain unverified. No provider, storage, privacy or theme-setting changes.
+
+## 2026-12-12 — Agent — PR #436 inbox typography
+
+- Aligned Mac sidebar, list, reader, sender and Settings typography. Fresh Mac defaults use Comfortable density and two preview lines. Explicit preferences still win. Matched the mail preview to the list and kept the empty search field open at launch.
+- Replaced the bright split rule with a theme hairline. Selected rows carry focus, with an outline retained for empty selection and Increase Contrast. Removed redundant recent-mail rules.
+- Local Xcode mock builds on macOS and iPhone 18 Pro Simulator. Checked Norwegian dark inbox and Settings, including Smart Views and the preview. The Mac divider measured 59 instead of 245 on the 0–255 red channel at six heights. Stabilized settings snapshot widths across scrollbar layouts.
+- Passed 9 Design, 136 Mail and 55 Settings tests, lint, formatting and diff checks. No architecture, privacy or release procedure changes. Live sign-in, full VoiceOver, every theme/transparency combination and physical Duo remain outside this visual pass. Keep feature parity as the acceptance gate on #436.

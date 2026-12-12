@@ -519,7 +519,7 @@ public struct SettingsView: View {
         HStack(spacing: BrevSpacing.sm) {
             if showSidebarIcons {
                 Image(systemName: category.symbolName)
-                    .brevFont(.body)
+                    .brevFont(.body, desktopSize: 14)
                 #if os(iOS)
                     .dynamicTypeSize(...DynamicTypeSize.large)
                 #endif
@@ -528,7 +528,7 @@ public struct SettingsView: View {
             }
             Text(category.title)
                 .lineLimit(nil)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .fontWeight(sidebarRowWeight(selected: selected))
                 .foregroundStyle(theme.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
@@ -658,7 +658,7 @@ public struct SettingsView: View {
                     .frame(width: SettingsLayout.symbolWidth)
             }
             Text(contribution.displayName)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textPrimary.color)
         }
         #if os(macOS)
