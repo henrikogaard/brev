@@ -133,4 +133,48 @@ struct LocalSemanticSearchIndexTests {
         )
         #expect(hits.map(\.id) == ["inbox-target"])
     }
+
+    @Test("M-11: supportsSemanticQuery accepts plain positive queries and rejects negations, boolean operators, and key: syntax")
+    func supportsSemanticQueryGuardsNegationsAndOperators() {
+        #expect(LocalSemanticSearchIndex.supportsSemanticQuery("flight confirmation"))
+        #expect(LocalSemanticSearchIndex.supportsSemanticQuery("kvittering apple"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("a"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("flight -boarding"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("-boarding"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("!boarding"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("flight NOT boarding"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("flight OR train"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("flight AND hotel"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("(flight boarding)"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("from:sas.no flight"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("has:attachment"))
+    }
+
+    @Test("M-12: LocalSemanticSearchIndex bounds retained vectors per account via LRU eviction and supports clearAll")
+    func perAccountRetentionCapAndInvalidation() async {
+        let index = LocalSemanticSearchIndex(enableNativeEmbeddings: false, maxDocumentsPerAccount: 3)
+        await index.upsert([
+            LocalSemanticSearchDocument(id: "d1", accountID: "acc-1", folderID: "inbox", text: "alpha invoice"),
+            LocalSemanticSearchDocument(id: "d2", accountID: "acc-1", folderID: "inbox", text: "beta invoice"),
+            LocalSemanticSearchDocument(id: "d3", accountID: "acc-1", folderID: "inbox", text: "gamma invoice"),
+        ])
+        #expect(await index.documentCount(accountID: "acc-1") == 3)
+
+        // Touch d1 so d2 becomes the least-recently-used document, then insert d4.
+        await index.upsert([
+            LocalSemanticSearchDocument(id: "d1", accountID: "acc-1", folderID: "inbox", text: "alpha invoice"),
+            LocalSemanticSearchDocument(id: "d4", accountID: "acc-1", folderID: "inbox", text: "delta invoice"),
+        ])
+        #expect(await index.documentCount(accountID: "acc-1") == 3)
+
+        let hits = await index.search(query: "invoice", accountID: "acc-1", limit: 10, minimumScore: 0.05)
+        let retainedIDs = Set(hits.map(\.id))
+        #expect(retainedIDs.contains("d1"))
+        #expect(retainedIDs.contains("d3"))
+        #expect(retainedIDs.contains("d4"))
+        #expect(!retainedIDs.contains("d2"))
+
+        await index.clearAll()
+        #expect(await index.documentCount(accountID: "acc-1") == 0)
+    }
 }

@@ -145,7 +145,8 @@ enum MailSearchExecution {
             return headers
         }
         let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shouldApplyOfflineHybrid = trimmedText.count >= 2 && query.execution != .serverOnly
+        let shouldApplyOfflineHybrid = LocalSemanticSearchIndex.supportsSemanticQuery(trimmedText)
+            && query.execution != .serverOnly
         let progressiveTracker = ProgressiveHybridSearchTracker()
         // Decorate cached updates with offline hybrid semantic recall (M14) and
         // attachment-content match names so the "Found in <name>" badge reaches the list (ADR-0078 §5).
@@ -188,7 +189,7 @@ enum MailSearchExecution {
                 return
 
             case .cached:
-                let accumulatedCached = await progressiveTracker.recordCachedPage(update)
+                _ = await progressiveTracker.recordCachedPage(update)
                 if !shouldApplyOfflineHybrid {
                     guard !update.headers.isEmpty else {
                         await onUpdate(update)
@@ -208,10 +209,11 @@ enum MailSearchExecution {
                     ))
                     return
                 }
-                // Hold back `isComplete: true` so final fusion always runs once against the
-                // authoritative `rawFinal` result rather than an empty completion sentinel page.
+                // Hold back `isComplete: true` so offline semantic recall & fusion run ONCE
+                // against the authoritative `rawFinal` result at completion rather than repeating
+                // folder enumeration and fusion on every intermediate cached page.
                 guard !update.isComplete else { return }
-                guard !accumulatedCached.isEmpty else {
+                guard !update.headers.isEmpty else {
                     if update.replacesResults {
                         await onUpdate(MailSearchUpdate(
                             headers: [],
@@ -222,23 +224,15 @@ enum MailSearchExecution {
                     }
                     return
                 }
-                let effectiveHeaders = await augmentCachedResultsWithSemanticSearch(
-                    query: query,
-                    trimmedText: trimmedText,
-                    lexicalHeaders: accumulatedCached,
-                    backend: backend,
-                    sourceID: sourceID,
-                    semanticIndex: semanticIndex
-                )
                 let names = await backend.matchedAttachmentNames(
                     matching: query,
                     account: backend.account,
-                    messageIDs: effectiveHeaders.map(\.id)
+                    messageIDs: update.headers.map(\.id)
                 )
                 await onUpdate(MailSearchUpdate(
-                    headers: effectiveHeaders,
+                    headers: update.headers,
                     coverage: .cached,
-                    replacesResults: true,
+                    replacesResults: update.replacesResults,
                     isComplete: false,
                     attachmentMatchNames: names
                 ))

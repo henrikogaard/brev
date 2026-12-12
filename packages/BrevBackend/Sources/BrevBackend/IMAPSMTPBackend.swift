@@ -700,7 +700,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String] {
-        if let attachmentIndexConsent, !attachmentIndexConsent.isEnabled(accountID: account.id) {
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
             return [:]
         }
         return await localSearchIndex?.matchedAttachmentNames(
