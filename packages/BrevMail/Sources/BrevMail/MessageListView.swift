@@ -222,7 +222,8 @@ public struct MessageListView: View {
     @AppStorage(MailboxViewPreferenceKey.groupByDate) private var groupByDate = true
     @AppStorage(MailboxViewPreferenceKey.showAbsoluteArrivalTime) private var showAbsoluteArrivalTime = false
     @AppStorage(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
-    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount.one.rawValue
+    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount
+        .platformDefault.rawValue
     @SectionFontFamily(.messageList) private var mailboxFontFamily
     @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
@@ -713,7 +714,7 @@ public struct MessageListView: View {
     }
 
     private var mailboxPreviewLineCount: MailboxPreviewLineCount {
-        MailboxPreviewLineCount(rawValue: previewLineCountRaw) ?? .one
+        MailboxPreviewLineCount(rawValue: previewLineCountRaw) ?? .platformDefault
     }
 
     private var mailboxSortOrder: MailboxSortOrder {
@@ -1377,7 +1378,7 @@ public struct MessageListView: View {
             .focusSection()
             .focusable()
             .focused($listKeyboardFocus)
-            .mailPaneFocus(listKeyboardFocus)
+            .mailPaneFocus(listKeyboardFocus, hasSelection: navigation.selectedMessageID != nil)
             .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus) { shortcut in
                 performSingleKeyShortcut(shortcut, presentation: presentation)
             })
@@ -2848,7 +2849,7 @@ public struct MessageListView: View {
     private func selectMessage(_ header: MessageHeader, expandsSelectedMessage: Bool = true) {
         #if os(macOS)
         // Pointer selection claims container focus too: the focused list is
-        // the one arrow keys drive, matching Apple Mail's ring-follows-focus.
+        // the one arrow keys drive, matching Apple Mail's selection tint.
         listKeyboardFocus = true
         #endif
         navigation.selectMessage(
@@ -5410,7 +5411,15 @@ struct MessageListRow: View {
         #if os(iOS)
         (textSize.listTitlePointSize + 3) * phoneTextScale
         #else
+        textSize.bodyPointSize
+        #endif
+    }
+
+    private var subjectPointSize: CGFloat {
+        #if os(macOS)
         textSize.listTitlePointSize
+        #else
+        detailPointSize
         #endif
     }
 
@@ -5562,7 +5571,7 @@ struct MessageListRow: View {
                 // same right edge, leaving the row with two end points.
                 HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
                     Text(header.subject)
-                        .font(fontFamily.font(size: detailPointSize, weight: header.isRead ? .regular : .medium))
+                        .font(fontFamily.font(size: subjectPointSize, weight: header.isRead ? .regular : .medium))
                         .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
                         .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
                             usesAccessibilityLayout: usesAccessibilityLayout
@@ -6275,7 +6284,7 @@ struct MessageListDateSectionHeader: View {
             }
 
             Text(presentation.title)
-                .brevFont(.caption)
+                .brevFont(.caption, desktopSize: 13)
                 .fontWeight(.semibold)
                 .foregroundStyle(titleColor(for: presentation.style))
 

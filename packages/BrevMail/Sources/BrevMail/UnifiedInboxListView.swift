@@ -143,7 +143,8 @@ struct UnifiedInboxListView: View {
 
     @AppStorage(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
     @AppStorage(MailboxViewPreferenceKey.showAbsoluteArrivalTime) private var showAbsoluteArrivalTime = false
-    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount.one.rawValue
+    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount
+        .platformDefault.rawValue
     @SectionFontFamily(.messageList) private var mailboxFontFamily
     @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
@@ -654,7 +655,7 @@ struct UnifiedInboxListView: View {
                     .focusSection()
                     .focusable()
                     .focused($listKeyboardFocus)
-                    .mailPaneFocus(listKeyboardFocus)
+                    .mailPaneFocus(listKeyboardFocus, hasSelection: navigation.selectedMessageID != nil)
                     .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus, perform: performSingleKeyShortcut))
                     .onKeyPress(.upArrow) {
                         listKeyboardFocus = true
@@ -1391,7 +1392,7 @@ struct UnifiedInboxListView: View {
     }
 
     private var mailboxPreviewLineCount: MailboxPreviewLineCount {
-        MailboxPreviewLineCount(rawValue: previewLineCountRaw) ?? .one
+        MailboxPreviewLineCount(rawValue: previewLineCountRaw) ?? .platformDefault
     }
 
     private var mailboxSortOrder: MailboxSortOrder {
@@ -3596,7 +3597,7 @@ struct UnifiedInboxListView: View {
         if claimsKeyboardFocus {
             // Pointer selection claims container focus too: the focused list
             // is the one arrow keys drive, matching Apple Mail's
-            // ring-follows-focus. Automatic selection restore opts out so a
+            // selection tint. Automatic selection restore opts out so a
             // reload can't steal the key session.
             listKeyboardFocus = true
         }

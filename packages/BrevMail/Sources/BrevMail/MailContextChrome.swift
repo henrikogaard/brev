@@ -70,7 +70,7 @@ struct MailContextSectionHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
             Text(title)
-                .brevFont(.caption)
+                .brevFont(.body, desktopSize: 14)
                 .fontWeight(.semibold)
                 .foregroundStyle(theme.textSecondary.color)
 

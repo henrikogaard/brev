@@ -223,12 +223,12 @@ struct SenderContextPanel: View {
             BrevAvatarView(
                 email: email,
                 displayName: contactDisplayName ?? displayName,
-                size: 48
+                size: 54
             )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(contactDisplayName ?? displayName)
-                    .brevFont(.headline)
+                    .brevFont(.headline, desktopSize: 17)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
 
@@ -243,7 +243,7 @@ struct SenderContextPanel: View {
                 // Middle truncation keeps the domain, which is what tells
                 // senders apart; the tooltip has the whole address (#405).
                 Text(email)
-                    .brevFont(.callout)
+                    .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -290,14 +290,6 @@ struct SenderContextPanel: View {
     }
 
     /// Recent mail from this sender.
-    ///
-    /// No rule between rows. A hairline per row turned a three-item list into
-    /// four horizontal lines in a column barely wider than the text; macOS lists
-    /// in an inspector separate rows with spacing and a hover highlight, and
-    /// keep rules for boundaries between panels. The highlight is what tells you
-    /// the row is a target, so it replaces both the rule and the permanent open
-    /// glyph — that glyph, repeated once per row, only restated what clicking
-    /// the row already does.
     private func recentSection(_ recent: [SenderContextRecentItem]) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             MailContextSectionHeader(title: String(localized: "Recent mail", bundle: .module))
@@ -311,9 +303,9 @@ struct SenderContextPanel: View {
                     HStack(alignment: .top, spacing: BrevSpacing.sm) {
                         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             Text(item.subject)
-                                .brevFont(.body)
+                                .brevFont(.body, desktopSize: 14)
                                 .fontWeight(item.isUnread ? .semibold : .regular)
-                                .foregroundStyle(theme.textPrimary.color)
+                                .foregroundStyle(theme.semanticAccent.color)
                                 .multilineTextAlignment(.leading)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -337,12 +329,12 @@ struct SenderContextPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .layoutPriority(1)
 
-                        Image(systemName: "arrow.up.right.square")
+                        Image(systemName: "chevron.right")
                             .brevFont(.caption)
                             .foregroundStyle(theme.textTertiary.color)
-                            .opacity(isHovered ? 1 : 0)
+                            .accessibilityHidden(true)
                     }
-                    .padding(.vertical, BrevSpacing.xs)
+                    .padding(.vertical, BrevSpacing.sm)
                     .padding(.horizontal, BrevSpacing.sm)
                     .background(
                         RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)

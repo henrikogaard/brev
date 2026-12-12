@@ -1963,9 +1963,17 @@ public struct BrevMailRootView: View {
                 } detail: {
                     splitDetailPane
                     #if os(macOS)
+                    .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
                     .background(ReaderListCollapse(focused: navigation.isReadingFocused))
                     #endif
                 }
+                #if os(macOS)
+                .overlayPreferenceValue(ReaderEdgeKey.self) { edge in
+                    if let edge, !navigation.isReadingFocused {
+                        ReaderSplitHairline(edge: edge)
+                    }
+                }
+                #endif
             case .bottomStack:
                 NavigationSplitView(
                     columnVisibility: $splitViewVisibility,
@@ -2232,10 +2240,11 @@ public struct BrevMailRootView: View {
         .brevFontSection(.sidebar)
         #if os(macOS)
             .safeAreaInset(edge: .top, spacing: 0) {
-                BrevButton("New Message", bundle: .module, expands: true) {
+                BrevButton("New Message", systemImage: "square.and.pencil", bundle: .module, expands: true) {
                     presentNewMessage()
                 }
                 .disabled(!canPresentCompose())
+                .brevTheme(theme.withAccent(theme.semanticAccent))
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
             }
@@ -3514,13 +3523,13 @@ public struct BrevMailRootView: View {
         // the column, the way Mimestream's "Inbox: Primary" does.
         return VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: selectedMessageDestinationTitle)
-                .brevFont(.title)
+                .brevFont(.title, desktopSize: 20)
                 .fontWeight(.bold)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             if !subtitle.isEmpty {
                 Text(verbatim: subtitle)
-                    .brevFont(.caption)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -3731,7 +3740,7 @@ public struct BrevMailRootView: View {
     }
 
     private var isSearchButtonActive: Bool {
-        isSearchFieldToggledOpen || navigation.hasActiveSearch
+        navigation.hasActiveSearch
     }
 
     private var showsListTrailingToolbarControls: Bool {
@@ -10390,6 +10399,7 @@ private struct MacListSearchBarLeaf: View {
     @Bindable var navigation: MailNavigationState
     @Binding var isSearchFieldToggledOpen: Bool
     @Binding var lastEmptySearchAutoCollapseAt: Date?
+    @State private var hasEditedSearch = false
 
     var body: some View {
         let hasActiveQuery = navigation.hasActiveSearch
@@ -10401,9 +10411,12 @@ private struct MacListSearchBarLeaf: View {
             // user explicitly opened or focused search.
             focusRequestID: isSearchFieldToggledOpen ? navigation.searchFocusRequestID : 0,
             onBeginEditing: {
+                hasEditedSearch = true
                 isSearchFieldToggledOpen = true
             },
             onEndEditing: {
+                // Initial window focus changes must not dismiss the default field.
+                guard hasEditedSearch else { return }
                 if MessageListSearchExpansionPolicy.shouldCollapseOnEndEditing(query: navigation.searchText) {
                     if isSearchFieldToggledOpen {
                         lastEmptySearchAutoCollapseAt = Date()
