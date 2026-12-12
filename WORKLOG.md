@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 6 (CLI auto-detection, ACP login UX, Mistral Vibe guard, loopback local servers)
+
+- Goal: Add macOS Settings UI and session orchestration for auto-detecting local ACP CLI harnesses, driving ACP `authenticate` sign-in (with Mistral Vibe `MISTRAL_API_KEY` subscription-login guard), custom ACP commands, and direct `127.0.0.1` attach for `opencode serve` / `codex app-server` (Slice 6 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #442 `feat/acp-sandbox-bridge`).
+- Changed:
+  - `BrevAI`: added `ACP/ACPHarnessCatalog.swift` (`ACPHarnessDescriptor`, `ACPHarnessCatalog`, `LocalACPAgentSettings`, `ACPLocalServerProbe`) and `ACPHarnessCatalogTests.swift`.
+  - `BrevSettings`: added `Sections/LocalCLIAgentsSettingsGroup.swift` (`LocalCLIAgentsSettingsSnapshot`, `LocalCLIAgentsSettingsController`, `LocalCLIAgentsSettingsGroup`), wired through `AIWriterSection` and `SettingsView`, and added light/dark macOS pixel snapshots in `AIOnDeviceSettingsSnapshotTests.localCLIAgentsSettingsGroupRenders`.
+  - `BrevMail` & `apps/macOS`: wired `AppSession.localCLIAgentsController()` (bridge start/stop, `detectAgents`, `spawnAgent` → `ACPAgentBackend`, ACP `authenticate`, and direct loopback attach) into `apps/macOS/Sources/BrevApp.swift`.
+  - Docs: updated `docs/design/ai-and-agents.md`, `CHANGELOG.md`, and `WORKLOG.md` (no new external network calls; `ACPLocalServerProbe` strictly rejects non-loopback hosts).
+- Verification:
+  - `swift test --package-path packages/BrevAI --filter "ACPHarnessCatalogTests|ACPClientAndBridgeTests"` (6/6 tests passed).
+  - `swift test --package-path packages/BrevSettings --filter "AIOnDeviceSettingsSnapshotTests"` (all snapshots including new `localCLIAgentsSettingsGroupRenders` light/dark passed, visually verified).
+  - `swift test --package-path packages/BrevMail --filter "MailboxAgentRunnerTests"` verified `AppSession` wiring compiles cleanly.
+  - `swiftformat --lint`, `swiftlint lint --strict`, `scripts/test-swiftlint-coverage.sh`, and privacy/literal-color grep checks passed.
+- Next: open PR 6 targeting `feat/acp-sandbox-bridge`, then branch Slice 7 (`feat/smart-mailbox-workflows`) off `feat/acp-cli-discovery-and-login`.
+
 ## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 5 (sandbox-safe `brev-agent-bridge` + ACP client)
 
 - Goal: Keep `Brev.app` App-Sandboxed on macOS while enabling local ACP CLI harnesses (and optional Homebrew `llama-cli` inference) via a reverse-mux `0600` `AF_UNIX` bridge with same-UID `getpeereid` verification on both ends and strict fail-closed ACP containment (Slice 5 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #441 `feat/provider-presets-oauth-memory-ui`).

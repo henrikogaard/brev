@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Added macOS local CLI harness auto-detection, 1-click ACP sign-in, and direct loopback local-server attach (Slice 6 of the expanded mailbox agent harness):
+  - Added `ACPHarnessCatalog`, `LocalACPAgentSettings` (off by default, device-local only), and strictly loopback-only `ACPLocalServerProbe` (`127.0.0.1` for `opencode serve` / `codex app-server` with zero bridge needed).
+  - Added **Settings → Writing → AI Writer → Local CLI agents (ACP)** on macOS (`LocalCLIAgentsSettingsGroup`): 1-line copyable `brev-agent-bridge install` command, live bridge connection status, detected harness list (*OpenCode*, *Mistral Vibe*, *Antigravity*, *Claude Code*, *Codex CLI*, *Gemini CLI*, *Goose*, plus custom ACP command), 1-click **Sign in…** via ACP `authenticate`, **Use in Chat** activation, and a **Prefer Mistral Vibe subscription login** toggle that unsets `MISTRAL_API_KEY` in Vibe's child environment so Le Chat Pro/Team keyring auth is not overridden.
+
 - Added the macOS App-Sandbox-safe local ACP agent bridge and zero-dependency ACP client (Slice 5 of the expanded mailbox agent harness):
   - Added bundled companion CLI `Contents/Helpers/brev-agent-bridge` (`BrevAgentBridge` target in `apps/macOS/Project.swift`) supporting `install`, `uninstall`, `status`, and `serve` via a user LaunchAgent (`eu.brevmail.agent-bridge`) communicating over a bundle-isolated `0600` `AF_UNIX` socket (`acp-bridge.sock`) with same-UID `getpeereid` verification on both ends and zero TCP/UDP ports or sandbox entitlement changes.
   - Added zero-dependency `ACPClient`, `ACPAgentBackend`, `ACPBridgeHost`, and `BridgeLocalModelInferenceRuntime` in `BrevAI`: advertises `clientCapabilities: { fs: null, terminal: false }`, spawns ACP agents inside an empty `0700` scratch `cwd`, attaches only `brev-mcp`, propagates `session/cancel`, auto-denies fail-closed any inbound permission/fs/terminal request, and exposes optional offline `llama-cli` execution via `0600` prompt files.
