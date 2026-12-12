@@ -41,8 +41,10 @@ struct ThreadMessageBodyPresentationTests {
         let backend = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: [:]) {
             try await requests.load($0, sourceID: $1)
         }
+        var loadedMessageID: MessageHeader.ID?
         let card = ThreadMessageCard(
             header: header, isExpanded: true, backend: backend, sourceID: sourceID, showsAvatar: false,
+            onBodyLoaded: { id, _ in loadedMessageID = id },
             onToggle: { Issue.record("Retry must leave the message expanded") }
         )
         let window = NSWindow(contentViewController: NSHostingController(rootView: card.frame(width: 360, height: 360)))
@@ -51,17 +53,25 @@ struct ThreadMessageBodyPresentationTests {
         window.orderBack(nil)
         defer { window.close() }
 
-        // Other snapshot suites can hold the main actor during the initial mount.
-        // Start the accessibility check only once the backend has received the request.
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(20)
-        while await requests.calls.isEmpty, clock.now < deadline {
-            try await Task.sleep(for: .milliseconds(25))
+        // Mounting and pressing Retry both schedule a SwiftUI task. Give each
+        // load its own time to run before starting the accessibility lookup.
+        func waitForLoad(until ready: @MainActor () async -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < deadline {
+                if await ready() { return }
+                window.layoutIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(25))
+            }
         }
+
+        try await waitForLoad { await requests.calls.count > 0 }
         try #require(await requests.calls.count == 1)
         let title = try #require(MessageDetailPresentation.bodyLoadErrorStatus("").actionTitle)
         let retry = try await MailHostedControl.element(in: window, containing: title, role: .button)
         try #require(retry.press())
+        try await waitForLoad { loadedMessageID != nil }
+        try #require(loadedMessageID == header.id)
         _ = try await MailHostedControl.element(in: window, containing: "Recovered thread body")
         let expected = SourceMessageID(sourceID: sourceID, messageID: header.id)
         let calls = await requests.calls

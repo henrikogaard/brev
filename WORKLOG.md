@@ -10072,3 +10072,9 @@ buttons, and package-aware localization.
 
 - Rebased on #436 at 0ad66272. The sheet appearance check caught two more window color scheme overrides, in the mailbox toolbar title and the shared Calendar, Contacts and Tasks empty state. Pass the theme through the environment, keeping the button accent and the user's appearance setting.
 - On macOS 27.2.1 with Xcode 27.2, all 29 focused tests passed, including both empty-state renders, all four toolbar renders, search, Find and transparency. Strict lint, format and diff checks passed. Only macOS views changed, so no live account or iOS run was needed. No change to design tokens, privacy or provider behavior.
+
+## 2026-12-12 — Agent — PR #446 expanded message retry
+
+- Run 49020822922 pressed Retry but missed the recovered body in the accessibility tree. A temporary 5.5-second successful response reproduced the failure at 5.2 seconds. Wait for the card's loaded-message callback before looking up the visible text. Verify the loaded ID, both mailbox and message requests, and that the card never collapses. The delayed case passed in 5.7 seconds. Removed the delay.
+- Updated the stack onto main at 716db818. All 68 account setup, sign-in and snapshot tests passed on #436 at 93f2ffce. On #446, 109 focused tests and the CI Debug selections passed locally on macOS 27.2.1 with Xcode 27.2. Swift Testing reported 3,012 parallel, 19 isolated main-actor and 7 Contacts tests, with opt-in Release navigation profiling disabled. Retry passed under parallel load in 7.5 seconds. Strict lint, format and diff checks passed.
+- Test-only fix. No app, provider, theme, privacy or design changes in this commit. No live sign-in, iOS or Release build needed. The hosted macOS 15 run remains the CI check.
