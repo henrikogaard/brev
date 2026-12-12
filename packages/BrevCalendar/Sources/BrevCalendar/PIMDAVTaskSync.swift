@@ -286,6 +286,7 @@ public struct PIMDAVTaskSync: Sendable {
                 title: parsed.summary,
                 notes: parsed.description,
                 due: parsed.due,
+                dueIsDateOnly: parsed.dueIsDateOnly,
                 completedAt: parsed.completed,
                 status: PIMTaskStatus(rawValue: parsed.status),
                 position: parsed.sortOrder,

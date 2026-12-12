@@ -412,6 +412,23 @@ struct TodayPageView: View {
             : date.formatted(.dateTime.day().month(.abbreviated).locale(locale))
     }
 
+    /// Formats a task's due date: floating date-only tasks render their UTC calendar day
+    /// without shifting into local time, while timed tasks use `timeText`.
+    static func taskDueText(
+        _ task: ProactiveTaskItem,
+        now: Date,
+        locale: Locale,
+        calendar: Calendar = .current
+    ) -> String? {
+        guard let due = task.due else { return nil }
+        if task.dueIsDateOnly {
+            var style = Date.FormatStyle.dateTime.day().month(.abbreviated).locale(locale)
+            style.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            return due.formatted(style)
+        }
+        return timeText(due, now: now, locale: locale, calendar: calendar)
+    }
+
     // MARK: - Proactive Briefing Sections
 
     private func memoryContextStrip(_ items: [ProactiveMemoryContextItem]) -> some View {
@@ -588,8 +605,8 @@ struct TodayPageView: View {
                                 .foregroundStyle(theme.textPrimary.color)
                                 .lineLimit(1)
                             Spacer(minLength: BrevSpacing.xs)
-                            if let due = task.due {
-                                Text(verbatim: Self.timeText(due, now: now, locale: locale))
+                            if let dueText = Self.taskDueText(task, now: now, locale: locale) {
+                                Text(verbatim: dueText)
                                     .brevFont(.caption)
                                     .foregroundStyle(task.isOverdue ? theme.danger.color : theme.textTertiary.color)
                                     .monospacedDigit()

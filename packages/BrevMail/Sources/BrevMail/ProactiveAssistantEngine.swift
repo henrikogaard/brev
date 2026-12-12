@@ -129,6 +129,7 @@ public struct ProactiveTaskItem: Identifiable, Equatable, Sendable {
     public let title: String
     public let listName: String
     public let due: Date?
+    public let dueIsDateOnly: Bool
     public let isOverdue: Bool
 
     /// Creates a task item for Today's briefing.
@@ -137,12 +138,14 @@ public struct ProactiveTaskItem: Identifiable, Equatable, Sendable {
         title: String,
         listName: String,
         due: Date?,
+        dueIsDateOnly: Bool = false,
         isOverdue: Bool
     ) {
         self.id = id
         self.title = title
         self.listName = listName
         self.due = due
+        self.dueIsDateOnly = dueIsDateOnly
         self.isOverdue = isOverdue
     }
 }
@@ -520,10 +523,28 @@ public enum ProactiveAssistantEngine {
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86400)
         let dayInterval = DateInterval(start: dayStart, end: dayEnd)
 
+        // All-day events (`VALUE=DATE`) and date-only tasks (`DUE;VALUE=DATE:...` / Google Tasks)
+        // are stored as floating Gregorian calendar dates at midnight UTC. Project and compare them
+        // against the UTC date matching the user's local Gregorian calendar date for `now` so
+        // non-UTC time zones never bleed yesterday/tomorrow or drop today's all-day events early.
+        var localGregorian = Calendar(identifier: .gregorian)
+        localGregorian.timeZone = calendar.timeZone
+        let localDayComponents = localGregorian.dateComponents([.year, .month, .day], from: now)
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let utcDayStart = utcCalendar.date(from: localDayComponents) ?? dayStart
+        let utcDayEnd = utcCalendar.date(byAdding: .day, value: 1, to: utcDayStart)
+            ?? utcDayStart.addingTimeInterval(86400)
+        let utcDayInterval = DateInterval(start: utcDayStart, end: utcDayEnd)
+
         let report = CalendarConflictAnalyzer.analyze(
             events: calendarSnapshot.events,
             in: dayInterval,
             userEmails: calendarSnapshot.userEmails
+        )
+        let allDayProjection = PIMOccurrenceProjector.project(
+            calendarSnapshot.events,
+            in: utcDayInterval
         )
         let conflicts = report.allConflicts.filter {
             $0.overlapInterval.start < dayInterval.end && $0.overlapInterval.end > dayInterval.start
@@ -564,9 +585,39 @@ public enum ProactiveAssistantEngine {
                 + inviteCollisions.map(\.collision.occurrence.id)
         )
 
-        let todayItems: [ProactiveScheduleItem] = report.occurrences
+        let allDayItems: [ProactiveScheduleItem] = allDayProjection.occurrences
             .compactMap { occ -> ProactiveScheduleItem? in
-                guard occ.event.status != .cancelled,
+                guard occ.event.isAllDay,
+                      occ.event.status != .cancelled,
+                      let start = occ.start
+                else { return nil }
+                let effectiveEnd: Date
+                if let end = occ.end, end > start {
+                    effectiveEnd = end
+                } else {
+                    effectiveEnd = utcCalendar.date(byAdding: .day, value: 1, to: start)
+                        ?? start.addingTimeInterval(86400)
+                }
+                guard start < utcDayInterval.end,
+                      effectiveEnd > utcDayInterval.start
+                else { return nil }
+                return ProactiveScheduleItem(
+                    id: occ.id,
+                    eventID: occ.event.id,
+                    calendarName: calendarSnapshot.calendarNamesByCollectionID[occ.event.collectionID] ?? "",
+                    title: occ.event.summary ?? String(localized: "Untitled event", bundle: .module),
+                    start: start,
+                    end: effectiveEnd,
+                    isAllDay: true,
+                    location: occ.event.location,
+                    hasConflict: false
+                )
+            }
+
+        let timedItems: [ProactiveScheduleItem] = report.occurrences
+            .compactMap { occ -> ProactiveScheduleItem? in
+                guard !occ.event.isAllDay,
+                      occ.event.status != .cancelled,
                       let start = occ.start,
                       let end = occ.end,
                       start < dayInterval.end,
@@ -579,36 +630,66 @@ public enum ProactiveAssistantEngine {
                     title: occ.event.summary ?? String(localized: "Untitled event", bundle: .module),
                     start: start,
                     end: end,
-                    isAllDay: occ.event.isAllDay,
+                    isAllDay: false,
                     location: occ.event.location,
                     hasConflict: conflictingOccurrenceIDs.contains(occ.id)
                 )
             }
+
+        let todayItems = (allDayItems + timedItems)
             .sorted { lhs, rhs in
                 if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay && !rhs.isAllDay }
                 if lhs.start != rhs.start { return lhs.start < rhs.start }
-                return lhs.title < rhs.title
+                if lhs.title != rhs.title { return lhs.title < rhs.title }
+                return lhs.id < rhs.id
             }
 
-        let dueTasks: [ProactiveTaskItem] = calendarSnapshot.tasks
-            .filter { task in
-                guard task.status != .completed, task.status != .cancelled, let due = task.due else { return false }
-                return due < dayEnd
+        let dueTaskCandidates: [(task: PIMTask, due: Date, isDateOnly: Bool, isOverdue: Bool, sortDate: Date)] =
+            calendarSnapshot.tasks.compactMap { task in
+                guard !task.isCompleted, let due = task.due else { return nil }
+                let isDateOnly = task.isDueDateOnly
+                if isDateOnly {
+                    let dueDayStartUTC = utcCalendar.startOfDay(for: due)
+                    guard dueDayStartUTC < utcDayEnd else { return nil }
+                    let dueDayComponents = utcCalendar.dateComponents([.year, .month, .day], from: dueDayStartUTC)
+                    let localDueDayStart = localGregorian.date(from: dueDayComponents) ?? dueDayStartUTC
+                    let localDueDayEnd = localGregorian.date(byAdding: .day, value: 1, to: localDueDayStart)
+                        ?? localDueDayStart.addingTimeInterval(86400)
+                    return (
+                        task: task,
+                        due: due,
+                        isDateOnly: true,
+                        isOverdue: dueDayStartUTC < utcDayStart,
+                        sortDate: localDueDayEnd
+                    )
+                }
+                guard due < dayEnd else { return nil }
+                return (
+                    task: task,
+                    due: due,
+                    isDateOnly: false,
+                    isOverdue: due < now,
+                    sortDate: due
+                )
             }
+
+        let dueTasks: [ProactiveTaskItem] = dueTaskCandidates
             .sorted { lhs, rhs in
-                let lhsDue = lhs.due ?? .distantFuture
-                let rhsDue = rhs.due ?? .distantFuture
-                if lhsDue != rhsDue { return lhsDue < rhsDue }
-                return (lhs.title ?? "") < (rhs.title ?? "")
+                if lhs.sortDate != rhs.sortDate { return lhs.sortDate < rhs.sortDate }
+                let lhsTitle = lhs.task.title ?? ""
+                let rhsTitle = rhs.task.title ?? ""
+                if lhsTitle != rhsTitle { return lhsTitle < rhsTitle }
+                return lhs.task.id < rhs.task.id
             }
             .prefix(maxDueTasks)
-            .map { task in
+            .map { candidate in
                 ProactiveTaskItem(
-                    id: task.id,
-                    title: task.title ?? String(localized: "Untitled task", bundle: .module),
-                    listName: calendarSnapshot.taskListNamesByCollectionID[task.collectionID] ?? "",
-                    due: task.due,
-                    isOverdue: (task.due ?? .distantFuture) < now
+                    id: candidate.task.id,
+                    title: candidate.task.title ?? String(localized: "Untitled task", bundle: .module),
+                    listName: calendarSnapshot.taskListNamesByCollectionID[candidate.task.collectionID] ?? "",
+                    due: candidate.due,
+                    dueIsDateOnly: candidate.isDateOnly,
+                    isOverdue: candidate.isOverdue
                 )
             }
 

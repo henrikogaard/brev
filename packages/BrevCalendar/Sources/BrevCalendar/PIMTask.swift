@@ -60,8 +60,13 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     public var title: String?
     public var notes: String?
     /// Due date. Google reports a date-only value; VTODO DUE may carry
-    /// a time. The instant is stored, not the display form.
+    /// a time (`dueIsDateOnly == false`) or a floating calendar date
+    /// (`dueIsDateOnly == true`, stored at UTC midnight).
     public var due: Date?
+    /// True when `due` represents a floating calendar date (e.g. VTODO
+    /// `DUE;VALUE=DATE:...` or a Google Tasks due date) stored at UTC
+    /// midnight rather than a specific instant in time.
+    public var dueIsDateOnly: Bool
     /// When the task was completed; presence implies completion.
     public var completedAt: Date?
     public var status: PIMTaskStatus
@@ -92,6 +97,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         title: String? = nil,
         notes: String? = nil,
         due: Date? = nil,
+        dueIsDateOnly: Bool = false,
         completedAt: Date? = nil,
         status: PIMTaskStatus = .needsAction,
         position: String? = nil,
@@ -110,6 +116,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         self.title = title
         self.notes = notes
         self.due = due
+        self.dueIsDateOnly = dueIsDateOnly
         self.completedAt = completedAt
         self.status = status
         self.position = position
@@ -131,6 +138,82 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     /// True when the task is done: completed or cancelled.
     public var isCompleted: Bool {
         status == .completed || status == .cancelled || completedAt != nil
+    }
+
+    /// True when `due` should be interpreted as a floating UTC calendar date
+    /// rather than an exact instant. Checks the explicit `dueIsDateOnly` flag
+    /// first and falls back to inspecting `rawPayload` for legacy cached VTODO
+    /// (`DUE;VALUE=DATE:...`) or Google Tasks records whose stored due instant
+    /// still matches the payload.
+    public var isDueDateOnly: Bool {
+        guard let due else { return false }
+        if dueIsDateOnly { return true }
+        guard let rawPayload, !rawPayload.isEmpty else { return false }
+        let trimmed = rawPayload.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("BEGIN:VTODO") {
+            let parsedTasks = ICSParser.parseTasks(from: rawPayload)
+            if let uid, let match = parsedTasks.first(where: { $0.uid == uid }) {
+                return match.dueIsDateOnly && match.due == due
+            }
+            if parsedTasks.count == 1, let single = parsedTasks.first {
+                return single.dueIsDateOnly && single.due == due
+            }
+            return parsedTasks.contains { $0.dueIsDateOnly && $0.due == due }
+        }
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let item = try? JSONDecoder().decode(GoogleTaskSync.TaskItem.self, from: data),
+           let parsedDue = GoogleTaskSync.parseRFC3339(item.due),
+           parsedDue == due {
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            let parts = utc.dateComponents([.hour, .minute, .second], from: parsedDue)
+            return parts.hour == 0 && parts.minute == 0 && parts.second == 0
+        }
+        return false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case sourceID
+        case collectionID
+        case providerItemKey
+        case providerVersion
+        case uid
+        case title
+        case notes
+        case due
+        case dueIsDateOnly
+        case completedAt
+        case status
+        case position
+        case parentKey
+        case links
+        case rawPayload
+        case providerUpdatedAt
+        case syncedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(ID.self, forKey: .id)
+        sourceID = try container.decode(PIMSource.ID.self, forKey: .sourceID)
+        collectionID = try container.decode(PIMCollection.ID.self, forKey: .collectionID)
+        providerItemKey = try container.decode(String.self, forKey: .providerItemKey)
+        providerVersion = try container.decodeIfPresent(String.self, forKey: .providerVersion)
+        uid = try container.decodeIfPresent(String.self, forKey: .uid)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        due = try container.decodeIfPresent(Date.self, forKey: .due)
+        dueIsDateOnly = try container.decodeIfPresent(Bool.self, forKey: .dueIsDateOnly) ?? false
+        completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
+        status = try container.decode(PIMTaskStatus.self, forKey: .status)
+        position = try container.decodeIfPresent(String.self, forKey: .position)
+        parentKey = try container.decodeIfPresent(String.self, forKey: .parentKey)
+        links = try container.decode([String].self, forKey: .links)
+        rawPayload = try container.decodeIfPresent(String.self, forKey: .rawPayload)
+        providerUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .providerUpdatedAt)
+        syncedAt = try container.decode(Date.self, forKey: .syncedAt)
     }
 }
 

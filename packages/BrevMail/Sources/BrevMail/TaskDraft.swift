@@ -39,6 +39,8 @@ public struct TaskDraft: Sendable, Hashable {
     var parentKey: String?
     var links: [String] = []
     var completedAt: Date?
+    var originalDue: Date?
+    var dueIsDateOnly = false
     /// The collection the edited task belongs to, for move detection.
     var originalCollectionID: PIMCollection.ID?
 
@@ -62,6 +64,8 @@ public struct TaskDraft: Sendable, Hashable {
         parentKey = task.parentKey
         links = task.links
         completedAt = task.completedAt
+        originalDue = task.due
+        dueIsDateOnly = task.isDueDateOnly
     }
 
     /// Whether the draft has enough to save — a non-empty title.
@@ -91,6 +95,7 @@ public struct TaskDraft: Sendable, Hashable {
             title: title,
             notes: notes.isEmpty ? nil : notes,
             due: due,
+            dueIsDateOnly: due != nil && due == originalDue && dueIsDateOnly,
             completedAt: status == .completed
                 ? (completedAt ?? Date())
                 : nil,

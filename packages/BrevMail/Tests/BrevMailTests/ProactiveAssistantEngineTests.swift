@@ -604,6 +604,233 @@ struct ProactiveAssistantEngineTests {
         #expect(briefing.schedule.inviteCollisions.first?.inviteTitle == "Partner Sync")
         #expect(briefing.schedule.todayEvents.first?.hasConflict == true)
     }
+
+    @Test("handles floating all-day events accurately across non-UTC time zones (Los Angeles and Oslo)")
+    func floatingAllDayEventsAcrossNonUTCTimeZones() throws {
+        func parseAllDay(_ uid: String, summary: String, startDate: String, endDate: String) throws -> PIMEvent {
+            let ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            UID:\(uid)
+            SUMMARY:\(summary)
+            DTSTART;VALUE=DATE:\(startDate)
+            DTEND;VALUE=DATE:\(endDate)
+            END:VEVENT
+            END:VCALENDAR
+            """
+            let parsed = try #require(ICSParser.parseFirstEvent(from: ics))
+            return PIMEvent(
+                id: uid,
+                sourceID: "s1",
+                collectionID: "work",
+                providerItemKey: uid,
+                uid: uid,
+                summary: parsed.summary,
+                start: parsed.start,
+                end: parsed.end,
+                isAllDay: parsed.isAllDay
+            )
+        }
+
+        let dec11 = try parseAllDay("allday-11", summary: "Dec 11 Offsite", startDate: "20261211", endDate: "20261212")
+        let dec12 = try parseAllDay("allday-12", summary: "Dec 12 Holiday", startDate: "20261212", endDate: "20261213")
+        let dec13 = try parseAllDay("allday-13", summary: "Dec 13 Summit", startDate: "20261213", endDate: "20261214")
+        let multiDay = try parseAllDay("allday-span", summary: "Dec 11–13 Conference", startDate: "20261211", endDate: "20261214")
+        let recurringAllDay = PIMEvent(
+            id: "allday-recurring",
+            sourceID: "s1",
+            collectionID: "work",
+            providerItemKey: "allday-recurring",
+            uid: "allday-recurring",
+            summary: "Daily Floating Check",
+            start: dec11.start,
+            end: dec11.end,
+            isAllDay: true,
+            recurrenceDescriptor: PIMRecurrenceDescriptor(
+                rrules: ["FREQ=DAILY;COUNT=4"],
+                startBasis: .dateOnly
+            )
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [dec11, dec12, dec13, multiDay, recurringAllDay],
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            taskListNamesByCollectionID: [:],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        var laCalendar = Calendar(identifier: .gregorian)
+        laCalendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let laNoon = try #require(laCalendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12, minute: 0)))
+        let laEvening = try #require(laCalendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17, minute: 0)))
+
+        for localNow in [laNoon, laEvening] {
+            let briefing = ProactiveAssistantEngine.buildBriefing(
+                inbox: [],
+                calendarSnapshot: snapshot,
+                memoryEntries: [],
+                vipSenders: [],
+                myAddresses: ["henrik@ogard.no"],
+                now: localNow,
+                calendar: laCalendar,
+                classify: { _, _ in .primary }
+            )
+            let eventIDs = Set(briefing.schedule.todayEvents.map(\.eventID))
+            #expect(eventIDs == ["allday-12", "allday-span", "allday-recurring"])
+            let recurringStart = briefing.schedule.todayEvents.first(where: { $0.eventID == "allday-recurring" })?.start
+            #expect(recurringStart == dec12.start)
+        }
+
+        var osloCalendar = Calendar(identifier: .gregorian)
+        osloCalendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let osloEarly = try #require(osloCalendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0, minute: 30)))
+
+        let osloBriefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [],
+            calendarSnapshot: snapshot,
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: osloEarly,
+            calendar: osloCalendar,
+            classify: { _, _ in .primary }
+        )
+        let osloIDs = Set(osloBriefing.schedule.todayEvents.map(\.eventID))
+        #expect(osloIDs == ["allday-12", "allday-span", "allday-recurring"])
+        #expect(!osloIDs.contains("allday-11"))
+        #expect(!osloIDs.contains("allday-13"))
+    }
+
+    @Test("handles floating date-only tasks accurately across non-UTC time zones without false overdue or day bleed")
+    func floatingDateOnlyTasksAcrossNonUTCTimeZones() throws {
+        func makeVTodoTask(id: String, title: String, dateToken: String, legacyFlagOnly: Bool = false) throws -> PIMTask {
+            let ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VTODO
+            UID:\(id)
+            SUMMARY:\(title)
+            DUE;VALUE=DATE:\(dateToken)
+            STATUS:NEEDS-ACTION
+            END:VTODO
+            END:VCALENDAR
+            """
+            let parsed = try #require(ICSParser.parseTasks(from: ics).first)
+            return PIMTask(
+                id: id,
+                sourceID: "s1",
+                collectionID: "tasks-work",
+                providerItemKey: id,
+                uid: parsed.uid,
+                title: parsed.summary,
+                due: parsed.due,
+                dueIsDateOnly: legacyFlagOnly ? false : parsed.dueIsDateOnly,
+                status: .needsAction,
+                rawPayload: ics
+            )
+        }
+
+        let dueDec11 = try makeVTodoTask(id: "date-dec11", title: "Yesterday floating task", dateToken: "20261211")
+        let dueDec12 = try makeVTodoTask(id: "date-dec12", title: "Today floating task", dateToken: "20261212")
+        let dueDec13 = try makeVTodoTask(id: "date-dec13", title: "Tomorrow floating task", dateToken: "20261213")
+        let legacyDec13 = try makeVTodoTask(
+            id: "date-dec13-legacy",
+            title: "Tomorrow legacy cached task",
+            dateToken: "20261213",
+            legacyFlagOnly: true
+        )
+        let googleDec13 = PIMTask(
+            id: "date-dec13-google",
+            sourceID: "s1",
+            collectionID: "tasks-work",
+            providerItemKey: "date-dec13-google",
+            title: "Tomorrow Google task",
+            due: dueDec13.due,
+            dueIsDateOnly: true,
+            status: .needsAction,
+            rawPayload: #"{"id":"date-dec13-google","title":"Tomorrow Google task","due":"2026-12-13T00:00:00.000Z"}"#
+        )
+        // Genuine timed task at 16:00 PST on Dec 12 (= 2026-12-13 00:00:00 UTC) must remain timed.
+        let timed1600PST = PIMTask(
+            id: "timed-1600-pst",
+            sourceID: "s1",
+            collectionID: "tasks-work",
+            providerItemKey: "timed-1600-pst",
+            title: "4 PM PST deadline",
+            due: dueDec13.due,
+            dueIsDateOnly: false,
+            status: .needsAction
+        )
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: [dueDec11, dueDec12, dueDec13, legacyDec13, googleDec13, timed1600PST],
+            calendarNamesByCollectionID: [:],
+            taskListNamesByCollectionID: ["tasks-work": "Work Tasks"],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        var laCalendar = Calendar(identifier: .gregorian)
+        laCalendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let laNoon = try #require(laCalendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12, minute: 0)))
+        let laFourPM = try #require(laCalendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 16, minute: 0)))
+        let laFivePM = try #require(laCalendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17, minute: 0)))
+
+        for (localNow, expectTimedOverdue) in [(laNoon, false), (laFourPM, false), (laFivePM, true)] {
+            let briefing = ProactiveAssistantEngine.buildBriefing(
+                inbox: [],
+                calendarSnapshot: snapshot,
+                memoryEntries: [],
+                vipSenders: [],
+                myAddresses: ["henrik@ogard.no"],
+                now: localNow,
+                calendar: laCalendar,
+                classify: { _, _ in .primary }
+            )
+            let byID = Dictionary(uniqueKeysWithValues: briefing.schedule.dueTasks.map { ($0.id, $0) })
+            #expect(Set(byID.keys) == ["date-dec11", "date-dec12", "timed-1600-pst"])
+            #expect(byID["date-dec11"]?.isOverdue == true)
+            #expect(byID["date-dec12"]?.isOverdue == false)
+            #expect(byID["date-dec12"]?.dueIsDateOnly == true)
+            #expect(byID["timed-1600-pst"]?.isOverdue == expectTimedOverdue)
+            #expect(byID["timed-1600-pst"]?.dueIsDateOnly == false)
+            #expect(byID["date-dec13"] == nil)
+            #expect(byID["date-dec13-legacy"] == nil)
+            #expect(byID["date-dec13-google"] == nil)
+
+            if let todayDateOnlyItem = byID["date-dec12"] {
+                let formatted = TodayPageView.taskDueText(
+                    todayDateOnlyItem,
+                    now: localNow,
+                    locale: Locale(identifier: "en_US"),
+                    calendar: laCalendar
+                )
+                #expect(formatted?.contains("12") == true)
+            }
+        }
+
+        var osloCalendar = Calendar(identifier: .gregorian)
+        osloCalendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let osloEarly = try #require(osloCalendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0, minute: 30)))
+
+        let osloBriefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [],
+            calendarSnapshot: snapshot,
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: osloEarly,
+            calendar: osloCalendar,
+            classify: { _, _ in .primary }
+        )
+        let osloByID = Dictionary(uniqueKeysWithValues: osloBriefing.schedule.dueTasks.map { ($0.id, $0) })
+        #expect(osloByID["date-dec11"]?.isOverdue == true)
+        #expect(osloByID["date-dec12"]?.isOverdue == false)
+        #expect(osloByID["date-dec13"] == nil)
+        #expect(osloByID["date-dec13-legacy"] == nil)
+        #expect(osloByID["date-dec13-google"] == nil)
+    }
 }
 
 private actor StubBriefAIBackend: AIBackend {

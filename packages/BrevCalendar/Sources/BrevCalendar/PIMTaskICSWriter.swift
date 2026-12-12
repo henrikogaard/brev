@@ -17,8 +17,8 @@ import Foundation
 /// (ADR-0072 #12).
 ///
 /// The writer emits the fields the shared model owns: UID, DTSTAMP,
-/// SUMMARY, DESCRIPTION, DUE (UTC timestamp — the model carries no
-/// all-day flag), COMPLETED, STATUS, X-APPLE-SORT-ORDER,
+/// SUMMARY, DESCRIPTION, DUE (UTC timestamp or `VALUE=DATE` when
+/// `task.dueIsDateOnly` is true), COMPLETED, STATUS, X-APPLE-SORT-ORDER,
 /// RELATED-TO;RELTYPE=PARENT, URL, and LAST-MODIFIED. Provider payload
 /// fields the model does not read are preserved separately via
 /// `PIMTask.rawPayload`; this writer emits a clean canonical VTODO.
@@ -51,7 +51,11 @@ public enum PIMTaskICSWriter {
             lines.append("DESCRIPTION:" + escape(notes))
         }
         if let due = task.due {
-            lines.append("DUE:" + utcStamp(due))
+            if task.dueIsDateOnly {
+                lines.append("DUE;VALUE=DATE:" + utcDateOnly(due))
+            } else {
+                lines.append("DUE:" + utcStamp(due))
+            }
         }
         if let completedAt = task.completedAt {
             lines.append("COMPLETED:" + utcStamp(completedAt))
@@ -126,6 +130,14 @@ public enum PIMTaskICSWriter {
             first = false
         }
         return folded
+    }
+
+    /// "yyyyMMdd" in UTC — date-only DUE (`VALUE=DATE`).
+    private static func utcDateOnly(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d%02d%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     /// "yyyyMMddTHHmmssZ" in UTC — DUE/COMPLETED/DTSTAMP/LAST-MODIFIED.

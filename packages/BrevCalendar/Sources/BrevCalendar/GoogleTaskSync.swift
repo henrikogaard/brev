@@ -102,6 +102,7 @@ public struct GoogleTaskSync: Sendable {
         source: PIMSource
     ) -> PIMTask? {
         guard let id = item.id, !id.isEmpty else { return nil }
+        let parsedDue = parseRFC3339(item.due)
         return PIMTask(
             id: PIMTask.makeID(
                 collectionID: collection.id,
@@ -114,7 +115,8 @@ public struct GoogleTaskSync: Sendable {
             uid: id,
             title: item.title,
             notes: item.notes,
-            due: parseRFC3339(item.due),
+            due: parsedDue,
+            dueIsDateOnly: parsedDue != nil,
             completedAt: parseRFC3339(item.completed),
             status: PIMTaskStatus(rawValue: item.status),
             position: item.position,
@@ -222,7 +224,7 @@ public struct GoogleTaskSync: Sendable {
 
     /// RFC 3339 with optional fractional seconds; Google due values are
     /// date-only ("2026-09-22T00:00:00.000Z").
-    private static func parseRFC3339(_ raw: String?) -> Date? {
+    static func parseRFC3339(_ raw: String?) -> Date? {
         guard let raw, !raw.isEmpty else { return nil }
         let withFractional = ISO8601DateFormatter()
         withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
