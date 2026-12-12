@@ -684,6 +684,13 @@ public final class MailboxToolRuntime {
             )
         }
 
+        // Re-verify live account presence and caller authorization after all async search / ranking
+        // calls so an account removed or revoked mid-flight never returns captured lexical matches.
+        _ = try resolveBackend(accountID: accountID, scope: scope)
+        if let isStillAuthorized, !isStillAuthorized() {
+            throw MailboxToolError.scopeNotPermitted("Account authorization was revoked before search completed.")
+        }
+
         let summaries = orderedHeaders.prefix(limit).map(Self.makeSummary(from:))
         return MailboxToolSearchResult(
             messages: summaries,

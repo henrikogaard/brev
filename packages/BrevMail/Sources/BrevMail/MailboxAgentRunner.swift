@@ -1720,49 +1720,85 @@ public final class MailboxAgentRunner {
             }
         }
 
+        // Scrub prior attachment-reading turns BEFORE slicing `maxMessages` so even if an early
+        // `read_attachment_text` tool-call unit ages out of the 16-message window, any assistant
+        // text or follow-up tool arguments derived from it in that turn are still scrubbed.
+        var scrubbedUnits: [[AIAgentMessage]] = []
+        scrubbedUnits.reserveCapacity(units.count)
+        var turnReadAttachmentText = false
+        for unit in units {
+            var scrubbedUnit: [AIAgentMessage] = []
+            scrubbedUnit.reserveCapacity(unit.count)
+            for message in unit {
+                switch message {
+                case .user:
+                    turnReadAttachmentText = false
+                    scrubbedUnit.append(message)
+                case .assistant(let text, let toolCalls):
+                    let callsAttachmentTool = toolCalls.contains { $0.name == "read_attachment_text" }
+                    let sanitizedCalls: [AIToolCall] = if turnReadAttachmentText || callsAttachmentTool {
+                        toolCalls.map { call in
+                            if turnReadAttachmentText || call.name == "read_attachment_text" {
+                                return AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
+                            }
+                            return call
+                        }
+                    } else {
+                        toolCalls
+                    }
+                    let sanitizedText: String = if turnReadAttachmentText, !text.isEmpty {
+                        Self.omittedHistoricalAttachmentAnswerPlaceholder
+                    } else {
+                        text
+                    }
+                    scrubbedUnit.append(.assistant(text: sanitizedText, toolCalls: sanitizedCalls))
+                case .toolResult(let result) where result.name == "read_attachment_text" && !result.isError:
+                    // Never carry locally indexed attachment excerpts across turns so ordinary follow-up
+                    // questions and revoked attachment-indexing consent never retransmit earlier excerpts.
+                    turnReadAttachmentText = true
+                    scrubbedUnit.append(.toolResult(AIToolResult(
+                        toolCallID: result.toolCallID,
+                        name: result.name,
+                        content: Self.omittedHistoricalAttachmentExcerptPlaceholder,
+                        isError: result.isError
+                    )))
+                case .toolResult(let result) where result.content.utf8.count > compactedToolResultBytes:
+                    let compacted = Self.compactToolResultContent(
+                        result.content,
+                        toolName: result.name,
+                        maxBytes: compactedToolResultBytes
+                    )
+                    scrubbedUnit.append(.toolResult(AIToolResult(
+                        toolCallID: result.toolCallID,
+                        name: result.name,
+                        content: compacted,
+                        isError: result.isError
+                    )))
+                default:
+                    scrubbedUnit.append(message)
+                }
+            }
+            scrubbedUnits.append(scrubbedUnit)
+        }
+
         // Keep newest atomic units within maxMessages without breaking any unit apart.
         var keptUnits: [[AIAgentMessage]] = []
         var count = 0
-        for unit in units.reversed() {
+        for unit in scrubbedUnits.reversed() {
             if count + unit.count > maxMessages, !keptUnits.isEmpty {
                 break
             }
             keptUnits.append(unit)
             count += unit.count
         }
-        let flattened = keptUnits.reversed().flatMap { $0 }
-
-        return flattened.map { message in
-            switch message {
-            case .toolResult(let result) where result.name == "read_attachment_text" && !result.isError:
-                // Never carry locally indexed attachment excerpts across turns so ordinary follow-up
-                // questions and revoked attachment-indexing consent never retransmit earlier excerpts.
-                return .toolResult(AIToolResult(
-                    toolCallID: result.toolCallID,
-                    name: result.name,
-                    content: Self.omittedHistoricalAttachmentExcerptPlaceholder,
-                    isError: result.isError
-                ))
-            case .toolResult(let result) where result.content.utf8.count > compactedToolResultBytes:
-                let compacted = Self.compactToolResultContent(
-                    result.content,
-                    toolName: result.name,
-                    maxBytes: compactedToolResultBytes
-                )
-                return .toolResult(AIToolResult(
-                    toolCallID: result.toolCallID,
-                    name: result.name,
-                    content: compacted,
-                    isError: result.isError
-                ))
-            default:
-                return message
-            }
-        }
+        return keptUnits.reversed().flatMap { $0 }
     }
 
     static let omittedHistoricalAttachmentExcerptPlaceholder =
         "[Prior attachment excerpt omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
+
+    static let omittedHistoricalAttachmentAnswerPlaceholder =
+        "[Prior attachment-based answer omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
 
     /// Compacts a prior tool output strictly within `maxBytes` UTF-8 bytes (including wrapper bytes)
     /// and remains idempotent across repeated compaction passes without nesting wrappers.
@@ -1856,29 +1892,43 @@ public final class MailboxAgentRunner {
     private static let documentReadingIntentTerms: Set<String> = [
         "read", "reading", "check", "checking", "inspect", "inspecting", "open", "opening",
         "summarize", "summarizing", "summarise", "compare", "comparing", "quote", "quoting",
-        "extract", "extracting", "explain", "inside", "contents", "content", "clause", "clauses",
+        "extract", "extracting", "explain", "review", "reviewing", "analyze", "analyse",
+        "inside", "contents", "content", "clause", "clauses", "terms", "details",
         "section", "page", "pages", "say", "says", "state", "states", "mention", "mentions",
         "les", "lese", "sjekk", "sjekke", "åpne", "apne", "oppsummer", "oppsummere",
-        "sammenlign", "sammenligne", "siter", "forklar", "innhold", "innholdet",
-        "klausul", "side", "sider", "står", "star", "sier",
+        "sammenlign", "sammenligne", "siter", "forklar", "gjennomgå", "analyser",
+        "innhold", "innholdet", "klausul", "vilkår", "vilkar", "detaljer",
+        "side", "sider", "står", "star", "sier",
+    ]
+
+    private static let attachmentContentPrepositionPatterns: [String] = [
+        #"\b(?:in|inside|from|within|on)\s+(?:the\s+|this\s+|that\s+|its\s+|their\s+|my\s+|both\s+)?(?:attached\b|attachments?\b|pdfs?\b|documents?\b|contracts?\b|spreadsheets?\b|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b)"#,
+        #"\b(?:i|fra|inni)\s+(?:det\s+|den\s+|de\s+|dette\s+)?(?:vedlagt[e]?\b|vedlegg(?:et|ene)?\b|pdf(?:-en|en)?\b|dokument(?:et|er)?\b|kontrakt(?:en)?\b|regneark(?:et)?\b|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b)"#,
     ]
 
     private static let attachmentNegationPatterns: [String] = [
-        #"\b(?:do\s+not|don't|dont|never|not|avoid|stop|skip|ignore|exclude|without)\s+(?:read(?:ing)?|open(?:ing)?|check(?:ing)?|inspect(?:ing)?|search(?:ing)?|scan(?:ning)?|parse|parsing|load(?:ing)?|extract(?:ing)?|quot(?:e|ing)|summariz(?:e|ing)|summaris(?:e|ing)|includ(?:e|ing)|us(?:e|ing)|look(?:ing)?\s+(?:at|in|into|inside)|touch(?:ing)?|access(?:ing)?)\b[^.?!;\n]{0,48}\b(?:attachment|attachments|attached|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
+        #"\b(?:do\s+not|don't|dont|never|not|shouldn't|mustn't|can't|cant|cannot|won't|avoid|stop|skip|ignore|exclude|without)\s+(?:read(?:ing)?|open(?:ing)?|check(?:ing)?|inspect(?:ing)?|search(?:ing)?|scan(?:ning)?|parse|parsing|load(?:ing)?|extract(?:ing)?|quot(?:e|ing)|summariz(?:e|ing)|summaris(?:e|ing)|includ(?:e|ing)|us(?:e|ing)|review(?:ing)?|analy[sz](?:e|ing)|look(?:ing)?\s+(?:at|in|into|inside)|touch(?:ing)?|access(?:ing)?)\b[^.?!;\n]{0,48}\b(?:attachment|attachments|attached|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
         #"\b(?:no|without|skip|skipping|ignore|ignoring|avoid|avoiding|exclude|excluding|never|not|don't\s+want|do\s+not\s+want)\s+(?:the\s+|any\s+|my\s+|its\s+|their\s+|this\s+|these\s+|those\s+)?(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts)|pdf|pdfs|document|documents|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter)\b"#,
         #"\b(?:ikke|aldri|uten\s+å|uten\s+a|dropp\s+å|dropp\s+a|hopp\s+over\s+å|unngå\s+å)\s+(?:les|lese|åpne|apne|sjekk|sjekke|undersøk|undersøke|oppsummer|oppsummere|inkluder|inkludere|bruk|bruke|søk|søke|se\s+(?:på|i))\b[^.?!;\n]{0,48}\b(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|kontrakt|kontrakten|attachment|attachments|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
         #"\b(?:ingen|uten|dropp|hopp\s+over|ignorer|ekskluder|ikke)\s+(?:noen\s+|alle\s+)?(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|attachment|attachments)\b"#,
-        #"\b(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents)|pdf|pdfs|vedlegg|vedlegget|vedleggene)\b[^.?!;\n]{0,32}\b(?:should\s+not|must\s+not|cannot|can't|cant|don't|do\s+not|ikke\s+(?:skal|må|ma|bør|bor))\b[^.?!;\n]{0,24}\b(?:be\s+(?:read|opened|checked|inspected|included|used)|leses|åpnes|apnes|sjekkes|inkluderes|brukes)\b"#,
+        // English passive/modal refusals ("Attachments should never be opened", "PDF must not be read").
+        #"\b(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts)|pdf|pdfs|document|documents|contract|contracts|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:should\s+(?:not|never)|must\s+(?:not|never)|shall\s+(?:not|never)|will\s+(?:not|never)|can\s+(?:not|never)|cannot|can't|cant|shouldn't|mustn't|won't|don't|do\s+not|never)\b[^.?!;\n]{0,24}\b(?:be\s+)?(?:read|opened|checked|inspected|included|used|parsed|searched|extracted|summarized|summarised|accessed|touched|sent|shared)\b"#,
+        // Norwegian passive/modal refusals ("Vedleggene skal ikke leses", "Vedlegget må aldri åpnes").
+        #"\b(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:(?:skal|må|ma|bør|bor|kan|vil)\s+(?:ikke|aldri)|(?:ikke|aldri)\s+(?:skal|må|ma|bør|bor|kan|vil)|ikke|aldri)\b[^.?!;\n]{0,24}\b(?:leses|åpnes|apnes|sjekkes|undersøkes|inkluderes|brukes|sendes|deles|oppsummeres)\b"#,
     ]
 
-    private static let metadataOnlyAttachmentListingPatterns: [String] = [
-        #"^\s*(?:which|what|list|show|find)\s+(?:emails?|messages?|mails?|threads?)\s+(?:have|with)\s+attachments?\b[^?]*\??\s*$"#,
-        #"^\s*(?:hvilke|vis|finn|list)\s+(?:e-poster|meldinger|tråder)\s+(?:har|med)\s+vedlegg\b[^?]*\??\s*$"#,
+    private static let metadataOnlyAttachmentPatterns: [String] = [
+        #"\b(?:how\s+many|count\s+(?:the\s+|of\s+)?|number\s+of)\s+(?:attached\s+)?(?:attachments?|pdfs?|documents?|files?)\b"#,
+        #"\b(?:hvor\s+mange|antall)\s+(?:vedlagt[e]?\s+)?(?:vedlegg|pdf(?:-er|er)?|dokumenter|filer)\b"#,
+        #"^\s*(?:which|what|list|show|find)\s+(?:emails?|messages?|mails?|threads?)\s+(?:have|with)\s+(?:any\s+|an?\s+)?(?:attachments?|pdfs?)\b[^?]*\??\s*$"#,
+        #"^\s*(?:does|do|is|are)\s+[^?]{0,60}\b(?:have|has|any|there)\s+(?:an?\s+|any\s+)?(?:attachments?|pdfs?)\b[^?]*\??\s*$"#,
+        #"^\s*(?:hvilke|vis|finn|list)\s+(?:e-poster|meldinger|tråder)\s+(?:har|med)\s+(?:vedlegg|pdf)\b[^?]*\??\s*$"#,
+        #"^\s*(?:har|er\s+det)\s+[^?]{0,60}\b(?:vedlegg|pdf)\b[^?]*\??\s*$"#,
     ]
 
-    /// Returns `true` only when the user affirmatively asks about an attachment, attachment filename,
-    /// or document contents (rejecting negations like "Do not read attachments", pure attachment-filter
-    /// listing queries, and ambiguous standalone words like "file" or Norwegian "avtale").
+    /// Returns `true` only when the user affirmatively asks to read, inspect, or answer from an
+    /// attachment, attachment filename, or document's contents — rejecting active/passive negations,
+    /// count/existence/metadata-only queries, and ambiguous standalone words.
     static func isExplicitAttachmentQuestion(_ userText: String) -> Bool {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -1894,23 +1944,27 @@ public final class MailboxAgentRunner {
                 return false
             }
         }
-        for pattern in metadataOnlyAttachmentListingPatterns {
+        for pattern in metadataOnlyAttachmentPatterns {
             if normalized.range(of: pattern, options: .regularExpression) != nil {
                 return false
             }
         }
-        if normalized.range(
+        let hasFilename = normalized.range(
             of: #"\b[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b"#,
             options: .regularExpression
-        ) != nil {
-            return true
-        }
+        ) != nil
         let tokens = Set(normalized.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
-        if !tokens.isDisjoint(with: directAttachmentTerms) {
+        let hasAttachmentTarget = hasFilename
+            || !tokens.isDisjoint(with: directAttachmentTerms)
+            || !tokens.isDisjoint(with: documentAttachmentNouns)
+        guard hasAttachmentTarget else { return false }
+
+        if !tokens.isDisjoint(with: documentReadingIntentTerms) {
             return true
         }
-        return !tokens.isDisjoint(with: documentAttachmentNouns)
-            && !tokens.isDisjoint(with: documentReadingIntentTerms)
+        return attachmentContentPrepositionPatterns.contains {
+            normalized.range(of: $0, options: .regularExpression) != nil
+        }
     }
 
     private static func builtInToolDefinitions(includeAttachmentReading: Bool) -> [AIToolDefinition] {
