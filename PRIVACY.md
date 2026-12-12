@@ -838,6 +838,13 @@ sign-in codes and verification links, wraps received email text in
 `<<<UNTRUSTED_EMAIL_CONTENT>>>` untrusted-input boundaries, streams the answer
 with the active destination label, and pauses before any mailbox cleanup,
 draft creation, or post-email memory update with an inline confirmation card.
+Locally indexed attachment text excerpts (capped at 16 KiB UTF-8 per excerpt and
+up to 10 excerpts per tool call, excluding Trash and Spam, with sign-in codes
+and verification links stripped; unindexed attachments are never downloaded
+automatically) are exposed via `read_attachment_text` only when **both**
+per-account local attachment indexing is explicitly opted in **and** your chat
+message explicitly asks about an attachment, document, or filename (and never on
+ordinary email questions).
 Brev does not run cloud mailbox chat in the background, widen searches to the
 mail server implicitly, persist chat answers as mailbox metadata, send mail
 automatically, or send transcripts to a Brev service.

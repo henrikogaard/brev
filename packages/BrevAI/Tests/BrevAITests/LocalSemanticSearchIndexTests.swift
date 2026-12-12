@@ -146,7 +146,14 @@ struct LocalSemanticSearchIndexTests {
         #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("flight OR train"))
         #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("flight AND hotel"))
         #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("(flight boarding)"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("foo(bar)"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("{flight train}"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("+boarding"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("flight +boarding"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("\"boarding pass\""))
         #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("from:sas.no flight"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("from: alice"))
+        #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("topic:"))
         #expect(!LocalSemanticSearchIndex.supportsSemanticQuery("has:attachment"))
     }
 
@@ -176,5 +183,30 @@ struct LocalSemanticSearchIndexTests {
 
         await index.clearAll()
         #expect(await index.documentCount(accountID: "acc-1") == 0)
+    }
+
+    @Test("R4-L2: importSnapshotData advances touchSequence so new upserts evict oldest restored records")
+    func importSnapshotAdvancesTouchSequenceForLRU() async throws {
+        let original = LocalSemanticSearchIndex(enableNativeEmbeddings: false, maxDocumentsPerAccount: 3)
+        await original.upsert([
+            LocalSemanticSearchDocument(id: "d1", accountID: "acc-1", folderID: "inbox", text: "alpha invoice"),
+            LocalSemanticSearchDocument(id: "d2", accountID: "acc-1", folderID: "inbox", text: "beta invoice"),
+            LocalSemanticSearchDocument(id: "d3", accountID: "acc-1", folderID: "inbox", text: "gamma invoice"),
+        ])
+        let snapshot = try await original.exportSnapshotData()
+
+        // Import into a brand-new index whose touchSequence starts at 0, then insert d4.
+        let restored = LocalSemanticSearchIndex(enableNativeEmbeddings: false, maxDocumentsPerAccount: 3)
+        try await restored.importSnapshotData(snapshot)
+        await restored.upsert([
+            LocalSemanticSearchDocument(id: "d4", accountID: "acc-1", folderID: "inbox", text: "delta invoice"),
+        ])
+
+        let hits = await restored.search(query: "invoice", accountID: "acc-1", limit: 10, minimumScore: 0.05)
+        let retainedIDs = Set(hits.map(\.id))
+        #expect(retainedIDs.contains("d4"))
+        #expect(retainedIDs.contains("d3"))
+        #expect(retainedIDs.contains("d2"))
+        #expect(!retainedIDs.contains("d1"))
     }
 }

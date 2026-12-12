@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAI
 import BrevBackend
 import BrevCalendar
 import BrevDesign
@@ -482,6 +483,7 @@ public final class LocalMCPBroker {
         approvalTimeoutSeconds: TimeInterval = 60,
         calendarProvider: @escaping @Sendable () async -> MailboxToolCalendarSnapshot = { .empty },
         memoryStore: AgentMemoryStore = .shared,
+        semanticSearchIndex: LocalSemanticSearchIndex = LocalSemanticSearchIndex(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.backendsProvider = backendsProvider
@@ -494,8 +496,14 @@ public final class LocalMCPBroker {
             backendsProvider: backendsProvider,
             calendarProvider: calendarProvider,
             memoryStore: memoryStore,
+            semanticSearchIndex: semanticSearchIndex,
             now: now
         )
+    }
+
+    /// Evicts any retained offline semantic search vectors for `accountID` in the broker's runtime.
+    public func clearSemanticIndex(accountID: String) async {
+        await toolRuntime.clearSemanticIndex(accountID: accountID)
     }
 
     /// Registers a server-side session token restricting an ACP-spawned `brev-mcp` helper to `allowedAccountIDs`
@@ -1125,7 +1133,7 @@ public final class LocalMCPBroker {
                 limit: limit,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "read_attachment_text",

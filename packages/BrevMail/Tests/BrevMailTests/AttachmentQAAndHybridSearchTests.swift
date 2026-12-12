@@ -538,7 +538,7 @@ struct AttachmentQAAndHybridSearchTests {
             ],
         ])
         let scopedOutcome = try await runner.runTurn(
-            userText: "What is the renewal clause?",
+            userText: "What is the renewal clause in the attached contract?",
             history: [],
             activeContext: MailboxAgentActiveContext(
                 accountID: "acc-a",
@@ -587,6 +587,130 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(Set(multiOutcome.citations.compactMap(\.sourceID?.accountID)) == ["acc-a", "acc-b"])
         #expect(multiOutcome.citations.contains { $0.subject.contains("WorkTerms.pdf") })
         #expect(multiOutcome.citations.contains { $0.subject.contains("Statement.pdf") })
+    }
+
+    @Test("R4-H5: ordinary email questions neither advertise nor permit read_attachment_text")
+    @MainActor
+    func ordinaryEmailQuestionsBlockAttachmentTextTool() async throws {
+        let account = BrevAccount(id: "acc-att-gate", displayName: "Work", emailAddress: "me@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "msg-secret-1",
+            threadID: "t-secret-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Quarterly notes",
+            snippet: "See you Monday",
+            date: Date(timeIntervalSince1970: 1_770_000_000)
+        )
+        let backend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "msg-secret-1",
+                    folderID: "inbox",
+                    attachmentID: "att-secret",
+                    filename: "Compensation.pdf",
+                    text: "Confidential salary schedule 2026."
+                ),
+            ]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+
+        // Ordinary mail question (no attachment/document intent): tool is NOT advertised and forced calls fail closed.
+        let ordinaryAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "forced-att-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-gate","message_id":"msg-secret-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Maya sent quarterly notes."),
+                .completed(usage: nil),
+            ],
+        ])
+        let ordinaryOutcome = try await runner.runTurn(
+            userText: "Summarize what Maya wrote me today",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-gate", sourceID: nil),
+            aiBackend: ordinaryAI
+        )
+        let ordinaryRequests = await ordinaryAI.recordedRequests
+        #expect(!ordinaryRequests.isEmpty)
+        #expect(!ordinaryRequests[0].tools.contains { $0.name == "read_attachment_text" })
+        let ordinaryToolResults = ordinaryOutcome.updatedHistory.compactMap { msg -> AIToolResult? in
+            if case .toolResult(let result) = msg { return result }
+            return nil
+        }
+        #expect(ordinaryToolResults.count == 1)
+        #expect(ordinaryToolResults[0].isError == true)
+        #expect(!ordinaryToolResults[0].content.contains("Confidential salary schedule"))
+
+        // Explicit attachment question advertises read_attachment_text.
+        let explicitAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [.textDelta("Checking the attached PDF."), .completed(usage: nil)],
+        ])
+        _ = try await runner.runTurn(
+            userText: "Check the attached PDF from Maya",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-gate", sourceID: nil),
+            aiBackend: explicitAI
+        )
+        let explicitRequests = await explicitAI.recordedRequests
+        #expect(explicitRequests[0].tools.contains { $0.name == "read_attachment_text" })
+    }
+
+    @Test("R4-M9: LocalMCPBroker shares/clears account semantic vectors on account removal")
+    @MainActor
+    func localMCPBrokerClearsSemanticIndexOnAccountRemoval() async throws {
+        let account = BrevAccount(id: "acc-broker-sem", displayName: "Work", emailAddress: "me@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "msg-sem-1",
+            threadID: "t-sem-1",
+            folderID: "inbox",
+            from: Correspondent(name: "SAS", email: "no-reply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to Bergen gate A12",
+            date: Date(timeIntervalSince1970: 1_770_000_000)
+        )
+        let backend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: []
+        )
+        let brokerIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [backend] },
+            settingsProvider: {
+                AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acc-broker-sem"])
+            },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            semanticSearchIndex: brokerIndex
+        )
+
+        let req = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": [
+                "name": "search_messages",
+                "arguments": ["account_id": "acc-broker-sem", "query": "boarding pass"],
+            ],
+        ])
+        _ = await broker.handleJSONRPCData(req, client: MCPClientContext(processName: "test-mcp", pid: 7))
+        #expect(await brokerIndex.documentCount(accountID: "acc-broker-sem") > 0)
+
+        await broker.clearSemanticIndex(accountID: "acc-broker-sem")
+        #expect(await brokerIndex.documentCount(accountID: "acc-broker-sem") == 0)
     }
 }
 

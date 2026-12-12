@@ -360,8 +360,9 @@ public final class MailboxAgentRunner {
         let compactedHistory = Self.compactHistory(history)
         workingMessages.append(contentsOf: compactedHistory)
 
+        let explicitAttachmentQuestion = Self.isExplicitAttachmentQuestion(trimmed)
         let tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
-            ? Self.builtInToolDefinitions()
+            ? Self.builtInToolDefinitions(includeAttachmentReading: explicitAttachmentQuestion)
             : []
         // Carry untrusted-content provenance across the entire conversation partition even after
         // earlier tool results age out of the compacted 16-message history window.
@@ -468,6 +469,7 @@ public final class MailboxAgentRunner {
                     activeContext: activeContext,
                     scope: scope,
                     explicitUserMemoryInstruction: explicitUserMemoryInstruction,
+                    explicitAttachmentQuestion: explicitAttachmentQuestion,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
@@ -625,6 +627,7 @@ public final class MailboxAgentRunner {
         activeContext: MailboxAgentActiveContext,
         scope: MailboxToolCallerScope,
         explicitUserMemoryInstruction: Bool,
+        explicitAttachmentQuestion: Bool,
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
@@ -744,6 +747,11 @@ public final class MailboxAgentRunner {
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(payload)))
 
             case "read_attachment_text":
+                guard explicitAttachmentQuestion else {
+                    throw MailboxToolError.scopeNotPermitted(
+                        "Reading indexed attachment text requires an explicit question about an attachment or document."
+                    )
+                }
                 readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let explicitMessageID = args["message_id"] as? String
@@ -1822,8 +1830,35 @@ public final class MailboxAgentRunner {
         return ISO8601DateFormatter().date(from: raw)
     }
 
-    private static func builtInToolDefinitions() -> [AIToolDefinition] {
-        [
+    private static let explicitAttachmentKeywords: Set<String> = [
+        "attachment", "attachments", "attached", "pdf", "pdfs", "document", "documents",
+        "contract", "contracts", "agreement", "agreements", "receipt", "receipts",
+        "invoice", "invoices", "spreadsheet", "spreadsheets", "file", "files",
+        "slide", "slides", "deck", "statement", "statements", "brochure", "manual", "form",
+        "vedlegg", "vedlegget", "vedleggene", "vedlagt", "vedlagte", "dokument",
+        "dokumentet", "dokumenter", "kontrakt", "kontrakten", "avtale", "avtalen",
+        "faktura", "fakturaen", "kvittering", "kvitteringen", "regneark",
+        "fil", "filen", "filer", "skjema",
+    ]
+
+    /// Returns `true` only when the user explicitly asks about an attachment, document,
+    /// or document filename so attachment excerpts are never silently shared on ordinary mail questions.
+    static func isExplicitAttachmentQuestion(_ userText: String) -> Bool {
+        let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lowered = trimmed.lowercased()
+        if lowered.range(
+            of: #"\.(pdf|docx?|xlsx?|pptx?|txt|rtf|csv|html?|md)\b"#,
+            options: .regularExpression
+        ) != nil {
+            return true
+        }
+        let tokens = lowered.components(separatedBy: CharacterSet.alphanumerics.inverted)
+        return tokens.contains { explicitAttachmentKeywords.contains($0) }
+    }
+
+    private static func builtInToolDefinitions(includeAttachmentReading: Bool) -> [AIToolDefinition] {
+        var tools: [AIToolDefinition] = [
             AIToolDefinition(
                 name: "search_messages",
                 description: "Search locally cached messages with optional sender/subject/unread/flagged filters (Trash/Spam excluded).",
@@ -1839,11 +1874,15 @@ public final class MailboxAgentRunner {
                 description: "Read chronological cached messages in a conversation thread.",
                 parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"message_id":{"type":"string"}},"required":["message_id"]}"#
             ),
-            AIToolDefinition(
+        ]
+        if includeAttachmentReading {
+            tools.append(AIToolDefinition(
                 name: "read_attachment_text",
                 description: "Read locally indexed PDF/document attachment text for a message or search query (cache-only; Trash/Spam excluded; cites filename).",
                 parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"message_id":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"}}}"#
-            ),
+            ))
+        }
+        tools.append(contentsOf: [
             AIToolDefinition(
                 name: "find_sender_messages",
                 description: "Count and preview all cached messages from a sender email or domain across non-Trash/non-Spam folders.",
@@ -1933,7 +1972,8 @@ public final class MailboxAgentRunner {
                 name: "propose_smart_mailbox",
                 description: "Draft a Smart View saved-search proposal for user review.",
                 parametersJSONSchema: #"{"type":"object","properties":{"name":{"type":"string"},"text":{"type":"string"},"from":{"type":"string"},"has_attachment":{"type":"boolean"},"is_unread":{"type":"boolean"}},"required":["name"]}"#
-            )
-        ]
+            ),
+        ])
+        return tools
     }
 }

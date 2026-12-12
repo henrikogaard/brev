@@ -708,7 +708,8 @@ public final class AppSession {
         mailboxToolRuntime = MailboxToolRuntime(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
             calendarProvider: calendarSnapshotProvider,
-            memoryStore: self.agentMemoryStore
+            memoryStore: self.agentMemoryStore,
+            semanticSearchIndex: MailSearchExecution.sharedSemanticSearchIndex
         )
         let broker = LocalMCPBroker(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
@@ -716,7 +717,8 @@ public final class AppSession {
             auditStore: .shared,
             approvalCoordinator: mcpApprovalCoordinator,
             calendarProvider: calendarSnapshotProvider,
-            memoryStore: self.agentMemoryStore
+            memoryStore: self.agentMemoryStore,
+            semanticSearchIndex: MailSearchExecution.sharedSemanticSearchIndex
         )
         localMCPBroker = broker
         #if os(macOS)
@@ -2343,6 +2345,7 @@ public final class AppSession {
         await spotlightIndexer.purgeAccount(accountID: account.id)
         await MailSearchExecution.sharedSemanticSearchIndex.clear(accountID: account.id)
         await mailboxToolRuntime?.clearSemanticIndex(accountID: account.id)
+        await localMCPBroker?.clearSemanticIndex(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
         #if os(macOS)
@@ -2807,6 +2810,7 @@ public final class AppSession {
         await spotlightIndexer.purgeAccount(accountID: account.id)
         await MailSearchExecution.sharedSemanticSearchIndex.clear(accountID: account.id)
         await mailboxToolRuntime?.clearSemanticIndex(accountID: account.id)
+        await localMCPBroker?.clearSemanticIndex(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
         #if os(macOS)

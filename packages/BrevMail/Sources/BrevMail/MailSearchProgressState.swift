@@ -189,7 +189,6 @@ enum MailSearchExecution {
                 return
 
             case .cached:
-                _ = await progressiveTracker.recordCachedPage(update)
                 if !shouldApplyOfflineHybrid {
                     guard !update.headers.isEmpty else {
                         await onUpdate(update)
@@ -478,23 +477,10 @@ enum MailSearchExecution {
 private actor ProgressiveHybridSearchTracker {
     private(set) var sawServerUpdate = false
     private(set) var sawUnverifiedUpdate = false
-    private var accumulatedCached: [MessageHeader] = []
-    private var seenCachedIDs = Set<MessageHeader.ID>()
     private var seenServerIDs = Set<MessageHeader.ID>()
 
     func markSawUnverifiedUpdate() {
         sawUnverifiedUpdate = true
-    }
-
-    func recordCachedPage(_ update: MailSearchUpdate) -> [MessageHeader] {
-        if update.replacesResults {
-            accumulatedCached = []
-            seenCachedIDs = []
-        }
-        for header in update.headers where seenCachedIDs.insert(header.id).inserted {
-            accumulatedCached.append(header)
-        }
-        return accumulatedCached
     }
 
     func recordServerPage(_ update: MailSearchUpdate) {

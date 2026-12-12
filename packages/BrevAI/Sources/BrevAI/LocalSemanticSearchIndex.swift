@@ -115,28 +115,27 @@ public actor LocalSemanticSearchIndex {
     public static let defaultMaxDocumentsPerAccount = 1000
 
     /// Returns `true` only for plain positive free-text queries (rejecting negation `-term` / `!term`,
-    /// boolean operators `NOT` / `OR` / `AND`, grouping parentheses, and `key:` search operators)
-    /// so offline semantic tokenization never reintroduces excluded terms positively.
+    /// exact-match `+term`, boolean operators `NOT` / `OR` / `AND`, grouping `()` / `{}`, quoted phrases,
+    /// trailing colons, and `key:` search operators) so offline semantic tokenization never reintroduces
+    /// excluded or structured expressions positively.
     public static func supportsSemanticQuery(_ queryText: String) -> Bool {
         let trimmed = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return false }
+        if trimmed.contains(where: { $0 == "(" || $0 == ")" || $0 == "{" || $0 == "}" || $0 == "\"" }) {
+            return false
+        }
         let tokens = trimmed.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
         guard !tokens.isEmpty else { return false }
         for token in tokens {
-            if token.hasPrefix("-") || token.hasPrefix("!") || token.hasPrefix("(") || token.hasSuffix(")") {
+            if token.hasPrefix("-") || token.hasPrefix("+") || token.hasPrefix("!") || token.hasSuffix(":") {
                 return false
             }
             let upper = token.uppercased()
             if upper == "NOT" || upper == "OR" || upper == "AND" {
                 return false
             }
-            if let colonIdx = token.firstIndex(of: ":"),
-               colonIdx > token.startIndex,
-               token.index(after: colonIdx) < token.endIndex {
-                let prefix = token[..<colonIdx]
-                if prefix.allSatisfy({ $0.isLetter || $0 == "_" || $0 == "-" }) {
-                    return false
-                }
+            if token.range(of: #"^[A-Za-z][A-Za-z0-9_-]*:"#, options: .regularExpression) != nil {
+                return false
             }
         }
         return true
@@ -348,11 +347,16 @@ public actor LocalSemanticSearchIndex {
         return try JSONEncoder().encode(payload)
     }
 
-    /// Restores a previously exported snapshot into memory.
+    /// Restores a previously exported snapshot into memory and advances LRU sequence tracking.
     public func importSnapshotData(_ data: Data) throws {
         let payload = try JSONDecoder().decode(SnapshotPayload.self, from: data)
         guard payload.version == 1 else { return }
         recordsByAccount = payload.accounts
+        let maxRestoredSequence = recordsByAccount.values
+            .flatMap(\.values)
+            .map(\.lastTouchedSequence)
+            .max() ?? 0
+        touchSequence = max(touchSequence, maxRestoredSequence)
         for accountID in recordsByAccount.keys {
             evictExcessRecordsIfNeeded(for: accountID)
         }
