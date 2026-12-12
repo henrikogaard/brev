@@ -69,7 +69,7 @@ final class MailboxChatController: ObservableObject {
     private var pendingToolCallOrder: [UUID] = []
     private var inFlightConfirmationCardIDs: Set<UUID> = []
     private var activeConfirmationTasks: [UUID: Task<Void, Never>] = [:]
-    private var memoryUndoReceiptsByEntryID: [UUID: AgentMemoryMutationReceipt] = [:]
+    private var memoryUndoReceiptsByMutationID: [UUID: AgentMemoryMutationReceipt] = [:]
     private var sessionPartitionKey: String
     private var activeRequestGeneration: UInt64 = 0
     private let maxMessages: Int
@@ -159,7 +159,7 @@ final class MailboxChatController: ObservableObject {
             hasReadUntrustedContentInPartition = false
             pendingToolCallsByCardID = [:]
             pendingToolCallOrder = []
-            memoryUndoReceiptsByEntryID = [:]
+            memoryUndoReceiptsByMutationID = [:]
             sessionPartitionKey = nextKey
         }
         self.scope = scope
@@ -192,6 +192,10 @@ final class MailboxChatController: ObservableObject {
         let message = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
 
+        resolveAllPendingApprovalToolCalls(
+            resultText: "User moved on without approving the pending action.",
+            isError: false
+        )
         turns.append(.user(message))
 
         if starterIntent == nil,
@@ -207,10 +211,6 @@ final class MailboxChatController: ObservableObject {
                 ))
                 return
             }
-            resolveAllPendingApprovalToolCalls(
-                resultText: "User moved on without approving the pending action.",
-                isError: false
-            )
             await sendWithAgentRunner(message: message, aiBackend: aiBackend, toolRuntime: toolRuntime)
             return
         }
@@ -363,7 +363,7 @@ final class MailboxChatController: ObservableObject {
     func confirmAction(planID: UUID, phrase: String) async {
         let confirmationPhrase = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !confirmationPhrase.isEmpty else { return }
-        guard confirmingPlanID != planID else { return }
+        guard !inFlightConfirmationCardIDs.contains(planID) else { return }
         guard let plan = actionReviewPlan(id: planID) else { return }
         guard confirmationPhrase == plan.confirmationChallenge.requiredPhrase else {
             return
@@ -376,46 +376,40 @@ final class MailboxChatController: ObservableObject {
             return
         }
 
-        cancel()
-        let generation = activeRequestGeneration
+        let startPartition = sessionPartitionKey
+        inFlightConfirmationCardIDs.insert(planID)
         confirmingPlanID = planID
-        isSending = true
 
-        let task = Task<MailboxChatTurnKind?, Never> {
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            defer {
+                inFlightConfirmationCardIDs.remove(planID)
+                activeConfirmationTasks.removeValue(forKey: planID)
+                if confirmingPlanID == planID {
+                    confirmingPlanID = inFlightConfirmationCardIDs.first
+                }
+            }
             do {
                 let message = try await executeAction(plan)
-                return .clarification(
+                guard sessionPartitionKey == startPartition else { return }
+                consumeActionReviewPlan(id: planID)
+                turns.append(.clarification(
                     text: message,
                     providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
-                )
-            } catch is CancellationError {
-                return nil
+                ))
             } catch {
+                guard sessionPartitionKey == startPartition else { return }
                 let message = error.localizedDescription.isEmpty
                     ? "Mailbox action couldn't finish right now."
                     : error.localizedDescription
-                return .error(
+                turns.append(.error(
                     text: message,
                     providerLabel: MailboxChatProviderLabelPolicy.localError()
-                )
+                ))
             }
         }
-
-        inFlightTask = task
-        let nextTurn = await task.value
-        guard activeRequestGeneration == generation else { return }
-        inFlightTask = nil
-        if confirmingPlanID == planID {
-            confirmingPlanID = nil
-        }
-        isSending = false
-
-        if case .clarification = nextTurn {
-            consumeActionReviewPlan(id: planID)
-        }
-        if let nextTurn {
-            turns.append(nextTurn)
-        }
+        activeConfirmationTasks[planID] = task
+        await task.value
     }
 
     func cancel() {
@@ -663,11 +657,15 @@ final class MailboxChatController: ObservableObject {
                 if outcome.didReadUntrustedContent {
                     hasReadUntrustedContentInPartition = true
                 }
-                for receipt in outcome.savedMemoryReceipts {
-                    memoryUndoReceiptsByEntryID[receipt.entry.id] = receipt
-                }
-                for saved in outcome.savedMemoryEntries {
-                    turns.append(.memorySaved(saved, providerLabel: providerLabel))
+                if !outcome.savedMemoryReceipts.isEmpty {
+                    for receipt in outcome.savedMemoryReceipts {
+                        memoryUndoReceiptsByMutationID[receipt.id] = receipt
+                        turns.append(.memorySaved(receipt.entry, receiptID: receipt.id, providerLabel: providerLabel))
+                    }
+                } else {
+                    for saved in outcome.savedMemoryEntries {
+                        turns.append(.memorySaved(saved, receiptID: nil, providerLabel: providerLabel))
+                    }
                 }
                 if let plan = outcome.pendingCleanupPlan {
                     if let pendingCall = outcome.pendingApprovalToolCall {
@@ -870,13 +868,17 @@ final class MailboxChatController: ObservableObject {
                 )
                 guard sessionPartitionKey == startPartition else { return }
                 removeMemoryCard(id: proposal.id)
-                memoryUndoReceiptsByEntryID[receipt.entry.id] = receipt
+                memoryUndoReceiptsByMutationID[receipt.id] = receipt
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
                     resultText: "User approved and saved memory fact: \(receipt.entry.fact)",
                     isError: false
                 )
-                turns.append(.memorySaved(receipt.entry, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
+                turns.append(.memorySaved(
+                    receipt.entry,
+                    receiptID: receipt.id,
+                    providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
+                ))
             } catch {
                 guard sessionPartitionKey == startPartition else { return }
                 removeMemoryCard(id: proposal.id)
@@ -906,29 +908,37 @@ final class MailboxChatController: ObservableObject {
         )
     }
 
-    /// Undoes a previously saved memory pill, restoring prior values for deduplicated updates and reporting errors.
-    func undoSavedMemory(id: UUID) async {
-        let receipt = memoryUndoReceiptsByEntryID[id]
+    /// Undoes a previously saved memory pill using its exact mutation receipt, rejecting missing or stale receipts
+    /// rather than deleting a pre-existing or subsequently edited fact.
+    func undoSavedMemory(receiptID: UUID?) async {
+        guard let receiptID, let receipt = memoryUndoReceiptsByMutationID[receiptID] else {
+            turns.append(.error(
+                text: String(localized: "This memory change can no longer be undone.", bundle: .module),
+                providerLabel: MailboxChatProviderLabelPolicy.localError()
+            ))
+            return
+        }
         do {
-            if let receipt {
-                if let toolRuntime {
-                    try await toolRuntime.undoRememberFact(receipt, scope: builtInToolScope)
-                } else if let memoryStore {
-                    try await memoryStore.undoRemember(receipt)
-                } else {
-                    try await AgentMemoryStore.shared.undoRemember(receipt)
-                }
-            } else if let toolRuntime {
-                _ = try await toolRuntime.forgetFact(id: id, scope: builtInToolScope)
+            if let toolRuntime {
+                try await toolRuntime.undoRememberFact(receipt, scope: builtInToolScope)
             } else if let memoryStore {
-                _ = try await memoryStore.forget(id: id)
+                try await memoryStore.undoRemember(receipt)
+            } else {
+                try await AgentMemoryStore.shared.undoRemember(receipt)
             }
-            memoryUndoReceiptsByEntryID.removeValue(forKey: id)
+            memoryUndoReceiptsByMutationID.removeValue(forKey: receiptID)
             turns.removeAll { turn in
-                if case .memorySaved(let entry, _) = turn { return entry.id == id }
+                if case .memorySaved(_, let turnReceiptID, _) = turn { return turnReceiptID == receiptID }
                 return false
             }
         } catch {
+            if let writeError = error as? AgentMemoryWriteError, writeError == .staleUndo {
+                memoryUndoReceiptsByMutationID.removeValue(forKey: receiptID)
+                turns.removeAll { turn in
+                    if case .memorySaved(_, let turnReceiptID, _) = turn { return turnReceiptID == receiptID }
+                    return false
+                }
+            }
             turns.append(.error(
                 text: error.localizedDescription,
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
@@ -1050,6 +1060,8 @@ final class MailboxChatController: ObservableObject {
     private func retireSupersededApprovalCards() {
         turns.removeAll { turn in
             switch turn {
+            case .actionReview(let plan, _):
+                !inFlightConfirmationCardIDs.contains(plan.id)
             case .cleanupReview(let plan, _):
                 !inFlightConfirmationCardIDs.contains(plan.id)
             case .memoryReview(let proposal, _):

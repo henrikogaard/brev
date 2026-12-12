@@ -665,9 +665,9 @@ struct MailboxChatPanel: View {
                     controller.dismissMemoryProposal(id: proposal.id)
                 }
             )
-        case .memorySaved(let entry, _):
+        case .memorySaved(let entry, let receiptID, _):
             MailboxAgentMemorySavedPill(entry: entry) {
-                Task { await controller.undoSavedMemory(id: entry.id) }
+                Task { await controller.undoSavedMemory(receiptID: receiptID) }
             }
         case .draftReview(let proposal, let providerLabel):
             MailboxAgentDraftReviewCard(
@@ -717,7 +717,7 @@ struct MailboxChatPanel: View {
 
             if !citations.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    ForEach(citations) { citation in
+                    ForEach(citations, id: \.presentationID) { citation in
                         Button {
                             onOpenCitation(citation)
                         } label: {
