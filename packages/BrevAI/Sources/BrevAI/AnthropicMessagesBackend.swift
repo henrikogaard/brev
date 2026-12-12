@@ -35,9 +35,11 @@ public actor AnthropicMessagesBackend: AIBackend {
         baseURL: URL = URL(string: "https://api.anthropic.com/v1")!,
         apiKey: String,
         modelID: String = "claude-sonnet-4-5",
+        profileID: String? = nil,
         urlSession: URLSession = .shared
     ) {
-        identifier = "anthropic-\(baseURL.host ?? "api.anthropic.com")"
+        let profilePart = profileID.map { "#\($0)" } ?? ""
+        identifier = "anthropic-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
         self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
         self.baseURL = baseURL

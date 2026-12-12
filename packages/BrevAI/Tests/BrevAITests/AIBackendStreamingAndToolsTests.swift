@@ -337,7 +337,7 @@ struct AIBackendStreamingAndToolsTests {
             for try await _ in geminiBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
         }
 
-        // 6. Gemini: malformed non-object functionCall args and MAX_TOKENS finishReason must throw.
+        // 6. Gemini: malformed non-object or explicit null functionCall args and MAX_TOKENS finishReason must throw.
         let malformedArgsGemini = """
         data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"search_messages","args":"broken-string"}}]},"finishReason":"STOP"}]}
 
@@ -352,6 +352,38 @@ struct AIBackendStreamingAndToolsTests {
                 AIAgentTurnRequest(messages: [.user("Hi")], tools: [Self.sampleTool])
             ) {}
         }
+
+        let nullArgsGemini = """
+        data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"search_messages","args":null}}]},"finishReason":"STOP"}]}
+
+        """
+        let nullArgsGeminiBackend = GeminiGenerateContentBackend(
+            apiKey: "gem-key",
+            modelID: "gemini-2.5-flash",
+            urlSession: Self.makeMockSession(body: nullArgsGemini)
+        )
+        await #expect(throws: AIBackendError.self) {
+            for try await _ in nullArgsGeminiBackend.streamTurn(
+                AIAgentTurnRequest(messages: [.user("Hi")], tools: [Self.sampleTool])
+            ) {}
+        }
+
+        // Profiles sharing the same host with different profile IDs, paths, or models must produce distinct identifiers.
+        let sameHostA = OpenAICompatibleBackend(
+            providerName: "Proxy A",
+            baseURL: URL(string: "https://api.example.com/v1")!,
+            apiKey: "k1",
+            modelID: "gpt-4o",
+            profileID: "profile-a"
+        )
+        let sameHostB = OpenAICompatibleBackend(
+            providerName: "Proxy B",
+            baseURL: URL(string: "https://api.example.com/v1")!,
+            apiKey: "k2",
+            modelID: "gpt-4o",
+            profileID: "profile-b"
+        )
+        #expect(sameHostA.identifier != sameHostB.identifier)
 
         let maxTokensGemini = """
         data: {"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":"MAX_TOKENS"}]}

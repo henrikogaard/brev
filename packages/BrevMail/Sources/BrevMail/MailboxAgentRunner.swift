@@ -130,11 +130,15 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
     public let pendingCleanupPlan: MailboxToolCleanupPlan?
     public let pendingMemoryProposal: MailboxAgentMemoryProposal?
     public let savedMemoryEntries: [AgentMemoryEntry]
+    /// Exact mutation receipts for saved memory entries so Undo restores updates losslessly.
+    public let savedMemoryReceipts: [AgentMemoryMutationReceipt]
     public let pendingDraftProposal: MailboxAgentDraftProposal?
     /// When the turn paused on a tool call awaiting user confirmation, carries the exact paused `AIToolCall`
     /// so the chat controller can append a matching `.toolResult` upon approval, dismissal, or error.
     public let pendingApprovalToolCall: AIToolCall?
     public let updatedHistory: [AIAgentMessage]
+    /// Whether untrusted email/calendar/task/attachment content has been read in this session so far.
+    public let didReadUntrustedContent: Bool
     public let reachedToolRoundLimit: Bool
 
     /// Creates a structured agent turn outcome.
@@ -144,9 +148,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
         pendingCleanupPlan: MailboxToolCleanupPlan?,
         pendingMemoryProposal: MailboxAgentMemoryProposal?,
         savedMemoryEntries: [AgentMemoryEntry],
+        savedMemoryReceipts: [AgentMemoryMutationReceipt] = [],
         pendingDraftProposal: MailboxAgentDraftProposal?,
         pendingApprovalToolCall: AIToolCall? = nil,
         updatedHistory: [AIAgentMessage],
+        didReadUntrustedContent: Bool = false,
         reachedToolRoundLimit: Bool
     ) {
         self.assistantText = assistantText
@@ -154,9 +160,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
         self.pendingCleanupPlan = pendingCleanupPlan
         self.pendingMemoryProposal = pendingMemoryProposal
         self.savedMemoryEntries = savedMemoryEntries
+        self.savedMemoryReceipts = savedMemoryReceipts
         self.pendingDraftProposal = pendingDraftProposal
         self.pendingApprovalToolCall = pendingApprovalToolCall
         self.updatedHistory = updatedHistory
+        self.didReadUntrustedContent = didReadUntrustedContent
         self.reachedToolRoundLimit = reachedToolRoundLimit
     }
 }
@@ -257,6 +265,7 @@ public final class MailboxAgentRunner {
         history: [AIAgentMessage],
         activeContext: MailboxAgentActiveContext,
         aiBackend: any AIBackend,
+        untrustedContentSeenInConversation: Bool = false,
         onProgress: (@MainActor (MailboxAgentProgressEvent) -> Void)? = nil
     ) async throws -> MailboxAgentTurnOutcome {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -293,6 +302,7 @@ public final class MailboxAgentRunner {
                     savedMemoryEntries: [],
                     pendingDraftProposal: nil,
                     updatedHistory: updatedHistory,
+                    didReadUntrustedContent: untrustedContentSeenInConversation || Self.historyContainsUntrustedContent(history),
                     reachedToolRoundLimit: false
                 )
             }
@@ -310,14 +320,16 @@ public final class MailboxAgentRunner {
         workingMessages.append(contentsOf: compactedHistory)
 
         let tools = aiBackend.capabilities.contains(.toolCalling) ? Self.builtInToolDefinitions() : []
-        // Carry untrusted-content provenance across prior turns in history so a delayed injection
-        // from an earlier email/calendar tool result can never trigger a silent memory write.
-        var readUntrustedContentInSession = Self.historyContainsUntrustedContent(compactedHistory)
+        // Carry untrusted-content provenance across the entire conversation partition even after
+        // earlier tool results age out of the compacted 16-message history window.
+        var readUntrustedContentInSession = untrustedContentSeenInConversation
+            || Self.historyContainsUntrustedContent(compactedHistory)
         var usedToolCallIDs = Self.collectToolCallIDs(in: compactedHistory)
         let explicitUserMemoryInstruction = Self.isExplicitUserMemoryInstruction(trimmed)
         var verifiedCitationsByID: [String: MailboxChatCitation] = [:]
         var citationOrder: [String] = []
         var savedMemoryEntries: [AgentMemoryEntry] = []
+        var savedMemoryReceipts: [AgentMemoryMutationReceipt] = []
         var latestAssistantText = ""
 
         // For streaming-only backends without native tool calling (e.g., on-device Apple Intelligence),
@@ -386,8 +398,10 @@ public final class MailboxAgentRunner {
                     pendingCleanupPlan: nil,
                     pendingMemoryProposal: nil,
                     savedMemoryEntries: savedMemoryEntries,
+                    savedMemoryReceipts: savedMemoryReceipts,
                     pendingDraftProposal: nil,
                     updatedHistory: Self.stripSystemAndCompact(workingMessages),
+                    didReadUntrustedContent: readUntrustedContentInSession,
                     reachedToolRoundLimit: false
                 )
             }
@@ -404,7 +418,8 @@ public final class MailboxAgentRunner {
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
-                    savedMemoryEntries: &savedMemoryEntries
+                    savedMemoryEntries: &savedMemoryEntries,
+                    savedMemoryReceipts: &savedMemoryReceipts
                 )
 
                 func appendDeferredSiblingResults() {
@@ -431,9 +446,11 @@ public final class MailboxAgentRunner {
                         pendingCleanupPlan: plan,
                         pendingMemoryProposal: nil,
                         savedMemoryEntries: savedMemoryEntries,
+                        savedMemoryReceipts: savedMemoryReceipts,
                         pendingDraftProposal: nil,
                         pendingApprovalToolCall: call,
                         updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
                         reachedToolRoundLimit: false
                     )
                 case .pauseForMemoryApproval(let proposal):
@@ -445,9 +462,11 @@ public final class MailboxAgentRunner {
                         pendingCleanupPlan: nil,
                         pendingMemoryProposal: proposal,
                         savedMemoryEntries: savedMemoryEntries,
+                        savedMemoryReceipts: savedMemoryReceipts,
                         pendingDraftProposal: nil,
                         pendingApprovalToolCall: call,
                         updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
                         reachedToolRoundLimit: false
                     )
                 case .pauseForDraftApproval(let draft):
@@ -459,9 +478,11 @@ public final class MailboxAgentRunner {
                         pendingCleanupPlan: nil,
                         pendingMemoryProposal: nil,
                         savedMemoryEntries: savedMemoryEntries,
+                        savedMemoryReceipts: savedMemoryReceipts,
                         pendingDraftProposal: draft,
                         pendingApprovalToolCall: call,
                         updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
                         reachedToolRoundLimit: false
                     )
                 }
@@ -475,8 +496,10 @@ public final class MailboxAgentRunner {
                     pendingCleanupPlan: nil,
                     pendingMemoryProposal: nil,
                     savedMemoryEntries: savedMemoryEntries,
+                    savedMemoryReceipts: savedMemoryReceipts,
                     pendingDraftProposal: nil,
                     updatedHistory: Self.stripSystemAndCompact(workingMessages),
+                    didReadUntrustedContent: readUntrustedContentInSession,
                     reachedToolRoundLimit: true
                 )
             }
@@ -488,8 +511,10 @@ public final class MailboxAgentRunner {
             pendingCleanupPlan: nil,
             pendingMemoryProposal: nil,
             savedMemoryEntries: savedMemoryEntries,
+            savedMemoryReceipts: savedMemoryReceipts,
             pendingDraftProposal: nil,
             updatedHistory: Self.stripSystemAndCompact(workingMessages),
+            didReadUntrustedContent: readUntrustedContentInSession,
             reachedToolRoundLimit: true
         )
     }
@@ -511,7 +536,8 @@ public final class MailboxAgentRunner {
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
-        savedMemoryEntries: inout [AgentMemoryEntry]
+        savedMemoryEntries: inout [AgentMemoryEntry],
+        savedMemoryReceipts: inout [AgentMemoryMutationReceipt]
     ) async -> ToolExecutionDisposition {
         let args = call.decodedArguments()
         do {
@@ -563,7 +589,8 @@ public final class MailboxAgentRunner {
                 )
                 let filter = MailboxToolSearchFilter(
                     query: args["query"] as? String ?? "",
-                    from: effectiveFrom,
+                    from: activeContext.restrictedSenderEmail == nil ? effectiveFrom : nil,
+                    exactFromEmail: activeContext.restrictedSenderEmail,
                     to: args["to"] as? String,
                     subject: args["subject"] as? String,
                     folderID: effectiveFolderID,
@@ -724,18 +751,19 @@ public final class MailboxAgentRunner {
                     // has entered the session or when the user did not explicitly ask to save a memory.
                     return .pauseForMemoryApproval(MailboxAgentMemoryProposal(fact: fact, category: category))
                 }
-                let entry = try await toolRuntime.rememberFact(
+                let receipt = try await toolRuntime.rememberFactWithReceipt(
                     fact,
                     category: category,
                     readUntrustedContentInTurn: false,
                     userExplicitlyApproved: true,
                     scope: scope
                 )
-                savedMemoryEntries.append(entry)
+                savedMemoryEntries.append(receipt.entry)
+                savedMemoryReceipts.append(receipt)
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,
                     name: call.name,
-                    content: "Saved to user memory: \(entry.fact)"
+                    content: "Saved to user memory: \(receipt.entry.fact)"
                 ))
 
             case "mark_spam_and_clean", "move_to_trash", "archive_messages", "delete_permanently":
@@ -894,8 +922,8 @@ public final class MailboxAgentRunner {
             return false
         }
         if let restrictedSender = activeContext.restrictedSenderEmail {
-            let participants = ([detail.from] + detail.to + detail.cc).map { $0.lowercased() }
-            if !participants.contains(where: { $0.contains(restrictedSender) }) {
+            let senderEmail = detail.fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if senderEmail != restrictedSender {
                 return false
             }
         }
@@ -940,16 +968,37 @@ public final class MailboxAgentRunner {
         return false
     }
 
-    /// Returns `true` only when the user's message clearly asks Brev to remember or save a preference/fact.
-    private static func isExplicitUserMemoryInstruction(_ userText: String) -> Bool {
+    /// Returns `true` only when the user's message is an unambiguous affirmative request to remember
+    /// or save a preference/fact, rejecting questions and explicit negations/refusals.
+    static func isExplicitUserMemoryInstruction(_ userText: String) -> Bool {
         let lower = userText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }
-        let markers = [
-            "remember", "don't forget", "do not forget", "keep in mind", "note that",
-            "save to memory", "save that", "memorize", "my preference", "i prefer",
-            "husk", "ikke glem", "lagre i minne", "jeg foretrekker"
+        if lower.contains("?") { return false }
+        let questionPrefixes = [
+            "do you ", "did you ", "did i ", "can you ", "could you ", "would you ",
+            "will you ", "what ", "why ", "how ", "when ", "where ", "who ", "is ", "are ", "should ",
+            "husker du ", "kan du ", "hva ", "hvorfor ", "hvordan "
         ]
-        return markers.contains { lower.contains($0) }
+        if questionPrefixes.contains(where: { lower.hasPrefix($0) }) { return false }
+
+        let negationMarkers = [
+            "don't remember", "do not remember", "never remember", "not remember",
+            "don't save", "do not save", "never save", "not save",
+            "don't store", "do not store", "never store", "don't keep", "do not keep",
+            "stop remembering", "forget ", "do not note", "don't note",
+            "not my preference", "i don't prefer", "i do not prefer",
+            "ikke husk", "ikke lagre", "glem "
+        ]
+        if negationMarkers.contains(where: { lower.contains($0) }) { return false }
+
+        let affirmativeMarkers = [
+            "remember that ", "remember: ", "please remember ", "remember my ", "remember i ",
+            "save to memory", "save this to memory", "save that ", "store in memory", "memorize ",
+            "keep in mind that ", "keep in mind: ", "please note that ", "note that i ",
+            "my preference is ", "i prefer to ", "i prefer ",
+            "husk at ", "husk: ", "lagre i minne", "jeg foretrekker "
+        ]
+        return affirmativeMarkers.contains { lower.contains($0) }
     }
 
     private static func collectToolCallIDs(in history: [AIAgentMessage]) -> Set<String> {
@@ -1117,7 +1166,7 @@ public final class MailboxAgentRunner {
                 accountID: accountID,
                 filter: MailboxToolSearchFilter(
                     query: query,
-                    from: activeContext.restrictedSenderEmail,
+                    exactFromEmail: activeContext.restrictedSenderEmail,
                     folderID: activeContext.restrictedFolderID,
                     limit: 6
                 ),
@@ -1135,7 +1184,7 @@ public final class MailboxAgentRunner {
                         accountID: accountID,
                         filter: MailboxToolSearchFilter(
                             query: keyword,
-                            from: activeContext.restrictedSenderEmail,
+                            exactFromEmail: activeContext.restrictedSenderEmail,
                             folderID: activeContext.restrictedFolderID,
                             limit: 6
                         ),
@@ -1150,7 +1199,7 @@ public final class MailboxAgentRunner {
                        accountID: accountID,
                        filter: MailboxToolSearchFilter(
                            query: "",
-                           from: activeContext.restrictedSenderEmail,
+                           exactFromEmail: activeContext.restrictedSenderEmail,
                            folderID: activeContext.restrictedFolderID,
                            limit: 6
                        ),

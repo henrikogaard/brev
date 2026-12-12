@@ -189,6 +189,7 @@ struct MailboxChatPanel: View {
     /// Display name of the sender in `scope`, shown on the sender chip.
     let senderDisplayName: String?
     let aiBackend: (any AIBackend)?
+    let aiRouteRevision: Int
     let actionFolders: [Folder]
     let focusedFolder: Folder?
     let focusedFolderDisplayName: String?
@@ -216,6 +217,7 @@ struct MailboxChatPanel: View {
         sourceID: MailSourceID? = nil,
         senderDisplayName: String? = nil,
         aiBackend: (any AIBackend)?,
+        aiRouteRevision: Int = 0,
         actionFolders: [Folder] = [],
         focusedFolder: Folder? = nil,
         focusedFolderDisplayName: String? = nil,
@@ -246,6 +248,7 @@ struct MailboxChatPanel: View {
         self.sourceID = sourceID
         self.senderDisplayName = senderDisplayName
         self.aiBackend = aiBackend
+        self.aiRouteRevision = aiRouteRevision
         self.actionFolders = actionFolders
         self.focusedFolder = focusedFolder
         self.focusedFolderDisplayName = focusedFolderDisplayName
@@ -264,6 +267,7 @@ struct MailboxChatPanel: View {
             scope: initialScope,
             sourceID: sourceID,
             aiBackend: aiBackend,
+            aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
             actionSourceScope: actionSourceScope,
@@ -319,6 +323,7 @@ struct MailboxChatPanel: View {
                 scope: effectiveScope,
                 sourceID: sourceID,
                 aiBackend: aiBackend,
+                aiRouteRevision: aiRouteRevision,
                 actionFolders: actionFolders,
                 focusedFolder: focusedFolder,
                 actionSourceScope: actionSourceScope,
@@ -925,6 +930,7 @@ struct MailboxChatPanel: View {
             scopeTitle: effectiveScopeTitle,
             sourceID: sourceID,
             aiBackendIdentifier: aiBackend?.identifier,
+            aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
             actionSourceScope: actionSourceScope,
@@ -1040,6 +1046,7 @@ struct MailboxChatPanel: View {
         scopeTitle: String,
         sourceID: MailSourceID?,
         aiBackendIdentifier: String?,
+        aiRouteRevision: Int = 0,
         actionFolders: [Folder],
         focusedFolder: Folder?,
         actionSourceScope: MailboxActionAgentSourceScope,
@@ -1053,6 +1060,7 @@ struct MailboxChatPanel: View {
             sourceID?.accountID ?? "no-account",
             sourceID?.mailboxID ?? "no-mailbox",
             aiBackendIdentifier ?? "no-ai",
+            String(aiRouteRevision),
             selectedMessageID ?? "no-msg",
             selectedThreadID ?? "no-thread",
             selectedSenderEmail ?? "no-sender",

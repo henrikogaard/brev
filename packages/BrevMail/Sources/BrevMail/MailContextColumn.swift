@@ -27,6 +27,7 @@ struct MailContextColumn: View {
     var sourceID: MailSourceID?
     var backend: (any MailBackend)?
     var aiBackend: (any AIBackend)?
+    var aiRouteRevision = 0
     var actionFolders: [Folder] = []
     var focusedFolder: Folder?
     var actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox
@@ -126,6 +127,7 @@ struct MailContextColumn: View {
                         sourceID: sourceID,
                         senderDisplayName: resolvedSenderDisplayName,
                         aiBackend: aiBackend,
+                        aiRouteRevision: aiRouteRevision,
                         actionFolders: actionFolders,
                         focusedFolder: focusedFolder,
                         focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
@@ -538,6 +540,7 @@ struct MailContextInspectorModifier: ViewModifier {
     let sourceID: MailSourceID?
     let backend: (any MailBackend)?
     let aiBackend: (any AIBackend)?
+    var aiRouteRevision = 0
     let actionFolders: [Folder]
     let focusedFolder: Folder?
     let actionSourceScope: MailboxActionAgentSourceScope
@@ -583,6 +586,7 @@ struct MailContextInspectorModifier: ViewModifier {
                         sourceID: sourceID,
                         backend: backend,
                         aiBackend: aiBackend,
+                        aiRouteRevision: aiRouteRevision,
                         actionFolders: actionFolders,
                         focusedFolder: focusedFolder,
                         actionSourceScope: actionSourceScope,

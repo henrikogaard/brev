@@ -32,9 +32,11 @@ public actor OpenAIResponsesBackend: AIBackend {
         baseURL: URL = URL(string: "https://api.openai.com/v1")!,
         apiKey: String?,
         modelID: String = "gpt-5",
+        profileID: String? = nil,
         urlSession: URLSession = .shared
     ) {
-        identifier = "openai-responses-\(baseURL.host ?? "api.openai.com")"
+        let profilePart = profileID.map { "#\($0)" } ?? ""
+        identifier = "openai-responses-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
         self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
         self.baseURL = baseURL
