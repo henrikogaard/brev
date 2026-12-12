@@ -1,6 +1,50 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Microsoft sign-in isn’t available in this build. You can set up IMAP manually if your provider allows it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft-pålogging er ikke tilgjengelig i denne versjonen. Du kan sette opp IMAP manuelt hvis leverandøren tillater det."
+          }
+        }
+      }
+    },
+    "Technical details": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tekniske detaljer"
+          }
+        }
+      }
+    },
+    "Set up manually": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett opp manuelt"
+          }
+        }
+      }
+    },
+    "Connect to Outlook": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Outlook"
+          }
+        }
+      }
+    },
     "Choose your email provider to get started.": {
       "extractionState": "manual",
       "localizations": {

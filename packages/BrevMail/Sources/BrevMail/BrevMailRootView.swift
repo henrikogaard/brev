@@ -243,6 +243,7 @@ public struct BrevMailRootView: View {
     @State private var relatedConversation = RelatedConversationController()
     @State private var readerThreadMemo = ReaderThreadHeadersMemo()
     @State private var quickReplyDraftWasSaved = false
+    @State private var quickReplyDraft = ReaderReplyDraft()
     /// The reading-pane layout held while a reply is docked (#302).
     @State private var dockedReadingPanePresentation: MailRootReadingPanePresentation?
     @State private var splitViewVisibility: NavigationSplitViewVisibility = MailRootSidebarTogglePolicy
@@ -252,7 +253,7 @@ public struct BrevMailRootView: View {
     /// restores the sidebar exactly as the user left it, in step with the
     /// restored window frame (see `brevRestoresWindowFrame`).
     @AppStorage("mail.aiSidebar.presented")
-    private var isMailContextColumnPresented = false
+    private var isMailContextColumnPresented = true
     #if os(macOS)
     @SceneStorage("mail.context.tab") private var mailContextTab = MailContextColumnTab.sender
 
@@ -283,7 +284,7 @@ public struct BrevMailRootView: View {
     /// User's explicit open/close of the in-pane macOS list search bar. The
     /// rendered state also accounts for an active query via
     /// `MessageListSearchExpansionPolicy.isSearchBarVisible`.
-    @State private var isSearchFieldToggledOpen = false
+    @State private var isSearchFieldToggledOpen = true
     #if os(macOS)
     /// Timestamp of the most recent empty-bar collapse caused by clicking outside
     /// the field, preventing a click on the list toolbar's magnifying-glass button
@@ -341,6 +342,7 @@ public struct BrevMailRootView: View {
     private let readerPaneWidth: CGFloat? = nil
     /// Active foldable-display hinge division observed on the root workspace (#384).
     @State private var rootHingeObservation: HingeDivisionObservation = .empty
+    @State private var showsUnfoldedList = true
     /// Active foldable-display hinge division observed in the regular reader pane (#384).
     @State private var readerHingeObservation: HingeDivisionObservation = .empty
     #endif
@@ -1393,9 +1395,27 @@ public struct BrevMailRootView: View {
                 nativeToolbarBridge
             }
         #else
-        Group {
+        ZStack {
             if let triageSession {
                 triageWorkspace(triageSession)
+            } else if let division = unfoldedDivision {
+                // The system can overlay even a balanced split on the inner
+                // display. Give each half its own navigation and toolbar.
+                if division.orientation == .vertical {
+                    HStack(spacing: 0) {
+                        unfoldedMailboxPane.frame(width: floor(division.frame.midX))
+                        Divider()
+                        NavigationStack { readingPaneDetailPane }
+                            .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        unfoldedMailboxPane.frame(height: floor(division.frame.minY))
+                        Divider().padding(.bottom, division.frame.height)
+                        NavigationStack { readingPaneDetailPane }
+                            .frame(maxHeight: .infinity)
+                    }
+                }
             } else {
                 mailSplitView
             }
@@ -1403,10 +1423,11 @@ public struct BrevMailRootView: View {
         .background {
             nativeToolbarBridge
             #if os(iOS)
+            // Measure in the same safe-area coordinates as the pane frames.
+            // Extending only the observer displaces portrait controls onto the fold.
             HingeDivisionRegionObserver { observation in
                 rootHingeObservation = observation
             }
-            .ignoresSafeArea()
             #endif
         }
         .sheet(isPresented: $isMailContextSheetPresented) {
@@ -2210,6 +2231,14 @@ public struct BrevMailRootView: View {
         // Before the toolbar modifiers, so window chrome stays System (ADR-0086).
         .brevFontSection(.sidebar)
         #if os(macOS)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                BrevButton("New Message", bundle: .module, expands: true) {
+                    presentNewMessage()
+                }
+                .disabled(!canPresentCompose())
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.sm)
+            }
             .brevMacSidebarPaneSurface()
         #else
             .brevMailPaneSurface(.sidebar)
@@ -2321,9 +2350,12 @@ public struct BrevMailRootView: View {
                       // One reply surface at a time: the docked reply replaces the bar.
                       navigation.inlineReply == nil
                 else { return nil }
-                #if os(iOS)
-                guard horizontalSizeClass != .compact else { return nil }
-                #endif
+                let draft = quickReplyDraft.binding(
+                    messageID: quickReplyTarget.id,
+                    folderID: quickReplyTarget.folderID,
+                    owner: quickReplyOwnerSourceID,
+                    sender: quickReplyBackend.account.id
+                )
                 return ReaderQuickReplyFooter(
                     targetID: quickReplyTarget.id,
                     bar: ReaderQuickReplyBar(
@@ -2332,6 +2364,9 @@ public struct BrevMailRootView: View {
                             accountEmail: quickReplyBackend.account.emailAddress
                         ),
                         onSend: { [quickReplyBackend, quickReplySourceID, quickReplyTarget] text in
+                            guard !quickReplyDraft.isDelivering else { return false }
+                            quickReplyDraft.isDelivering = true
+                            defer { quickReplyDraft.isDelivering = false }
                             let result = await sendQuickReply(
                                 text,
                                 header: quickReplyTarget,
@@ -2342,10 +2377,11 @@ public struct BrevMailRootView: View {
                             return result.sent
                         },
                         onExpand: { [quickReplySourceID, quickReplyOwnerSourceID, quickReplyTarget] text in
+                            guard canPresentCompose() else { return }
+                            draft.wrappedValue = ""
                             #if os(macOS)
                             // macOS grows the bar into the full composer in
                             // place (#302); iOS keeps the compose sheet.
-                            guard canPresentCompose() else { return }
                             // Pin both sending and message-owner accounts now so
                             // cross-account replies always quote from the owner.
                             navigation.presentInlineReply(
@@ -2362,8 +2398,9 @@ public struct BrevMailRootView: View {
                             )
                             #endif
                         },
-                        isDisabled: isCommandMutationBlocked || isComposePresentationBlocked,
-                        draftWasSaved: $quickReplyDraftWasSaved
+                        isDisabled: isCommandMutationBlocked || isComposePresentationBlocked || quickReplyDraft.isDelivering,
+                        draftWasSaved: $quickReplyDraftWasSaved,
+                        draft: draft
                     )
                 )
             }()
@@ -3089,8 +3126,7 @@ public struct BrevMailRootView: View {
         .brevFontSection(.messageList)
         .brevMailPaneSurface(.messageList)
         // iOS uses the system search field (`.searchable`) with a scope bar, tokens and
-        // local suggestions, placed in the bottom bar next to Compose (see
-        // `toolbarList`), so the navigation bar keeps only the back button and the
+        // local suggestions, placed below the navigation bar alongside the
         // mailbox actions. macOS places a collapsible magnifying-glass button in this
         // column's toolbar section (see `toolbarList`) that reveals an in-pane
         // `NSSearchField` directly above the list, keeping search input, scope
@@ -3285,6 +3321,10 @@ public struct BrevMailRootView: View {
     /// Presents the selected mailbox list without collapsing regular-width iPad columns.
     private func openSelectedMessagesOnCompact() {
         #if os(iOS)
+        if unfoldedDivision != nil {
+            showsUnfoldedList = true
+            return
+        }
         guard hasSelectedMessageDestination,
               MailRootReadingPanePresentationPolicy.usesCompactReaderPresentation(
                   horizontalSizeClass: horizontalSizeClass
@@ -3573,20 +3613,9 @@ public struct BrevMailRootView: View {
                 }
             }
         }
-        // The search capsule lives inside the bottom bar — Apple's iOS 26
-        // Mail idiom — while Compose keeps its own glass button.
-        // Selection mode replaces the whole bar with the bulk actions.
+        // Keep compose reachable with the thumb. Search belongs to the list above it.
         if !navigation.isInSelectionMode {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                ToolbarSpacer(.fixed, placement: .bottomBar)
-            } else {
-                ToolbarItem(placement: .bottomBar) { Spacer() }
-            }
-            #else
             ToolbarItem(placement: .bottomBar) { Spacer() }
-            #endif
             ToolbarItem(placement: .bottomBar) {
                 composeToolbarButton
             }
@@ -4989,6 +5018,23 @@ public struct BrevMailRootView: View {
     }
 
     #if os(iOS)
+    private var unfoldedDivision: MailPaneDivisionGeometry? {
+        guard horizontalSizeClass == .regular, !navigation.isAssistantSelected,
+              readingPanePresentation == .splitDetailColumn else { return nil }
+        return MailPaneHingeLayoutPolicy.normalizedContainerDivision(
+            in: rootHingeObservation.containerSize, divisionRect: rootHingeObservation.divisionRect
+        )
+    }
+
+    private var unfoldedMailboxPane: some View {
+        NavigationStack {
+            sidebarPane
+                .navigationDestination(isPresented: $showsUnfoldedList) {
+                    messageListPane
+                }
+        }
+    }
+
     private var messageListHingeTrailingClearance: CGFloat {
         MailPaneHingeLayoutPolicy.messageListTrailingClearance(
             containerSize: rootHingeObservation.containerSize,

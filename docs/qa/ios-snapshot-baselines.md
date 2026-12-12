@@ -181,3 +181,19 @@ references were re-recorded after visual review with `-testLanguage en
 cases are new: `mailboxesAccessibility5()` (AX5, apps and an expanded account)
 and `ipadSidebarLongAccountName()` (a long account name wraps instead of
 truncating).
+
+### Mailbox redesign (PR #436, 2026-12-12)
+
+Reviewed the four `PhoneMailboxSnapshotTests` inbox and expanded inbox references
+on iPhone 18 Pro, iOS 27.2, Xcode 27.2, en / en_US. The sender leads the row,
+unread subjects use medium weight, and the space between lines follows density.
+The light and dark rows keep the timestamp, unread dot and preview. At the
+accessibility size the subject still wraps above the preview and the reply
+stays connected to its parent. The iOS 27.0 reference runtime was unavailable.
+
+The wide empty reader no longer includes a bottom search field. Search now
+belongs to the list. Added the missing Mailboxes toolbar reference for the
+inline Favorites edit action. The unhosted snapshot omits the glass Settings
+button, so the Settings route was also checked in the running simulator.
+Sixteen other phone snapshot mismatches reproduced byte-for-byte on 1d8f42b1
+with this runtime. Their references are unchanged.

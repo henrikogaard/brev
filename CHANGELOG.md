@@ -4,7 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
-- On Mac, first launch and Add Account now show available mail providers together. Other mail accounts start with email discovery, and setup follows the app’s appearance.
+- First launch and Add Account share a provider picker on Mac and iPhone. Accounts puts Add Account above the account list. When Microsoft sign-in is unavailable, Outlook setup explains the limitation and offers manual IMAP settings.
+- Mail lists emphasize the sender. Mac adds New Message to the sidebar and shows sender details by default unless you’ve hidden the panel. iPhone puts search above the inbox and quick reply in the reader. On an unfolded iPhone Duo, mailboxes and messages share one half while the reader uses the other. An unsent quick reply follows the selected message across folds.
 
 - On Mac, use the arrow beside a conversation to show or hide replies. Date headings stay visible when collapsed, and the first heading offers Collapse All or Expand All when there are multiple sections.
 - Folder lists reuse the existing conversation counts and sorted rows when you open or close date groups.
