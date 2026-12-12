@@ -28,6 +28,11 @@ struct MessageListAppearLoadTests {
         list.navigation.selectedMessageID = "b"
         list.backend.rejectFirstPage = true
         list.navigation.requestReload()
+        // Keep rejection enabled until the refresh actually reaches the backend.
+        // The main actor can be busy with other hosted views in the package suite.
+        while list.backend.firstPageFetchCount < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         try await list.settle()
         #expect(list.backend.firstPageFetchCount == 2)
         #expect(list.navigation.currentFolderHeaders.map(\.id) == ["a", "b", "c"])
@@ -36,6 +41,7 @@ struct MessageListAppearLoadTests {
         list.backend.insertNewest("new")
         list.navigation.requestReload()
         try await list.waitForHeaders(["new", "a", "b", "c"])
+        #expect(list.backend.firstPageFetchCount == 3)
         #expect(list.navigation.selectedHeader?.id == "b")
     }
 

@@ -53,7 +53,7 @@ final class MessageListPresentationSnapshotCache {
         let inboxCategoryOverrideRevision: Int
         let mailboxSortOrder: MailboxSortOrder
         let groupByDate: Bool
-        let collapsedDateSectionIDs: Set<MessageListDateSection.ID>
+        var collapsedDateSectionIDs: Set<MessageListDateSection.ID>
         let temporalInvalidationKey: MailboxListTemporalInvalidationKey
         let calendarDay: Date
         let calendarIdentifier: Calendar.Identifier
@@ -79,6 +79,18 @@ final class MessageListPresentationSnapshotCache {
                 self.headers = headers
                 value = patched
                 return patched
+            }
+        }
+        // Disclosure changes visibility, never membership, ordering or thread buckets.
+        if var previous = self.key, let stored = self.headers, headers.sharesRetainedBuffer(with: stored),
+           var snapshot = value, previous.collapsedDateSectionIDs != key.collapsedDateSectionIDs {
+            previous.collapsedDateSectionIDs = key.collapsedDateSectionIDs
+            if previous == key {
+                snapshot.applyDisclosure(key.collapsedDateSectionIDs, source: headers,
+                                         threaded: key.groupByThread && key.supportsThreadGrouping)
+                self.key = key
+                value = snapshot
+                return snapshot
             }
         }
         let value = build()
@@ -164,7 +176,7 @@ struct MessageListPresentationSnapshot {
     let ungroupedDateOverrides: [MessageHeader.ID: Date]
     /// Ungrouped filtered reader/navigation context, derived once with the list projection.
     let navigationHeaders: [MessageHeader]
-    let dateSections: [MessageListVisibleDateSection]
+    private(set) var dateSections: [MessageListVisibleDateSection]
     /// Unread/pinned tallies over the *source* header list, not the visible
     /// projection. The folder-stats footer reads them every body evaluation;
     /// deriving them here keeps that O(n) pass inside the cached build.
@@ -176,7 +188,7 @@ struct MessageListPresentationSnapshot {
     let headersByThreadID: [String: [MessageHeader]]
 
     private let visibleIndexesByHeaderID: [MessageHeader.ID: Int]
-    private let selectionProjection: MessageListSelectionProjection<MessageHeader.ID>
+    private var selectionProjection: MessageListSelectionProjection<MessageHeader.ID>
     private let sourceID: MailSourceID?
 
     init(
@@ -231,6 +243,17 @@ struct MessageListPresentationSnapshot {
         )
     }
 
+    fileprivate mutating func applyDisclosure(_ collapsed: Set<String>, source: [MessageHeader], threaded: Bool) {
+        guard !dateSections.isEmpty else { return }
+        for index in dateSections.indices {
+            dateSections[index].isCollapsed = collapsed.contains(dateSections[index].id)
+        }
+        selectionProjection = MessageListSelectionProjection(
+            sourceRows: source, visibleRows: dateSections.flatMap(\.visibleHeaders),
+            id: { $0.id }, threadKey: { threaded ? $0.threadID : nil }
+        )
+    }
+
     func selectedRowID(
         selectedMessageID: MessageHeader.ID?, selectedSourceID: MailSourceID?,
         expandedThreadIDs: Set<String>
@@ -272,14 +295,13 @@ struct MessageListPresentationSnapshot {
         let patchedFiltered = patch(filteredUngroupedHeaders)
         let patchedNavigation = patch(navigationHeaders)
         let patchedSections = dateSections.map { section -> MessageListVisibleDateSection in
-            guard section.visibleHeaders.contains(where: { updatedByID[$0.id] != nil }) else {
+            guard section.headers.contains(where: { updatedByID[$0.id] != nil }) else {
                 return section
             }
             return MessageListVisibleDateSection(
                 title: section.title,
-                totalCount: section.totalCount,
                 isCollapsed: section.isCollapsed,
-                visibleHeaders: patch(section.visibleHeaders)
+                headers: patch(section.headers)
             )
         }
         var patchedThreads = headersByThreadID

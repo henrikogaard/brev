@@ -70,7 +70,16 @@ jobs:
             '-only-testing:BrevMailTests/ReaderMeasureSnapshotTests/emptyFlaggedFolder(dark:)' \
             '-only-testing:BrevMailTests/ReaderMeasureSnapshotTests/messageWithReplyAddressWarning(dark:)' \
             '-only-testing:BrevMailTests/ReaderMeasureSnapshotTests/readingColumn(variant:)' \
-            -only-testing:BrevMailTests/MessageListRowSnapshotTests test-without-building
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/categoryTabs(dark:)' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/mailboxHeader()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/readMessageSender()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/attachmentMatchBadge()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/narrowRowKeepsTimestampOnOneLine()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/unreadRowEmphasisesSubject()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/selectedRowTintsWithAccent()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/labelledRowShowsChips()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/compactRowKeepsPrimaryMailIdentity()' \
+            '-only-testing:BrevMailTests/MessageListRowSnapshotTests/monoGreyStates(variant:)' test-without-building
           status=$?
           echo "exit_code=$status" >> "$GITHUB_OUTPUT"
           exit "$status"

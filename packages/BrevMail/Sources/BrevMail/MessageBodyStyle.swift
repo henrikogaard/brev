@@ -176,6 +176,8 @@ struct MessageBodyStyle: Equatable, Sendable {
             background-color:transparent!important;\
             color:inherit!important;}\
             a{color:\(linkColorHex)!important}\
+            body a[href][style*="padding" i]:is([style*="background" i],[bgcolor]){\
+            border:1px solid \(linkColorHex)!important;border-radius:6px;text-decoration:none!important;}\
             body a *{color:\(linkColorHex)!important}\
             blockquote{border-left:3px solid \(borderColorCSS)!important;\
             color:\(mutedTextColorCSS)!important}\

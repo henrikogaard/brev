@@ -14,14 +14,20 @@ import BrevBackend
 
 struct MessageListVisibleDateSection: Identifiable, Equatable {
     let title: String
-    let totalCount: Int
-    let isCollapsed: Bool
-    let visibleHeaders: [MessageHeader]
+    var isCollapsed: Bool
+    let headers: [MessageHeader]
+
+    var totalCount: Int { headers.count }
+    var visibleHeaders: [MessageHeader] { isCollapsed ? [] : headers }
 
     var id: String { title }
 }
 
 enum MessageListSectionVisibility {
+    static func togglingAll(_ ids: [String], collapsed: Set<String>) -> Set<String> {
+        ids.allSatisfy(collapsed.contains) ? [] : Set(ids)
+    }
+
     static func sections(
         from sections: [MessageListDateSection],
         collapsedIDs: Set<MessageListDateSection.ID>
@@ -30,9 +36,8 @@ enum MessageListSectionVisibility {
             let isCollapsed = collapsedIDs.contains(section.id)
             return MessageListVisibleDateSection(
                 title: section.title,
-                totalCount: section.headers.count,
                 isCollapsed: isCollapsed,
-                visibleHeaders: isCollapsed ? [] : section.headers
+                headers: section.headers
             )
         }
     }

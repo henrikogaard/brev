@@ -9947,3 +9947,35 @@ buttons, and package-aware localization.
 - On macOS 26 run 48957468167 still observed only a pending group in a visible window. All 27 recording assertions were accepted. Window placement alone did not resolve the failure.
 - Compute the first result with the body for plain messages up to 512 UTF-8 bytes and queries up to 128 bytes. Retain one result per reader to keep navigation stable. Longer searches and rich text retain cancellable background matching.
 - The short-query test observed pending results for both queries before the fix. Both short and larger query replacement cases passed afterward along with all 72 focused tests in seven suites on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI must verify macOS 26. No changes to snapshots, workflows, privacy or architecture.
+
+## 2026-12-12 — Agent — Inbox disclosure, deletion and reading
+
+- Capture the confirmed single-message target in both inboxes before SwiftUI clears the dialog binding. Keep the existing Trash, permanent-delete, Undo and rollback paths.
+- Show thread and date arrows continuously on Mac. Add Collapse All and Expand All to the first of multiple sections. Reuse thread buckets for counts and skip sorting and grouping on folder disclosure changes. Preserve hidden metadata and update selection targets.
+- Show failed image alternatives as text and restore an outline to styled links in dark HTML messages. No changes to remote-content consent or network calls.
+- Before the changes, the new projection reuse and broken-image cases failed. On the Mac mini running macOS 27 with Xcode 27.2, 134 tests in 18 suites passed, including hosted confirmation, row hit routing, snapshots, WebKit and rollback. Reviewed the changed heading and row layouts and refreshed 18 affected images. The generic iOS Simulator package build passed for arm64 and x86_64. Repository lint, formatting, privacy audit, iOS baseline inventory and whitespace checks passed.
+- macOS 26 has separate compact and narrow row images. Review its CI artifacts before updating those references. No real messages were deleted. Provider behavior, live mailbox latency and physical devices remain unverified.
+
+## 2026-12-12 — Agent — PR #435 macOS 26 review images
+
+- Run 48975193499 passed the hosted Delete test. Only the narrow and compact thread rows differed in verification. Reviewed both macOS 26 captures from artifact 16616878601 and updated their references for the persistent chevrons.
+- Recording also ran the passing Delete interaction, producing 28 cases for 27 images. Select the image methods explicitly during recording. Full verification still includes Delete and the recording validator still requires exactly 27 assertions.
+- The new selectors passed on the Mac mini with recording off using the cd4384a3 build (18 test methods across three suites, 27 cases). Actionlint and whitespace checks passed. CI verifies the macOS 26 images and recording mode. No app behavior changes.
+
+## 2026-12-12 — Agent — PR #435 persistent disclosure gestures
+
+- BrevMail run 48976665370 still expected the collapsed thread arrow to disappear before and after hover. The macOS 26 image review passed on 9a68c64a.
+- Test the actual row before hover, during hover and after exit at widths of 190, 340 and 600 points. Confirm the same hit target expands again without activating the parent or changing the selected reply.
+- All 22 tests across gesture delivery, tap routing and inline expansion passed on the Mac mini with macOS 27 and Xcode 27.2. Focused strict lint, format and whitespace checks passed. CI covers the full package. Test-only change.
+
+## 2026-12-12 — Agent — PR #435 hosted reader replacement
+
+- Run 48977820398 timed out waiting for the replacement document in the same mounted reader. The other variant and the updated thread gesture checks passed. The exact CI timing cause remains unconfirmed.
+- Explicitly lay out the hosting view after replacing its root and process pending layout while checking WebKit. Serialize the two variants and verify delegate identity for both reuse and remount. The original document assertion and retry budget remain intact.
+- On the Mac mini with Xcode 27.2 and macOS 27, all 31 HTMLBodyDocument tests passed with three iterations, including six replacement cases. Focused format, strict lint and whitespace checks passed. CI covers the full concurrent package run. No app changes.
+
+## 2026-12-12 — Agent — PR #435 failed refresh synchronization
+
+- Run 48978970481 passed both WebKit replacement cases. The failed refresh test observed only the initial fetch after its fixed settling interval.
+- Keep the backend configured to reject the first page until it receives the second fetch, bounded by the existing test timeout. Preserve the duplicate request, loaded mail and reader checks and require exactly three first-page fetches after recovery.
+- All nine MessageListAppearLoad tests passed with three iterations on the Mac mini with Xcode 27.2 and macOS 27. Focused strict lint, formatting and whitespace checks passed. The full package runs in CI. No app changes.

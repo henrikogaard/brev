@@ -1016,6 +1016,21 @@ enum HTMLBodyDocument {
     /// Runs in WebKit's isolated client world. Sender scripts stay disabled.
     /// Touch only semantic tables and trailing reply history after original text.
     static let readerLayout = #"""
+    // Preserve the sender's alternative text without a broken-image box.
+    // Never retry a failed resource or change the remote-content policy.
+    for (const image of Array.from(document.images)) {
+        const fallback = () => {
+            if (!image.isConnected || image.naturalWidth) return;
+            const alt = image.alt.trim();
+            if (!alt) { image.remove(); return; }
+            const label = document.createElement('span');
+            label.className = 'brev-blocked-img';
+            label.textContent = alt;
+            image.replaceWith(label);
+        };
+        if (image.complete) fallback();
+        else image.addEventListener('error', fallback, {once:true});
+    }
     const tables = Array.from(document.querySelectorAll('table'))
         .filter(table => getComputedStyle(table).getPropertyValue('--brev-data').trim() === '1');
     for (const table of tables) {

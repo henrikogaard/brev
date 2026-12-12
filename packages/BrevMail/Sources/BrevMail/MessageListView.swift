@@ -173,11 +173,6 @@ public struct MessageListView: View {
         nonmutating set { workState.refreshArrivalClearTask = newValue }
     }
 
-    private var threadCountsRebuildTask: Task<Void, Never>? {
-        get { workState.threadCountsRebuildTask }
-        nonmutating set { workState.threadCountsRebuildTask = newValue }
-    }
-
     private var workflowSnoozeLookupTask: Task<Void, Never>? {
         get { workState.workflowSnoozeLookupTask }
         nonmutating set { workState.workflowSnoozeLookupTask = newValue }
@@ -267,11 +262,6 @@ public struct MessageListView: View {
     @State private var followUpReminderIndex = FollowUpReminderIndex(
         settings: FollowUpSettings.load()
     )
-    // Derived caches: rebuilt only when their inputs change rather than on every
-    // body pass. `threadCounts` keeps the per-row thread tally O(1) instead of an
-    // O(n) scan per row (which made list rendering O(n^2)); `pinnedMessageIDSet`
-    // avoids re-splitting `pinnedMessageIDsRaw` on every access.
-    @State private var threadCounts: [String: Int] = [:]
     @State private var pinnedMessageIDSet: Set<MessageHeader.ID> = []
     @State private var presentationSnapshotCache = MessageListPresentationSnapshotCache()
     /// Per-row selection flags; see `ListRowSelection`.
@@ -470,7 +460,6 @@ public struct MessageListView: View {
                 guard !searchProgress.isSearching else { return }
                 refreshPinnedMessageIDSet()
                 rebuildProactiveTriageThreadIndex()
-                scheduleDebouncedThreadCountsRebuild()
             }
             .onDisappear {
                 searchWork.cancel()
@@ -478,11 +467,6 @@ public struct MessageListView: View {
             }
             .onChange(of: groupByThread) {
                 activeMutationRequest = nil
-                // Cancel any pending debounced rebuild so a stale capture cannot
-                // undo this structural clear/rebuild after the debounce window.
-                threadCountsRebuildTask?.cancel()
-                threadCountsRebuildTask = nil
-                rebuildThreadCounts()
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
             }
             .onChange(of: groupByDate) {
@@ -517,6 +501,7 @@ public struct MessageListView: View {
             }
             .onChange(of: folder?.id) { _, _ in
                 expandedThreadIDs.removeAll()
+                collapsedDateSectionIDs.removeAll()
             }
             .background {
                 MessageListDialogsHost(
@@ -526,8 +511,10 @@ public struct MessageListView: View {
                     resolveHeader: { id in headers.first(where: { $0.id == id }) },
                     isPermanentDelete: { isPermanentDelete(for: $0) },
                     bulkSelectionCount: { navigation.bulkSelection.count },
-                    onConfirmDelete: {
-                        Task { await confirmContextMenuDelete() }
+                    onConfirmDelete: { header in
+                        // Dismissal clears dialog state before an asynchronous action can read it.
+                        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                        Task { await deleteRow(header: header) }
                     },
                     onConfirmBulkPermanentDelete: {
                         Task { await bulkDelete(confirmedPermanent: true) }
@@ -646,21 +633,6 @@ public struct MessageListView: View {
         }
         defer { pendingBlockSenderHeader = nil }
         await blockSender(email: header.from.email, header: header)
-    }
-
-    private var pendingDeleteHeader: MessageHeader? {
-        guard let pendingDeleteHeaderID else { return nil }
-        return headers.first(where: { $0.id == pendingDeleteHeaderID })
-    }
-
-    private func confirmContextMenuDelete() async {
-        guard let header = pendingDeleteHeader else {
-            pendingDeleteHeaderID = nil
-            return
-        }
-        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-        defer { pendingDeleteHeaderID = nil }
-        await deleteRow(header: header)
     }
 
     private var reloadKey: String {
@@ -978,8 +950,7 @@ public struct MessageListView: View {
                                 for: childHeader,
                                 visibleIndex: presentation.visibleIndex(for: childHeader.id) ?? 0,
                                 visibleCount: presentation.headers.count,
-                                signInCodeSettings: signInCodeSettings,
-                                allowsInlineThreading: false
+                                signInCodeSettings: signInCodeSettings
                             )
                         }
                     }
@@ -989,8 +960,7 @@ public struct MessageListView: View {
                         for: singleHeader,
                         visibleIndex: presentation.visibleIndex(for: singleHeader.id) ?? 0,
                         visibleCount: presentation.headers.count,
-                        signInCodeSettings: signInCodeSettings,
-                        allowsInlineThreading: false
+                        signInCodeSettings: signInCodeSettings
                     )
                 }
             }
@@ -1000,7 +970,7 @@ public struct MessageListView: View {
             groupByDate: groupByDate
         ) {
             ForEach(presentation.dateSections) { section in
-                dateSectionHeaderRow(section)
+                dateSectionHeaderRow(section, sections: presentation.dateSections)
                 messageRows(
                     section.visibleHeaders, presentation: presentation, signInCodeSettings: signInCodeSettings
                 )
@@ -1323,7 +1293,7 @@ public struct MessageListView: View {
                             )
                         } else if groupByDate {
                             ForEach(presentation.dateSections) { section in
-                                dateSectionHeaderRow(section)
+                                dateSectionHeaderRow(section, sections: presentation.dateSections)
                                 messageRows(
                                     section.visibleHeaders, presentation: presentation,
                                     signInCodeSettings: signInCodeSettings
@@ -1469,15 +1439,26 @@ public struct MessageListView: View {
         navigation.updateHeaders(ids: updatedIDs) { $0.isRead = mutation.isRead }
     }
 
-    private func dateSectionHeaderRow(_ section: MessageListVisibleDateSection) -> some View {
-        MessageListDateSectionHeader(
+    private func dateSectionHeaderRow(
+        _ section: MessageListVisibleDateSection, sections: [MessageListVisibleDateSection]
+    ) -> some View {
+        let first = sections.first?.id == section.id
+        return MessageListDateSectionHeader(
             title: section.title,
             count: section.totalCount,
             isCollapsed: section.isCollapsed,
-            isCollapsible: dateSectionsAreCollapsible
-        ) {
-            toggleDateSection(section.id)
-        }
+            isCollapsible: dateSectionsAreCollapsible,
+            allCollapsed: first && sections.allSatisfy(\.isCollapsed),
+            onToggleAll: first && sections.count > 1 ? {
+                collapsedDateSectionIDs = MessageListSectionVisibility.togglingAll(
+                    sections.map(\.id), collapsed: collapsedDateSectionIDs
+                )
+                if !collapsedDateSectionIDs.isEmpty {
+                    navigation.bulkSelection.removeAll()
+                }
+            } : nil,
+            onToggle: { toggleDateSection(section.id) }
+        )
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .messageListThemedRowBackground()
@@ -1601,7 +1582,7 @@ public struct MessageListView: View {
         visibleIndex: Int,
         visibleCount: Int,
         signInCodeSettings: SignInCodeSettings,
-        allowsInlineThreading: Bool = true
+        rowThreadCount: Int = 1
     ) -> some View {
         ListRowSelectionReader(flag: rowSelection.flag(for: header.id)) { isSelected in
             parentMessageRowContent(
@@ -1610,7 +1591,7 @@ public struct MessageListView: View {
                 visibleIndex: visibleIndex,
                 visibleCount: visibleCount,
                 signInCodeSettings: signInCodeSettings,
-                allowsInlineThreading: allowsInlineThreading
+                rowThreadCount: rowThreadCount
             )
         }
     }
@@ -1624,10 +1605,9 @@ public struct MessageListView: View {
         visibleIndex: Int,
         visibleCount: Int,
         signInCodeSettings: SignInCodeSettings,
-        allowsInlineThreading: Bool
+        rowThreadCount: Int
     ) -> some View {
         let followUpReminder = followUpReminderIndex.reminder(for: header.id, sourceID: sourceID)
-        let rowThreadCount = allowsInlineThreading ? threadCount(for: header) : 1
         let signInCode = signInCodeSettings.accountOverrides[backend.account.id]?.codesEnabled == true
             ? SignInCodeSurfacePolicy.headerCode(
                 for: header,
@@ -1644,7 +1624,7 @@ public struct MessageListView: View {
             isChecked: navigation.bulkSelection.contains(header.id),
             isInSelectionMode: navigation.isInSelectionMode,
             isPinned: pinnedMessageIDs.contains(header.id),
-            isThreadExpanded: allowsInlineThreading && expandedThreadIDs.contains(header.threadID),
+            isThreadExpanded: rowThreadCount > 1 && expandedThreadIDs.contains(header.threadID),
             showAvatar: showSenderAvatars,
             previewLineCount: mailboxPreviewLineCount.visibleLineCount,
             isCompactWidth: usesCompactMessageRows,
@@ -1667,7 +1647,7 @@ public struct MessageListView: View {
                     if folder?.role == .drafts, composeActions.openDraft(header, sourceID: sourceID) {
                         return
                     }
-                    if allowsInlineThreading {
+                    if rowThreadCount > 1 {
                         MessageListInlineExpansion.expandIfNeeded(
                             threadID: header.threadID,
                             threadCount: rowThreadCount,
@@ -1687,8 +1667,7 @@ public struct MessageListView: View {
         ) {
             toggleSelection(for: header)
         } onToggleThread: {
-            guard allowsInlineThreading,
-                  backend.groupsMessagesIntoThreads,
+            guard backend.groupsMessagesIntoThreads,
                   rowThreadCount > 1
             else { return }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
@@ -2345,14 +2324,15 @@ public struct MessageListView: View {
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
         InlineThreadListRows(items: items, hasExpandedThreads: !expandedThreadIDs.isEmpty) { header in
-            guard expandedThreadIDs.contains(header.threadID), threadCount(for: header) > 1 else { return [] }
+            guard expandedThreadIDs.contains(header.threadID), threadCount(for: header, in: presentation) > 1 else { return [] }
             return presentation.headersByThreadID[header.threadID] ?? []
         } parentRow: { header in
             parentMessageRow(
                 for: header,
                 visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
                 visibleCount: presentation.headers.count,
-                signInCodeSettings: signInCodeSettings
+                signInCodeSettings: signInCodeSettings,
+                rowThreadCount: threadCount(for: header, in: presentation)
             )
         } childRow: { child, position in
             ListRowSelectionReader(flag: rowSelection.flag(for: child.id)) { isSelected in
@@ -2840,6 +2820,7 @@ public struct MessageListView: View {
             collapsedDateSectionIDs.remove(sectionID)
         } else {
             collapsedDateSectionIDs.insert(sectionID)
+            guard !navigation.bulkSelection.isEmpty else { return }
             let visibleIDs = PeopleUpdatesListLayoutPolicy.visibleBulkRowIDs(
                 in: presentationSnapshot,
                 showsPeopleUpdatesBar: showsPeopleUpdatesBar,
@@ -2857,11 +2838,11 @@ public struct MessageListView: View {
 
     /// ADR-0020: a backend that cannot group conversations must render a
     /// single message — no count badge and no chevron that cannot expand.
-    private func threadCount(for header: MessageHeader) -> Int {
+    private func threadCount(for header: MessageHeader, in presentation: MessageListPresentationSnapshot) -> Int {
         guard groupByThread,
               backend.groupsMessagesIntoThreads
         else { return 1 }
-        return threadCounts[header.threadID] ?? 1
+        return presentation.headersByThreadID[header.threadID]?.count ?? 1
     }
 
     private func selectMessage(_ header: MessageHeader, expandsSelectedMessage: Bool = true) {
@@ -3067,7 +3048,7 @@ public struct MessageListView: View {
         }
         guard allowsInlineThreadDisclosure,
               backend.groupsMessagesIntoThreads,
-              threadCount(for: header) > 1 else { return }
+              threadCount(for: header, in: presentationSnapshot) > 1 else { return }
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             MessageListInlineExpansion.toggle(
                 threadID: header.threadID,
@@ -3077,38 +3058,11 @@ public struct MessageListView: View {
     }
     #endif
 
-    /// Rebuilds the per-thread message tally. Cheap O(n) pass run only when
-    /// `headers` or `groupByThread` change — not per row, per render.
-    private func rebuildThreadCounts() {
-        guard groupByThread else {
-            threadCounts = [:]
-            return
-        }
-        threadCounts = headers.reduce(into: [:]) { counts, header in
-            counts[header.threadID, default: 0] += 1
-        }
-    }
-
     private func recordRecentRecipients(from headers: [MessageHeader]) {
         let account = backend.account
         let excluded = [account.emailAddress] + Array(accountOwnedMailboxEmails)
         Task(priority: .utility) {
             await RecentRecipientRecorder.shared.record(headers: headers, accountID: account.id, excludingEmails: excluded)
-        }
-    }
-
-    /// Schedules a debounced `rebuildThreadCounts`. Rapid `headers` changes
-    /// (sync bursts, flag-only mutations like mark-read) coalesce into one
-    /// O(n) pass after a short quiet period instead of rebuilding on every
-    /// intermediate update. The last-scheduled task wins; prior pending
-    /// tasks are cancelled. Uses live `headers` / `groupByThread` after the
-    /// wait so a structural toggle cannot be undone by a stale capture.
-    private func scheduleDebouncedThreadCountsRebuild() {
-        threadCountsRebuildTask?.cancel()
-        threadCountsRebuildTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 40_000_000) // 40ms debounce window
-            guard !Task.isCancelled else { return }
-            rebuildThreadCounts()
         }
     }
 
@@ -6208,8 +6162,6 @@ struct MessageListRow: View {
     @ViewBuilder
     private var threadControls: some View {
         MessageListRowThreadControlView(
-            hoverState: hoverState,
-            isSelected: isSelected,
             isThreadExpanded: isThreadExpanded,
             usesAccessibilityLayout: usesAccessibilityLayout,
             fontFamily: fontFamily,
@@ -6277,38 +6229,40 @@ struct MessageListRow: View {
 /// `UnifiedInboxListView` so both group by date identically.
 struct MessageListDateSectionHeader: View {
     @Environment(\.brevTheme) private var theme
-    @State private var isHovered = false
     let title: String
     let count: Int
     let isCollapsed: Bool
     var isCollapsible = true
+    var allCollapsed = false
+    var onToggleAll: (() -> Void)?
     let onToggle: () -> Void
 
     var body: some View {
         let presentation = MessageListPresentation.sectionHeader(title: title)
         if isCollapsible {
-            Button(action: onToggle) {
-                headerContent(presentation, showsDisclosure: isHovered)
+            HStack(spacing: 0) {
+                Button(action: onToggle) {
+                    headerContent(presentation, showsDisclosure: true)
+                }
+                .accessibilityLabel(
+                    isCollapsed
+                        ? String(localized: "\(title), \(count) messages, collapsed", bundle: .module)
+                        : String(localized: "\(title), \(count) messages, expanded", bundle: .module)
+                )
+                .accessibilityHint(MessageListPresentation.sectionHeaderToggleHint(isCollapsed: isCollapsed))
+                if let onToggleAll {
+                    Button(action: onToggleAll) {
+                        Text(allCollapsed ? String(localized: "Expand All", bundle: .module)
+                            : String(localized: "Collapse All", bundle: .module))
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.accent.color)
+                            .padding(.horizontal, BrevSpacing.md)
+                            .frame(minHeight: 26)
+                            .contentShape(Rectangle())
+                    }
+                }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(
-                isCollapsed
-                    ? String(localized: "\(title), \(count) messages, collapsed", bundle: .module)
-                    : String(localized: "\(title), \(count) messages, expanded", bundle: .module)
-            )
-            .accessibilityHint(
-                MessageListPresentation.sectionHeaderToggleHint(isCollapsed: isCollapsed)
-            )
-            .onHover { hovering in
-                #if os(macOS)
-                if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
-                    return
-                }
-                #endif
-                if isHovered != hovering {
-                    isHovered = hovering
-                }
-            }
             .mailDenseListChromeDynamicType()
         } else {
             headerContent(presentation, showsDisclosure: false)
@@ -6641,8 +6595,6 @@ private struct MessageListRowAccountDotView: View {
 
 #if os(macOS)
 private struct MessageListRowThreadControlView: View {
-    let hoverState: MessageListRowHoverState
-    let isSelected: Bool
     let isThreadExpanded: Bool
     let usesAccessibilityLayout: Bool
     let fontFamily: MailboxFontFamily
@@ -6652,26 +6604,19 @@ private struct MessageListRowThreadControlView: View {
 
     var body: some View {
         let side: CGFloat = usesAccessibilityLayout ? 44 : 18
-        // Keep the collapse chevron visible whenever a thread is expanded so
-        // open conversations remain unmistakable even when a nested child row
-        // holds selection; collapsed threads stay hover/selection-only.
-        if isThreadExpanded || hoverState.isHovered || isSelected {
-            Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
-                .font(fontFamily.font(size: metadataPointSize, weight: .medium))
-                .foregroundStyle(foregroundColor)
-                .frame(width: side, height: side)
-                .contentShape(Rectangle())
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: MessageListThreadTogglePreference.self,
-                            value: proxy.frame(in: .named(coordinateSpaceName))
-                        )
-                    }
+        Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
+            .font(fontFamily.font(size: metadataPointSize, weight: .medium))
+            .foregroundStyle(foregroundColor)
+            .frame(width: side, height: side)
+            .contentShape(Rectangle())
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: MessageListThreadTogglePreference.self,
+                        value: proxy.frame(in: .named(coordinateSpaceName))
+                    )
                 }
-        } else {
-            EmptyView()
-        }
+            }
     }
 }
 #endif

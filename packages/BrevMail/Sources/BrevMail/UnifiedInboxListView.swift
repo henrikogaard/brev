@@ -575,7 +575,7 @@ struct UnifiedInboxListView: View {
                             List {
                                 if groupByDate {
                                     ForEach(presentation.dateSections) { section in
-                                        dateSectionHeaderRow(section)
+                                        dateSectionHeaderRow(section, sections: presentation.dateSections)
                                         messageRows(
                                             section.visibleItems, presentation: presentation,
                                             accountDotColorsBySourceID: accountDotColorsBySourceID,
@@ -752,6 +752,7 @@ struct UnifiedInboxListView: View {
             }
             .onChange(of: listScope) {
                 expandedThreadKeys.removeAll()
+                collapsedDateSectionIDs.removeAll()
                 isSearchOptionsExpanded = false
             }
             .onChange(of: sourceSections.map(\.id)) {
@@ -774,24 +775,22 @@ struct UnifiedInboxListView: View {
             .onChange(of: searchCapabilityKey) {
                 reconcileSearchExecutionWithVisibleSources()
             }
-            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteUnifiedItemAlertPresented) {
+            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteUnifiedItemAlertPresented,
+                   presenting: pendingDeleteItem) { item in
                 Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    Task { await confirmUnifiedItemDelete() }
+                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                    Task { await delete([item], confirmedPermanent: true) }
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingDeleteItemID = nil
                 }
-            } message: {
-                if let item = pendingDeleteItem {
-                    if isPermanentDelete(for: item) {
-                        Text(MailUndoableDelete.permanentDeleteMessage(
-                            count: 1, folders: foldersForPermanentDelete(of: item)
-                        ))
-                    } else {
-                        Text("Delete \"\(item.header.subject)\"?", bundle: .module)
-                    }
+            } message: { item in
+                if isPermanentDelete(for: item) {
+                    Text(MailUndoableDelete.permanentDeleteMessage(
+                        count: 1, folders: foldersForPermanentDelete(of: item)
+                    ))
                 } else {
-                    Text("Delete this message?", bundle: .module)
+                    Text("Delete \"\(item.header.subject)\"?", bundle: .module)
                 }
             }
             .alert(String(localized: "Permanently Delete?", bundle: .module),
@@ -886,16 +885,6 @@ struct UnifiedInboxListView: View {
         #else
         false
         #endif
-    }
-
-    private func confirmUnifiedItemDelete() async {
-        guard let item = pendingDeleteItem else {
-            pendingDeleteItemID = nil
-            return
-        }
-        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-        defer { pendingDeleteItemID = nil }
-        await delete([item], confirmedPermanent: true)
     }
 
     private func confirmBlockSender() async {
@@ -1158,15 +1147,26 @@ struct UnifiedInboxListView: View {
 
     // MARK: - Date grouping
 
-    private func dateSectionHeaderRow(_ section: UnifiedInboxDateSection) -> some View {
-        MessageListDateSectionHeader(
+    private func dateSectionHeaderRow(
+        _ section: UnifiedInboxDateSection, sections: [UnifiedInboxDateSection]
+    ) -> some View {
+        let first = sections.first?.id == section.id
+        return MessageListDateSectionHeader(
             title: section.title,
             count: section.totalCount,
             isCollapsed: section.isCollapsed,
-            isCollapsible: dateSectionsAreCollapsible
-        ) {
-            toggleDateSection(section.id)
-        }
+            isCollapsible: dateSectionsAreCollapsible,
+            allCollapsed: first && sections.allSatisfy(\.isCollapsed),
+            onToggleAll: first && sections.count > 1 ? {
+                collapsedDateSectionIDs = MessageListSectionVisibility.togglingAll(
+                    sections.map(\.id), collapsed: collapsedDateSectionIDs
+                )
+                if !collapsedDateSectionIDs.isEmpty {
+                    subtractSelection(selectedItemIDs)
+                }
+            } : nil,
+            onToggle: { toggleDateSection(section.id) }
+        )
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .messageListThemedRowBackground()
@@ -1193,6 +1193,12 @@ struct UnifiedInboxListView: View {
             collapsedDateSectionIDs.remove(sectionID)
         } else {
             collapsedDateSectionIDs.insert(sectionID)
+            #if os(macOS)
+            if !selectedItemIDs.isEmpty {
+                let visible = presentationSnapshot.keyboardOrder(expandedThreadKeys: expandedThreadKeys)
+                subtractSelection(selectedItemIDs.filter { visible.item(for: $0) == nil })
+            }
+            #endif
         }
     }
 

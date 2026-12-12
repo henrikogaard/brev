@@ -244,20 +244,27 @@ struct MessageListPresentationSnapshotTests {
         #expect(buildCount == 1)
 
         // A refresh can provide a new buffer with identical values. It needs no regrouping.
-        _ = cache.snapshot(for: key, headers: headers.map { $0 }) {
+        let refreshed = headers.map { $0 }
+        _ = cache.snapshot(for: key, headers: refreshed) {
             buildCount += 1
             return Self.snapshot(headers: headers, collapsedDateSectionIDs: [])
         }
         #expect(buildCount == 1)
 
-        _ = cache.snapshot(
+        let collapsed = cache.snapshot(
             for: Self.key(collapsedDateSectionIDs: ["Today"]),
-            headers: headers
+            headers: refreshed
         ) {
             buildCount += 1
-            return Self.snapshot(headers: headers, collapsedDateSectionIDs: ["Today"])
+            return Self.snapshot(headers: refreshed, collapsedDateSectionIDs: ["Today"])
         }
-        #expect(buildCount == 2)
+        #expect(collapsed.dateSections.first?.visibleHeaders.isEmpty == true)
+        let restored = cache.snapshot(for: key, headers: refreshed) {
+            buildCount += 1
+            return Self.snapshot(headers: refreshed, collapsedDateSectionIDs: [])
+        }
+        #expect(restored.dateSections.first?.visibleHeaders == headers)
+        #expect(buildCount == 1)
     }
 
     @Test("a snippet that can change a People filter rebuilds the projection")

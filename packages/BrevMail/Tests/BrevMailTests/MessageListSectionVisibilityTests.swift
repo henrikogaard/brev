@@ -37,6 +37,15 @@ struct MessageListSectionVisibilityTests {
         #expect(visibleSections.map { $0.visibleHeaders.map(\.id) } == [[], ["yesterday"]])
     }
 
+    @Test("Collapse All covers mixed sections and Expand All clears stale groups")
+    func toggleAll() {
+        let ids = ["Pinned", "Today", "Yesterday"]
+        let collapsed = MessageListSectionVisibility.togglingAll(ids, collapsed: ["Today", "Last month"])
+        #expect(collapsed == Set(ids))
+        #expect(MessageListSectionVisibility.togglingAll(ids, collapsed: collapsed).isEmpty)
+        #expect(MessageListSectionVisibility.togglingAll(ids, collapsed: []) == collapsed)
+    }
+
     private static func makeHeader(id: String) -> MessageHeader {
         MessageHeader(
             id: id,
