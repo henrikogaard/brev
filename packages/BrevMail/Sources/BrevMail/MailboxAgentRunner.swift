@@ -12,6 +12,7 @@
 
 import BrevAI
 import BrevBackend
+import BrevSettings
 import Foundation
 
 /// Structured snapshot of what the user is currently viewing in Brev so natural-language
@@ -370,6 +371,7 @@ public final class MailboxAgentRunner {
 
     private let toolRuntime: MailboxToolRuntime
     private let memoryStore: AgentMemoryStore
+    private let externalMemorySharingAllowed: @Sendable () -> Bool
     private let maxToolRounds: Int
     private let now: @Sendable () -> Date
 
@@ -377,11 +379,15 @@ public final class MailboxAgentRunner {
     public init(
         toolRuntime: MailboxToolRuntime,
         memoryStore: AgentMemoryStore = .shared,
+        externalMemorySharingAllowed: @escaping @Sendable () -> Bool = {
+            AgentAccessSettings.load(from: .standard).allowAgentMemoryRead
+        },
         maxToolRounds: Int = MailboxAgentRunner.defaultMaxToolRounds,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.toolRuntime = toolRuntime
         self.memoryStore = memoryStore
+        self.externalMemorySharingAllowed = externalMemorySharingAllowed
         self.maxToolRounds = max(1, maxToolRounds)
         self.now = now
     }
@@ -436,7 +442,11 @@ public final class MailboxAgentRunner {
             }
         }
 
-        let memorySummary = await (try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? ""
+        let isExternalAgentSession = aiBackend.capabilities.contains(.externalAgentSession)
+        let shouldInjectMemory = !isExternalAgentSession || externalMemorySharingAllowed()
+        let memorySummary = await shouldInjectMemory
+            ? ((try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? "")
+            : ""
         let systemPrompt = Self.buildSystemPrompt(
             activeContext: activeContext,
             memorySummary: memorySummary,
@@ -447,7 +457,9 @@ public final class MailboxAgentRunner {
         let compactedHistory = Self.compactHistory(history)
         workingMessages.append(contentsOf: compactedHistory)
 
-        let tools = aiBackend.capabilities.contains(.toolCalling) ? Self.builtInToolDefinitions() : []
+        let tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
+            ? Self.builtInToolDefinitions()
+            : []
         // Carry untrusted-content provenance across the entire conversation partition even after
         // earlier tool results age out of the compacted 16-message history window.
         var readUntrustedContentInSession = untrustedContentSeenInConversation
@@ -460,7 +472,9 @@ public final class MailboxAgentRunner {
         // For streaming-only backends without native tool calling (e.g., on-device Apple Intelligence),
         // prefetch a bounded, OTP-redacted local mail + calendar snapshot and attach it inside the
         // user turn (never the trusted system prompt) so streamed answers stay grounded and safe.
+        // External ACP agent sessions are intentionally excluded so they read mail strictly via brev-mcp.
         if tools.isEmpty,
+           !isExternalAgentSession,
            let prefetched = await prefetchGroundedContextForNonToolBackend(
                query: trimmed,
                activeContext: activeContext,

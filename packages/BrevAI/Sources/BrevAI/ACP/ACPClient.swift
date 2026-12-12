@@ -35,6 +35,9 @@ public actor ACPClient {
     private let transport: any ACPTransport
     private var nextRequestID = 1
     private var pendingResponses: [Int: CheckedContinuation<[String: Any], Error>] = [:]
+    private var isPromptInFlight = false
+    private var promptWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+    private var activePromptToken: UUID?
     private var activeStreamContinuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
     private var activeSessionID: String?
     private var readerTask: Task<Void, Never>?
@@ -131,6 +134,9 @@ public actor ACPClient {
     }
 
     /// Sends an ACP `session/prompt` turn and streams `AIStreamEvent` deltas until completion or cancellation.
+    ///
+    /// Concurrent prompts on the same client are serialized FIFO so streaming updates and cancellation
+    /// for one prompt can never overwrite or drop another prompt's stream.
     public nonisolated func prompt(
         sessionID: String? = nil,
         text: String
@@ -145,7 +151,6 @@ public actor ACPClient {
                     )
                     continuation.finish()
                 } catch is CancellationError {
-                    await self.sendCancelNotification(sessionID: sessionID)
                     continuation.finish(throwing: CancellationError())
                 } catch {
                     continuation.finish(throwing: error)
@@ -172,17 +177,61 @@ public actor ACPClient {
 
     // MARK: - Private JSON-RPC machinery
 
+    private func acquirePromptTurn() async throws -> UUID {
+        try Task.checkCancellation()
+        if !isPromptInFlight {
+            isPromptInFlight = true
+            let token = UUID()
+            activePromptToken = token
+            return token
+        }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                promptWaiters.append((id: waiterID, continuation: continuation))
+            }
+        } onCancel: {
+            Task {
+                await self.cancelPromptWaiter(id: waiterID)
+            }
+        }
+        let token = UUID()
+        activePromptToken = token
+        return token
+    }
+
+    private func cancelPromptWaiter(id: UUID) {
+        guard let index = promptWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = promptWaiters.remove(at: index)
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+
+    private func releasePromptTurn(token: UUID) {
+        if activePromptToken == token {
+            activePromptToken = nil
+            activeStreamContinuation = nil
+        }
+        if !promptWaiters.isEmpty {
+            let next = promptWaiters.removeFirst()
+            next.continuation.resume(returning: ())
+        } else {
+            isPromptInFlight = false
+        }
+    }
+
     private func executePrompt(
         sessionID: String?,
         text: String,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws {
         ensureReaderStarted()
+        let token = try await acquirePromptTurn()
+        defer { releasePromptTurn(token: token) }
+
         guard let targetSessionID = sessionID ?? activeSessionID else {
             throw ACPError.sessionNotInitialized
         }
         activeStreamContinuation = continuation
-        defer { activeStreamContinuation = nil }
 
         let params: [String: Any] = [
             "sessionId": targetSessionID,
@@ -193,8 +242,13 @@ public actor ACPClient {
                 ],
             ],
         ]
-        _ = try await sendRequest(method: "session/prompt", params: params)
-        continuation.yield(.completed(usage: nil))
+        do {
+            _ = try await sendRequest(method: "session/prompt", params: params)
+            continuation.yield(.completed(usage: nil))
+        } catch is CancellationError {
+            await sendCancelNotification(sessionID: targetSessionID)
+            throw CancellationError()
+        }
     }
 
     private func sendCancelNotification(sessionID: String?) async {
@@ -260,6 +314,15 @@ public actor ACPClient {
         for (_, continuation) in pending {
             continuation.resume(throwing: error)
         }
+        let waiters = promptWaiters
+        promptWaiters.removeAll()
+        for waiter in waiters {
+            waiter.continuation.resume(throwing: error)
+        }
+        activeStreamContinuation?.finish(throwing: error)
+        activeStreamContinuation = nil
+        activePromptToken = nil
+        isPromptInFlight = false
     }
 
     private func handleIncomingLine(_ data: Data) async {

@@ -25,10 +25,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     public let capabilities: AICapabilities = [.streaming, .toolCalling, .externalAgentSession]
 
     private let client: ACPClient
-    private let sessionCWD: String
-    private let brevMCPServer: ACPMCPServerSpec
-    private let stateLock = NSLock()
-    private var cachedSessionID: String?
+    private let sessionCoordinator: ACPSessionCoordinator
 
     /// Creates an ACP-backed `AIBackend` bound to a live `ACPClient`.
     public init(
@@ -42,8 +39,11 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         self.displayName = displayName
         transparencyLabel = "Via local agent: \(displayName)"
         self.client = client
-        self.sessionCWD = sessionCWD
-        self.brevMCPServer = brevMCPServer
+        sessionCoordinator = ACPSessionCoordinator(
+            client: client,
+            sessionCWD: sessionCWD,
+            brevMCPServer: brevMCPServer
+        )
     }
 
     /// Streams one conversational turn through the external ACP agent session.
@@ -58,7 +58,6 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
                     }
                     continuation.finish()
                 } catch is CancellationError {
-                    await client.cancelActivePrompt()
                     continuation.finish(throwing: CancellationError())
                 } catch {
                     continuation.finish(throwing: error)
@@ -89,13 +88,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     }
 
     private func ensureSession() async throws -> String {
-        if let existing = stateLock.withLock({ cachedSessionID }) {
-            return existing
-        }
-        _ = try await client.initialize()
-        let sessionID = try await client.newSession(cwd: sessionCWD, brevMCPServer: brevMCPServer)
-        stateLock.withLock { cachedSessionID = sessionID }
-        return sessionID
+        try await sessionCoordinator.ensureSession()
     }
 
     private func collectStreamText(prompt: String) async throws -> String {
@@ -125,5 +118,46 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
             }
         }
         return sections.joined(separator: "\n\n")
+    }
+}
+
+/// Coalesces concurrent ACP session initialization onto a single `initialize` + `session/new` handshake.
+private actor ACPSessionCoordinator {
+    private let client: ACPClient
+    private let sessionCWD: String
+    private let brevMCPServer: ACPMCPServerSpec
+    private var cachedSessionID: String?
+    private var inFlightTask: Task<String, Error>?
+
+    init(client: ACPClient, sessionCWD: String, brevMCPServer: ACPMCPServerSpec) {
+        self.client = client
+        self.sessionCWD = sessionCWD
+        self.brevMCPServer = brevMCPServer
+    }
+
+    func ensureSession() async throws -> String {
+        if let cachedSessionID {
+            return cachedSessionID
+        }
+        if let inFlightTask {
+            return try await inFlightTask.value
+        }
+        let client = client
+        let cwd = sessionCWD
+        let mcp = brevMCPServer
+        let task = Task<String, Error> {
+            _ = try await client.initialize()
+            return try await client.newSession(cwd: cwd, brevMCPServer: mcp)
+        }
+        inFlightTask = task
+        do {
+            let sessionID = try await task.value
+            cachedSessionID = sessionID
+            inFlightTask = nil
+            return sessionID
+        } catch {
+            inFlightTask = nil
+            throw error
+        }
     }
 }

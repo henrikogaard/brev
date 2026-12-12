@@ -368,5 +368,171 @@ struct ACPClientAndBridgeTests {
 
         await host.stop()
     }
+
+    @Test("ACPAgentBackend coalesces concurrent ensureSession calls and ACPClient serializes concurrent prompts safely")
+    func concurrentSessionInitAndSerializedPrompts() async throws {
+        let transport = SerializedConcurrencyTransport()
+        let client = ACPClient(transport: transport)
+        let mcpSpec = ACPMCPServerSpec.brevMCP(
+            helperPath: "/Applications/Brev.app/Contents/Helpers/brev-mcp",
+            socketPath: "/tmp/mcp.sock"
+        )
+        let backend = ACPAgentBackend(
+            identifier: "acp-concurrent",
+            displayName: "Concurrent Harness",
+            client: client,
+            sessionCWD: "/tmp/empty-scratch",
+            brevMCPServer: mcpSpec
+        )
+
+        async let reply1 = backend.generateReply(to: [AIMessage(role: .user, content: "First")], instruction: nil)
+        async let reply2 = backend.generateReply(to: [AIMessage(role: .user, content: "Second")], instruction: nil)
+        let (r1, r2) = try await (reply1, reply2)
+
+        // Both callers share exactly ONE initialize + session/new handshake.
+        let counts = transport.counts()
+        #expect(counts.initialize == 1)
+        #expect(counts.newSession == 1)
+        #expect(counts.prompts == 2)
+        // Each serialized turn receives strictly its own streamed deltas, never mixed or dropped.
+        #expect(Set([r1.text, r2.text]) == Set(["Reply-1", "Reply-2"]))
+
+        await client.close()
+    }
+
+    @Test("ACPBridgeHost drains burst frames strictly FIFO before disconnect and enforces control request timeouts")
+    func bridgeHostOrderedBurstDrainAndControlTimeout() async throws {
+        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpt-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: shortDir) }
+        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
+
+        // Short 150ms control timeout to verify timeout failure without hanging.
+        let host = ACPBridgeHost(socketURL: socketURL, controlTimeoutNanoseconds: 150_000_000)
+        try await host.start()
+        defer { Task { await host.stop() } }
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(fd >= 0)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketURL.path.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.initializeMemory(as: UInt8.self, repeating: 0)
+            for (index, byte) in pathBytes.enumerated() {
+                raw[index] = byte
+            }
+        }
+        let connectResult = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        #expect(connectResult == 0)
+
+        // Wait until bridge attaches.
+        for _ in 0 ..< 25 {
+            if await host.isBridgeConnected { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        // Stalled bridge (never replies to detectAgents) must fail cleanly on timeout rather than hanging forever.
+        do {
+            _ = try await host.detectAgents()
+            Issue.record("Expected timeout error from stalled bridge")
+        } catch let error as ACPError {
+            guard case .remoteError(let code, let msg) = error else {
+                Issue.record("Unexpected ACPError: \(error)")
+                close(fd)
+                return
+            }
+            #expect(code == -32008)
+            #expect(msg.contains("timed out"))
+        }
+
+        // Send a burst of frames followed immediately by EOF; verify bridge/hello is processed before disconnect.
+        let helloLine =
+            #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"2.0.0","bridgePID":5678,"protocolVersion":1}}"# +
+            "\n"
+        _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
+            write(fd, ptr.baseAddress, helloLine.utf8.count)
+        }
+        for _ in 0 ..< 25 {
+            if await host.connectedBridgeHello?.bridgePID == 5678 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await host.connectedBridgeHello?.bridgePID == 5678)
+        close(fd)
+        await host.stop()
+    }
     #endif
+}
+
+private final class SerializedConcurrencyTransport: ACPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncStream<Data>.Continuation?
+    private let stream: AsyncStream<Data>
+    private var initCount = 0
+    private var newSessionCount = 0
+    private var promptCount = 0
+
+    init() {
+        var captured: AsyncStream<Data>.Continuation?
+        stream = AsyncStream<Data> { continuation in
+            captured = continuation
+        }
+        continuation = captured
+    }
+
+    func counts() -> (initialize: Int, newSession: Int, prompts: Int) {
+        lock.withLock { (initCount, newSessionCount, promptCount) }
+    }
+
+    func sendLine(_ data: Data) async throws {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let method = obj["method"] as? String
+        else { return }
+        let id = obj["id"]
+        switch method {
+        case "initialize":
+            lock.withLock { initCount += 1 }
+            try? await Task.sleep(for: .milliseconds(25))
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["protocolVersion": 1]])
+        case "session/new":
+            lock.withLock { newSessionCount += 1 }
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["sessionId": "sess-shared"]])
+        case "session/prompt":
+            let turnIndex = lock.withLock { () -> Int in
+                promptCount += 1
+                return promptCount
+            }
+            try? await Task.sleep(for: .milliseconds(15))
+            emit([
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": [
+                    "sessionId": "sess-shared",
+                    "update": [
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": ["type": "text", "text": "Reply-\(turnIndex)"],
+                    ],
+                ],
+            ])
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["stopReason": "end_turn"]])
+        default:
+            break
+        }
+    }
+
+    func incomingLines() -> AsyncStream<Data> {
+        stream
+    }
+
+    func close() async {
+        continuation?.finish()
+    }
+
+    private func emit(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        continuation?.yield(data)
+    }
 }

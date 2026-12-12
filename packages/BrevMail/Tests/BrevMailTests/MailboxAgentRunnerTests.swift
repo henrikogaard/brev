@@ -2638,6 +2638,52 @@ struct MailboxAgentRunnerTests {
         }
         #expect(!controller.isSending)
     }
+
+    @Test("external ACP session omits Agent Memory unless externalMemorySharingAllowed opt-in is true")
+    func externalAgentSessionRespectsMemorySharingOptIn() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        _ = try await memoryStore.remember("Private preference: always cc finance@ogard.no", category: .triageAndRules)
+
+        let externalDeniedAI = RecordingExternalSessionAIBackend()
+        let deniedRunner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalMemorySharingAllowed: { false },
+            now: { [baseDate] in baseDate }
+        )
+        _ = try await deniedRunner.runTurn(
+            userText: "Check my schedule",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
+            aiBackend: externalDeniedAI
+        )
+        let deniedRequests = await externalDeniedAI.recordedRequests
+        let deniedPrompt = deniedRequests[0].messages.compactMap { msg -> String? in
+            if case .system(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(!deniedPrompt.contains("finance@ogard.no"))
+
+        let externalAllowedAI = RecordingExternalSessionAIBackend()
+        let allowedRunner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalMemorySharingAllowed: { true },
+            now: { [baseDate] in baseDate }
+        )
+        _ = try await allowedRunner.runTurn(
+            userText: "Check my schedule",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
+            aiBackend: externalAllowedAI
+        )
+        let allowedRequests = await externalAllowedAI.recordedRequests
+        let allowedPrompt = allowedRequests[0].messages.compactMap { msg -> String? in
+            if case .system(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(allowedPrompt.contains("finance@ogard.no"))
+    }
 }
 
 private final class CachedBodyTestBackend: MailBackend, CachedMessageBodyProviding, @unchecked Sendable {
@@ -2878,6 +2924,38 @@ private actor BlockingCancelAIBackend: AIBackend {
                 task.cancel()
             }
         }
+    }
+}
+
+private actor RecordingExternalSessionAIBackend: AIBackend {
+    nonisolated let identifier = "external-acp-test"
+    nonisolated let displayName = "Test ACP"
+    nonisolated let transparencyLabel = "Via local agent: Test ACP"
+    nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling, .externalAgentSession]
+
+    private(set) var recordedRequests: [AIAgentTurnRequest] = []
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        AIResponse(text: "Done")
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
+
+    nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                await self.record(request)
+                continuation.yield(.textDelta("OK"))
+                continuation.yield(.completed(usage: nil))
+                continuation.finish()
+            }
+        }
+    }
+
+    private func record(_ request: AIAgentTurnRequest) {
+        recordedRequests.append(request)
     }
 }
 
