@@ -10031,3 +10031,9 @@ buttons, and package-aware localization.
 - Run 49009337296 measured 171.11 ms for one scoped search and 134.70 ms for 20 separate searches. The unchanged local run reversed that result. Warm both paths and alternate which runs first across six measured pairs. Keep the strict median comparison and check every run against all 1,000 expected IDs without duplicates.
 - On macOS 27.2.1 with Xcode 27.2, all 70 BrevSyncEngine tests passed. The final package run measured 13.04 ms scoped and 29.50 ms per folder group. Three concurrent benchmark processes also passed. Strict lint, format and diff checks passed.
 - Updated the benchmark methodology. No production, schema, network or UI changes. App builds and live mail checks were unnecessary for this test change. The hosted runner will exercise the new sampling on the next push.
+
+## 2026-12-12 — Agent — PR #436 BrevMail CI
+
+- Addressed all three failures from run 49009337296. Pass the sidebar button its semantic accent without setting the window color scheme. Bring the search test forward from #446 to check the visible field, Escape, reopening, placement and typing.
+- Reproduced the appearance and search failures locally. The longer Find case passed in isolation but timed out with a pending result on CI. Serialize the hosted reader fixtures and count bounded display passes while waiting for SwiftUI. Both query changes still require exact ordered counts and distinct IDs.
+- macOS 27.2.1, Xcode 27.2. Passed all 3,023 tests in the CI behavior selection and 27 focused tests including window transparency and wide/narrow light/dark toolbar snapshots. Strict lint, format and diff checks passed. Hosted macOS 15 timing remains for CI. No provider or iOS changes requiring live or device verification.
