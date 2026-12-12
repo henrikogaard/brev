@@ -58,7 +58,7 @@ public enum HTMLTextStripper {
     /// (respecting single- and double-quoted attributes containing `>`),
     /// entities are unescaped, per-line whitespace is collapsed, and blank
     /// runs are merged. Unlike `stripMarkup` this keeps paragraph breaks.
-    static func plainText(from html: String) -> String {
+    public static func plainText(from html: String) -> String {
         let stripped = scanAndReplaceTags(in: html, preserveBlockLineBreaks: true)
         let text = unescapingEntities(stripped)
 

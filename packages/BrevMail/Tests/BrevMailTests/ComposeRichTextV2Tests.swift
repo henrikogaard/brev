@@ -841,10 +841,12 @@ struct ComposeRichTextV2Tests {
 
         // 1. Insert inline PNG via the real editor path and autosave to MockBackend.
         undoManager.beginUndoGrouping()
-        #expect(editor.brevInsertImagePayload(data: Self.minimalPNG, mimeType: "image/png"))
+        try #require(editor.brevInsertImagePayload(data: Self.minimalPNG, mimeType: "image/png"))
         editor.breakUndoCoalescing()
         undoManager.endUndoGrouping()
         await harness.render { (editor.textStorage?.length ?? 0) > 0 }
+        // A timeout must fail this test, never subscript empty NSTextStorage.
+        try #require((editor.textStorage?.length ?? 0) > 0)
 
         let cid = try #require(editor.textStorage?.attribute(
             ComposeInlineImageAttribute.contentID,
@@ -870,9 +872,11 @@ struct ComposeRichTextV2Tests {
         #expect(afterDelete.attachmentIDs.isEmpty)
 
         // 3. Native Undo restores the NSTextAttachment + CID attribute in textStorage.
-        #expect(undoManager.canUndo)
+        try #require(undoManager.canUndo)
         undoManager.undo()
         await harness.render { (editor.textStorage?.length ?? 0) > 0 }
+        // A timeout must fail this test, never subscript empty NSTextStorage.
+        try #require((editor.textStorage?.length ?? 0) > 0)
 
         let restoredCID = editor.textStorage?.attribute(
             ComposeInlineImageAttribute.contentID,
@@ -881,6 +885,16 @@ struct ComposeRichTextV2Tests {
         ) as? String
         #expect(restoredCID == cid)
         #expect(editor.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) != nil)
+
+        // A layout immediately after either command must see the restored binding.
+        try #require(undoManager.canRedo)
+        undoManager.redo()
+        harness.host?.layoutSubtreeIfNeeded()
+        try #require(editor.string.isEmpty)
+        try #require(undoManager.canUndo)
+        undoManager.undo()
+        harness.host?.layoutSubtreeIfNeeded()
+        try #require((editor.textStorage?.length ?? 0) > 0)
 
         // 4. Persisting after Undo saves the restored inline image back to Drafts and reopens cleanly.
         await mounted.saveDraft()

@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Find in Message on Mac shows counts immediately for short plain-text searches, searches the message and quoted replies together, leaves search terms uncorrected and makes the match count available to VoiceOver. Return and Shift-Return move between matches and reveal hits in quoted replies. Escape exits Focus Reading when Find is closed.
+- Long messages prepare in the background. HTML can appear while remote images are still loading. If the formatted view fails twice, Brev shows plain text and a Retry button.
+- Compose avoids repainting unchanged formatting and keeps inline images through Undo and Redo after autosave. On iOS, rich text picks up missing theme colors while keeping custom colors. File and photo pickers prepare smaller previews asynchronously and explain import failures.
+
 - Gmail loads older mail by label beyond the initial cache. A provider pause shows when to retry, keeps cached search available and applies across the account. Offline changes wait for any earlier replay to finish.
 - Unified Inbox keeps paged mail and selection during refreshes and temporary account failures. Keyboard steps reuse the visible order, and bulk actions and Undo group messages once per source.
 - Empty folders distinguish offline access, an incomplete cache and a sync failure. Mail panes show keyboard focus and respect Reduce Motion.

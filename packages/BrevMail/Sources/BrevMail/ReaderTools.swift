@@ -109,24 +109,100 @@ extension EnvironmentValues {
     }
 }
 
-struct ReaderMatchPreference: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        let found = nextValue()
-        value = value || found
+struct ReaderMatchGroup: Equatable {
+    let id: UUID
+    let query: String
+    let count: Int?
+}
+
+struct ReaderMatchTarget: Equatable {
+    let id: UUID
+    let index: Int
+}
+
+private struct ReaderMatchTargetKey: EnvironmentKey {
+    static let defaultValue: ReaderMatchTarget? = nil
+}
+
+extension EnvironmentValues {
+    var readerMatchTarget: ReaderMatchTarget? {
+        get { self[ReaderMatchTargetKey.self] }
+        set { self[ReaderMatchTargetKey.self] = newValue }
     }
 }
+
+/// Preserve view order across runs, quoted text and expanded cards. An
+/// unfinished search is different from a search with no hits.
+struct ReaderMatchList: Equatable {
+    let groups: [ReaderMatchGroup]
+    let count: Int
+
+    init?(query: String, groups: [ReaderMatchGroup]) {
+        guard !query.isEmpty, !groups.isEmpty,
+              groups.allSatisfy({ $0.query == query && $0.count != nil }) else { return nil }
+        self.groups = groups
+        count = groups.reduce(0) { $0 + ($1.count ?? 0) }
+    }
+
+    func offset(_ index: Int) -> Int {
+        count == 0 ? 0 : ((index % count) + count) % count
+    }
+
+    func target(at index: Int) -> ReaderMatchTarget? {
+        var local = offset(index)
+        for group in groups {
+            let size = group.count ?? 0
+            if local < size { return ReaderMatchTarget(id: group.id, index: local) }
+            local -= size
+        }
+        return nil
+    }
+}
+
+struct ReaderMatchPreference: PreferenceKey {
+    static let defaultValue: [ReaderMatchGroup] = []
+    static func reduce(value: inout [ReaderMatchGroup], nextValue: () -> [ReaderMatchGroup]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+#if os(macOS)
+/// Move the outer scroll view, even when the matched run is taller than
+/// its viewport. Leave keyboard focus and the body selection alone.
+struct ReaderMatchAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let marker = NSView()
+        DispatchQueue.main.async { [weak marker] in
+            guard let marker, marker.window != nil else { return }
+            marker.window?.contentView?.layoutSubtreeIfNeeded()
+            marker.scrollToVisible(marker.bounds.insetBy(dx: 0, dy: -28))
+        }
+        return marker
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+#endif
 
 /// Owns transient reader chrome so typing in Find does not redraw the mailbox.
 struct ReaderTools: ViewModifier {
     let navigation: MailNavigationState
-    @State private var query = ""
-    @State private var appliedQuery = ""
+    @State private var query: String
+    @State private var appliedQuery: String
     @FocusState private var searching: Bool
-    @State private var found = false
+    @State private var groups: [ReaderMatchGroup] = []
+    @State private var cursor = 0
+
+    init(navigation: MailNavigationState, initialQuery: String = "") {
+        self.navigation = navigation
+        _query = State(initialValue: initialQuery)
+        _appliedQuery = State(initialValue: initialQuery.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
     func body(content: Content) -> some View {
         #if os(macOS)
+        let pending = query.trimmingCharacters(in: .whitespacesAndNewlines) != appliedQuery
+        let matches = pending ? nil : ReaderMatchList(query: appliedQuery, groups: groups)
         VStack(spacing: 0) {
             if navigation.isFindingInMessage || navigation.isReadingFocused {
                 HStack(spacing: BrevSpacing.sm) {
@@ -134,17 +210,46 @@ struct ReaderTools: ViewModifier {
                         Image(systemName: "magnifyingglass").accessibilityHidden(true)
                         TextField(String(localized: "Find in Message", bundle: .module), text: $query)
                             .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
                             .focused($searching)
                             .onAppear { searching = true }
-                            .onExitCommand { navigation.isFindingInMessage = false }
-                            .onDisappear { query = ""; appliedQuery = "" }
-                            .task(id: query) {
-                                if !query.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
-                                guard !Task.isCancelled else { return }
-                                appliedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .onSubmit {
+                                guard let matches else { return }
+                                cursor = matches.offset(cursor + (NSEvent.modifierFlags.contains(.shift) ? -1 : 1))
+                                searching = true
                             }
-                        if !appliedQuery.isEmpty, !found {
-                            Text("No matches", bundle: .module).brevFont(.caption)
+                            .onKeyPress(.return, phases: .down) { event in
+                                guard event.modifiers.contains(.shift), let matches else { return .ignored }
+                                cursor = matches.offset(cursor - 1)
+                                return .handled
+                            }
+                            .onExitCommand { navigation.isFindingInMessage = false }
+                        if let matches {
+                            if matches.count == 0 {
+                                Text("No matches", bundle: .module).brevFont(.caption)
+                            } else {
+                                let position = String(
+                                    localized: "\(matches.offset(cursor) + 1) of \(matches.count)",
+                                    bundle: .module
+                                )
+                                Text(verbatim: position)
+                                    .brevFont(.caption).monospacedDigit()
+                                    .fixedSize()
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel(Text(verbatim: position))
+                                Button {
+                                    cursor = matches.offset(cursor - 1)
+                                } label: {
+                                    Label(String(localized: "Previous match", bundle: .module), systemImage: "chevron.up")
+                                }.labelStyle(.iconOnly)
+                                Button {
+                                    cursor = matches.offset(cursor + 1)
+                                } label: {
+                                    Label(String(localized: "Next match", bundle: .module), systemImage: "chevron.down")
+                                }.labelStyle(.iconOnly)
+                            }
+                        } else if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pending || !groups.isEmpty {
+                            ProgressView().controlSize(.small)
                         }
                         Button(String(localized: "Done", bundle: .module)) { navigation.isFindingInMessage = false }
                     } else {
@@ -153,6 +258,7 @@ struct ReaderTools: ViewModifier {
                     }
                     if navigation.isReadingFocused {
                         Button(String(localized: "Exit Focus Reading", bundle: .module)) { navigation.isReadingFocused = false }
+                            .keyboardShortcut(navigation.isFindingInMessage ? nil : .cancelAction)
                     }
                 }
                 .controlSize(.small)
@@ -160,7 +266,25 @@ struct ReaderTools: ViewModifier {
                 Divider()
             }
             content.environment(\.readerFindQuery, navigation.isFindingInMessage ? appliedQuery : "")
-                .onPreferenceChange(ReaderMatchPreference.self) { found = $0 }
+                .environment(\.readerMatchTarget, matches?.target(at: cursor))
+                .onPreferenceChange(ReaderMatchPreference.self) { groups = $0 }
+        }
+        // Keep the debounce on the reader. AppKit can replace the field editor
+        // when focus changes, independently of the displayed message.
+        .onChange(of: navigation.isFindingInMessage) { _, open in
+            if !open {
+                query = ""
+                appliedQuery = ""
+                cursor = 0
+            }
+        }
+        .task(id: query) {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed != appliedQuery else { return }
+            if !trimmed.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
+            guard !Task.isCancelled else { return }
+            cursor = 0
+            appliedQuery = trimmed
         }
         #else
         content
@@ -168,21 +292,45 @@ struct ReaderTools: ViewModifier {
     }
 }
 
-/// Retains just the current body's segmentation, never a mailbox-wide cache.
+/// Retains the current body's segmentation and at most one short search.
 final class PlainReaderCache {
     private var text: String?
     private var revision: Int?
     private var segments: [PlainBodyQuoteSegment] = []
     private(set) var foldedIndex: Int?
+    private var lastSearch: (ReaderMatchRequest, [ReaderMatchRun])?
+
+    // Keep the first paint of a short reply and its Find count in the same
+    // update. Reuse run IDs when navigating between hits.
+    fileprivate func immediateMatches(_ request: ReaderMatchRequest) -> [ReaderMatchRun]? {
+        if let lastSearch, lastSearch.0 == request { return lastSearch.1 }
+        let runs = request.compute()
+        guard !Task.isCancelled else { return nil }
+        lastSearch = (request, runs)
+        return runs
+    }
 
     func resolve(_ value: String, revision: Int) -> [PlainBodyQuoteSegment] {
         if revision != self.revision || text != value {
+            lastSearch = nil
             self.revision = revision
             text = value
             segments = PlainBodyQuoteSegmentation.segments(of: value)
             foldedIndex = segments.indices.last.flatMap { Self.folds(segments, at: $0) ? $0 : nil }
         }
         return segments
+    }
+
+    struct Prepared: Sendable {
+        let parts: [PlainBodyQuoteSegment]
+        let foldedIndex: Int?
+    }
+
+    nonisolated static func prepare(_ text: String) async -> Prepared? {
+        guard !Task.isCancelled else { return nil }
+        let parts = PlainBodyQuoteSegmentation.segments(of: text, checkingCancellation: true)
+        guard !Task.isCancelled else { return nil }
+        return Prepared(parts: parts, foldedIndex: parts.indices.last.flatMap { folds(parts, at: $0) ? $0 : nil })
     }
 
     static func folds(_ parts: [PlainBodyQuoteSegment], at index: Int) -> Bool {
@@ -197,7 +345,6 @@ final class PlainReaderCache {
 
 struct ReaderText: View {
     @Environment(\.readerFindQuery) private var query
-    @Environment(\.brevTheme) private var theme
     private let plain: String?
     private let rich: AttributedString?
 
@@ -208,52 +355,163 @@ struct ReaderText: View {
         if query.isEmpty {
             if let rich { Text(rich) } else { Text(verbatim: plain ?? "") }
         } else {
-            ReaderMatches(value: rich ?? AttributedString(plain ?? ""), query: query, color: theme.accent.color.opacity(0.35))
+            let value = rich ?? AttributedString(plain ?? "")
+            ReaderMatches(input: .rich(value), query: query) { runs in
+                if let run = runs?.first { ReaderMarkedText(run: run) } else { Text(value) }
+            }
         }
     }
 
     nonisolated static func highlight(_ value: AttributedString, query: String, color: Color) -> AttributedString {
-        guard !query.isEmpty else { return value }
+        matches(value, query: query, color: color).value
+    }
+
+    struct Matches {
+        let value: AttributedString
+        let ranges: [Range<AttributedString.Index>]
+    }
+
+    nonisolated static func matches(_ value: AttributedString, query: String, color: Color) -> Matches {
+        guard !query.isEmpty else { return Matches(value: value, ranges: []) }
+        var ranges: [Range<AttributedString.Index>] = []
         var result = value
         var start = result.startIndex
         while start < result.endIndex,
               let match = result[start...].range(of: query, options: [.caseInsensitive, .diacriticInsensitive]),
               match.upperBound > start {
-            if Task.isCancelled { return value }
+            if Task.isCancelled { break }
+            ranges.append(match)
             result[match].backgroundColor = color
             start = match.upperBound
         }
-        return result
+        return Matches(value: result, ranges: ranges)
     }
 }
 
-/// Matching long threads can take more than a frame. Cancel superseded work on edits.
-private struct ReaderMatches: View {
-    struct Request: Equatable {
-        let value: AttributedString
-        let query: String
-        let color: Color
+private struct ReaderMatchRun {
+    let id = UUID()
+    let matches: ReaderText.Matches
+}
 
-        nonisolated func run() async -> AttributedString {
-            ReaderText.highlight(value, query: query, color: color)
+private struct ReaderMatchRequest: Equatable {
+    enum Input: Equatable {
+        case rich(AttributedString)
+        case plain([PlainBodyQuoteSegment])
+    }
+
+    let input: Input
+    let query: String
+    let color: Color
+
+    nonisolated func run() async -> [ReaderMatchRun] { compute() }
+
+    nonisolated func compute() -> [ReaderMatchRun] {
+        func match(_ value: AttributedString) -> ReaderMatchRun {
+            ReaderMatchRun(matches: ReaderText.matches(value, query: query, color: color))
+        }
+        switch input {
+        case .rich(let value):
+            return [match(value)]
+        case .plain(let parts):
+            var runs: [ReaderMatchRun] = []
+            for part in parts {
+                guard !Task.isCancelled else { return [] }
+                switch part {
+                case .text(let text), .quote(let text):
+                    runs.append(match(AttributedString(text)))
+                }
+            }
+            return runs
+        }
+    }
+}
+
+/// Publish one complete, ordered result from outside the selectable body.
+/// Individual quote views can be folded or recreated while a search is running.
+private struct ReaderMatches<Content: View>: View {
+    let input: ReaderMatchRequest.Input
+    let query: String
+    @ViewBuilder let content: ([ReaderMatchRun]?) -> Content
+    @Environment(\.brevTheme) private var theme
+    @State private var result: (ReaderMatchRequest, [ReaderMatchRun])?
+    @State private var pendingID = UUID()
+
+    var body: some View {
+        let request = ReaderMatchRequest(input: input, query: query, color: theme.accent.color.opacity(0.35))
+        let runs = result?.0 == request ? result?.1 : nil
+        let groups = runs?.map {
+            ReaderMatchGroup(id: $0.id, query: query, count: $0.matches.ranges.count)
+        } ?? [ReaderMatchGroup(id: pendingID, query: query, count: nil)]
+        content(runs)
+            .preference(key: ReaderMatchPreference.self, value: groups)
+            .task(id: request) {
+                let matches = await request.run()
+                guard !Task.isCancelled else { return }
+                result = (request, matches)
+            }
+    }
+}
+
+private struct ReaderMarkedText: View {
+    let run: ReaderMatchRun
+    @Environment(\.readerMatchTarget) private var target
+    @Environment(\.brevTheme) private var theme
+
+    var body: some View {
+        if let target, target.id == run.id, run.matches.ranges.indices.contains(target.index) {
+            selected(run.matches, at: target.index)
+        } else {
+            Text(run.matches.value)
         }
     }
 
+    private func selected(_ marked: ReaderText.Matches, at index: Int) -> some View {
+        let range = marked.ranges[index]
+        var current = marked.value
+        current[range].backgroundColor = theme.accent.color.opacity(0.6)
+        current[range].underlineStyle = Text.LineStyle(pattern: .solid)
+        return Text(current)
+            .overlay(alignment: .topLeading) {
+                #if os(macOS)
+                // Match the displayed font, line spacing and wrapping exactly.
+                // Only the selected run needs the hidden layout measurement.
+                Text(AttributedString(current[..<range.upperBound]))
+                    .fixedSize(horizontal: false, vertical: true).hidden()
+                    .overlay(alignment: .bottomLeading) {
+                        ReaderMatchAnchor().frame(width: 1, height: 1).id(index)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                #endif
+            }
+    }
+}
+
+/// Retain one styled body per view. Reading platform font descriptors
+/// stays on the main actor, yielding regularly during large imports.
+struct NativeReaderBody: View {
     let value: AttributedString
-    let query: String
-    let color: Color
-    @State private var result: (Request, AttributedString)?
+    let style: MessageBodyStyle
+    private struct Request: Equatable {
+        let value: AttributedString
+        let style: MessageBodyStyle
+    }
+
+    @State private var styled: (Request, AttributedString)?
 
     var body: some View {
-        let input = Request(value: value, query: query, color: color)
-        let marked = result?.0 == input ? result?.1 : nil
-        Text(marked ?? value)
-            .preference(key: ReaderMatchPreference.self, value: marked != nil && marked != value)
-            .task(id: input) {
-                let match = await input.run()
-                guard !Task.isCancelled else { return }
-                result = (input, match)
+        let input = Request(value: value, style: style)
+        Group {
+            if let styled, styled.0 == input {
+                ReaderText(styled.1)
+            } else {
+                BrevSkeletonText(lineCount: 5)
             }
+        }
+        .task(id: input) {
+            guard styled?.0 != input, let result = await style.prepareNativeBody(value), !Task.isCancelled else { return }
+            styled = (input, result)
+        }
     }
 }
 
@@ -266,21 +524,72 @@ struct PlainReaderBody: View {
     @Environment(\.readerFindQuery) private var query
     @State private var cache = PlainReaderCache()
     @State private var expanded = false
+    private struct Request: Equatable {
+        let text: String
+        let revision: Int
+    }
+
+    @State private var prepared: (Request, PlainReaderCache.Prepared)?
 
     var body: some View {
-        let parts = cache.resolve(text, revision: revision)
+        // Small previews can paint right away. Large input never gets split,
+        // trimmed or joined on the main thread during a view update.
+        let request = Request(text: text, revision: revision)
+        Group {
+            if text.utf8.count <= 4096 {
+                let parts = cache.resolve(text, revision: revision)
+                segments(parts, foldedIndex: cache.foldedIndex)
+            } else if let prepared, prepared.0 == request {
+                segments(prepared.1.parts, foldedIndex: prepared.1.foldedIndex)
+            } else {
+                BrevSkeletonText(lineCount: 6)
+                    .task(id: request) {
+                        guard let result = await PlainReaderCache.prepare(text), !Task.isCancelled else { return }
+                        prepared = (request, result)
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func segments(_ parts: [PlainBodyQuoteSegment], foldedIndex: Int?) -> some View {
+        if query.isEmpty {
+            rendered(parts, foldedIndex: foldedIndex, matches: nil)
+        } else if text.utf8.count <= 512, query.utf8.count <= 128,
+                  let runs = cache.immediateMatches(ReaderMatchRequest(
+                      input: .plain(parts), query: query, color: theme.accent.color.opacity(0.35)
+                  )) {
+            rendered(parts, foldedIndex: nil, matches: runs)
+                .preference(key: ReaderMatchPreference.self, value: runs.map {
+                    ReaderMatchGroup(id: $0.id, query: query, count: $0.matches.ranges.count)
+                })
+        } else {
+            ReaderMatches(input: .plain(parts), query: query) { runs in
+                rendered(parts, foldedIndex: nil, matches: runs)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func line(_ text: String, match: ReaderMatchRun?) -> some View {
+        if let match { ReaderMarkedText(run: match) } else { Text(verbatim: text) }
+    }
+
+    private func rendered(
+        _ parts: [PlainBodyQuoteSegment], foldedIndex: Int?, matches: [ReaderMatchRun]?
+    ) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             ForEach(parts.indices, id: \.self) { index in
                 switch parts[index] {
                 case .text(let run):
-                    ReaderText(run).foregroundStyle(theme.textPrimary.color)
+                    line(run, match: matches?[index]).foregroundStyle(theme.textPrimary.color)
                 case .quote(let run):
-                    let foldable = cache.foldedIndex == index && query.isEmpty
+                    let foldable = foldedIndex == index
                     if foldable { ReaderQuoteToggle(expanded: $expanded) }
                     if !foldable || expanded {
                         HStack(spacing: BrevSpacing.sm) {
                             RoundedRectangle(cornerRadius: 1.5).fill(theme.textTertiary.color).frame(width: 3)
-                            ReaderText(run).foregroundStyle(theme.textSecondary.color)
+                            line(run, match: matches?[index]).foregroundStyle(theme.textSecondary.color)
                         }
                     }
                 }

@@ -841,6 +841,7 @@ public struct ComposeView: View {
             .onAppear { captureDismissalBaselineIfNeeded() }
             .task { await applyInitialFocusIfNeeded() }
             .onDisappear {
+                if let request = inlineImageRegistry.pendingImport { inlineImageRegistry.finishImport(request) }
                 // Closing the window without Close also ends crash recovery.
                 // If `close()` started a dismissal save, keep inline-image state
                 // and operation validity intact until that task finishes.
@@ -3119,6 +3120,14 @@ public struct ComposeView: View {
         .padding(.vertical, BrevSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.colorScheme, bodyAppearance.colorScheme)
+        .overlay(alignment: .topTrailing) {
+            if inlineImageRegistry.pendingImport != nil {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(Text("Loading image", bundle: .module))
+                    .padding(BrevSpacing.md)
+            }
+        }
         .contextMenu {
             selectedTextAIContextMenu
         }
@@ -4310,36 +4319,40 @@ public struct ComposeView: View {
 
     #if os(iOS)
     private func handleSelectedInlineImage() {
-        guard let item = selectedInlineImageItem else { return }
-        Task { await insertSelectedInlineImage(item) }
+        guard let item = selectedInlineImageItem, !isInteractionBlocked,
+              let target = iosRichTextTargetBox.target, let request = inlineImageRegistry.beginImport() else { return }
+        let original = bodyText
+        let selection = target.imageSelection
+        Task { await insertSelectedInlineImage(item, request: request, target: target, text: original, selection: selection) }
     }
 
     /// Loads a selected Photos item and inserts a CID-backed attachment at the caret.
     @MainActor
-    private func insertSelectedInlineImage(_ item: PhotosPickerItem) async {
-        defer { selectedInlineImageItem = nil }
-        guard !isInteractionBlocked else { return }
-        guard let transferredData = try? await item.loadTransferable(type: Data.self) else { return }
-        guard !isInteractionBlocked else { return }
-
-        if transferredData.count <= ComposeInlineImagePolicy.maxBytes,
-           let mimeType = ComposeInlineImageData.mimeType(for: transferredData) {
-            _ = iosRichTextTargetBox.target?.insertInlineImage(
-                data: transferredData,
-                mimeType: mimeType
-            )
-            return
+    private func insertSelectedInlineImage(
+        _ item: PhotosPickerItem, request: UUID, target: any ComposeIOSRichTextTarget, text: String, selection: NSRange?
+    ) async {
+        defer {
+            inlineImageRegistry.finishImport(request)
+            if selectedInlineImageItem == item { selectedInlineImageItem = nil }
         }
-
-        guard let image = UIImage(data: transferredData),
-              let jpegData = image.jpegData(compressionQuality: 0.85),
-              jpegData.count <= ComposeInlineImagePolicy.maxBytes else {
+        do {
+            guard let bytes = try await item.loadTransferable(type: Data.self) else {
+                throw ComposeImageImport.Failure.unreadable
+            }
+            let image = try await ComposeImageImport.prepare(bytes, convertPhoto: true)
+            guard !isBusy, !isWorkBlocked, inlineImageRegistry.pendingImport == request,
+                  selectedInlineImageItem == item, iosRichTextTargetBox.target === target else { return }
+            guard text == bodyText, target.imageSelection == selection else {
+                errorMessage = String(localized: "The selection changed. Insert the image again.", bundle: .module)
+                return
+            }
+            target.insertInlineImage(data: image.data, mimeType: image.mimeType, preview: image.preview)
+        } catch is CancellationError {
             return
+        } catch {
+            guard selectedInlineImageItem == item, inlineImageRegistry.pendingImport == request else { return }
+            errorMessage = (error as? ComposeImageImport.Failure ?? .unreadable).localizedDescription
         }
-        _ = iosRichTextTargetBox.target?.insertInlineImage(
-            data: jpegData,
-            mimeType: "image/jpeg"
-        )
     }
     #endif
 
@@ -4485,7 +4498,7 @@ public struct ComposeView: View {
     }
 
     private var isInteractionBlocked: Bool {
-        isBusy || isWorkBlocked || restorationBlocksWork
+        isBusy || isWorkBlocked || restorationBlocksWork || inlineImageRegistry.pendingImport != nil
     }
 
     private var canPresentScheduleSend: Bool {
@@ -4627,7 +4640,8 @@ public struct ComposeView: View {
         ComposeOperationStartPolicy.canStartOperation(
             requestedKind: kind,
             isInteractionBusy: isBusy,
-            isBlocked: isWorkBlocked || restorationBlocksWork,
+            isBlocked: isWorkBlocked || restorationBlocksWork
+                || (kind != .autoSaveDraft && inlineImageRegistry.pendingImport != nil),
             activeRequest: activeComposeOperationRequest
         )
     }

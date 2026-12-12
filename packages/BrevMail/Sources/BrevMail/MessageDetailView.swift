@@ -103,6 +103,8 @@ public struct MessageDetailView: View {
         category: "MessageBodyLoad"
     )
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.readerCommandAction) private var readerCommandAction
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
@@ -162,9 +164,6 @@ public struct MessageDetailView: View {
     @State private var messageSecurityState: MessageSecurityState = .none
     @State private var renderedHTML: AttributedString?
     @State private var nativeHTMLImportGeneration = 0
-    /// `true` once the current message's HTML web view has finished its first
-    /// paint — drives the skeleton that fills the render gap on open.
-    @State private var htmlBodyPainted = false
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var bodyLoadFallbackNotice: String?
@@ -762,12 +761,13 @@ public struct MessageDetailView: View {
                                     .foregroundStyle(theme.textPrimary.color)
                                     Text(verbatim: "<\(header.from.email)>")
                                         .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
-                                        .foregroundStyle(theme.textTertiary.color)
+                                        .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                            .color)
                                         .lineLimit(1)
                                 }
                                 if !header.to.isEmpty || !header.cc.isEmpty {
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                             isRecipientsExpanded.toggle()
                                         }
                                     } label: {
@@ -779,7 +779,8 @@ public struct MessageDetailView: View {
                                                 .font(.system(size: 9))
                                         }
                                         .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
-                                        .foregroundStyle(theme.textTertiary.color)
+                                        .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                            .color)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -788,7 +789,7 @@ public struct MessageDetailView: View {
                             HStack(spacing: BrevSpacing.sm) {
                                 Text(dateLabel)
                                     .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
-                                    .foregroundStyle(theme.textTertiary.color)
+                                    .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
                                 if showsHTMLRenderingToggle(for: header) {
                                     let mode = htmlRenderingMode(for: header)
                                     Button {
@@ -796,7 +797,8 @@ public struct MessageDetailView: View {
                                     } label: {
                                         Image(systemName: mode == .dark ? "sun.max" : "moon.stars")
                                             .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(theme.textTertiary.color)
+                                            .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                                .color)
                                             .frame(width: 24, height: 24)
                                             .contentShape(Rectangle())
                                     }
@@ -906,6 +908,10 @@ public struct MessageDetailView: View {
                     bodyLoadFallbackNoticeBanner
 
                     bodyContent(for: header)
+                        .frame(minHeight: isLoading ? 144 : nil, alignment: .topLeading)
+                        .transaction { transaction in
+                            if reduceMotion { transaction.disablesAnimations = true }
+                        }
 
                     let listedAttachments = MessageAttachmentListPolicy.listed(
                         messageBody?.attachments ?? [],
@@ -1519,7 +1525,7 @@ public struct MessageDetailView: View {
                     }
                     if !header.to.isEmpty || !header.cc.isEmpty {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                 isRecipientsExpanded.toggle()
                             }
                         } label: {
@@ -2309,7 +2315,7 @@ public struct MessageDetailView: View {
                         MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
                     }
                     if let renderedHTML {
-                        ReaderText(messageBodyStyle.nativeAttributedBody(renderedHTML))
+                        NativeReaderBody(value: renderedHTML, style: messageBodyStyle)
                             .font(messageBodyFont)
                             .foregroundStyle(theme.textPrimary.color)
                             .textSelection(.enabled)
@@ -2368,35 +2374,27 @@ public struct MessageDetailView: View {
             } else if remoteContentState.allowsRemoteContent {
                 MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
             }
-            ZStack(alignment: .topLeading) {
-                // The web view's document is transparent until its first
-                // paint — fill that gap instead of flashing an empty card.
-                if !htmlBodyPainted {
-                    BrevSkeletonText(lineCount: 6)
-                        .padding(.vertical, BrevSpacing.sm)
-                }
-                HTMLBodyWebView(
-                    store: htmlWebViewStore,
-                    html: html,
-                    contentIdentity: HTMLBodyContentIdentity(
-                        messageID: header.id,
-                        revision: messageBodyRevision,
-                        utf8Count: html.utf8.count
-                    ),
-                    allowRemoteContent: remoteContentState.allowsRemoteContent,
-                    stripTrackingPixels: stripTrackingPixels,
-                    fontFamily: mailboxFontFamily,
-                    textSize: mailboxTextSize,
-                    renderingMode: htmlRenderingMode(for: header),
-                    onOpenURL: {
-                        handleMessageLink($0, analysis: messageSecurityAnalysis(for: header))
-                    },
-                    onDidFinishRendering: {
-                        htmlBodyPainted = true
-                        finishMessageOpenTiming(messageID: header.id, renderer: .webView)
-                    }
-                )
-            }
+            HTMLBodyWebView(
+                store: htmlWebViewStore,
+                html: html,
+                contentIdentity: HTMLBodyContentIdentity(
+                    messageID: header.id,
+                    revision: messageBodyRevision,
+                    utf8Count: html.utf8.count
+                ),
+                allowRemoteContent: remoteContentState.allowsRemoteContent,
+                stripTrackingPixels: stripTrackingPixels,
+                fontFamily: mailboxFontFamily,
+                textSize: mailboxTextSize,
+                renderingMode: htmlRenderingMode(for: header),
+                onOpenURL: {
+                    handleMessageLink($0, analysis: messageSecurityAnalysis(for: header))
+                },
+                onDidFinishRendering: {
+                    finishMessageOpenTiming(messageID: header.id, renderer: .webView)
+                },
+                fallbackText: messageBody?.plainText
+            )
         }
     }
 
@@ -2703,7 +2701,6 @@ public struct MessageDetailView: View {
         // A preloaded HTML document still needs its own privacy analysis before display.
         if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
             resetState(for: .messageLoadStarted)
-            htmlBodyPainted = false
             if let previewText = MessageDetailPresentation.previewFallbackPlainText(header.snippet) {
                 setMessageBody(MessageBody(messageID: header.id, plainText: previewText))
             }

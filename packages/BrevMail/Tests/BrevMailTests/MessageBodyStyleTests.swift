@@ -53,6 +53,130 @@ struct MessageBodyStyleTests {
         #expect(ReaderText.highlight(body, query: "", color: .clear) == body)
     }
 
+    @Test("Find waits for every segment before reporting a count, then navigates across quoted replies")
+    func findAcrossRuns() {
+        let body = UUID()
+        let quote = UUID()
+        let first = ReaderMatchGroup(id: body, query: "tea", count: 2)
+        let pending = ReaderMatchGroup(id: quote, query: "tea", count: nil)
+        let last = ReaderMatchGroup(id: quote, query: "tea", count: 1)
+        #expect(ReaderMatchList(query: "tea", groups: [first, pending]) == nil)
+        #expect(ReaderMatchList(query: "teapot", groups: [first, last]) == nil)
+        let list = ReaderMatchList(query: "tea", groups: [first, last])
+        #expect(list?.count == 3)
+        #expect(list?.target(at: 1) == ReaderMatchTarget(id: body, index: 1))
+        #expect(list?.target(at: 2) == ReaderMatchTarget(id: quote, index: 0))
+        #expect(list?.target(at: -1) == list?.target(at: 2))
+        #expect(list?.target(at: 3) == list?.target(at: 0))
+        let empty = ReaderMatchList(query: "tea", groups: [.init(id: body, query: "tea", count: 0)])
+        #expect(empty?.count == 0)
+        #expect(empty?.target(at: 0) == nil)
+    }
+
+    @Test("Find counts adjacent matches and preserves Unicode boundaries and native attributes")
+    func adjacentMatches() {
+        var value = AttributedString("🌍 ÅseASE")
+        value.link = URL(string: "https://example.test")
+        let results = ReaderText.matches(value, query: "ase", color: .clear)
+        #expect(results.ranges.count == 2)
+        #expect(results.value.link == value.link)
+        #expect(results.ranges.map { String(results.value[$0].characters) } == ["Åse", "ASE"])
+    }
+
+    @Test("Large plain messages prepare and fold quote history outside the view update")
+    func longMessage() async {
+        let answer = String(repeating: "Here is the reply. ", count: 5000)
+        let text = answer + "\n" + String(repeating: "> Quote\n", count: 200)
+        let prepared = await PlainReaderCache.prepare(text)
+        #expect(prepared?.parts.first == .text(answer))
+        #expect(prepared?.foldedIndex == 1)
+    }
+
+    #if os(macOS)
+    @Test("Changing Find text replaces the entire ordered result, including quoted sections", arguments: [0, 2048])
+    func replacePlainQuery(padding: Int) async throws {
+        let style = MessageBodyStyle.resolve(theme: .brevMonoDark, fontFamily: .system, textSize: .medium,
+                                             renderingMode: .dark, bodyInsetPoints: 0)
+        let text = String(repeating: "x", count: padding) + "First\n> Second\nFirst again\n> Second and second"
+        var groups: [ReaderMatchGroup] = []
+        var sawPending = false
+        func content(_ query: String) -> some View {
+            PlainReaderBody(text: text, revision: 1, style: style)
+                .environment(\.readerFindQuery, query)
+                .onPreferenceChange(ReaderMatchPreference.self) { updates in
+                    if updates.contains(where: { $0.count == nil }) { sawPending = true }
+                    groups = updates
+                }
+                .frame(width: 380, height: 240)
+        }
+        let host = NSHostingController(rootView: content("First"))
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        // Find depends on SwiftUI appearance tasks. Give the host a display
+        // pass on screen without making the test window key.
+        window.center()
+        window.orderFront(nil)
+        window.display()
+        defer { window.close() }
+        for (query, counts) in [("First", [1, 0, 1, 0]), ("Second", [0, 1, 0, 2])] {
+            if query == "Second" { host.rootView = content(query) }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ReaderMatchList(query: query, groups: groups) == nil, ContinuousClock.now < deadline {
+                window.layoutIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let results = try #require(ReaderMatchList(query: query, groups: groups))
+            if padding == 0 { #expect(!sawPending) }
+            #expect(results.groups.compactMap(\.count) == counts)
+            #expect(Set(results.groups.map(\.id)).count == counts.count)
+        }
+    }
+
+    @Test("Find scrolls to a match within a long native run and returns to the first match")
+    func navigateLongMessage() async throws {
+        let text = "First target\n" + String(repeating: "An ordinary paragraph.\n", count: 120) + "Last target"
+        var group: ReaderMatchGroup?
+        var top = CGFloat.zero
+        func content(_ target: ReaderMatchTarget?) -> some View {
+            ScrollView {
+                ReaderText(text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("reader")).minY } action: { top = $0 }
+            }
+            .coordinateSpace(name: "reader")
+            .environment(\.readerFindQuery, "target")
+            .environment(\.readerMatchTarget, target)
+            .onPreferenceChange(ReaderMatchPreference.self) { group = $0.first }
+            .frame(width: 380, height: 240)
+        }
+        let host = NSHostingController(rootView: content(nil))
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        // Find depends on SwiftUI appearance tasks. Give the host a display
+        // pass on screen without making the test window key.
+        window.center()
+        window.orderFront(nil)
+        window.display()
+        defer { window.close() }
+        for _ in 0 ..< 100 where group?.count != 2 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let hits = try #require(group)
+        #expect(hits.count == 2)
+        host.rootView = content(ReaderMatchTarget(id: hits.id, index: 1))
+        for _ in 0 ..< 100 where top > -500 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(top < -500)
+        host.rootView = content(ReaderMatchTarget(id: hits.id, index: 0))
+        for _ in 0 ..< 100 where top < -1 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(top >= -1)
+    }
+    #endif
+
     @Test("dark mode CSS uses theme hexes and bans legacy hardcoded palette")
     func darkModeUsesThemeHexes() {
         let theme = BrevTheme.brevSlate
@@ -75,6 +199,8 @@ struct MessageBodyStyleTests {
         #expect(css.contains("line-height:1.55"))
         #expect(css.contains(":where(body>:is(p,ul,ol):not([style],[class],[width])){max-inline-size:72ch"))
         #expect(css.contains("white-space:pre;overflow-x:auto"))
+        #expect(css.contains(":where(a,blockquote,li,p){overflow-wrap:anywhere}"))
+        #expect(css.contains("::highlight(brev-current)"))
         #expect(css.contains("pre code{padding:0;background:transparent;border:0;white-space:inherit}"))
         #expect(style.swiftUILineSpacing > 0)
         #expect(style.backgroundColorHex == nil)
@@ -248,7 +374,7 @@ struct MessageBodyStyleTests {
         ))
         let original = imported
         let style = bodyStyle(family: family, size: size)
-        let displayed = style.nativeAttributedBody(imported)
+        let displayed = try #require(await style.prepareNativeBody(imported))
         try assertNativeTypography(displayed, style: style, original: imported)
 
         for word in ["Regular", "Bold", "Italic", "Both", "Quote"] {
@@ -276,17 +402,17 @@ struct MessageBodyStyleTests {
         #expect(styles[2].bodyPointSize == 30)
         var first: AttributedString?
         for style in styles {
-            let displayed = style.nativeAttributedBody(imported)
+            let displayed = try #require(await style.prepareNativeBody(imported))
             try assertNativeTypography(displayed, style: style, original: imported)
             #expect(withoutFonts(displayed) == withoutFonts(original))
             #expect(imported == original)
             if first == nil { first = displayed }
         }
-        #expect(styles.last?.nativeAttributedBody(imported) == first)
+        #expect(await styles.last?.prepareNativeBody(imported) == first)
     }
 
     @Test("native attributed transform preserves links, paragraphs and mixed or missing font attributes")
-    func nativeAttributedMixedRuns() throws {
+    func nativeAttributedMixedRuns() async throws {
         let text = "Bare Styled Link\n"
         let native = NSMutableAttributedString(string: text)
         let paragraph = NSMutableParagraphStyle()
@@ -302,14 +428,15 @@ struct MessageBodyStyleTests {
         imported.tracking = 2
         let original = imported
         let style = bodyStyle(family: .rounded, size: .large)
-        let displayed = style.nativeAttributedBody(imported)
+        let displayed = try #require(await style.prepareNativeBody(imported))
         try assertNativeTypography(displayed, style: style, original: imported)
         #expect(withoutFonts(displayed) == withoutFonts(imported))
         #expect(imported == original)
 
         let plain = AttributedString("No font attributes")
-        try assertNativeTypography(style.nativeAttributedBody(plain), style: style, original: plain)
-        #expect(style.nativeAttributedBody(AttributedString()).characters.isEmpty)
+        let result = try #require(await style.prepareNativeBody(plain))
+        try assertNativeTypography(result, style: style, original: plain)
+        #expect(await style.prepareNativeBody(AttributedString())?.characters.isEmpty == true)
     }
 
     private func bodyStyle(family: MailboxFontFamily, size: MailboxTextSize, scale: CGFloat = 1) -> MessageBodyStyle {

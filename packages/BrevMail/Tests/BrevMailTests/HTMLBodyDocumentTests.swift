@@ -44,10 +44,82 @@ struct HTMLBodyDocumentTests {
 
     #if os(macOS)
     @MainActor
+    @Test("A pending image does not hide the local message body")
+    func readableBeforeImagesFinish() async throws {
+        final class PendingImage: NSObject, WKURLSchemeHandler {
+            var pending = false
+            func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) { pending = true }
+            func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) { pending = false }
+        }
+        let image = PendingImage()
+        let store = HTMLBodyWebViewStore(scheme: "test-image", handler: image)
+        var ready = false
+        let reader = HTMLBodyWebView(
+            store: store, html: "<p>Read this first</p><img src='test-image://fixture/image.png'>",
+            allowRemoteContent: true, stripTrackingPixels: false, fontFamily: .system, textSize: .medium,
+            renderingMode: .dark, onOpenURL: { _ in }, onDidFinishRendering: { ready = true }
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: reader.frame(width: 480, height: 280)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer {
+            store.webView.stopLoading()
+            window.close()
+        }
+        for _ in 0 ..< 150 where !ready || !image.pending {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(image.pending && store.webView.isLoading)
+        #expect(ready)
+    }
+
+    @Test("HTML recovery keeps paragraphs and strips styles and scripts")
+    func fallbackProse() async {
+        let html = "<style>p { color: red }</style><p>R&amp;D</p><p>Next</p><script>ignored</script>"
+        let fallback = await HTMLBodyDocument.recoveredText(from: html)
+        #expect(fallback.split(separator: "\n") == ["R&D", "Next"])
+    }
+
+    @MainActor
+    @Test("The reader retries one terminated renderer, falls back to cached text and can retry again")
+    func terminatesTwice() async throws {
+        let store = HTMLBodyWebViewStore()
+        var completions = 0
+        let reader = HTMLBodyWebView(
+            store: store, html: "<p>Formatted reply</p>", allowRemoteContent: false, stripTrackingPixels: true,
+            fontFamily: .system, textSize: .medium, renderingMode: .dark, onOpenURL: { _ in },
+            onDidFinishRendering: { completions += 1 }, fallbackText: "Saved reply"
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: reader.frame(width: 480, height: 280)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        func awaitPaint(_ count: Int) async throws {
+            for _ in 0 ..< 150 where completions < count {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            #expect(completions == count)
+        }
+        try await awaitPaint(1)
+        let view = store.webView
+        let delegate = try #require(view.navigationDelegate)
+        delegate.webViewWebContentProcessDidTerminate?(view)
+        try await awaitPaint(2)
+        delegate.webViewWebContentProcessDidTerminate?(view)
+        try await awaitPaint(3)
+        _ = try await MailHostedControl.element(in: window, containing: "Saved reply")
+        let retry = try await MailHostedControl.element(in: window, containing: "Retry", role: .button)
+        #expect(retry.press())
+        try await awaitPaint(4)
+    }
+
+    @MainActor
     @Test("HTML reply history expands for Find without replacing the document")
     func findRevealsQuote() async throws {
         let store = HTMLBodyWebViewStore()
-        let history = String(repeating: "An earlier message. ", count: 40)
+        let history = String(repeating: "An ear<em>lier</em> message. ", count: 40)
         let html = "<p>Original</p><blockquote type='cite' id='history'>\(history)</blockquote>"
         func content(query: String) -> some View {
             HTMLBodyWebView(store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
@@ -72,6 +144,16 @@ struct HTMLBodyDocumentTests {
         try await waitForHistory(hidden: true)
         host.rootView = content(query: "earlier")
         try await waitForHistory(hidden: false)
+        var matches = 0
+        for _ in 0 ..< 100 {
+            let count = try? await store.webView.evaluateJavaScript(
+                "globalThis.brevMatches?.length", in: nil, contentWorld: .defaultClient
+            )
+            matches = count as? Int ?? 0
+            if matches == 40 { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(matches == 40)
         host.rootView = content(query: "")
         try await waitForHistory(hidden: true)
     }

@@ -9902,3 +9902,48 @@ buttons, and package-aware localization.
 - Mac mini, macOS 27.0 and Xcode 27.2. Two Gmail paging regressions failed before correction. All 251 Gmail tests passed. All 145 focused mail tests passed on the isolated mailbox changes, with the package files checked against the staged tree. Inspected paused mailbox renders in both appearances. The synthetic 10,000-step walk took 6.64 ms with an existing index, excluding snapshot construction, events and drawing.
 - Follow-up on #433. Reproduced missing rows and a premature end of history in a second window when another had paged farther through a sparse label. Retain each continuation’s message IDs for the session, reread their current membership and clear the entries when the session or snapshot changes. The new regression failed on `67722d58` and all 252 Gmail tests passed with the correction. Strict lint and formatting passed again.
 - Strict lint, format, privacy audit, iOS snapshot inventory and whitespace checks passed. Updated architecture, provider, sync and inbox notes. Existing Gmail endpoints and consent apply. No live accounts, device runs or end-to-end latency measurements. Review before the dependent reader and compose changes.
+
+## 2026-12-12 — Agent — Reader and compose continuity after #433
+
+- Added one automatic recovery attempt for the active WebKit document, a local text fallback with Retry, and early text display for slow remote images. Updated typography and loading layout, Focus Reading dismissal, Reduce Motion and contrast. Long quote segmentation and run formatting are cancellable. Platform font lookup stays on the main actor in short batches.
+- Find in Message counts matches across segments and supports wrapped navigation, highlighting and scrolling through quoted content. Compose avoids restyling unchanged runs and prepares file and Photos previews asynchronously. Imports validate the active editor and selection before insertion and guard explicit Save and Send.
+- Reproduced unnecessary quote styling and an intermittent lost attachment after native Undo during autosave. AppKit could restore text storage before publishing the edit to SwiftUI. Observe Undo and Redo on the editing window’s manager and verify restoration through draft reopening.
+- Mac mini, macOS 27.0 with Xcode 27.2. All 455 focused BrevMail tests in 45 suites passed, including hosted Find controls in a narrow window, scrolling, light and dark snapshots, real WebKit, compose, draft and mailbox regressions. The tested package changes matched the working files by hash. BrevMail built for arm64 and x86_64 iOS Simulator. Strict lint, formatting, privacy audit, snapshot inventory and whitespace checks passed.
+- Review after #433. Updated the reader and compose design notes. No changes to setup, external calls, privacy settings, distribution or QA procedures. No live mailbox, physical device or end-to-end latency run.
+
+## 2026-12-12 — Agent — PR #434 integration checks
+
+- Merged #433 at `b3af6625` after 25 checks passed. Retargeted #434 to main and confirmed the rebased tree matched `53d62234` before making the CI fixes.
+- On iOS, restore missing rich text colors when the text already matches its binding and reapply quote styling. The original light–dark–light test had failed on the first foreground color assertion. The macOS reader check now drives the field delegate in its offscreen window. The count, navigation, layout and snapshot assertions are unchanged. The recording validator had accepted all 27 images.
+- A separate S/MIME fixture failed to yield an identity. Use in-memory imports in both test suites on macOS 15 and later. The exact cause of the empty result was inconclusive. Production certificate handling is unchanged.
+- Mac mini, macOS 27.0 and Xcode 27.2. All 36 focused macOS tests passed, as did a second run of the three hosted controls. All 30 BrevCrypto tests passed twice. The five iOS appearance tests passed on the iPhone 17 Pro simulator running iOS 27.2 in Debug. Strict lint, formatting, privacy audit, iOS snapshot inventory and whitespace checks passed. CI covers the Release simulator configuration and macOS 26 renderer. No changes to external services, setup, baselines or design contracts.
+
+## 2026-12-12 — Agent — PR #434 hosted Find count
+
+- Run 48951345088 accepted all 27 image recordings. The earlier macOS 26 verification step timed out locating “1 of 8” after the fixture simulated a field edit. The log does not establish whether input, layout or accessibility delivery stalled.
+- Render the localized position as one unbroken label. Start the fixture with a known query and verify its value in the native field. Keep the live search, geometry checks, accessible next and previous actions and workspace restoration. Only the first asynchronous count gets a longer deadline. The app still starts with an empty query.
+- All 55 focused tests across five suites passed on the Mac mini running macOS 27.0 with Xcode 27.2, including hosted controls, snapshots and WebKit. Formatting, strict lint, iOS baseline inventory and whitespace checks passed. CI covers macOS 26. No reference images, architecture, privacy or release procedures changed.
+
+## 2026-12-12 — Agent — PR #434 Find result accessibility
+
+- Run 48952946143 on macOS 26 verified the native query value but could not locate the first count even with a 25-second deadline. All 27 image recordings were accepted. The same 24 verification tests passed before the change on macOS 27, so the exact macOS 26 cause remains unconfirmed.
+- Expose the count as a single, explicitly labelled accessibility element and disable autocorrection in the search field. Exercise the reader inside a scroll view, wait for the actual search results before querying accessibility, and assert the body and quoted match counts separately. Preserve the navigation, positioning and dismissal checks. Removed the longer accessibility timeout.
+- The full 24-test verification set passed again on the Mac mini using Xcode 27.2 with the workflow’s English locale and serial test settings. Formatting, strict lint, iOS baseline inventory and whitespace checks passed. The macOS 26 check remains with CI. No workflow, baseline, privacy or architecture changes.
+
+## 2026-12-12 — Agent — PR #434 ordered Find results
+
+- Run 48954534244 accepted all 27 recordings on macOS 26. The reader showed the query but reported no search sections where the test expected zero body hits and eight quoted hits.
+- Moved query handling to the reader and publish one ordered result for plain text and quoted sections outside the selectable text. Added a hosted test that changes the query and checks replacement counts across four sections. Kept the accessibility and navigation assertions.
+- All 72 focused tests across seven suites passed on the Mac mini with Xcode 27.2 and macOS 27.0, including the image verification tests. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI covers macOS 26 and iOS. No changes to workflows, baselines or privacy boundaries.
+
+## 2026-12-12 — Agent — PR #434 hosted Find display
+
+- In run 48956116442 the macOS 26 host published a pending group but no completed counts before the deadline. All 27 recording assertions were expected.
+- Give the three hosted Find tests a display pass on screen without requesting keyboard focus. Previously their windows were positioned 4,000 points off screen. Preserve the timeouts, accessibility, ordered result and scrolling assertions.
+- All 72 focused tests passed on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS reference inventory and whitespace checks passed. Only CI has the macOS 26 environment needed to confirm the fix. No app, baseline or workflow changes.
+
+## 2026-12-12 — Agent — PR #434 short plain-text Find
+
+- On macOS 26 run 48957468167 still observed only a pending group in a visible window. All 27 recording assertions were accepted. Window placement alone did not resolve the failure.
+- Compute the first result with the body for plain messages up to 512 UTF-8 bytes and queries up to 128 bytes. Retain one result per reader to keep navigation stable. Longer searches and rich text retain cancellable background matching.
+- The short-query test observed pending results for both queries before the fix. Both short and larger query replacement cases passed afterward along with all 72 focused tests in seven suites on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI must verify macOS 26. No changes to snapshots, workflows, privacy or architecture.

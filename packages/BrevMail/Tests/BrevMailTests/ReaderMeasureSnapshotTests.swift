@@ -83,17 +83,24 @@ struct ReaderMeasureSnapshotTests {
                                              renderingMode: .dark, bodyInsetPoints: 0)
         let text = "Your order is on its way.\n\nDelivery is scheduled for Monday.\n\n"
             + String(repeating: "> An earlier reply in the conversation.\n", count: 8)
-        let view = PlainReaderBody(text: text, revision: 1, style: style)
-            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(ReaderTools(navigation: navigation))
-            .frame(width: 460, height: 400)
-            .background(BrevTheme.brevMonoDark.bgPrimary.color)
-            .brevTheme(.brevMonoDark).environment(\.colorScheme, .dark)
+        var reported: [ReaderMatchGroup] = []
+        let view = ScrollView {
+            PlainReaderBody(text: text, revision: 1, style: style)
+                .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onPreferenceChange(ReaderMatchPreference.self) { reported = $0 }
+        .modifier(ReaderTools(navigation: navigation, initialQuery: "earlier"))
+        .frame(width: 460, height: 400)
+        .background(BrevTheme.brevMonoDark.bgPrimary.color)
+        .brevTheme(.brevMonoDark).environment(\.colorScheme, .dark)
         let host = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
-        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
-        window.orderBack(nil)
+        // Find depends on SwiftUI appearance tasks. Give the host a display
+        // pass on screen without making the test window key.
+        window.center()
+        window.orderFront(nil)
+        window.display()
         defer { window.close() }
         let reveal = try await MailHostedControl.element(in: window, containing: "Show quoted text", role: .button)
         #expect(reveal.press())
@@ -103,6 +110,32 @@ struct ReaderMeasureSnapshotTests {
         #expect(find.press())
         let done = try await MailHostedControl.element(in: window, containing: "Done", role: .button)
         #expect(navigation.isFindingInMessage)
+        // Seed the same state the field edits. A non-key test window
+        // cannot reliably dispatch field-editor events on macOS 26.
+        func findField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { findField(in: $0) }.first
+        }
+        let field = try #require(findField(in: host.view))
+        #expect(field.stringValue == "earlier")
+        // Let the reader finish unfolding and matching before walking the
+        // accessibility tree. Check the body and the toolbar independently.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ReaderMatchList(query: "earlier", groups: reported) == nil, ContinuousClock.now < deadline {
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try #require(reported.map(\.count) == [0, 8])
+        let next = try await MailHostedControl.element(in: window, containing: "Next match", role: .button)
+        let previous = try await MailHostedControl.element(in: window, containing: "Previous match", role: .button)
+        let count = try await MailHostedControl.element(in: window, containing: "1 of 8")
+        #expect(count.frame.maxX <= previous.frame.minX)
+        #expect(previous.frame.maxX <= next.frame.minX)
+        #expect(next.press())
+        _ = try await MailHostedControl.element(in: window, containing: "2 of 8")
+        #expect(previous.press())
+        _ = try await MailHostedControl.element(in: window, containing: "1 of 8")
         #expect(done.press())
         let exit = try await MailHostedControl.element(in: window, containing: "Exit Focus Reading", role: .button)
         #expect(exit.press())

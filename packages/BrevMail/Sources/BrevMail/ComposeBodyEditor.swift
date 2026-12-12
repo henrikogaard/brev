@@ -614,12 +614,15 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         context.coordinator.isUpdatingFromSwiftUI = true
         textView.isEditable = isEnabled
         let shouldUseRichText = bodyFormat == .richTextHTML
-        if textView.isRichText != shouldUseRichText {
-            textView.isRichText = shouldUseRichText
-        }
-        applyAppearance(to: scrollView, textView: textView)
+        let coordinator = context.coordinator
+        let formatChanged = textView.isRichText != shouldUseRichText
+        let restyle = formatChanged || coordinator.appearance != appearance
+            || coordinator.fontFamily != fontFamily || coordinator.textSize != textSize
+        let quoteChanged = coordinator.quoteProtection != quoteProtection
+        if formatChanged { textView.isRichText = shouldUseRichText }
         applyTextChecking(to: textView)
-        if !(textView.string as NSString).isEqual(to: text) {
+        let replaced = !(textView.string as NSString).isEqual(to: text)
+        if replaced {
             let previousSelection = textView.selectedRange()
             if shouldUseRichText, let storage = textView.textStorage, storage.length > 0 {
                 updateAttributedEditorText(text, storage: storage)
@@ -644,8 +647,17 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             }
             context.coordinator.updateSelection(from: textView)
         }
+        // Native edits already carry their run attributes. Repainting every
+        // run on a selection or binding update invalidates the entire layout.
+        // An attributed replacement (e.g. a restored draft) can have
+        // identical characters but no theme attributes yet.
+        let needsColors = shouldUseRichText && (textView.textStorage?.length ?? 0) > 0
+            && textView.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) == nil
+        if restyle || replaced || needsColors {
+            applyAppearance(to: scrollView, textView: textView)
+        }
         if shouldUseRichText {
-            context.coordinator.publishRichHTML(from: textView)
+            if replaced || formatChanged { coordinator.publishRichHTML(from: textView) }
         } else if richHTML != nil {
             richHTML = nil
         }
@@ -661,7 +673,17 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         context.coordinator.attachHTMLPublicationFlushBox(htmlPublicationFlushBox)
         textView.onDropFileURLs = onDropFileURLs
         textView.onFileDragTargetChanged = onFileDragTargetChanged
-        applyQuoteStyling(to: textView)
+        if restyle || quoteChanged || replaced || needsColors {
+            applyQuoteStyling(to: textView)
+        } else if let quoteProtection, let storage = textView.textStorage {
+            let range = ComposeQuoteEditGuard.protectedRange(in: storage.mutableString, protection: quoteProtection)
+            if let previous = textView.quoteBarRange, previous.length == range?.length {
+                // TextKit moves the protected attributes with their text.
+                if previous != range { textView.quoteBarRange = range }
+            } else if textView.quoteBarRange != range {
+                applyQuoteStyling(to: textView)
+            }
+        }
         if let focusRequest,
            focusRequest.id != context.coordinator.lastHandledFocusRequestID {
             context.coordinator.lastHandledFocusRequestID = focusRequest.id
@@ -902,10 +924,38 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             )
         }
 
+        private weak var observedUndoManager: UndoManager?
+
+        private func observeUndo(_ manager: UndoManager?) {
+            guard manager !== observedUndoManager else { return }
+            observedUndoManager = manager
+            let center = NotificationCenter.default
+            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                center.removeObserver(self, name: name, object: nil)
+                if let manager {
+                    center.addObserver(self, selector: #selector(historyChanged), name: name, object: manager)
+                }
+            }
+        }
+
+        // AppKit can restore an attachment before it delivers textDidChange.
+        // Publish now so a pending SwiftUI render cannot overwrite the undo.
+        @objc private func historyChanged() {
+            guard let textView, !isUpdatingFromSwiftUI, textView.undoManager === observedUndoManager,
+                  textView.string != text else { return }
+            publishEdit(from: textView)
+        }
+
         func textDidChange(_ notification: Notification) {
             guard !isUpdatingFromSwiftUI, let textView = notification.object as? NSTextView else {
                 return
             }
+            // The window's undo manager may not exist until the first edit.
+            observeUndo(textView.undoManager)
+            publishEdit(from: textView)
+        }
+
+        private func publishEdit(from textView: NSTextView) {
             text = textView.string
             publishRichHTML(from: textView)
             updateSelection(from: textView)
@@ -1668,14 +1718,32 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
 
             guard panel.runModal() == .OK, let url = panel.url else { return }
 
-            guard let data = try? Data(contentsOf: url) else { return }
-
-            guard let sniffedMIME = ComposeInlineImageData.mimeType(for: data) else {
-                onInlineImageRejected?(ComposeInlineImagePolicy.unsupportedFormatMessage)
-                return
+            guard let editor = textView, let registry = inlineImageRegistry,
+                  let request = registry.beginImport() else { return }
+            let originalSelection = editor.selectedRange()
+            let originalText = editor.string
+            Task { @MainActor [weak self, weak editor] in
+                defer { registry.finishImport(request) }
+                do {
+                    let image = try await ComposeImageImport.read(url)
+                    guard let self, let editor, textView === editor, editor.isEditable,
+                          registry.pendingImport == request, inlineImageRegistry === registry else { return }
+                    // A slow cloud file must never replace a newer selection.
+                    guard editor.selectedRange() == originalSelection, editor.string == originalText else {
+                        onInlineImageRejected?(String(
+                            localized: "The selection changed. Insert the image again.",
+                            bundle: .module
+                        ))
+                        return
+                    }
+                    insertInlineImage(data: image.data, mimeType: image.mimeType, preview: image.preview)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard registry.pendingImport == request else { return }
+                    self?.onInlineImageRejected?(error.localizedDescription)
+                }
             }
-
-            insertInlineImage(data: data, mimeType: sniffedMIME)
         }
 
         /// Stages `data` via the registry, builds an `NSTextAttachment`, tags it with
@@ -1685,7 +1753,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         /// Returns `true` if the image was successfully staged and inserted, `false`
         /// if validation (type / size) rejected it.
         @discardableResult
-        func insertInlineImage(data: Data, mimeType: String) -> Bool {
+        func insertInlineImage(data: Data, mimeType: String, preview: CGImage? = nil) -> Bool {
             guard let textView,
                   textView.isRichText,
                   let textStorage = textView.textStorage,
@@ -1717,9 +1785,8 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
                 return false
             }
 
-            // Build the attachment with the raw image data and fit wide images to editor width.
             let attachment = NSTextAttachment()
-            if let image = NSImage(data: data) {
+            if let image = preview.map({ NSImage(cgImage: $0, size: .zero) }) ?? NSImage(data: data) {
                 attachment.image = image
                 let maxWidth = max(textView.textContainer?.containerSize.width ?? 520, 240)
                 if image.size.width > maxWidth, image.size.width > 0 {
@@ -1878,6 +1945,11 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
     func updateUIView(_ textView: UITextView, context: Context) {
         textView.isEditable = isEnabled
         context.coordinator.isUpdatingFromSwiftUI = true
+        let coordinator = context.coordinator
+        let formatChanged = coordinator.isRichText != isRichText
+        let restyle = formatChanged || coordinator.appearance != appearance
+            || coordinator.fontFamily != fontFamily || coordinator.textSize != textSize
+        let quoteChanged = coordinator.quoteProtection != quoteProtection
         context.coordinator.isRichText = isRichText
         context.coordinator.quoteProtection = quoteProtection
         context.coordinator.inlineImageRegistry = inlineImageRegistry
@@ -1893,7 +1965,8 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             composeTextView.isRichTextMode = isRichText
         }
         textView.allowsEditingTextAttributes = isRichText
-        if !((textView.text ?? "") as NSString).isEqual(to: text) {
+        let replaced = !((textView.text ?? "") as NSString).isEqual(to: text)
+        if replaced {
             if isRichText, textView.textStorage.length > 0 {
                 updateAttributedEditorText(text, storage: textView.textStorage)
             } else {
@@ -1902,17 +1975,23 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             context.coordinator.updateSelection(from: textView, deferringStateWrite: true)
         }
         if isRichText {
-            context.coordinator.publishRichHTML(from: textView)
+            if replaced || formatChanged { coordinator.publishRichHTML(from: textView) }
         } else if richHTML != nil {
             // A binding write during a view update; hop to the next turn.
             let richHTMLBinding = $richHTML
             DispatchQueue.main.async { richHTMLBinding.wrappedValue = nil }
         }
-        if let composeTextView = textView as? ComposeBodyTextView {
-            context.coordinator.applyAppearance(to: composeTextView)
+        // A rich replacement can already match the binding while its runs
+        // still lack the editor's colors. Keep selection-only updates cheap.
+        let needsColors = isRichText && textView.textStorage.length > 0
+            && textView.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) == nil
+        if restyle || replaced || needsColors, let composeTextView = textView as? ComposeBodyTextView {
+            coordinator.applyAppearance(to: composeTextView)
         }
         applyTextChecking(to: textView)
-        context.coordinator.applyQuoteStyling(to: textView)
+        if restyle || replaced || needsColors || quoteChanged || coordinator.quoteLengthChanged(in: textView) {
+            coordinator.applyQuoteStyling(to: textView)
+        }
         context.coordinator.isUpdatingFromSwiftUI = false
         if let focusRequest, focusRequest.id != context.coordinator.handledFocusRequestID {
             context.coordinator.handledFocusRequestID = focusRequest.id
@@ -1937,6 +2016,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
         @Binding private var selection: ComposeBodyTextSelection?
         @Binding private var insertionPoint: ComposeBodyInsertionPoint?
         weak var textView: UITextView?
+        var imageSelection: NSRange? { textView?.selectedRange }
         weak var targetBox: ComposeIOSRichTextTargetBox?
         var isUpdatingFromSwiftUI = false
         /// The newest `ComposeBodyFocusRequest.id` already acted on.
@@ -2068,13 +2148,24 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
 
         /// Mutes the read-only quoted-original region so the quote reads as a
         /// quote block instead of blending into the reply text.
+        private var styledQuoteLength: Int?
+
+        func quoteLengthChanged(in textView: UITextView) -> Bool {
+            guard let quoteProtection else { return false }
+            return styledQuoteLength != ComposeQuoteEditGuard.protectedRange(
+                in: textView.textStorage.mutableString, protection: quoteProtection
+            )?.length
+        }
+
         func applyQuoteStyling(to textView: UITextView) {
+            styledQuoteLength = nil
             guard let quoteProtection,
                   let protected = ComposeQuoteEditGuard.protectedRange(
                       in: textView.textStorage.string as NSString,
                       protection: quoteProtection
                   ),
                   protected.length > 0 else { return }
+            styledQuoteLength = protected.length
             let theme = appearance.resolvedEditorTheme(for: textView.traitCollection)
             textView.textStorage.addAttribute(
                 .foregroundColor,
@@ -2707,7 +2798,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
         }
 
         @discardableResult
-        func insertInlineImage(data: Data, mimeType: String) -> Bool {
+        func insertInlineImage(data: Data, mimeType: String, preview: CGImage?) -> Bool {
             guard isRichText,
                   let textView,
                   let registry = inlineImageRegistry else {
@@ -2727,7 +2818,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 onInlineImageRejected?(ComposeInlineImagePolicy.sizeLimitExceededMessage)
                 return false
             }
-            guard let image = UIImage(data: data),
+            guard let image = preview.map({ UIImage(cgImage: $0) }) ?? UIImage(data: data),
                   let staged = registry.stage(
                       data: data,
                       mimeType: normalizedMIME,
@@ -2920,7 +3011,10 @@ final class ComposeBodyTextView: UITextView {
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ComposeBodyTextView, _) in
+        registerForTraitChanges([
+            UITraitUserInterfaceStyle.self,
+            UITraitPreferredContentSizeCategory.self
+        ]) { (self: ComposeBodyTextView, _) in
             self.onUserInterfaceStyleDidChange?()
         }
     }
