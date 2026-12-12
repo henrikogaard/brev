@@ -284,6 +284,88 @@ struct ProactiveAssistantEngineTests {
         let summary = briefing.deterministicFactSummary(waitingOnYouCount: 0, youreWaitingOnCount: 0)
         #expect(!summary.contains("Calendar overlaps today"))
         #expect(!summary.contains("Duplicate calendar bookings today"))
+
+        // Tomorrow-only incoming invite colliding with a daily recurring meeting must neither
+        // appear in Today's inviteCollisions nor mark Today's occurrence with hasConflict == true;
+        // tasks due at exactly tomorrow 00:00 (dayEnd) must be excluded by the half-open day bound.
+        let dayEnd = dayStart.addingTimeInterval(86400)
+        let dailyStandup = PIMEvent(
+            id: "daily-standup",
+            sourceID: "s1",
+            collectionID: "work",
+            providerItemKey: "daily-standup",
+            summary: "Daily Standup",
+            start: dayStart.addingTimeInterval(15 * 3600),
+            end: dayStart.addingTimeInterval(16 * 3600),
+            recurrenceDescriptor: PIMRecurrenceDescriptor(
+                rrules: ["FREQ=DAILY;COUNT=4"],
+                startBasis: .zoned("UTC")
+            )
+        )
+        let tomorrowInvite = ICSParser.ParsedEvent(
+            uid: "tom-invite-1",
+            summary: "Tomorrow Client Call",
+            description: nil,
+            location: nil,
+            start: dayEnd.addingTimeInterval(15.25 * 3600),
+            end: dayEnd.addingTimeInterval(16 * 3600),
+            isAllDay: false,
+            organizer: nil,
+            attendees: []
+        )
+        let inviteHeader = Self.header(
+            "m-tom-invite",
+            fromName: "Client",
+            fromEmail: "client@example.com",
+            subject: "Invitation: Tomorrow Client Call",
+            minutesAgo: 5
+        )
+        let taskDueTodayLastSecond = PIMTask(
+            id: "t-today-end",
+            sourceID: "s1",
+            collectionID: "tasks-work",
+            providerItemKey: "t-today-end",
+            title: "Finish today's checklist",
+            due: dayEnd.addingTimeInterval(-1),
+            status: .needsAction
+        )
+        let taskDueTomorrowMidnight = PIMTask(
+            id: "t-tomorrow-midnight",
+            sourceID: "s1",
+            collectionID: "tasks-work",
+            providerItemKey: "t-tomorrow-midnight",
+            title: "Tomorrow midnight task",
+            due: dayEnd,
+            status: .needsAction
+        )
+        let recurringSnapshot = MailboxToolCalendarSnapshot(
+            events: [dailyStandup],
+            tasks: [taskDueTodayLastSecond, taskDueTomorrowMidnight],
+            calendarNamesByCollectionID: ["work": "Work"],
+            taskListNamesByCollectionID: ["tasks-work": "Work Tasks"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let recurringBriefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [],
+            calendarSnapshot: recurringSnapshot,
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: Self.now,
+            calendar: Self.utcCalendar,
+            incomingInvites: [
+                ProactiveIncomingInvite(
+                    sourceID: Self.source,
+                    header: inviteHeader,
+                    parsedEvent: tomorrowInvite
+                )
+            ],
+            classify: { _, _ in .primary }
+        )
+        #expect(recurringBriefing.schedule.inviteCollisions.isEmpty)
+        #expect(recurringBriefing.schedule.todayEvents.count == 1)
+        #expect(recurringBriefing.schedule.todayEvents.first?.hasConflict == false)
+        #expect(recurringBriefing.schedule.dueTasks.map(\.id) == ["t-today-end"])
     }
 
     @Test("prioritizes VIPs and AgentMemoryStore key people ahead of ordinary senders and surfaces active memory highlights")

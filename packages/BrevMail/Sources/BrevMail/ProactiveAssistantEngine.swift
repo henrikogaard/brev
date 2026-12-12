@@ -530,12 +530,18 @@ public enum ProactiveAssistantEngine {
         }
         var inviteCollisions: [ProactiveInviteCollisionItem] = []
         for invite in incomingInvites {
-            guard let inviteEnd = invite.parsedEvent.end, inviteEnd > now else { continue }
+            guard let inviteStart = invite.parsedEvent.start,
+                  let inviteEnd = invite.parsedEvent.end,
+                  inviteStart < dayInterval.end,
+                  inviteEnd > now
+            else { continue }
             let hits = CalendarConflictAnalyzer.inviteCollisions(
                 for: invite.parsedEvent,
                 against: calendarSnapshot.events,
                 userEmails: calendarSnapshot.userEmails
-            )
+            ).filter {
+                $0.overlapInterval.start < dayInterval.end && $0.overlapInterval.end > dayInterval.start
+            }
             let title = invite.parsedEvent.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedTitle = (title?.isEmpty == false ? title : nil) ?? invite.header.subject
             for hit in hits {
@@ -553,9 +559,9 @@ public enum ProactiveAssistantEngine {
             }
             return lhs.id < rhs.id
         }
-        let conflictingEventIDs = Set(
-            conflicts.flatMap { [$0.primary.event.id, $0.secondary.event.id] }
-                + inviteCollisions.map(\.collision.occurrence.event.id)
+        let conflictingOccurrenceIDs = Set(
+            conflicts.flatMap { [$0.primary.id, $0.secondary.id] }
+                + inviteCollisions.map(\.collision.occurrence.id)
         )
 
         let todayItems: [ProactiveScheduleItem] = report.occurrences
@@ -575,7 +581,7 @@ public enum ProactiveAssistantEngine {
                     end: end,
                     isAllDay: occ.event.isAllDay,
                     location: occ.event.location,
-                    hasConflict: conflictingEventIDs.contains(occ.event.id)
+                    hasConflict: conflictingOccurrenceIDs.contains(occ.id)
                 )
             }
             .sorted { lhs, rhs in
@@ -587,7 +593,7 @@ public enum ProactiveAssistantEngine {
         let dueTasks: [ProactiveTaskItem] = calendarSnapshot.tasks
             .filter { task in
                 guard task.status != .completed, task.status != .cancelled, let due = task.due else { return false }
-                return due <= dayEnd
+                return due < dayEnd
             }
             .sorted { lhs, rhs in
                 let lhsDue = lhs.due ?? .distantFuture
