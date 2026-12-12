@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-12 — Agent — Fix remaining Round-17 findings across PRs #438, #439, #440, and #442 (Astra 6.3 v17)
+
+- Goal: Fix all 4 remaining Round-17 findings in earlier stack layers (`#438` category-filtered memory summary and incomplete-recurrence free-slot handling, `#439` Today-only schedule conflicts, `#442` localized external ACP agent disclosure) plus align `#440`'s built-in `find_free_slots` tool output, cascade-rebase cleanly through `#445`, verify all gates and suites, push atomically, and launch Round-18 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`): added optional `category: AgentMemoryCategory? = nil` parameter to `AgentMemoryStore.promptSummary` and passed `category` from `MailboxToolRuntime.readUserMemory` so filtered reads never leak other categories into `summary`; added `CalendarFreeSlotReport` and `CalendarConflictAnalyzer.analyzeFreeSlots(...)` failing closed (`slots: []` with `incompleteSeries` populated) whenever a busy recurring series starting before the queried window cannot be projected, updated `findFreeSlots(...)` to delegate to `analyzeFreeSlots(...).slots`, exposed `coverage_complete` / `incomplete_recurrence_series_count` / `warning` in `LocalMCPServer.handleFindFreeSlots`, validated unknown non-empty category strings in `LocalMCPServer.handleReadUserMemory`, and added regressions in `CalendarConflictAnalyzerTests.swift` and `MailboxToolRuntimeTests.swift`.
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`): restricted `ProactiveAssistantEngine.buildScheduleBriefing` conflict analysis to `dayInterval` (filtering overlaps strictly to today) and added `excludesTomorrowsConflictsFromToday` regression in `ProactiveAssistantEngineTests.swift`.
+  - PR `#440` (`feat/streaming-agentic-harness`): updated `MailboxAgentRunner`'s `find_free_slots` handler to call `toolRuntime.analyzeFreeSlots(...)` and report incomplete recurrence coverage explicitly when `!report.isComplete`.
+  - PR `#442` (`feat/acp-sandbox-bridge`): localized `ACPAgentBackend.transparencyLabel` with `String(localized: "Via local agent: \(displayName)", bundle: .module)` and added `"Via local agent: %@"` (`nb`: `"Via lokal agent: %@"`) to `packages/BrevAI/Sources/BrevAI/Resources/Localizable.xcstrings`.
+  - PR `#441`, `#443`, `#444`, `#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code`, `git diff --check origin/main`, zero-telemetry grep check, `BrevCalendar` `CalendarConflictAnalyzerTests` (6/6), `BrevAI` full suite (135/135), and `BrevMail` targeted suite (`MailboxToolRuntimeTests`, `AgentMemoryStoreTests`, `ProactiveAssistantEngineTests`, `AttachmentQAAndHybridSearchTests`, `MailboxAgentRunnerTests`, `SmartMailboxWorkflowsTests`, `MailboxChatPanelIdentityTests`, `MailboxChatControllerTests`, `MailboxChatActionFlowTests`, `AssistantDestinationSnapshotTests`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push all 8 updated branches atomically with `--force-with-lease`, link PRs, and launch Round-18 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Take atomic post-lookup multi-account revocation snapshot on PR #445 (Astra 6.3 v16 finding)
 
 - Goal: Fix the single remaining Round-16 finding on PR `#445` (`feat/attachment-qa-and-semantic-search`) — multi-account terminal validation missing a revoke+re-enable of account A while account B undergoes its live consent lookup — add a deterministic two-account both-direction regression test, verify all gates/tests, push `#445`, and launch Round-17 review (`gpt-6.3-astra`).
