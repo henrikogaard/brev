@@ -134,7 +134,7 @@ struct ScheduleSendSheet: View {
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(option.title)
+                    Text(option.title(now: now(), calendar: calendar))
                         .brevFont(.body)
                         .foregroundStyle(theme.textPrimary.color)
                     if let resolved = optionSubtitle(option) {
@@ -222,7 +222,7 @@ struct ScheduleSendSheet: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 22)
                     .accessibilityHidden(true)
-                Text(option.title)
+                Text(option.title(now: now(), calendar: calendar))
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer(minLength: BrevSpacing.sm)
@@ -244,7 +244,7 @@ struct ScheduleSendSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(option.title)
+        .accessibilityLabel(option.title(now: now(), calendar: calendar))
         .accessibilityAddTraits(selectedOption == option ? .isSelected : [])
     }
 

@@ -26,7 +26,8 @@ struct MailSearchStatusSnapshotTests {
     func compactOptions() {
         let options = MailSearchOptionsBar(execution: .constant(.cacheThenServer),
                                            availableExecutions: [.cacheOnly, .cacheThenServer, .serverOnly],
-                                           folderScope: .constant(false), fieldScope: .constant(.all))
+                                           folderScope: .constant(false), fieldScope: .constant(.all),
+                                           resultCount: 12)
             .brevTheme(.brevMonoLight)
         let naturalHost = NSHostingView(rootView: options)
         naturalHost.frame = CGRect(x: 0, y: 0, width: 320, height: 80)

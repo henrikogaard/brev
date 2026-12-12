@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On Mac, right-click an expanded thread’s reply to act on that specific message. Double-click to open it in a separate window. Search now groups scope, match count and Filters together, including in narrow columns.
+- Schedule Send labels the next 8 PM correctly after 8 PM has passed. The confirmation button now uses the Norwegian translation.
 - Mac search has a taller field and a short prompt that matches the search scope. Hover over the field for an example query.
 - Inbox headings show the active mailbox and unread count. Mac keeps the profile switcher, aligns Quick Reply with the message and marks attachments in sender history. iPhone and unfolded Duo keep more of the list readable above Compose.
 - Retry a message that failed to load without closing the conversation. Manual setup shows the full server name and resolved username, with the template still available to edit. The offline demo previews settings and skips the disabled password field when you press Return.

@@ -45,14 +45,26 @@ struct ScheduleSendDateResolverTests {
         #expect(result == now.addingTimeInterval(60 * 60))
     }
 
+    @Test("The Schedule button has a Norwegian confirmation label")
+    func scheduleConfirmation() throws {
+        let catalog = try LocalizationCatalogTestSupport.loadCatalogStrings()
+        let entry = try #require(catalog["Schedule"] as? [String: Any])
+        let languages = try #require(entry["localizations"] as? [String: Any])
+        let nb = try #require(languages["nb"] as? [String: Any])
+        #expect((nb["stringUnit"] as? [String: Any])?["value"] as? String == "Planlegg")
+    }
+
     @Test("tonight eight returns later of today 8pm or tomorrow 8pm")
     func tonightEightRespectsTimeOfDay() {
         let morning = Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 8))!
         let morningResult = ScheduleSendDateResolver.date(for: .tonightEight, now: morning, calendar: Self.utc)
+        let option = ScheduleSendDateResolver.Option.tonightEight
+        #expect(option.title(now: morning, calendar: Self.utc) == "Tonight 8:00 PM")
         #expect(morningResult == Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 20, minute: 0)))
 
         let lateEvening = Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 22))!
         let lateResult = ScheduleSendDateResolver.date(for: .tonightEight, now: lateEvening, calendar: Self.utc)
+        #expect(option.title(now: lateEvening, calendar: Self.utc) == "Tomorrow 8:00 PM")
         #expect(lateResult == Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 9, hour: 20, minute: 0)))
     }
 

@@ -515,7 +515,9 @@ struct ThreadInlineChildRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction { onSelect() }
     }
 
     /// Relative label via the shared list formatter instead of SwiftUI's
