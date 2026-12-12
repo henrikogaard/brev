@@ -10032,3 +10032,10 @@ buttons, and package-aware localization.
 - Local macOS 27.2.1 and Xcode 27.2. Built and inspected the isolated Mac inbox, light/dark Settings with two mailbox switches, iPhone 18 Pro and unfolded Duo in both orientations. Verified the manual Outlook path in Norwegian. Passed 346 Mail, 594 Settings and 23 focused iOS tests, format, strict lint, iOS snapshot metadata and diff checks.
 - The broader iOS 27.2 run had 18 image mismatches. An independent build of ad9a528f produced the identical 18 images byte for byte on the same simulator. Preserved iOS references because 27.0 was unavailable. Reviewed 11 applicable macOS 26 captures from 6368aba7. Fresh macOS 26 checks, including two thread rows changed by main, still require CI.
 - Feature parity remains an acceptance gate. The locked screen prevented a fresh desktop accessibility walkthrough. No live sign-in, delivery, physical device or exhaustive theme and VoiceOver pass. No privacy, storage, release or architectural changes.
+
+## 2026-12-12 — Agent — PR #446 macOS 26 rows and preview keyboard
+
+- Reviewed both thread rows from macOS 26 run 49001340594 at 4202db3a. The updated 320×112 and 280×100 images matched the independent failing verification captures pixel for pixel in sRGB. Preserved per-branch styling and strict comparisons.
+- Offline setup now skips the disabled password field after discovery and when selecting the Google fallback. The display name field finishes input in a preview and still advances to an editable password in live setup.
+- Xcode 27.2 on iPhone 18 Pro Simulator reproduced the incorrect Next key only in preview. Both keyboard tests passed after the fix, including both capability cases. Passed 89 focused Mail tests on macOS 27.2.1, strict lint, format, iOS snapshot metadata and diff checks.
+- The macOS 26 comparison requires its CI runner. No live sign-in or delivery was needed. No provider, storage, theme or profile-switching changes.

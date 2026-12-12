@@ -324,10 +324,8 @@ public struct IMAPAccountSetupSheet: View {
                 setupField(String(localized: "Display name (optional)", bundle: .module)) {
                     TextField(String(localized: "Name shown on the account", bundle: .module), text: $displayName)
                         .focused($focusedField, equals: .displayName)
-                        .submitLabel(showsPasswordField ? .next : .done)
-                        .onSubmit {
-                            if showsPasswordField { focusedField = .password }
-                        }
+                        .submitLabel(passwordFocus == nil ? .done : .next)
+                        .onSubmit { focusedField = passwordFocus }
                 }
 
                 if showsPasswordField {
@@ -1036,6 +1034,11 @@ public struct IMAPAccountSetupSheet: View {
         )
     }
 
+    // The offline preview shows the credential row but never accepts input there.
+    private var passwordFocus: Field? {
+        showsPasswordField && !isSettingsPreview ? .password : nil
+    }
+
     private var showsAccountDetails: Bool {
         IMAPAccountSetupPresentation.showsAccountDetails(
             path: setupPath,
@@ -1267,7 +1270,7 @@ public struct IMAPAccountSetupSheet: View {
                 if focusPasswordOnSuccess, showsPasswordField {
                     // The password field mounts on the next render pass.
                     await Task.yield()
-                    focusedField = .password
+                    focusedField = passwordFocus ?? .displayName
                 }
             } catch {
                 applyDiscovery(
@@ -1334,7 +1337,7 @@ public struct IMAPAccountSetupSheet: View {
     private func useGoogleAppPassword() {
         incomingAuthentication = .appPassword
         outgoingAuthentication = .appPassword
-        focusedField = .password
+        focusedField = passwordFocus
     }
 
     private func resolvedPath(
