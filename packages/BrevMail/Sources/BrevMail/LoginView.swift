@@ -27,36 +27,36 @@ public struct LoginView: View {
     @State private var activeAuthenticationTaskRequest: AuthenticationTaskRequest?
     private let onAddAccount: (() -> Void)?
 
+    private let closePicker: (() -> Void)?
+
+    #if os(macOS)
+    init(session: AppSession, otherAccount: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.session = session
+        onAddAccount = otherAccount
+        closePicker = onClose
+    }
+    #endif
+
     public init(session: AppSession, onAddAccount: (() -> Void)? = nil) {
         self.session = session
         self.onAddAccount = onAddAccount
+        closePicker = nil
     }
 
     public var body: some View {
-        GeometryReader { proxy in
-            let layout = LoginViewPresentation.layout(for: proxy.size.width)
-
-            ZStack {
-                BrevWindowSurfaceBackground(role: .mainWindow)
-                    .ignoresSafeArea()
-
-                ScrollView {
-                    Group {
-                        if layout == .wide {
-                            wideContent
-                        } else {
-                            compactContent
-                        }
-                    }
-                    .frame(maxWidth: 920)
-                    .padding(.horizontal, layout == .wide ? BrevSpacing.xxl : BrevSpacing.xl)
-                    .padding(.vertical, BrevSpacing.xxl)
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
-                }
-                .scrollIndicators(.hidden)
+        Group {
+            #if os(macOS)
+            if closePicker != nil {
+                providerPicker
+                    .frame(width: 440)
+                    .background(theme.bgPrimary.color)
+            } else {
+                landing
             }
+            #else
+            landing
+            #endif
         }
-        .brevWindowTranslucency(windowRole: .mainWindow)
         .onChange(of: session.signInError) { _, error in
             // The inline status appears without moving VoiceOver focus; say
             // it aloud so a failed restore or re-auth is not silent.
@@ -84,6 +84,7 @@ public struct LoginView: View {
             } else {
                 MailAccountSetupSheet(
                     session: session,
+                    initialProtocol: .imapSMTP,
                     onClose: { isShowingIMAPSetup = false }
                 )
                 .setupSheetAppearance(session: session, theme: theme)
@@ -97,6 +98,136 @@ public struct LoginView: View {
             .setupSheetAppearance(session: session, theme: theme)
         }
     }
+
+    private var landing: some View {
+        GeometryReader { proxy in
+            let layout = LoginViewPresentation.layout(for: proxy.size.width)
+
+            ZStack {
+                BrevWindowSurfaceBackground(role: .mainWindow)
+                    .ignoresSafeArea()
+
+                ScrollView {
+                    Group {
+                        #if os(macOS)
+                        providerPicker
+                        #else
+                        if layout == .wide {
+                            wideContent
+                        } else {
+                            compactContent
+                        }
+                        #endif
+                    }
+                    .frame(maxWidth: 920)
+                    .padding(.horizontal, layout == .wide ? BrevSpacing.xxl : BrevSpacing.xl)
+                    .padding(.vertical, BrevSpacing.xxl)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .brevWindowTranslucency(windowRole: .mainWindow)
+    }
+
+    #if os(macOS)
+    private var offersOtherAccount: Bool {
+        session.canUseIMAPAccountSetup || session.canUseJMAPAccountSetup || session.canUseInteractiveSignIn
+    }
+
+    private var providerPicker: some View {
+        VStack(spacing: BrevSpacing.lg) {
+            BrevBrandIcon(size: 72, cornerRadius: BrevRadius.lg)
+            VStack(spacing: BrevSpacing.sm) {
+                Text(closePicker == nil ? "Welcome to Brev" : "Add mail account", bundle: .module)
+                    .brevFont(.largeTitle)
+                    .foregroundStyle(theme.textPrimary.color)
+                Text("Choose your email provider to get started.", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            .multilineTextAlignment(.center)
+            restoreFailureStatus
+            if session.canStartGoogleSignIn || session.canStartMicrosoftSignIn || offersOtherAccount {
+                VStack(spacing: 0) {
+                    if session.canStartGoogleSignIn {
+                        providerRow("Google", icon: Image("GoogleMark", bundle: .module)) {
+                            startAuthentication { await session.signInWithIMAPOAuthProvider(.google) }
+                        }
+                    }
+                    if session.canStartMicrosoftSignIn {
+                        if session.canStartGoogleSignIn { Divider() }
+                        providerRow("Outlook", icon: Image("MicrosoftMark", bundle: .module)) {
+                            startAuthentication { await session.signInWithIMAPOAuthProvider(.microsoft) }
+                        }
+                    }
+                    if offersOtherAccount {
+                        if session.canStartGoogleSignIn || session.canStartMicrosoftSignIn { Divider() }
+                        providerRow("Other mail account", icon: Image(systemName: "envelope")) {
+                            if session.canUseJMAPAccountSetup && !session.canUseIMAPAccountSetup {
+                                isShowingJMAPSetup = true
+                            } else {
+                                startAccountSetup()
+                            }
+                        }
+                    }
+                }
+                .disabled(isAuthenticationActionBlocked)
+                .background(theme.bgSecondary.color)
+                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
+                .overlay {
+                    RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color)
+                }
+            } else {
+                accountSetupSection
+            }
+            if LoginViewPresentation.showsGoogleUnavailableNotice(
+                googleConfigIsInvalid: session.googleOAuthConfigIsInvalid,
+                hasSignInError: session.signInError != nil
+            ) {
+                Text(
+                    "Google sign-in isn't available in this build. You can still add a Gmail account with an app password.",
+                    bundle: .module
+                )
+                .brevFont(.callout)
+                .foregroundStyle(theme.textSecondary.color)
+            }
+            if isAuthenticationActionBlocked {
+                connectingStatusLabel
+                cancelSignInButton
+            } else if let closePicker {
+                Button(String(localized: "Cancel", bundle: .module), action: closePicker)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(theme.accent.color)
+                    .keyboardShortcut(.cancelAction)
+            } else {
+                secondaryActions
+                privacyNote
+            }
+        }
+        .padding(BrevSpacing.xxl)
+        .frame(maxWidth: 440)
+        .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
+    }
+
+    private func providerRow(_ title: LocalizedStringKey, icon: Image, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: BrevSpacing.lg) {
+                icon.resizable().scaledToFit().frame(width: 23, height: 23).accessibilityHidden(true)
+                Text(title, bundle: .module).brevFont(.headline)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, BrevSpacing.lg)
+            .frame(minHeight: 52)
+            .foregroundStyle(theme.textPrimary.color)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
 
     // MARK: - Responsive composition
 
@@ -408,11 +539,16 @@ public struct LoginView: View {
         let request = AuthenticationTaskRequest(id: nextAuthenticationTaskRequestID)
         activeAuthenticationTaskRequest = request
         authenticationTask = Task { @MainActor in
+            let previousAccounts = Set(session.backends.keys)
             await operation()
             guard AuthenticationTaskResponsePolicy.canClear(
                 completedRequest: request,
                 activeRequest: activeAuthenticationTaskRequest
             ) else { return }
+            // Cancelling browser sign-in also clears the error. Only dismiss for a new account.
+            if let closePicker, session.backends.keys.contains(where: { !previousAccounts.contains($0) }) {
+                closePicker()
+            }
             activeAuthenticationTaskRequest = nil
             authenticationTask = nil
         }

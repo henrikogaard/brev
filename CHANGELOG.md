@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On Mac, first launch and Add Account now show available mail providers together. Other mail accounts start with email discovery, and setup follows the app’s appearance.
+
 - On Mac, use the arrow beside a conversation to show or hide replies. Date headings stay visible when collapsed, and the first heading offers Collapse All or Expand All when there are multiple sections.
 - Folder lists reuse the existing conversation counts and sorted rows when you open or close date groups.
 - Confirming Delete keeps the selected message through dialog dismissal in both individual and unified inboxes.
