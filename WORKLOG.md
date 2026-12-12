@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-12 — Agent — Fix PR #440 CI type-check timeout and PR #445 terminal-return attachment revocation (Astra 6.3 v11 findings)
+
+- Goal: Fix both remaining Round-11 blockers — `MailboxChatPanel.controllerConfigurationID` Swift type-checker timeout on PR `#440` (breaking CI `selection-profile`) and terminal-return attachment-indexing consent revocation on PR `#445` — cascade-rebase cleanly, verify all gates and tests, push atomically, and launch Round-12 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#440` (`feat/streaming-agentic-harness`): split `MailboxChatPanel.controllerConfigurationID` into explicitly typed intermediate `String` / `[String]` bindings so CI's Swift compiler type-checks it cleanly without expression-complexity timeout.
+  - PR `#441`–`#444`: clean linear cascade rebase over updated PR `#440` (zero conflicts).
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`): extracted shared `revalidateAttachmentConsent()` inside `MailboxAgentRunner.runTurn`, tracked exact attachment citation keys per account (`attachmentCitationKeysByAccountID`), and enforced live consent revalidation before EVERY terminal outcome (final streamed answer, all 5 approval pauses, and round-limit returns) so revoking attachment indexing during the final stream or right before an approval card clears revoked attachment citations, scrubs `workingMessages`, and aborts attachment-derived approval cards; added Parts 3 & 4 regression tests in `AttachmentQAAndHybridSearchTests.swift`.
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 helper `-warnings-as-errors`, `git diff --check origin/main`, zero-telemetry grep check, `AgentAccessSectionSnapshotTests`, `AssistantDestinationSnapshotTests`, and full 7-package non-snapshot unit tests.
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push updated stack (`#440`–`#445`) atomically with `--force-with-lease`, link PRs, and launch Round-12 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Address all 4 Astra 6.3 v10 review findings on PR #445
 
 - Goal: Fix all 4 remaining Round-10 findings on PR `#445` (`feat/attachment-qa-and-semantic-search`) — scope-chip reset, capability-gated ACP/non-tool hiding, live pre/post-await & mid-turn attachment-indexing revocation, and `read_attachment_text` listing in Agent Access Settings — plus align `docs/design/ai-and-agents.md` memory wording, refresh `AgentAccessSectionSnapshotTests`, verify all gates, push `#445`, and launch Round-11 review (`gpt-6.3-astra`).

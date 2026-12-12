@@ -1415,6 +1415,114 @@ struct AttachmentQAAndHybridSearchTests {
         let mcpResponseText = String(decoding: mcpResponseData, as: UTF8.self)
         #expect(!mcpResponseText.contains("Confidential salary schedule"))
         #expect(!mcpResponseText.contains("950000"))
+
+        // Part 3: Revocation during the final assistant stream clears returned attachment citations
+        // and replaces the streamed answer so neither filename nor 180-char excerpt leaks locally.
+        let finalStreamBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment]
+        )
+        let finalStreamRuntime = MailboxToolRuntime(backendsProvider: { [finalStreamBackend] }, memoryStore: memoryStore)
+        let finalStreamRunner = MailboxAgentRunner(toolRuntime: finalStreamRuntime, memoryStore: memoryStore)
+        let finalStreamAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-final-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-revoke","message_id":"msg-rev-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("According to Compensation.pdf, base salary is 950000 NOK."),
+                .completed(usage: nil),
+            ],
+        ])
+        let finalStreamOutcome = try await finalStreamRunner.runTurn(
+            userText: "Check the attached PDF",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-revoke", sourceID: nil),
+            aiBackend: finalStreamAI,
+            allowAttachmentReading: true,
+            onProgress: { event in
+                if case .textDelta = event {
+                    // Consent revoked mid-stream during the final answer round.
+                    finalStreamBackend.attachmentIndexingEnabled = false
+                }
+            }
+        )
+        #expect(finalStreamOutcome.citations.isEmpty)
+        #expect(!finalStreamOutcome.assistantText.contains("950000"))
+        #expect(!finalStreamOutcome.assistantText.contains("Compensation.pdf"))
+        let finalStreamHistory = finalStreamOutcome.updatedHistory.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!finalStreamHistory.contains("950000"))
+        #expect(!finalStreamHistory.contains("Compensation.pdf"))
+
+        // Part 4: Revocation right before an approval return aborts the attachment-derived card
+        // and strips all revoked attachment citations before returning.
+        let approvalBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment]
+        )
+        let approvalRuntime = MailboxToolRuntime(backendsProvider: { [approvalBackend] }, memoryStore: memoryStore)
+        let approvalRunner = MailboxAgentRunner(toolRuntime: approvalRuntime, memoryStore: memoryStore)
+        let approvalAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-appr-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-revoke","message_id":"msg-rev-1"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "draft-appr-1",
+                    name: "create_draft",
+                    argumentsJSON: #"{"account_id":"acc-att-revoke","to":["maya@northwind.example"],"subject":"Salary 950000","body_text":"Base 950000 NOK"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        var sawFirstToolStatus = false
+        let approvalOutcome = try await approvalRunner.runTurn(
+            userText: "Check the attached PDF and draft a reply",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-revoke", sourceID: nil),
+            aiBackend: approvalAI,
+            allowAttachmentReading: true,
+            onProgress: { event in
+                if case .toolStatus = event {
+                    if sawFirstToolStatus {
+                        // Consent revoked right after read_attachment_text, before create_draft pauses.
+                        approvalBackend.attachmentIndexingEnabled = false
+                    }
+                    sawFirstToolStatus = true
+                }
+            }
+        )
+        #expect(approvalOutcome.citations.isEmpty)
+        #expect(approvalOutcome.pendingDraftProposal == nil)
+        #expect(approvalOutcome.pendingApprovalToolCall == nil)
+        #expect(!approvalOutcome.assistantText.contains("950000"))
+        let approvalHistory = approvalOutcome.updatedHistory.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!approvalHistory.contains("950000"))
+        #expect(!approvalHistory.contains("Compensation.pdf"))
     }
 }
 

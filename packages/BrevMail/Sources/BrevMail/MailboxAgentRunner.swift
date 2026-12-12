@@ -506,6 +506,7 @@ public final class MailboxAgentRunner {
             ? Self.builtInToolDefinitions(includeAttachmentReading: canUseAttachmentTool)
             : []
         var attachmentReadAccountIDs: Set<String> = []
+        var attachmentCitationKeysByAccountID: [String: Set<String>] = [:]
         // Carry untrusted-content provenance across the entire conversation partition even after
         // earlier tool results age out of the compacted 16-message history window.
         var readUntrustedContentInSession = untrustedContentSeenInConversation
@@ -536,12 +537,10 @@ public final class MailboxAgentRunner {
             workingMessages.append(.user(trimmed))
         }
 
-        for round in 0 ..< maxToolRounds {
-            try Task.checkCancellation()
-
-            // Live attachment-consent revalidation before every LLM round: if local attachment
-            // indexing was revoked mid-turn, scrub any already-read attachment excerpts from
-            // `workingMessages` and withdraw `read_attachment_text` before transmitting to the provider.
+        // Shared live attachment-consent revalidation called before every LLM round AND before
+        // every terminal outcome (final answer, approval pause, or round-limit return).
+        @discardableResult
+        func revalidateAttachmentConsent() -> Bool {
             if !attachmentReadAccountIDs.isEmpty {
                 let revokedAccounts = attachmentReadAccountIDs.filter {
                     !toolRuntime.isAttachmentTextReadingEnabled(accountID: $0, scope: scope)
@@ -551,21 +550,37 @@ public final class MailboxAgentRunner {
                     tools.removeAll { $0.name == "read_attachment_text" }
                     canUseAttachmentTool = false
                     attachmentReadAccountIDs.subtract(revokedAccounts)
-                    let revokedCitationKeys = verifiedCitationsByID.compactMap { key, citation -> String? in
-                        guard let acctID = citation.sourceID?.accountID,
-                              revokedAccounts.contains(acctID)
-                        else { return nil }
-                        return key
+                    var revokedCitationKeys = Set<String>()
+                    for acctID in revokedAccounts {
+                        if let trackedKeys = attachmentCitationKeysByAccountID.removeValue(forKey: acctID) {
+                            revokedCitationKeys.formUnion(trackedKeys)
+                        }
+                    }
+                    for (key, citation) in verifiedCitationsByID {
+                        if let acctID = citation.sourceID?.accountID, revokedAccounts.contains(acctID) {
+                            revokedCitationKeys.insert(key)
+                        }
                     }
                     for key in revokedCitationKeys {
                         verifiedCitationsByID.removeValue(forKey: key)
                     }
                     citationOrder.removeAll { revokedCitationKeys.contains($0) }
+                    return true
                 }
             } else if canUseAttachmentTool, !hasLiveAttachmentIndexing(boundAccountID: boundAccountID, scope: scope) {
                 canUseAttachmentTool = false
                 tools.removeAll { $0.name == "read_attachment_text" }
             }
+            return false
+        }
+
+        for round in 0 ..< maxToolRounds {
+            try Task.checkCancellation()
+
+            // Live attachment-consent revalidation before every LLM round: if local attachment
+            // indexing was revoked mid-turn, scrub any already-read attachment excerpts from
+            // `workingMessages` and withdraw `read_attachment_text` before transmitting to the provider.
+            revalidateAttachmentConsent()
 
             var roundText = ""
             var rawRequestedCalls: [AIToolCall] = []
@@ -613,9 +628,16 @@ public final class MailboxAgentRunner {
             workingMessages.append(.assistant(text: roundText, toolCalls: requestedCalls))
 
             if requestedCalls.isEmpty {
+                let revokedBeforeReturn = revalidateAttachmentConsent()
                 let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                let finalAssistantText = revokedBeforeReturn
+                    ? String(
+                        localized: "Local attachment indexing was disabled before this response completed.",
+                        bundle: .module
+                    )
+                    : latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
                 return MailboxAgentTurnOutcome(
-                    assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    assistantText: finalAssistantText,
                     citations: groundedCitations,
                     pendingCleanupPlan: nil,
                     pendingMemoryProposal: nil,
@@ -639,6 +661,7 @@ public final class MailboxAgentRunner {
                     scope: scope,
                     allowAttachmentReading: canUseAttachmentTool,
                     attachmentReadAccountIDs: &attachmentReadAccountIDs,
+                    attachmentCitationKeysByAccountID: &attachmentCitationKeysByAccountID,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
@@ -658,10 +681,38 @@ public final class MailboxAgentRunner {
                     }
                 }
 
+                func makeRevokedApprovalAbortOutcome() -> MailboxAgentTurnOutcome {
+                    workingMessages.append(.toolResult(AIToolResult(
+                        toolCallID: call.id,
+                        name: call.name,
+                        content: "Aborted because local attachment indexing was disabled.",
+                        isError: true
+                    )))
+                    appendDeferredSiblingResults()
+                    workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
+                    let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                    return MailboxAgentTurnOutcome(
+                        assistantText: String(
+                            localized: "Local attachment indexing was disabled before this action could be staged.",
+                            bundle: .module
+                        ),
+                        citations: groundedCitations,
+                        pendingCleanupPlan: nil,
+                        pendingMemoryProposal: nil,
+                        pendingDraftProposal: nil,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages),
+                        didReadUntrustedContent: readUntrustedContentInSession,
+                        reachedToolRoundLimit: false
+                    )
+                }
+
                 switch execution {
                 case .toolResult(let result):
                     workingMessages.append(.toolResult(result))
                 case .pauseForCleanup(let plan):
+                    if revalidateAttachmentConsent() {
+                        return makeRevokedApprovalAbortOutcome()
+                    }
                     appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
@@ -676,6 +727,9 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForMemoryApproval(let proposal):
+                    if revalidateAttachmentConsent() {
+                        return makeRevokedApprovalAbortOutcome()
+                    }
                     appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
@@ -690,6 +744,9 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForDraftApproval(let draft):
+                    if revalidateAttachmentConsent() {
+                        return makeRevokedApprovalAbortOutcome()
+                    }
                     appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
@@ -704,6 +761,9 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForRuleApproval(let proposal):
+                    if revalidateAttachmentConsent() {
+                        return makeRevokedApprovalAbortOutcome()
+                    }
                     appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
@@ -719,6 +779,9 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForSmartMailboxApproval(let proposal):
+                    if revalidateAttachmentConsent() {
+                        return makeRevokedApprovalAbortOutcome()
+                    }
                     appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
@@ -737,9 +800,16 @@ public final class MailboxAgentRunner {
             }
 
             if round == maxToolRounds - 1 {
+                let revokedBeforeReturn = revalidateAttachmentConsent()
                 let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                let finalAssistantText = revokedBeforeReturn
+                    ? String(
+                        localized: "Local attachment indexing was disabled before this response completed.",
+                        bundle: .module
+                    )
+                    : latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
                 return MailboxAgentTurnOutcome(
-                    assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    assistantText: finalAssistantText,
                     citations: groundedCitations,
                     pendingCleanupPlan: nil,
                     pendingMemoryProposal: nil,
@@ -751,8 +821,15 @@ public final class MailboxAgentRunner {
             }
         }
 
+        let revokedBeforeReturn = revalidateAttachmentConsent()
+        let finalAssistantText = revokedBeforeReturn
+            ? String(
+                localized: "Local attachment indexing was disabled before this response completed.",
+                bundle: .module
+            )
+            : latestAssistantText
         return MailboxAgentTurnOutcome(
-            assistantText: latestAssistantText,
+            assistantText: finalAssistantText,
             citations: citationOrder.compactMap { verifiedCitationsByID[$0] },
             pendingCleanupPlan: nil,
             pendingMemoryProposal: nil,
@@ -780,6 +857,7 @@ public final class MailboxAgentRunner {
         scope: MailboxToolCallerScope,
         allowAttachmentReading: Bool,
         attachmentReadAccountIDs: inout Set<String>,
+        attachmentCitationKeysByAccountID: inout [String: Set<String>],
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
@@ -976,13 +1054,14 @@ public final class MailboxAgentRunner {
                         isFlagged: parent.isFlagged,
                         hasAttachments: true
                     )
-                    recordCitation(
+                    let key = recordCitation(
                         from: attributedSummary,
                         sourceID: citationSourceID,
                         attachmentFilename: item.filename,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
+                    attachmentCitationKeysByAccountID[accountID, default: []].insert(key)
                 }
                 if !scopedExcerpts.isEmpty {
                     attachmentReadAccountIDs.insert(accountID)
@@ -1668,13 +1747,14 @@ public final class MailboxAgentRunner {
         )
     }
 
+    @discardableResult
     private func recordCitation(
         from summary: MailboxToolMessageSummary,
         sourceID: MailSourceID?,
         attachmentFilename: String? = nil,
         into map: inout [String: MailboxChatCitation],
         order: inout [String]
-    ) {
+    ) -> String {
         let citationKey = "\(sourceID?.accountID ?? "")|\(sourceID?.mailboxID ?? "")|\(summary.id)"
         let trimmedAttachment = attachmentFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedAttachment = (trimmedAttachment?.isEmpty == false) ? trimmedAttachment : nil
@@ -1687,7 +1767,7 @@ public final class MailboxAgentRunner {
         if let existing = map[citationKey] {
             let needsAttachment = normalizedAttachment.map { !existing.subject.contains($0) } ?? false
             let needsSource = existing.sourceID == nil && sourceID != nil
-            guard needsAttachment || needsSource else { return }
+            guard needsAttachment || needsSource else { return citationKey }
             let upgradedSubject = if let normalizedAttachment, needsAttachment {
                 "\(existing.subject) — \(normalizedAttachment)"
             } else {
@@ -1707,7 +1787,7 @@ public final class MailboxAgentRunner {
                 isFlagged: existing.isFlagged,
                 isAnswered: existing.isAnswered
             )
-            return
+            return citationKey
         }
         order.append(citationKey)
         let sender = Self.parseCitationSender(from: summary.from, fromEmail: summary.fromEmail)
@@ -1724,6 +1804,7 @@ public final class MailboxAgentRunner {
             isFlagged: summary.isFlagged,
             isAnswered: false
         )
+        return citationKey
     }
 
     private static func parseCitationSender(
@@ -2257,15 +2338,12 @@ public final class MailboxAgentRunner {
                     let callsAttachmentTool = toolCalls.contains { $0.name == "read_attachment_text" }
                     let sanitizedCalls: [AIToolCall] = if turnReadAttachmentText || callsAttachmentTool {
                         toolCalls.map { call in
-                            if turnReadAttachmentText || call.name == "read_attachment_text" {
-                                return AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
-                            }
-                            return call
+                            AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
                         }
                     } else {
                         toolCalls
                     }
-                    let sanitizedText: String = if turnReadAttachmentText, !text.isEmpty {
+                    let sanitizedText: String = if turnReadAttachmentText || callsAttachmentTool, !text.isEmpty {
                         Self.omittedHistoricalAttachmentAnswerPlaceholder
                     } else {
                         text
@@ -2351,15 +2429,12 @@ public final class MailboxAgentRunner {
                 let callsAttachmentTool = toolCalls.contains { $0.name == "read_attachment_text" }
                 let sanitizedCalls: [AIToolCall] = if turnReadAttachmentText || callsAttachmentTool {
                     toolCalls.map { call in
-                        if turnReadAttachmentText || call.name == "read_attachment_text" {
-                            return AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
-                        }
-                        return call
+                        AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
                     }
                 } else {
                     toolCalls
                 }
-                let sanitizedText: String = if turnReadAttachmentText, !text.isEmpty {
+                let sanitizedText: String = if turnReadAttachmentText || callsAttachmentTool, !text.isEmpty {
                     Self.omittedHistoricalAttachmentAnswerPlaceholder
                 } else {
                     text
