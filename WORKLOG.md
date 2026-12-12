@@ -9961,3 +9961,9 @@ buttons, and package-aware localization.
 - Run 48975193499 passed the hosted Delete test. Only the narrow and compact thread rows differed in verification. Reviewed both macOS 26 captures from artifact 16616878601 and updated their references for the persistent chevrons.
 - Recording also ran the passing Delete interaction, producing 28 cases for 27 images. Select the image methods explicitly during recording. Full verification still includes Delete and the recording validator still requires exactly 27 assertions.
 - The new selectors passed on the Mac mini with recording off using the cd4384a3 build (18 test methods across three suites, 27 cases). Actionlint and whitespace checks passed. CI verifies the macOS 26 images and recording mode. No app behavior changes.
+
+## 2026-12-12 — Agent — PR #435 persistent disclosure gestures
+
+- BrevMail run 48976665370 still expected the collapsed thread arrow to disappear before and after hover. The macOS 26 image review passed on 9a68c64a.
+- Test the actual row before hover, during hover and after exit at widths of 190, 340 and 600 points. Confirm the same hit target expands again without activating the parent or changing the selected reply.
+- All 22 tests across gesture delivery, tap routing and inline expansion passed on the Mac mini with macOS 27 and Xcode 27.2. Focused strict lint, format and whitespace checks passed. CI covers the full package. Test-only change.
