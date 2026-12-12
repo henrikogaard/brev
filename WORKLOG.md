@@ -9999,3 +9999,8 @@ buttons, and package-aware localization.
 - Replaced the bright split rule with a theme hairline. Selected rows carry focus, with an outline retained for empty selection and Increase Contrast. Removed redundant recent-mail rules.
 - Local Xcode mock builds on macOS and iPhone 18 Pro Simulator. Checked Norwegian dark inbox and Settings, including Smart Views and the preview. The Mac divider measured 59 instead of 245 on the 0–255 red channel at six heights. Stabilized settings snapshot widths across scrollbar layouts.
 - Passed 9 Design, 136 Mail and 55 Settings tests, lint, formatting and diff checks. No architecture, privacy or release procedure changes. Live sign-in, full VoiceOver, every theme/transparency combination and physical Duo remain outside this visual pass. Keep feature parity as the acceptance gate on #436.
+
+## 2026-12-12 — Agent — PR #436 thread disclosure integration
+
+- Integrated main's persistent disclosure and reviewed the affected inbox and reader snapshots. Brought the deterministic toolbar fixture forward from #446 so both widths exercise a selected message.
+- Passed 112 focused Mail tests on macOS 27. Reviewed the matching macOS 26 row and reader captures from #436's earlier CI run. The two thread-row images need a fresh macOS 26 runner because their disclosure changed on main.
