@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Gmail loads older mail by label beyond the initial cache. A provider pause shows when to retry, keeps cached search available and applies across the account. Offline changes wait for any earlier replay to finish.
+- Unified Inbox keeps paged mail and selection during refreshes and temporary account failures. Keyboard steps reuse the visible order, and bulk actions and Undo group messages once per source.
+- Empty folders distinguish offline access, an incomplete cache and a sync failure. Mail panes show keyboard focus and respect Reduce Motion.
+
 - On Mac, opening a window while the first HTML message loads no longer risks a stall during font initialization.
 - Large folders reuse their sorted list when just the preview text changes. If a refresh fails, the folder keeps its messages and selection while you retry.
 - All Attachments shows cached files in batches. Today shows each account as it finishes loading and offers a retry if some mailboxes could not refresh.

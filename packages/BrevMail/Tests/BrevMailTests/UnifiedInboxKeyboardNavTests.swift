@@ -70,12 +70,17 @@ struct UnifiedInboxKeyboardNavTests {
     func readerStepsAcrossAccounts() {
         let first = Self.item(id: "42", threadID: "a", sourceID: .init(accountID: "one", mailboxID: "a"))
         let second = Self.item(id: "42", threadID: "b", sourceID: .init(accountID: "two", mailboxID: "b"))
-        let items = [first, second]
+        let snapshot = UnifiedInboxPresentationSnapshot(
+            visibleItems: [first, second], pinnedMessageIDs: [], groupByDate: false, collapsedDateSectionIDs: []
+        )
+        let order = snapshot.keyboardOrder(expandedThreadKeys: [])
         let navigation = MailNavigationState()
         navigation.selectUnifiedInbox()
         navigation.selectMessage(first.header, in: first.sourceID, headers: [first.header])
         let subscription = navigation.unifiedReaderStep.sink { forward in
-            if let next = UnifiedInboxListView.adjacentItem(in: items, navigation: navigation, forward: forward) {
+            let row = snapshot.selectedRowID(selectedMessageID: navigation.selectedMessageID,
+                                             selectedSourceID: navigation.selectedSourceID, expandedThreadIDs: [])
+            if let next = order.adjacent(to: row, forward: forward) {
                 navigation.selectMessage(next.header, in: next.sourceID, headers: [next.header])
             }
         }
@@ -87,6 +92,62 @@ struct UnifiedInboxKeyboardNavTests {
             #expect(navigation.selectedSourceID == expected.sourceID)
             #expect(navigation.currentFolderHeaders == [expected.header])
         }
+    }
+
+    @Test("10,000 rows use one index for the entire keyboard walk")
+    @MainActor
+    func largeKeyboardOrder() {
+        let source = MailSourceID(accountID: "account", mailboxID: "inbox")
+        let rows = (0 ..< 10000).map { Self.item(id: String($0), threadID: String($0), sourceID: source) }
+        let presentation = UnifiedInboxPresentationSnapshot(
+            visibleItems: rows, pinnedMessageIDs: [], groupByDate: false, collapsedDateSectionIDs: []
+        )
+        let order = presentation.keyboardOrder(expandedThreadKeys: [])
+        let start = ContinuousClock.now
+        var visited = 0
+        var selected: String?
+        while let next = presentation.keyboardOrder(expandedThreadKeys: []).adjacent(to: selected, forward: true) {
+            selected = presentation.selectedRowID(selectedMessageID: next.header.id, selectedSourceID: next.sourceID,
+                                                  expandedThreadIDs: [])
+            visited += 1
+            if visited > rows.count { break }
+        }
+        let elapsed = start.duration(to: .now)
+        print("Unified keyboard index, \(visited) forward steps in \(elapsed)")
+        #expect(visited == 10000)
+        #expect(selected == rows.last?.id)
+        #expect(order === presentation.keyboardOrder(expandedThreadKeys: []))
+        #expect(order.adjacent(to: rows[0].id, forward: false) == nil)
+        #expect(order.adjacent(to: nil, forward: false) == rows.last)
+    }
+
+    @Test("keyboard order follows actual date, filter and expanded thread visibility")
+    @MainActor
+    func keyboardVisibility() {
+        let source = MailSourceID(accountID: "account", mailboxID: "inbox")
+        let pinned = Self.item(id: "pinned", threadID: "other", sourceID: source)
+        let parent = Self.item(id: "shown", threadID: "t", sourceID: source)
+        let filtered = Self.item(id: "hidden", threadID: "t", sourceID: source)
+        let child = Self.item(id: "child", threadID: "t", sourceID: source)
+        let key = UnifiedInboxThreadGrouping.key(for: parent)
+        let snapshot = UnifiedInboxPresentationSnapshot(
+            visibleItems: [pinned, parent], pinnedMessageIDs: [pinned.pinID], groupByDate: true,
+            collapsedDateSectionIDs: ["Pinned"], threadCounts: [key: 2],
+            sourceItems: [pinned, parent, child, filtered], eligibleItems: [pinned, parent, child]
+        )
+        let collapsed = snapshot.keyboardOrder(expandedThreadKeys: [])
+        #expect(collapsed.adjacent(to: nil, forward: true) == parent)
+        #expect(collapsed.adjacent(to: parent.id, forward: true) == nil)
+        let expanded = snapshot.keyboardOrder(expandedThreadKeys: [key])
+        #expect(expanded !== collapsed)
+        #expect(expanded.adjacent(to: parent.id, forward: true) == child)
+        #expect(expanded.adjacent(to: child.id, forward: true) == nil)
+        #expect(expanded.item(for: filtered.id) == nil)
+        #expect(expanded.item(for: pinned.id) == nil)
+        let ungrouped = UnifiedInboxPresentationSnapshot(
+            visibleItems: [parent, child], pinnedMessageIDs: [], groupByDate: false, collapsedDateSectionIDs: []
+        )
+        #expect(ungrouped.keyboardOrder(expandedThreadKeys: [key]).adjacent(to: child.id, forward: true) == nil)
     }
 
     private static func item(

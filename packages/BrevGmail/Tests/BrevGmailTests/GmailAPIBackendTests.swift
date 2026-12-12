@@ -586,7 +586,127 @@ struct GmailAPIBackendTests {
         #expect(second.headers.count == 50)
         #expect(third.headers.count == 20)
         #expect((first.headers + second.headers + third.headers).map(\.id) == messages.map(\.id))
-        #expect(third.nextPageToken == nil)
+        #expect(third.nextPageToken != nil) // No per-folder proof that the snapshot covered the full inbox.
+    }
+
+    @Test("a label absent from the initial 250-message snapshot fetches its older messages on demand")
+    func sparseLabelAfterWarmStart() async throws {
+        let labels = [GmailLabel(id: "projects", name: "Projects", type: "user")]
+        let old = Self.message(id: "old", threadID: "t", labels: ["projects"])
+        let transport = StubGmailTransport(
+            labels: labels,
+            pages: [GmailMessagePage(messages: [.init(id: old.id)])],
+            messages: [old]
+        )
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(
+                accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "123", lastFullSyncAt: Date()
+            ),
+            labels: labels,
+            messages: (0 ..< 250).map { Self.message(id: "m\($0)", threadID: "t", labels: ["INBOX"]) }
+        ))
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        await backend.initialSyncSettled()
+        let folder = Folder(id: "projects", name: "Projects", role: .custom)
+        let availability = try #require(backend.extensionService(MailboxAvailabilityProviding.self))
+        #expect(availability.hasIncompleteCache(in: folder))
+        let page = try await backend.messages(in: folder, pageToken: nil)
+        #expect(page.headers.map(\.id) == ["old"])
+        #expect(page.nextPageToken == nil)
+        #expect(await transport.requestedLabelID == "projects")
+        #expect(!availability.hasIncompleteCache(in: folder))
+        #expect(availability.hasIncompleteCache(in: Folder(id: "INBOX", name: "Inbox", role: .inbox)))
+    }
+
+    @Test("a newly assigned label refreshes metadata already cached through another label")
+    func cachedMessageGainsLabel() async throws {
+        let labels = [GmailLabel(id: "projects", name: "Projects", type: "user")]
+        let transport = StubGmailTransport(
+            labels: labels,
+            pages: [GmailMessagePage(messages: [.init(id: "m")])],
+            messages: [Self.message(id: "m", threadID: "t", labels: ["INBOX", "projects"])]
+        )
+        let store = InMemoryGmailAccountStore()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(id: "m", threadID: "t", labels: ["INBOX"]),
+        ]))
+        let folder = Folder(id: "projects", name: "Projects", role: .custom)
+        for _ in 0 ..< 2 {
+            let page = try await backend.messages(in: folder, pageToken: nil)
+            #expect(page.headers.map(\.id) == ["m"])
+        }
+        #expect(await transport.metadataMessageRequestCount() == 1)
+    }
+
+    @Test("replaying a sparse cached boundary includes a newer row inserted before the offset")
+    func replaySparseLabel() async throws {
+        let old = Self.message(id: "old", threadID: "t", labels: ["INBOX"], internalDate: "1000")
+        let new = Self.message(id: "new", threadID: "t", labels: ["INBOX"], internalDate: "2000")
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            pages: [GmailMessagePage(messages: [.init(id: new.id), .init(id: old.id)])],
+            messages: [new, old]
+        )
+        let store = InMemoryGmailAccountStore()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        try await store.replaceSnapshot(Self.snapshot(messages: [old]))
+        let folder = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        // A cache continuation avoids a simultaneous first-page background refresh.
+        let first = try await backend.messages(in: folder, pageToken: "cached:0")
+        let token = try #require(first.nextPageToken)
+        #expect(first.headers.map(\.id) == ["old"])
+        for _ in 0 ..< 2 {
+            let page = try await backend.messages(in: folder, pageToken: token)
+            #expect(page.headers.map(\.id) == ["new"])
+            #expect(page.nextPageToken == nil)
+        }
+        #expect(await transport.metadataMessageRequestCount() == 1)
+    }
+
+    @Test("provider overlap is skipped across pages and only missing details are fetched")
+    func cachedToRemotePagination() async throws {
+        let labels = [GmailLabel(id: "INBOX", name: "Inbox", type: "system")]
+        let old = Self.message(id: "old", threadID: "old", labels: ["INBOX"])
+        let latest = Self.message(id: "latest", threadID: "t", labels: ["INBOX"])
+        let transport = StubGmailTransport(
+            labels: labels,
+            pages: [
+                GmailMessagePage(messages: [.init(id: latest.id)], nextPageToken: "1"),
+                GmailMessagePage(messages: [.init(id: latest.id), .init(id: old.id), .init(id: old.id)])
+            ],
+            messages: [latest, old],
+            repeatFirstPage: true
+        )
+        let store = InMemoryGmailAccountStore()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, lastFullSyncAt: Date()),
+            labels: labels, messages: [latest]
+        ))
+        let folder = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let first = try await backend.messages(in: folder, pageToken: nil)
+        #expect(first.headers.map(\.id) == ["latest"])
+        let token = try #require(first.nextPageToken)
+        let second = try await backend.messages(in: folder, pageToken: token)
+        #expect(second.headers.map(\.id) == ["old"])
+        #expect(second.nextPageToken == nil)
+        // The previous caller could have been cancelled between the atomic
+        // cache commit and the UI append. Replaying its cursor must still work.
+        let repeated = try await backend.messages(in: folder, pageToken: token)
+        #expect(repeated.headers.map(\.id) == ["old"])
+        #expect(repeated.nextPageToken == nil)
+        #expect(await transport.metadataMessageRequestCount() == 1)
+        let refreshed = try await backend.messages(in: folder, pageToken: nil)
+        #expect(Set(refreshed.headers.map(\.id)) == ["latest", "old"])
+        #expect(refreshed.nextPageToken == nil)
     }
 
     @Test("folder rows fetch missing MIME data with bounded concurrency")
@@ -623,7 +743,7 @@ struct GmailAPIBackendTests {
         await transport.failListings()
         let page = try await backend.messages(in: Folder(id: "INBOX", name: "Inbox", role: .inbox), pageToken: nil)
         #expect(page.headers.map(\.id) == ["cached"])
-        #expect(page.nextPageToken == nil)
+        #expect(page.nextPageToken != nil)
     }
 
     @Test("maps Workspace labels, display identity, and native capabilities")
@@ -825,6 +945,24 @@ struct GmailAPIBackendTests {
 
         #expect(body.plainText == "Fetched full body")
         #expect(await transport.fullMessageRequestCount() == 1)
+    }
+
+    @Test("quota-limited automatic search still returns cached mail but server-only search reports the pause")
+    func searchWhileRateLimited() async throws {
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            Self.message(id: "local", threadID: "t", labels: ["INBOX"])
+        ]))
+        let failure = GmailAPIError.quotaExceeded(reason: .rateLimitExceeded, retryAfter: 120)
+        let transport = StubGmailTransport(pageObserver: { _ in throw failure })
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        let result = try await backend.search(SearchQuery(folderID: "INBOX", execution: .cacheThenServer))
+        #expect(result.map(\.id) == ["local"])
+        await #expect(throws: failure) {
+            _ = try await backend.search(SearchQuery(folderID: "INBOX", execution: .serverOnly))
+        }
+        await backend.disconnect()
     }
 
     @Test("Auto search previews one cache page, while offline fallback completes every cache page", arguments: [false, true])
@@ -1559,6 +1697,7 @@ private actor StubGmailTransport: GmailAPITransporting {
     private var maximumRequests = 0
     func failListings() { listingFailure = true }
     func maximumConcurrentRequests() -> Int { maximumRequests }
+    private let repeatFirstPage: Bool
     private var nextPageIndex = 0
     private var query: String?
     private(set) var requestedLabelID: String?
@@ -1573,10 +1712,12 @@ private actor StubGmailTransport: GmailAPITransporting {
         labels: [GmailLabel] = [],
         pages: [GmailMessagePage] = [],
         messages: [GmailMessage] = [],
+        repeatFirstPage: Bool = false,
         messageDelay: UInt64 = 0,
         pageObserver: (@Sendable (String?) async throws -> Void)? = nil,
         messageObserver: (@Sendable (String) async -> Void)? = nil
     ) {
+        self.repeatFirstPage = repeatFirstPage
         self.messageDelay = messageDelay
         self.pageObserver = pageObserver
         self.messageObserver = messageObserver
@@ -1606,7 +1747,7 @@ private actor StubGmailTransport: GmailAPITransporting {
         if let pageToken, let index = Int(pageToken) {
             return pages.indices.contains(index) ? pages[index] : GmailMessagePage()
         }
-        defer { nextPageIndex += 1 }
+        defer { if !repeatFirstPage { nextPageIndex += 1 } }
         return pages.indices.contains(nextPageIndex) ? pages[nextPageIndex] : GmailMessagePage()
     }
 

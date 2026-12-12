@@ -21,6 +21,38 @@ import Testing
 @Suite("Mail root status rail snapshots")
 @MainActor
 struct MailRootStatusRailSnapshotTests {
+    @Test("a paused mailbox gives a retry time and accessible cache status", arguments: [false, true])
+    func pausedMailbox(dark: Bool) async throws {
+        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let status = try #require(MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: true))
+        let time = Date.now.addingTimeInterval(120)
+        let size = CGSize(width: 540, height: 240)
+        let view = HStack(spacing: 0) {
+            MailSyncPauseLabel(until: time, accountName: "inbox@example.test")
+                .frame(width: 164).padding(12)
+            Divider()
+            MessageListEmptyStateView(status: status)
+                .padding(12)
+                .mailPaneFocus(true)
+        }
+        .frame(width: size.width, height: size.height)
+        .background(theme.bgPrimary.color).brevTheme(theme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.colorScheme, dark ? .dark : .light)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        let label = try await MailHostedControl.element(in: window, containing: "Retry after")
+        #expect(label.frame.width <= 164)
+        let title = try await MailHostedControl.element(in: window, containing: status.title)
+        #expect(title.frame.minX > label.frame.maxX)
+        let snapshot = Self.retinaImage(of: host, size: size)
+        #expect(snapshot.size == size)
+    }
+
     @Test("Downloading rail reserves space above every workspace pane")
     func downloadingRailStacksAboveWorkspace() {
         let theme = BrevTheme.brevPaper

@@ -74,6 +74,47 @@ struct GmailOfflineReplayTests {
         #expect(try await queue.pending().isEmpty)
     }
 
+    @Test("wake and Retry cannot replay the same pending batch concurrently")
+    func concurrentReplay() async throws {
+        let queue = InMemoryMutationQueue()
+        let client = OfflineClient()
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore(), queue: queue)
+        try await queue.enqueue(PendingMutation(kind: .setFlagged(true), messageIDs: ["m1"]))
+        let (started, signal) = AsyncStream.makeStream(of: Void.self)
+        let (resume, release) = AsyncStream.makeStream(of: Void.self)
+        await queue.pauseNextSnapshot {
+            signal.finish()
+            for await _ in resume {}
+        }
+        let first = Task { await backend.replayOfflineMutations() }
+        for await _ in started {}
+        await backend.replayOfflineMutations()
+        release.finish()
+        await first.value
+        #expect(await client.operationOrder() == ["STARRED"])
+        #expect(try await queue.pending().isEmpty)
+    }
+
+    @Test("a conflict storage failure keeps the rejected change for the next replay")
+    func preservesUnrecordedConflict() async throws {
+        let queue = InMemoryMutationQueue()
+        let conflicts = InMemoryConflictStore()
+        let backend = try await Self.backend(
+            client: OfflineClient(failure: .reauthenticationRequired),
+            store: InMemoryGmailAccountStore(), queue: queue, conflicts: conflicts
+        )
+        let mutation = PendingMutation(kind: .setFlagged(true), messageIDs: ["m1"])
+        try await queue.enqueue(mutation)
+        await conflicts.failNextAppend()
+
+        await backend.replayOfflineMutations()
+        #expect(try await queue.pending() == [mutation])
+        #expect(try await conflicts.conflicts().isEmpty)
+        await backend.replayOfflineMutations()
+        #expect(try await queue.pending().isEmpty)
+        #expect(try await conflicts.conflicts().map(\.mutation) == [mutation])
+    }
+
     @Test("never queues a failed permanent delete as a trash replay")
     func excludesPermanentDeleteFromQueue() async throws {
         let client = OfflineClient(failure: .transportFailure, messageLabels: ["TRASH"])
@@ -137,7 +178,16 @@ struct GmailOfflineReplayTests {
 private actor InMemoryMutationQueue: OfflineMutationQueue {
     private var values: [PendingMutation] = []
     func enqueue(_ mutation: PendingMutation) throws { values.append(mutation) }
-    func pending() throws -> [PendingMutation] { values }
+    private var gate: (@Sendable () async -> Void)?
+    func pauseNextSnapshot(_ action: @escaping @Sendable () async -> Void) { gate = action }
+    func pending() async throws -> [PendingMutation] {
+        let snapshot = values
+        let wait = gate
+        gate = nil
+        await wait?()
+        return snapshot
+    }
+
     func update(_ mutation: PendingMutation) throws {
         if let index = values.firstIndex(where: { $0.id == mutation.id }) { values[index] = mutation }
     }
@@ -148,7 +198,16 @@ private actor InMemoryMutationQueue: OfflineMutationQueue {
 
 private actor InMemoryConflictStore: OfflineMutationConflictStore {
     private var values: [MutationConflict] = []
-    func append(_ conflicts: [MutationConflict]) throws { values.append(contentsOf: conflicts) }
+    private var shouldFail = false
+    func failNextAppend() { shouldFail = true }
+    func append(_ conflicts: [MutationConflict]) throws {
+        if shouldFail {
+            shouldFail = false
+            throw CocoaError(.fileWriteUnknown)
+        }
+        values.append(contentsOf: conflicts)
+    }
+
     func conflicts() throws -> [MutationConflict] { values }
     func remove(id: UUID) throws { values.removeAll { $0.id == id } }
     func removeAll() throws { values.removeAll() }

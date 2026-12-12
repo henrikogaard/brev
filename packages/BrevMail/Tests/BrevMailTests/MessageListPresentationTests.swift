@@ -49,6 +49,19 @@ struct MessageListPresentationTests {
         #expect(MessageListPresentation.iOSRowSeparatorOpacity > 0.2)
     }
 
+    @Test("an unverified empty cache never claims the remote mailbox is empty")
+    func emptyCacheCoverage() {
+        let offline = MessageListPresentation.unavailableStatus(isOnline: false, incomplete: true, paused: false)
+        #expect(offline?.icon == "wifi.slash")
+        #expect(offline?.actionTitle == nil)
+        let partial = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: false)
+        #expect(partial?.actionTitle == "Retry")
+        let paused = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: true)
+        #expect(paused?.icon == "clock")
+        #expect(paused?.actionTitle == nil)
+        #expect(MessageListPresentation.unavailableStatus(isOnline: true, incomplete: false, paused: false) == nil)
+    }
+
     @Test("load errors include a retry action")
     func loadErrorsIncludeRetryAction() {
         #expect(MessageListPresentation.errorStatus(
