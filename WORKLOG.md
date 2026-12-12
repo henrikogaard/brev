@@ -9973,3 +9973,9 @@ buttons, and package-aware localization.
 - Run 48977820398 timed out waiting for the replacement document in the same mounted reader. The other variant and the updated thread gesture checks passed. The exact CI timing cause remains unconfirmed.
 - Explicitly lay out the hosting view after replacing its root and process pending layout while checking WebKit. Serialize the two variants and verify delegate identity for both reuse and remount. The original document assertion and retry budget remain intact.
 - On the Mac mini with Xcode 27.2 and macOS 27, all 31 HTMLBodyDocument tests passed with three iterations, including six replacement cases. Focused format, strict lint and whitespace checks passed. CI covers the full concurrent package run. No app changes.
+
+## 2026-12-12 — Agent — PR #435 failed refresh synchronization
+
+- Run 48978970481 passed both WebKit replacement cases. The failed refresh test observed only the initial fetch after its fixed settling interval.
+- Keep the backend configured to reject the first page until it receives the second fetch, bounded by the existing test timeout. Preserve the duplicate request, loaded mail and reader checks and require exactly three first-page fetches after recovery.
+- All nine MessageListAppearLoad tests passed with three iterations on the Mac mini with Xcode 27.2 and macOS 27. Focused strict lint, formatting and whitespace checks passed. The full package runs in CI. No app changes.
