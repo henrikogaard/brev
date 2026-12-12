@@ -751,7 +751,118 @@ struct ACPClientAndBridgeTests {
         close(fd2)
         await host.stop()
     }
+
+    @Test("R4-M6: BridgeConnection never invokes close(fd) before shutdown(fd, SHUT_RDWR) completes")
+    func bridgeConnectionSerializesShutdownBeforeClose() throws {
+        var pair: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        let readEnd = pair[0]
+        let peerEnd = pair[1]
+        defer { close(peerEnd) }
+
+        final class EventLog: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [String] = []
+            func append(_ event: String) {
+                lock.withLock { items.append(event) }
+            }
+
+            func snapshot() -> [String] {
+                lock.withLock { items }
+            }
+        }
+        let events = EventLog()
+        let enteredShutdown = DispatchSemaphore(value: 0)
+        let allowShutdownFinish = DispatchSemaphore(value: 0)
+        let readerFinished = DispatchSemaphore(value: 0)
+
+        let connection = BridgeConnection(
+            fd: readEnd,
+            generation: 1,
+            shutdownFD: { fd in
+                events.append("shutdown-start")
+                _ = Darwin.shutdown(fd, SHUT_RDWR)
+                enteredShutdown.signal()
+                // Hold inside shutdown while the reader exits so closeFDIfIdle runs during the gap.
+                allowShutdownFinish.wait()
+                events.append("shutdown-end")
+            },
+            closeFD: { fd in
+                events.append("close")
+                _ = Darwin.close(fd)
+            }
+        )
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            connection.runReadLoop(
+                yield: { _ in },
+                finish: { readerFinished.signal() }
+            )
+        }
+
+        // Start shutdown on a background thread; it pauses right after Darwin.shutdown.
+        let shutdownDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            connection.shutdownAndCloseWhenIdle()
+            shutdownDone.signal()
+        }
+
+        #expect(enteredShutdown.wait(timeout: .now() + 2) == .success)
+        // Reader unblocks and exits while shutdownHandler is still executing.
+        #expect(readerFinished.wait(timeout: .now() + 2) == .success)
+        // Close MUST NOT have occurred yet!
+        #expect(events.snapshot() == ["shutdown-start"])
+
+        allowShutdownFinish.signal()
+        #expect(shutdownDone.wait(timeout: .now() + 2) == .success)
+        #expect(events.snapshot() == ["shutdown-start", "shutdown-end", "close"])
+    }
     #endif
+
+    @Test("R4-H2: consent invalidation during cached isSessionUsable check fails closed without creating a new session")
+    func consentInvalidationDuringCachedUsabilityCheckFailsClosed() async throws {
+        let transport = SerializedConcurrencyTransport()
+        let client = ACPClient(transport: transport)
+        let backend = ACPAgentBackend(
+            identifier: "acp-usability-race",
+            displayName: "Usability Race Harness",
+            client: client,
+            sessionCWD: "/tmp/scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+        )
+
+        // Establish cached session 1 for acct-a.
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("First")],
+            sessionPartitionKey: "acct-a-chat",
+            sessionAccountID: "acct-a"
+        )) {}
+        #expect(transport.counts().newSession == 1)
+
+        // Inject invalidation right as the second turn suspends inside cached usability checking.
+        await backend.setBeforeUsabilityCheckForTesting {
+            await backend.invalidateSessions(forAccountID: "acct-a")
+        }
+        defer { Task { await backend.setBeforeUsabilityCheckForTesting(nil) } }
+
+        do {
+            for try await _ in backend.streamTurn(AIAgentTurnRequest(
+                messages: [.user("Obsolete turn")],
+                sessionPartitionKey: "acct-a-chat",
+                sessionAccountID: "acct-a"
+            )) {}
+            Issue.record("Expected obsolete turn invalidated during isSessionUsable to fail closed")
+        } catch let error as ACPError {
+            guard case .sessionNotInitialized = error else {
+                Issue.record("Unexpected ACPError: \(error)")
+                return
+            }
+        }
+        // Must NOT have fallen through to create a fresh session!
+        #expect(transport.counts().newSession == 1)
+        #expect(transport.counts().prompts == 1)
+        await client.close()
+    }
 }
 
 private final class GatedSessionInitTransport: ACPTransport, @unchecked Sendable {

@@ -139,8 +139,8 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         promptText: String,
         onEvent: (AIStreamEvent) -> Void
     ) async throws {
-        let invalidationEpoch = await sessionCoordinator.invalidationEpoch(for: key)
-        var sessionID = try await sessionCoordinator.ensureSession(for: key)
+        let turnEpoch = await sessionCoordinator.invalidationEpoch(for: key)
+        var sessionID = try await sessionCoordinator.ensureSession(for: key, expectedEpoch: turnEpoch)
         var didEmitAnyEvent = false
         do {
             for try await event in client.prompt(sessionID: sessionID, text: promptText) {
@@ -149,17 +149,22 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
             }
         } catch ACPError.sessionNotInitialized where !didEmitAnyEvent {
             // If consent was invalidated while this turn waited, fail closed without recreating a session.
-            guard await sessionCoordinator.invalidationEpoch(for: key) == invalidationEpoch else {
+            guard await sessionCoordinator.invalidationEpoch(for: key) == turnEpoch else {
                 throw ACPError.sessionNotInitialized
             }
             // Prior cancelled prompt invalidated the session while this turn waited;
-            // replace with a clean ACP session once so stale updates can never contaminate this turn.
+            // replace with a clean ACP session once under the SAME turnEpoch so stale consent can never recover.
             await sessionCoordinator.invalidateIfMatching(sessionID, for: key)
-            sessionID = try await sessionCoordinator.ensureSession(for: key)
+            sessionID = try await sessionCoordinator.ensureSession(for: key, expectedEpoch: turnEpoch)
             for try await event in client.prompt(sessionID: sessionID, text: promptText) {
                 onEvent(event)
             }
         }
+    }
+
+    /// Test-only hook invoked right before `client.isSessionUsable` suspends inside `ensureSession`.
+    func setBeforeUsabilityCheckForTesting(_ hook: (@Sendable () async -> Void)?) async {
+        await sessionCoordinator.setBeforeUsabilityCheckForTesting(hook)
     }
 
     private static func composePrompt(from request: AIAgentTurnRequest) -> String {
@@ -217,6 +222,7 @@ private actor ACPSessionCoordinator {
     private var globalInvalidationEpoch: UInt64 = 0
     private var accountInvalidationEpoch: [String: UInt64] = [:]
     private var nextInitGeneration: UInt64 = 0
+    private var beforeUsabilityCheckHook: (@Sendable () async -> Void)?
 
     init(
         client: ACPClient,
@@ -226,6 +232,10 @@ private actor ACPSessionCoordinator {
         self.client = client
         self.sessionCWD = sessionCWD
         self.mcpServerProvider = mcpServerProvider
+    }
+
+    func setBeforeUsabilityCheckForTesting(_ hook: (@Sendable () async -> Void)?) {
+        beforeUsabilityCheckHook = hook
     }
 
     func invalidationEpoch(for key: ACPSessionKey) -> ACPInvalidationEpoch {
@@ -291,20 +301,36 @@ private actor ACPSessionCoordinator {
         return sessionID
     }
 
-    func ensureSession(for key: ACPSessionKey) async throws -> String {
-        let startEpoch = invalidationEpoch(for: key)
+    func ensureSession(for key: ACPSessionKey, expectedEpoch: ACPInvalidationEpoch) async throws -> String {
+        guard invalidationEpoch(for: key) == expectedEpoch else {
+            throw ACPError.sessionNotInitialized
+        }
         if let cachedSessionID = cachedSessions[key] {
-            if await client.isSessionUsable(cachedSessionID),
-               invalidationEpoch(for: key) == startEpoch {
+            if let hook = beforeUsabilityCheckHook {
+                await hook()
+            }
+            let usable = await client.isSessionUsable(cachedSessionID)
+            // Reject epoch changes immediately if invalidation occurred while suspended on usability check;
+            // never fall through and initialize a fresh session for an obsolete turn.
+            guard invalidationEpoch(for: key) == expectedEpoch else {
+                throw ACPError.sessionNotInitialized
+            }
+            if usable {
                 return cachedSessionID
             }
             if cachedSessions[key] == cachedSessionID {
                 cachedSessions.removeValue(forKey: key)
             }
         }
+        guard invalidationEpoch(for: key) == expectedEpoch else {
+            throw ACPError.sessionNotInitialized
+        }
         if let inFlight = inFlightInitializations[key] {
+            guard inFlight.capturedEpoch == expectedEpoch else {
+                throw ACPError.sessionNotInitialized
+            }
             let sessionID = try await inFlight.task.value
-            guard invalidationEpoch(for: key) == inFlight.capturedEpoch, !Task.isCancelled else {
+            guard invalidationEpoch(for: key) == expectedEpoch, !Task.isCancelled else {
                 await client.invalidateSession(sessionID)
                 throw ACPError.sessionNotInitialized
             }
@@ -314,7 +340,6 @@ private actor ACPSessionCoordinator {
             return sessionID
         }
 
-        let capturedEpoch = invalidationEpoch(for: key)
         nextInitGeneration &+= 1
         let initGeneration = nextInitGeneration
         let client = client
@@ -332,7 +357,7 @@ private actor ACPSessionCoordinator {
         // always observes and cancels this initialization task.
         inFlightInitializations[key] = InFlightInitialization(
             generation: initGeneration,
-            capturedEpoch: capturedEpoch,
+            capturedEpoch: expectedEpoch,
             task: task
         )
 
@@ -342,7 +367,7 @@ private actor ACPSessionCoordinator {
                 inFlightInitializations.removeValue(forKey: key)
             }
             // Reject obsolete completions if global or per-account consent was invalidated mid-flight.
-            guard invalidationEpoch(for: key) == capturedEpoch, !Task.isCancelled else {
+            guard invalidationEpoch(for: key) == expectedEpoch, !Task.isCancelled else {
                 await client.invalidateSession(sessionID)
                 throw ACPError.sessionNotInitialized
             }
@@ -352,7 +377,7 @@ private actor ACPSessionCoordinator {
             if inFlightInitializations[key]?.generation == initGeneration {
                 inFlightInitializations.removeValue(forKey: key)
             }
-            if error is CancellationError, invalidationEpoch(for: key) != capturedEpoch {
+            if error is CancellationError, invalidationEpoch(for: key) != expectedEpoch {
                 throw ACPError.sessionNotInitialized
             }
             throw error
