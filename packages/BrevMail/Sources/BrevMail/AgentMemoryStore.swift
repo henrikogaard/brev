@@ -528,11 +528,12 @@ public actor AgentMemoryStore {
 
     /// Formats a bounded, UTF-8 byte-capped prompt block of active memory entries ordered by pinned and recency.
     public func promptSummary(
+        category: AgentMemoryCategory? = nil,
         maxBytes: Int = AgentMemoryStore.defaultPromptMaxBytes,
         now: Date = Date()
     ) throws -> String {
         guard maxBytes > 0 else { return "" }
-        let active = try entries(includeExpired: false, includeWhenPaused: false, now: now)
+        let active = try entries(category: category, includeExpired: false, includeWhenPaused: false, now: now)
         guard !active.isEmpty else { return "" }
 
         var lines: [String] = []

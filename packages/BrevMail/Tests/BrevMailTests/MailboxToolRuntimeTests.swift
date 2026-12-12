@@ -685,6 +685,106 @@ struct MailboxToolRuntimeTests {
             )
         }
     }
+
+    @Test(
+        "readUserMemory filters both entries and prompt summary by category, and MCP find_free_slots reports incomplete recurrence coverage"
+    )
+    func readUserMemoryFiltersSummaryByCategoryAndFreeSlotsReportsIncompleteCoverage() async throws {
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        _ = try await memoryStore.remember("Prefer concise Norwegian replies", category: .identityAndStyle, now: baseDate)
+        _ = try await memoryStore.remember("No meetings before 10:00", category: .schedulingPreferences, now: baseDate)
+
+        let unprojectedWeekly = PIMEvent(
+            id: "weekly-unprojected",
+            sourceID: "src-cal",
+            collectionID: "cal-work",
+            providerItemKey: "weekly-unprojected",
+            summary: "Weekly Team Sync",
+            start: baseDate.addingTimeInterval(-7 * 86400 + 9 * 3600),
+            end: baseDate.addingTimeInterval(-7 * 86400 + 10 * 3600),
+            isAllDay: false,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [unprojectedWeekly],
+            tasks: [],
+            calendarNamesByCollectionID: ["cal-work": "Work"],
+            taskListNamesByCollectionID: [:],
+            userEmails: ["me@brev.example"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore,
+            now: { baseDate }
+        )
+
+        // Direct runtime call requesting `.identityAndStyle` must NOT leak `.schedulingPreferences` in summary.
+        let filtered = try await runtime.readUserMemory(
+            category: .identityAndStyle,
+            scope: .builtInAssistant()
+        )
+        #expect(filtered.entries.count == 1)
+        #expect(filtered.entries.first?.category == .identityAndStyle)
+        #expect(filtered.summary.contains("Prefer concise Norwegian replies"))
+        #expect(!filtered.summary.contains("No meetings before 10:00"))
+
+        // MCP `read_user_memory` also filters summary, rejects unknown category, and `find_free_slots` fails closed.
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: true
+        )
+        let auditStore = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: auditStore,
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let client = MCPClientContext(processName: "test-client", pid: 42)
+        func callTool(_ name: String, arguments: [String: Any] = [:]) async throws -> [String: Any] {
+            let request: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": ["name": name, "arguments": arguments]
+            ]
+            let data = try JSONSerialization.data(withJSONObject: request)
+            let responseData = try #require(await broker.handleJSONRPCData(data, client: client))
+            return try #require(try JSONSerialization.jsonObject(with: responseData) as? [String: Any])
+        }
+
+        let mcpFiltered = try await callTool("read_user_memory", arguments: ["category": "identityAndStyle"])
+        let mcpFilteredText = try #require(
+            ((mcpFiltered["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        #expect(mcpFilteredText.contains("Prefer concise Norwegian replies"))
+        #expect(!mcpFilteredText.contains("No meetings before 10:00"))
+
+        let mcpUnknown = try await callTool("read_user_memory", arguments: ["category": "not_a_real_category"])
+        #expect((mcpUnknown["error"] as? [String: Any])?["code"] as? Int == -32602)
+
+        let iso = ISO8601DateFormatter()
+        let freeResp = try await callTool(
+            "find_free_slots",
+            arguments: [
+                "start": iso.string(from: baseDate.addingTimeInterval(8 * 3600)),
+                "end": iso.string(from: baseDate.addingTimeInterval(18 * 3600)),
+                "duration_minutes": 30
+            ]
+        )
+        let freeText = try #require(
+            ((freeResp["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let freeJSON = try #require(try JSONSerialization.jsonObject(with: Data(freeText.utf8)) as? [String: Any])
+        #expect((freeJSON["slots"] as? [[String: Any]])?.isEmpty == true)
+        #expect(freeJSON["coverage_complete"] as? Bool == false)
+        #expect(freeJSON["incomplete_recurrence_series_count"] as? Int == 1)
+    }
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {

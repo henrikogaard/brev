@@ -1272,6 +1272,33 @@ public final class MailboxToolRuntime {
         }
     }
 
+    /// Suggests open meeting slots inside `[start, end)` together with recurrence-coverage completeness.
+    public func analyzeFreeSlots(
+        start: Date,
+        end: Date,
+        durationMinutes: Int,
+        workingHours: CalendarWorkingHours = .standard(),
+        bufferMinutes: Int = 0,
+        maxSuggestions: Int = 5,
+        scope: MailboxToolCallerScope
+    ) async throws -> CalendarFreeSlotReport {
+        try requireCalendarReadPermission(scope)
+        guard durationMinutes > 0, durationMinutes <= 480 else {
+            throw MailboxToolError.invalidArgument("Duration must be between 1 and 480 minutes.")
+        }
+        let interval = try validatedCalendarInterval(start: start, end: end)
+        let snapshot = await calendarProvider()
+        return CalendarConflictAnalyzer.analyzeFreeSlots(
+            events: snapshot.events,
+            in: interval,
+            duration: TimeInterval(durationMinutes * 60),
+            workingHours: workingHours,
+            bufferMinutes: bufferMinutes,
+            maxSuggestions: min(max(1, maxSuggestions), 15),
+            userEmails: snapshot.userEmails
+        )
+    }
+
     /// Suggests open meeting slots inside `[start, end)` after subtracting busy projected events.
     public func findFreeSlots(
         start: Date,
@@ -1282,21 +1309,15 @@ public final class MailboxToolRuntime {
         maxSuggestions: Int = 5,
         scope: MailboxToolCallerScope
     ) async throws -> [MeetingTimeSlot] {
-        try requireCalendarReadPermission(scope)
-        guard durationMinutes > 0, durationMinutes <= 480 else {
-            throw MailboxToolError.invalidArgument("Duration must be between 1 and 480 minutes.")
-        }
-        let interval = try validatedCalendarInterval(start: start, end: end)
-        let snapshot = await calendarProvider()
-        return CalendarConflictAnalyzer.findFreeSlots(
-            events: snapshot.events,
-            in: interval,
-            duration: TimeInterval(durationMinutes * 60),
+        try await analyzeFreeSlots(
+            start: start,
+            end: end,
+            durationMinutes: durationMinutes,
             workingHours: workingHours,
             bufferMinutes: bufferMinutes,
-            maxSuggestions: min(max(1, maxSuggestions), 15),
-            userEmails: snapshot.userEmails
-        )
+            maxSuggestions: maxSuggestions,
+            scope: scope
+        ).slots
     }
 
     /// Lists cached tasks, optionally including completed/cancelled items.
@@ -1342,7 +1363,7 @@ public final class MailboxToolRuntime {
         try requireMemoryReadPermission(scope)
         let current = now()
         let entries = try await memoryStore.entries(category: category, includeExpired: false, now: current)
-        let summary = try await memoryStore.promptSummary(maxBytes: maxBytes, now: current)
+        let summary = try await memoryStore.promptSummary(category: category, maxBytes: maxBytes, now: current)
         return (summary, entries)
     }
 

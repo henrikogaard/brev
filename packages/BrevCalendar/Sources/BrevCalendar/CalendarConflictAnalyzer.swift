@@ -117,6 +117,31 @@ public struct CalendarConflictReport: Sendable, Hashable {
     }
 }
 
+/// Result of free meeting-slot computation over a bounded interval, including any busy
+/// recurring series whose occurrences could not be fully projected inside that window.
+public struct CalendarFreeSlotReport: Sendable, Hashable {
+    /// The analyzed half-open date window.
+    public let interval: DateInterval
+    /// Suggested open meeting slots (`[]` whenever `incompleteSeries` is non-empty).
+    public let slots: [MeetingTimeSlot]
+    /// Busy recurring series that could not be reliably projected into `interval`.
+    public let incompleteSeries: [PIMIncompleteSeries]
+
+    /// `true` when every busy recurring series affecting `interval` was fully projected.
+    public var isComplete: Bool { incompleteSeries.isEmpty }
+
+    /// Creates a free-slot analysis report.
+    public init(
+        interval: DateInterval,
+        slots: [MeetingTimeSlot],
+        incompleteSeries: [PIMIncompleteSeries]
+    ) {
+        self.interval = interval
+        self.slots = slots
+        self.incompleteSeries = incompleteSeries
+    }
+}
+
 /// Local working-hours window used when proposing open meeting slots.
 public struct CalendarWorkingHours: Sendable, Hashable {
     /// Daily start hour (0...23) in `timeZone`.
@@ -278,7 +303,11 @@ public enum CalendarConflictAnalyzer {
 
     /// Computes open meeting slots inside `interval` after subtracting busy projected events
     /// and optional pre/post-meeting buffer minutes from `workingHours`.
-    public static func findFreeSlots(
+    ///
+    /// Fails closed (returning `slots: []` with `incompleteSeries` populated) when any busy
+    /// recurring series starting before the queried window could not be fully projected,
+    /// preventing false "free" suggestions on top of unprojected recurring meetings.
+    public static func analyzeFreeSlots(
         events: [PIMEvent],
         in interval: DateInterval,
         duration: TimeInterval,
@@ -287,8 +316,10 @@ public enum CalendarConflictAnalyzer {
         maxSuggestions: Int = 5,
         granularity: TimeInterval = 1800,
         userEmails: Set<String> = []
-    ) -> [MeetingTimeSlot] {
-        guard duration > 0, maxSuggestions > 0, interval.duration >= duration else { return [] }
+    ) -> CalendarFreeSlotReport {
+        guard duration > 0, maxSuggestions > 0, interval.duration >= duration else {
+            return CalendarFreeSlotReport(interval: interval, slots: [], incompleteSeries: [])
+        }
         let clampedBuffer = TimeInterval(max(0, bufferMinutes) * 60)
 
         let queryInterval = DateInterval(
@@ -297,6 +328,17 @@ public enum CalendarConflictAnalyzer {
         )
         let projection = PIMOccurrenceProjector.project(events, in: queryInterval)
         let normalizedUsers = Set(userEmails.map { normalizedToken($0) }.filter { !$0.isEmpty })
+
+        let blockingIncomplete = projection.incompleteSeries.filter { series in
+            isBusyIncompleteSeries(series.event, in: queryInterval, userEmails: normalizedUsers)
+        }
+        guard blockingIncomplete.isEmpty else {
+            return CalendarFreeSlotReport(
+                interval: interval,
+                slots: [],
+                incompleteSeries: blockingIncomplete
+            )
+        }
 
         let busyBlocks = mergedIntervals(
             projection.occurrences.compactMap { occurrence -> DateInterval? in
@@ -310,12 +352,39 @@ public enum CalendarConflictAnalyzer {
 
         let dailyWindows = workingWindows(in: interval, workingHours: workingHours)
         let freeWindows = subtractBusy(busyBlocks, from: dailyWindows)
-        return MeetingTimeSuggester.suggest(
+        let slots = MeetingTimeSuggester.suggest(
             availability: freeWindows,
             duration: duration,
             maxSuggestions: maxSuggestions,
             granularity: granularity
         )
+        return CalendarFreeSlotReport(interval: interval, slots: slots, incompleteSeries: [])
+    }
+
+    /// Computes open meeting slots inside `interval` after subtracting busy projected events
+    /// and optional pre/post-meeting buffer minutes from `workingHours`.
+    ///
+    /// Returns `[]` when incomplete recurrence projections make availability unreliable.
+    public static func findFreeSlots(
+        events: [PIMEvent],
+        in interval: DateInterval,
+        duration: TimeInterval,
+        workingHours: CalendarWorkingHours = .standard(),
+        bufferMinutes: Int = 0,
+        maxSuggestions: Int = 5,
+        granularity: TimeInterval = 1800,
+        userEmails: Set<String> = []
+    ) -> [MeetingTimeSlot] {
+        analyzeFreeSlots(
+            events: events,
+            in: interval,
+            duration: duration,
+            workingHours: workingHours,
+            bufferMinutes: bufferMinutes,
+            maxSuggestions: maxSuggestions,
+            granularity: granularity,
+            userEmails: userEmails
+        ).slots
     }
 
     // MARK: - Helpers
@@ -324,6 +393,24 @@ public enum CalendarConflictAnalyzer {
         let occurrence: PIMEventOccurrence
         let start: Date
         let end: Date
+    }
+
+    private static func isBusyIncompleteSeries(
+        _ event: PIMEvent,
+        in queryInterval: DateInterval,
+        userEmails: Set<String>
+    ) -> Bool {
+        guard !event.isAllDay, event.status != .cancelled else { return false }
+        if let start = event.start, start >= queryInterval.end {
+            return false
+        }
+        if !userEmails.isEmpty {
+            let declinedByUser = event.attendees.contains { attendee in
+                attendee.rsvp == .declined && userEmails.contains(normalizedToken(attendee.email))
+            }
+            if declinedByUser { return false }
+        }
+        return true
     }
 
     private static func timedBusyOccurrence(

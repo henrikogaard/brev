@@ -197,4 +197,87 @@ struct CalendarConflictAnalyzerTests {
         // 13:30–14:00.
         #expect(bufferedSlots.first == MeetingTimeSlot(start: date(hours: 13.5), end: date(hours: 14)))
     }
+
+    @Test("suppresses unreliable free-slot suggestions and reports incomplete coverage for unprojected recurring meetings")
+    func suppressesFreeSlotsOnIncompleteBusyRecurrenceSeries() {
+        let interval = DateInterval(start: date(hours: 8), end: date(hours: 18))
+        let hours = CalendarWorkingHours(
+            startHour: 9,
+            startMinute: 0,
+            endHour: 17,
+            endMinute: 0,
+            weekdays: [2, 3, 4, 5, 6],
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        )
+
+        // Legacy weekly meeting starting 7 days earlier with recurrenceRule but missing descriptor:
+        // PIMOccurrenceProjector cannot expand its instance on dayOffset 0 (09:00–10:00).
+        let unprojectedWeekly = PIMEvent(
+            id: "weekly-standup",
+            sourceID: "src-work",
+            collectionID: "cal-work",
+            providerItemKey: "weekly-standup",
+            summary: "Weekly Standup",
+            start: date(hours: 9, dayOffset: -7),
+            end: date(hours: 10, dayOffset: -7),
+            isAllDay: false,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY;BYDAY=MO")
+        )
+
+        let report = CalendarConflictAnalyzer.analyzeFreeSlots(
+            events: [unprojectedWeekly],
+            in: interval,
+            duration: 1800,
+            workingHours: hours
+        )
+        #expect(!report.isComplete)
+        #expect(report.incompleteSeries.count == 1)
+        #expect(report.incompleteSeries.first?.event.id == "weekly-standup")
+        #expect(report.slots.isEmpty)
+
+        // Convenience API also fails closed so callers never suggest 09:00–09:30 over the weekly meeting.
+        let slots = CalendarConflictAnalyzer.findFreeSlots(
+            events: [unprojectedWeekly],
+            in: interval,
+            duration: 1800,
+            workingHours: hours
+        )
+        #expect(slots.isEmpty)
+
+        // Non-busy or future-starting incomplete series must not block free-slot computation.
+        let cancelledWeekly = PIMEvent(
+            id: "weekly-cancelled",
+            sourceID: "src-work",
+            collectionID: "cal-work",
+            providerItemKey: "weekly-cancelled",
+            summary: "Cancelled Weekly",
+            start: date(hours: 9, dayOffset: -7),
+            end: date(hours: 10, dayOffset: -7),
+            isAllDay: false,
+            status: .cancelled,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+        let futureWeekly = PIMEvent(
+            id: "weekly-future",
+            sourceID: "src-work",
+            collectionID: "cal-work",
+            providerItemKey: "weekly-future",
+            summary: "Future Weekly",
+            start: date(hours: 9, dayOffset: 7),
+            end: date(hours: 10, dayOffset: 7),
+            isAllDay: false,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+        let cleanReport = CalendarConflictAnalyzer.analyzeFreeSlots(
+            events: [cancelledWeekly, futureWeekly],
+            in: interval,
+            duration: 1800,
+            workingHours: hours
+        )
+        #expect(cleanReport.isComplete)
+        #expect(cleanReport.incompleteSeries.isEmpty)
+        #expect(!cleanReport.slots.isEmpty)
+    }
 }

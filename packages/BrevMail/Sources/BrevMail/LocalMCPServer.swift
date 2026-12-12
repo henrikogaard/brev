@@ -1109,7 +1109,7 @@ public final class LocalMCPBroker {
         let bufferMinutes = arguments["buffer_minutes"] as? Int ?? 0
         let maxSuggestions = arguments["max_suggestions"] as? Int ?? 5
         do {
-            let slots = try await toolRuntime.findFreeSlots(
+            let report = try await toolRuntime.analyzeFreeSlots(
                 start: start,
                 end: end,
                 durationMinutes: durationMinutes,
@@ -1118,20 +1118,29 @@ public final class LocalMCPBroker {
                 scope: .externalAgent(settings: settings)
             )
             let formatter = ISO8601DateFormatter()
-            let rows: [[String: Any]] = slots.map { slot in
+            let rows: [[String: Any]] = report.slots.map { slot in
                 [
                     "start": formatter.string(from: slot.start),
                     "end": formatter.string(from: slot.end)
                 ]
             }
+            var payload: [String: Any] = [
+                "slots": rows,
+                "coverage_complete": report.isComplete,
+                "incomplete_recurrence_series_count": report.incompleteSeries.count
+            ]
+            if !report.isComplete {
+                payload["warning"] =
+                    "Free-slot suggestions were suppressed because recurring calendar series could not be fully projected in this window."
+            }
             recordAudit(
                 client: client,
                 toolName: "find_free_slots",
                 accountID: "calendar",
-                parameterSummary: "duration=\(durationMinutes)m slots=\(rows.count)",
+                parameterSummary: "duration=\(durationMinutes)m slots=\(rows.count) complete=\(report.isComplete)",
                 outcome: .allowed
             )
-            return toolSuccessResponse(id: id, payload: ["slots": rows])
+            return toolSuccessResponse(id: id, payload: payload)
         } catch let error as MailboxToolError {
             return errorResponse(id: id, code: -32602, message: error.localizedDescription)
         } catch {
@@ -1210,7 +1219,15 @@ public final class LocalMCPBroker {
                 message: "Agent memory sharing for external agents is turned off in Brev Settings → Agent access."
             )
         }
-        let category = (arguments["category"] as? String).flatMap(AgentMemoryCategory.init(rawValue:))
+        let category: AgentMemoryCategory?
+        if let rawCategory = arguments["category"] as? String, !rawCategory.isEmpty {
+            guard let parsed = AgentMemoryCategory(rawValue: rawCategory) else {
+                return errorResponse(id: id, code: -32602, message: "Unknown memory category '\(rawCategory)'.")
+            }
+            category = parsed
+        } else {
+            category = nil
+        }
         do {
             let result = try await toolRuntime.readUserMemory(
                 category: category,
