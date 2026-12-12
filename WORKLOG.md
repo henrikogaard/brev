@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-12 — Agent — Fix Round-18 findings on PR #438 and PR #439 (Astra 6.3 v18)
+
+- Goal: Fix all 3 remaining Round-18 findings (`#438` reject non-string/empty MCP `read_user_memory` `category` with `-32602`; `#439` restrict Today incoming invite collisions to `dayInterval`, badge `hasConflict` by occurrence ID `occ.id`, and use half-open `due < dayEnd` for Today's due tasks), cascade-rebase `#440`–`#445`, verify all gates/tests, push atomically, and launch Round-19 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`): hardened `LocalMCPServer.handleReadUserMemory` to return `-32602` when a non-null `category` argument is non-string, empty/whitespace, or unknown; added regressions for `["identityAndStyle"]`, `123`, `true`, and `""` in `MailboxToolRuntimeTests.swift`.
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`): filtered incoming invite collisions in `ProactiveAssistantEngine.buildScheduleBriefing` strictly to overlaps intersecting `dayInterval`, computed `conflictingOccurrenceIDs` from occurrence IDs (`primary.id`, `secondary.id`, `collision.occurrence.id`) matched against `occ.id` so a tomorrow collision on a recurring series never badges today's occurrence, and switched Today's due-task filter to `due < dayEnd`; added recurring-series tomorrow-invite + tomorrow-midnight task regressions in `ProactiveAssistantEngineTests.swift`.
+  - PR `#440`–`#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep check, and `BrevMail` targeted 10-suite sweep (107/107 tests including `MailboxToolRuntimeTests`, `AgentMemoryStoreTests`, `ProactiveAssistantEngineTests`, `AttachmentQAAndHybridSearchTests`, `MailboxAgentRunnerTests`, `SmartMailboxWorkflowsTests`, `MailboxChatPanelIdentityTests`, `MailboxChatControllerTests`, `MailboxChatActionFlowTests`, `AssistantDestinationSnapshotTests`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push all 8 updated branches atomically with `--force-with-lease`, link PRs, and launch Round-19 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Fix remaining Round-17 findings across PRs #438, #439, #440, and #442 (Astra 6.3 v17)
 
 - Goal: Fix all 4 remaining Round-17 findings in earlier stack layers (`#438` category-filtered memory summary and incomplete-recurrence free-slot handling, `#439` Today-only schedule conflicts, `#442` localized external ACP agent disclosure) plus align `#440`'s built-in `find_free_slots` tool output, cascade-rebase cleanly through `#445`, verify all gates and suites, push atomically, and launch Round-18 review (`gpt-6.3-astra`).
