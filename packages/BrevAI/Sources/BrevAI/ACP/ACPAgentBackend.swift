@@ -38,7 +38,10 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     ) {
         self.identifier = identifier
         self.displayName = displayName
-        transparencyLabel = "Via local agent: \(displayName)"
+        transparencyLabel = String(
+            localized: "Via local agent: \(displayName)",
+            bundle: .module
+        )
         self.client = client
         let resolvedProvider: @Sendable (String?) async -> ACPMCPServerSpec = sessionMCPServerProvider
             ?? { _ in brevMCPServer }

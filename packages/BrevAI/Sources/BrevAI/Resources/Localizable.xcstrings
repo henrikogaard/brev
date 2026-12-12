@@ -683,6 +683,17 @@
         }
       }
     },
+    "Via local agent: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Via lokal agent: %@"
+          }
+        }
+      }
+    },
     "Your AI request is processed by the account provider and is not used for model training by default.": {
       "extractionState": "manual",
       "localizations": {
