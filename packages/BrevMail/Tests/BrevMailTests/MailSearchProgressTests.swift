@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAI
 import BrevBackend
 @testable import BrevMail
 import Foundation
@@ -225,6 +226,61 @@ struct MailSearchProgressTests {
         #expect(state.hasFailure)
         #expect(!state.isSearching)
         #expect(state.headers(for: source).count == 1)
+    }
+
+    @Test("MailSearchExecution augments cached main-UI search with offline semantic recall while excluding Trash/Spam")
+    func mainUISearchOfflineSemanticRecall() async throws {
+        let account = BrevAccount(id: "acc-sem", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "trash", name: "Trash", role: .trash)
+        let boardingPass = MessageHeader(
+            id: "m-sas",
+            threadID: "t-sas",
+            folderID: "inbox",
+            from: Correspondent(name: "SAS", email: "noreply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to London Seat 12A PNR X9K2L",
+            date: Date(timeIntervalSince1970: 1000)
+        )
+        let deletedFlight = MessageHeader(
+            id: "m-trash",
+            threadID: "t-trash",
+            folderID: "trash",
+            from: Correspondent(name: "SAS", email: "noreply@sas.no"),
+            subject: "Boarding Pass SK999",
+            snippet: "Deleted booking Seat 1A",
+            date: Date(timeIntervalSince1970: 2000)
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, trash],
+            messagesByFolder: ["inbox": [boardingPass], "trash": [deletedFlight]]
+        )
+        let localIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        var updates: [MailSearchUpdate] = []
+
+        let results = try await MailSearchExecution.run(
+            backend: backend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheOnly),
+            sourceID: nil,
+            semanticIndex: localIndex,
+            onUpdate: { update in
+                updates.append(update)
+            }
+        )
+        #expect(results.map(\.id) == ["m-sas"])
+        #expect(!results.map(\.id).contains("m-trash"))
+        #expect(updates.last?.headers.map(\.id) == ["m-sas"])
+
+        // Structured metadata predicates (e.g. `from`) must be preserved during semantic recall.
+        let filteredResults = try await MailSearchExecution.run(
+            backend: backend,
+            query: SearchQuery(text: "flight confirmation", from: "norwegian.com", execution: .cacheOnly),
+            sourceID: nil,
+            semanticIndex: localIndex,
+            onUpdate: { _ in }
+        )
+        #expect(filteredResults.isEmpty)
     }
 
     private func header(_ id: String, _ date: TimeInterval, threadID: String? = nil) -> MessageHeader {

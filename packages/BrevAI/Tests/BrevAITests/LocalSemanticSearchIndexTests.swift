@@ -104,4 +104,33 @@ struct LocalSemanticSearchIndexTests {
         #expect(Set(fused).contains("lex-only-1"))
         #expect(Set(fused).contains("sem-only-1"))
     }
+
+    @Test("allowedIDs filters candidate pool before ranking and limit so stale/other-folder docs cannot crowd out matches")
+    func allowedIDsFiltersBeforeLimit() async {
+        let index = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        var docs: [LocalSemanticSearchDocument] = (0 ..< 10).map { i in
+            LocalSemanticSearchDocument(
+                id: "other-\(i)",
+                accountID: "acc-1",
+                folderID: "archive",
+                text: "Flight confirmation boarding pass SK402 airline itinerary"
+            )
+        }
+        docs.append(LocalSemanticSearchDocument(
+            id: "inbox-target",
+            accountID: "acc-1",
+            folderID: "inbox",
+            text: "SAS Boarding Pass SK402"
+        ))
+        await index.upsert(docs)
+
+        let hits = await index.search(
+            query: "flight confirmation",
+            accountID: "acc-1",
+            excludedFolderIDs: ["trash", "spam"],
+            allowedIDs: ["inbox-target"],
+            limit: 2
+        )
+        #expect(hits.map(\.id) == ["inbox-target"])
+    }
 }

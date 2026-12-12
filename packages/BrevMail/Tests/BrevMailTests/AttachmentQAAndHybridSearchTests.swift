@@ -226,6 +226,8 @@ struct AttachmentQAAndHybridSearchTests {
         )
 
         #expect(outcome.assistantText.contains("4,800 EUR"))
+        #expect(outcome.citations.map(\.id) == ["m-doc"])
+        #expect(outcome.citations.first?.subject.contains("OrderForm-2026.pdf") == true)
         let recordedRequests = await ai.recordedRequests
         let secondTurnMessages = try #require(recordedRequests.dropFirst().first?.messages)
         let toolContent = secondTurnMessages.compactMap { msg -> String? in

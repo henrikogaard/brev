@@ -823,9 +823,10 @@ public final class MailboxToolRuntime {
             query: queryText,
             accountID: backend.account.id,
             excludedFolderIDs: excludedFolderIDs,
+            allowedIDs: Set(headersByID.keys),
             limit: max(limit * 2, 20),
             minimumScore: semanticMinimumScore
-        ).filter { headersByID[$0.id] != nil }
+        )
 
         guard !semanticHits.isEmpty else { return lexicalMatches }
 
@@ -835,6 +836,28 @@ public final class MailboxToolRuntime {
             limit: max(limit + 1, lexicalMatches.count + semanticHits.count)
         )
         return fusedIDs.compactMap { headersByID[$0] }
+    }
+
+    /// Resolves cached, non-Trash/non-Spam message summaries for `messageIDs` (cache-only, zero network).
+    public func cachedHeaderSummaries(
+        accountID: String,
+        messageIDs: Set<String>,
+        scope: MailboxToolCallerScope
+    ) async -> [String: MailboxToolMessageSummary] {
+        guard !messageIDs.isEmpty,
+              let backend = try? resolveBackend(accountID: accountID, scope: scope),
+              let folders = try? await backend.folders()
+        else { return [:] }
+        let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        guard let found = try? await Self.findHeaders(
+            messageIDs: messageIDs,
+            in: backend,
+            folders: folders,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedIDs
+        ) else { return [:] }
+        return found.mapValues(Self.makeSummary(from:))
     }
 
     /// Reads one cached message body as sanitized, OTP-redacted plain text without hitting the network.

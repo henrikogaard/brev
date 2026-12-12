@@ -1991,6 +1991,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         let boundedLimit = min(max(1, limit), 25)
         guard !ftsQueries.isEmpty else { return [] }
 
+        let sortedExcluded = excludedFolderIDs.sorted()
+        let exclusionClause = if sortedExcluded.isEmpty {
+            ""
+        } else {
+            " AND folder_id NOT IN (\(Array(repeating: "?", count: sortedExcluded.count).joined(separator: ", ")))"
+        }
+
         return lock.withLock {
             var results: [LocalIndexedAttachmentText] = []
             var seenKeys = Set<String>()
@@ -2000,15 +2007,22 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                     SELECT message_id, folder_id, attachment_id, name, content
                     FROM attachment_search
                     WHERE attachment_search MATCH ?
-                      AND account_id = ?
+                      AND account_id = ?\(exclusionClause)
                     ORDER BY name COLLATE NOCASE, message_id, attachment_id
                     LIMIT ?;
                 """
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
                 defer { sqlite3_finalize(stmt) }
-                sqlite3_bind_text(stmt, 1, ftsQuery, -1, Self.transient)
-                sqlite3_bind_text(stmt, 2, accountID, -1, Self.transient)
-                sqlite3_bind_int64(stmt, 3, Int64(boundedLimit * 3))
+                var bindIndex: Int32 = 1
+                sqlite3_bind_text(stmt, bindIndex, ftsQuery, -1, Self.transient)
+                bindIndex += 1
+                sqlite3_bind_text(stmt, bindIndex, accountID, -1, Self.transient)
+                bindIndex += 1
+                for folderID in sortedExcluded {
+                    sqlite3_bind_text(stmt, bindIndex, folderID, -1, Self.transient)
+                    bindIndex += 1
+                }
+                sqlite3_bind_int64(stmt, bindIndex, Int64(boundedLimit))
                 while sqlite3_step(stmt) == SQLITE_ROW {
                     guard let msgPtr = sqlite3_column_text(stmt, 0),
                           let folderPtr = sqlite3_column_text(stmt, 1),
@@ -2017,7 +2031,6 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                           let contentPtr = sqlite3_column_text(stmt, 4)
                     else { continue }
                     let folderID = String(cString: folderPtr)
-                    guard !excludedFolderIDs.contains(folderID) else { continue }
                     let messageID = String(cString: msgPtr)
                     let attachmentID = String(cString: attPtr)
                     let dedupeKey = "\(messageID)|\(attachmentID)"

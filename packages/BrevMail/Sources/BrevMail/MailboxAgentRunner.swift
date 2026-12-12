@@ -757,6 +757,33 @@ public final class MailboxAgentRunner {
                     limit: limit,
                     scope: scope
                 )
+                let parentSummaries = await toolRuntime.cachedHeaderSummaries(
+                    accountID: accountID,
+                    messageIDs: Set(excerpts.map(\.messageID)),
+                    scope: scope
+                )
+                for item in excerpts {
+                    guard let parent = parentSummaries[item.messageID] else { continue }
+                    let attributedSummary = MailboxToolMessageSummary(
+                        id: parent.id,
+                        threadID: parent.threadID,
+                        folderID: parent.folderID,
+                        from: parent.from,
+                        to: parent.to,
+                        subject: "\(parent.subject) — \(item.filename)",
+                        snippet: String(item.excerpt.prefix(180)),
+                        date: parent.date,
+                        isRead: parent.isRead,
+                        isFlagged: parent.isFlagged,
+                        hasAttachments: true
+                    )
+                    recordCitation(
+                        from: attributedSummary,
+                        sourceID: activeContext.sourceID,
+                        into: &verifiedCitationsByID,
+                        order: &citationOrder
+                    )
+                }
                 let formatted = excerpts.map { item in
                     let truncationNote = item.truncated ? " [truncated]" : ""
                     return "[\(item.messageID)] Attachment: \(item.filename)\(truncationNote)\n\(item.excerpt)"

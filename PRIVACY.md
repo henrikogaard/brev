@@ -1220,10 +1220,15 @@ TCP or UDP ports and makes no network requests of its own.
   Mac only, and are excluded from `.brevbackup` exports and iCloud preference
   sync.
 - **Bounded scope:** Mail read tools (`list_accounts`, `list_folders`,
-  `get_cache_coverage`, `search_messages`, `read_message`, `read_thread`) return
-  only already-cached mail for enabled accounts (capped at 50 search results,
-  excluding Trash and Spam, with detected sign-in codes and sign-in links
-  redacted). Optional read-only Calendar & Tasks tools (`list_calendar_events`,
+  `get_cache_coverage`, `search_messages`, `read_message`, `read_thread`,
+  `read_attachment_text`) return only already-cached mail and already-indexed
+  attachment text for enabled accounts (capped at 50 search results and 16 KiB
+  per attachment excerpt with filename attribution, excluding Trash and Spam,
+  with detected sign-in codes and sign-in links redacted; unindexed attachments
+  are never downloaded automatically). When you explicitly ask about attachments
+  in Mailbox Chat or invoke `read_attachment_text` through an opted-in local
+  agent, bounded redacted attachment excerpts are sent only to the AI provider
+  or local agent you selected. Optional read-only Calendar & Tasks tools (`list_calendar_events`,
   `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and shared Agent
   Memory (`read_user_memory`) stay hidden and fail closed unless you separately
   opt them in. `archive_messages`,
