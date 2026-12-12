@@ -589,21 +589,22 @@ struct IMAPAccountSetupPresentationTests {
         #expect(guidance.localizedCaseInsensitiveContains("manual password"))
     }
 
-    @Test("Microsoft profiles expose native Exchange future-scope guidance")
-    func microsoftProfilesExposeNativeExchangeFutureScopeGuidance() throws {
+    @Test("Microsoft profiles omit Graph guidance when the connector is unavailable")
+    func microsoftProfilesWithoutGraph() throws {
         let discovery = try #require(
             MailAccountAutodiscovery.profile(forEmailAddress: "person@outlook.com")
         )
 
-        let guidance = try #require(
-            IMAPAccountSetupPresentation.nativeExchangeGuidance(for: discovery)
+        #expect(IMAPAccountSetupPresentation.nativeExchangeGuidance(for: discovery) == nil)
+        let action = try #require(
+            IMAPAccountSetupPresentation.oauthAction(
+                for: discovery,
+                isOAuthSetupAvailable: true,
+                configuration: OAuthClientConfiguration(microsoftClientID: "ms-client")
+            )
         )
-
-        #expect(guidance.title == "Native Exchange support is planned")
-        #expect(guidance.message.localizedCaseInsensitiveContains("current Microsoft sign-in uses IMAP and SMTP"))
-        #expect(guidance.message.localizedCaseInsensitiveContains("Microsoft Graph"))
-        #expect(guidance.message.localizedCaseInsensitiveContains("EWS"))
-        #expect(guidance.message.localizedCaseInsensitiveContains("IMAP is disabled"))
+        #expect(action.isEnabled)
+        #expect(action.helpText == "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox.")
     }
 
     @Test("non-Microsoft profiles do not expose native Exchange guidance")
@@ -669,10 +670,8 @@ struct IMAPAccountSetupPresentationTests {
         #expect(action.provider == .microsoft)
         #expect(action.title == "Microsoft sign-in not configured")
         #expect(!action.isEnabled)
-        #expect(action.helpText.localizedCaseInsensitiveContains("Microsoft OAuth client ID"))
-        #expect(action.helpText.localizedCaseInsensitiveContains("IMAP/SMTP"))
-        #expect(action.helpText.localizedCaseInsensitiveContains("Microsoft 365 tenant has IMAP disabled"))
-        #expect(action.helpText.localizedCaseInsensitiveContains("needed"))
+        #expect(action
+            .helpText == "This build is missing the Microsoft OAuth client ID. Use a build with Microsoft sign-in configured.")
     }
 
     @Test("unavailable OAuth setup explains build support separately from client configuration")
@@ -693,6 +692,28 @@ struct IMAPAccountSetupPresentationTests {
         #expect(action.title == "Google sign-in not available")
         #expect(!action.isEnabled)
         #expect(action.helpText == "OAuth sign-in is not available in this build.")
+    }
+
+    @Test("Microsoft 365 discovery on a work domain offers Graph only for known hosts")
+    func microsoftWorkDomain() throws {
+        var discovery = try #require(MailAccountAutodiscovery.providerResult(
+            forMXRecords: [MailMXRecord(preference: 0, exchange: "example-org.mail.protection.outlook.com")],
+            emailAddress: "person@example.org"
+        ))
+
+        func action(for result: MailAccountDiscoveryResult) -> IMAPAccountSetupPresentation.OAuthAction? {
+            IMAPAccountSetupPresentation.oauthAction(
+                for: result,
+                isOAuthSetupAvailable: true,
+                configuration: OAuthClientConfiguration(microsoftClientID: "ms-client"),
+                isNativeMicrosoftGraphAvailable: true
+            )
+        }
+
+        #expect(action(for: discovery)?.title == "Sign in with Microsoft 365")
+        discovery.incoming?.host = "outlook.office365.com.example.org"
+        #expect(action(for: discovery) == nil)
+        #expect(IMAPAccountSetupPresentation.nativeExchangeGuidance(for: discovery, isNativeMicrosoftGraphAvailable: true) == nil)
     }
 
     @Test("Microsoft profiles advertise native Microsoft 365 (Graph) when connector is available")

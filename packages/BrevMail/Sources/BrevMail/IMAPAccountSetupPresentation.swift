@@ -475,20 +475,11 @@ enum IMAPAccountSetupPresentation {
         for discovery: MailAccountDiscoveryResult,
         isNativeMicrosoftGraphAvailable: Bool = false
     ) -> NativeExchangeGuidance? {
-        guard isMicrosoftExchangeDiscovery(discovery) else { return nil }
-        if isNativeMicrosoftGraphAvailable {
-            return NativeExchangeGuidance(
-                title: String(localized: "Native Microsoft 365 (Graph) available", bundle: .module),
-                message: String(
-                    localized: "Sign in with Microsoft connects via the native Microsoft Graph API, including Microsoft 365 tenants where IMAP is disabled. Standards IMAP/SMTP OAuth remains available as a fallback.",
-                    bundle: .module
-                )
-            )
-        }
+        guard isNativeMicrosoftGraphAvailable, providerKind(for: discovery) == .microsoft else { return nil }
         return NativeExchangeGuidance(
-            title: String(localized: "Native Exchange support is planned", bundle: .module),
+            title: String(localized: "Native Microsoft 365 (Graph) available", bundle: .module),
             message: String(
-                localized: "Brev's current Microsoft sign-in uses IMAP and SMTP. Where IMAP is disabled for a Microsoft 365 tenant, this mailbox will need future native Exchange support through Microsoft Graph, with EWS compatibility evaluated for on-prem or hybrid accounts.",
+                localized: "Sign in with Microsoft connects via the native Microsoft Graph API, including Microsoft 365 tenants where IMAP is disabled. Standards IMAP/SMTP OAuth remains available as a fallback.",
                 bundle: .module
             )
         )
@@ -508,7 +499,7 @@ enum IMAPAccountSetupPresentation {
 
         guard authentications.contains(.xoauth2) else { return nil }
 
-        switch providerKind(forDomain: discovery.domain) {
+        switch providerKind(for: discovery) {
         case .google:
             return oauthAction(
                 for: .google,
@@ -570,38 +561,30 @@ enum IMAPAccountSetupPresentation {
                     helpText: String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
                 )
             }
-            let isEnabled = configuration.canStartMicrosoftOAuth
-            if isNativeMicrosoftGraphAvailable {
+            guard configuration.canStartMicrosoftOAuth else {
                 return OAuthAction(
                     provider: .microsoft,
-                    title: isEnabled
-                        ? String(localized: "Sign in with Microsoft 365", bundle: .module)
-                        : String(localized: "Microsoft sign-in not configured", bundle: .module),
-                    isEnabled: isEnabled,
-                    helpText: isEnabled
-                        ? String(
-                            localized: "Brev will open Microsoft sign-in and connect via native Microsoft Graph. You can also connect via IMAP/SMTP below.",
-                            bundle: .module
-                        )
-                        : String(
-                            localized: "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in.",
-                            bundle: .module
-                        )
+                    title: String(localized: "Microsoft sign-in not configured", bundle: .module),
+                    isEnabled: false,
+                    helpText: String(
+                        localized: "This build is missing the Microsoft OAuth client ID. Use a build with Microsoft sign-in configured.",
+                        bundle: .module
+                    )
                 )
             }
             return OAuthAction(
                 provider: .microsoft,
-                title: isEnabled
-                    ? String(localized: "Sign in with Microsoft", bundle: .module)
-                    : String(localized: "Microsoft sign-in not configured", bundle: .module),
-                isEnabled: isEnabled,
-                helpText: isEnabled
+                title: isNativeMicrosoftGraphAvailable
+                    ? String(localized: "Sign in with Microsoft 365", bundle: .module)
+                    : String(localized: "Sign in with Microsoft", bundle: .module),
+                isEnabled: true,
+                helpText: isNativeMicrosoftGraphAvailable
                     ? String(
-                        localized: "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox. Tenants that disable IMAP will need future native Exchange support.",
+                        localized: "Brev will open Microsoft sign-in and connect via native Microsoft Graph. You can also connect via IMAP/SMTP below.",
                         bundle: .module
                     )
                     : String(
-                        localized: "A Microsoft OAuth client ID is needed before Brev can open Microsoft IMAP/SMTP sign-in. If your Microsoft 365 tenant has IMAP disabled, wait for future native Exchange support.",
+                        localized: "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox.",
                         bundle: .module
                     )
             )
@@ -775,7 +758,7 @@ enum IMAPAccountSetupPresentation {
     }
 
     private static func oauthDiscoveryGuidance(for discovery: MailAccountDiscoveryResult) -> String {
-        switch providerKind(forDomain: discovery.domain) {
+        switch providerKind(for: discovery) {
         case .microsoft:
             return String(
                 localized: "Brev found Microsoft OAuth2 settings for \(discovery.displayName ?? discovery.domain). Prefer Sign in with Microsoft when configured; manual password IMAP/SMTP setup is usually blocked for Outlook and Microsoft 365 accounts.",
@@ -811,29 +794,15 @@ enum IMAPAccountSetupPresentation {
         return .generic
     }
 
-    private static func isMicrosoftExchangeDiscovery(
-        _ discovery: MailAccountDiscoveryResult
-    ) -> Bool {
-        if providerKind(forDomain: discovery.domain) == .microsoft {
-            return true
+    private static func providerKind(for discovery: MailAccountDiscoveryResult) -> OAuthGuidanceProvider {
+        let provider = providerKind(forDomain: discovery.domain)
+        // Work addresses can use a custom domain. A display name alone cannot identify Exchange Online.
+        if provider == .generic,
+           discovery.incoming?.host.lowercased() == "outlook.office365.com",
+           discovery.outgoing?.host.lowercased() == "smtp.office365.com" {
+            return .microsoft
         }
-
-        let displayName = discovery.displayName?.lowercased() ?? ""
-        if ["microsoft", "outlook", "office 365", "exchange"].contains(where: displayName.contains) {
-            return true
-        }
-
-        let hosts = [
-            discovery.incoming?.host,
-            discovery.outgoing?.host,
-        ]
-        .compactMap { $0?.lowercased() }
-
-        return hosts.contains { host in
-            host.contains("outlook.office365.com")
-                || host.contains("smtp.office365.com")
-                || host.contains("exchange")
-        }
+        return provider
     }
 }
 
