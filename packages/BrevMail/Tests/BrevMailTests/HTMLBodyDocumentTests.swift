@@ -213,7 +213,7 @@ struct HTMLBodyDocumentTests {
     }
 
     @MainActor
-    @Test("replacing or remounting a reader displays the latest document", arguments: [false, true])
+    @Test("replacing or remounting a reader displays the latest document", .serialized, arguments: [false, true])
     func displaysReplacementDocument(remount: Bool) async throws {
         let store = HTMLBodyWebViewStore()
         func reader(_ html: String) -> HTMLBodyWebView {
@@ -230,10 +230,15 @@ struct HTMLBodyDocumentTests {
         host.layoutSubtreeIfNeeded()
         let oldDelegate = try #require(store.webView.navigationDelegate)
         host.rootView = reader("<p id='current'>Replacement message</p>").id(remount ? 1 : 0)
+        // Reading the retained WKWebView does not drive the SwiftUI host's layout.
+        // Flush the replacement before querying the document, even in a background window.
+        host.layoutSubtreeIfNeeded()
         for _ in 0 ..< 200 {
+            window.layoutIfNeeded()
             let value = try? await store.webView.evaluateJavaScript("document.getElementById('current')?.textContent")
             if value as? String == "Replacement message" {
-                if remount { #expect(store.webView.navigationDelegate !== oldDelegate) }
+                let delegate = try #require(store.webView.navigationDelegate)
+                #expect((delegate !== oldDelegate) == remount)
                 return
             }
             try await Task.sleep(for: .milliseconds(50))

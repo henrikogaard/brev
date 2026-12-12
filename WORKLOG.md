@@ -9967,3 +9967,9 @@ buttons, and package-aware localization.
 - BrevMail run 48976665370 still expected the collapsed thread arrow to disappear before and after hover. The macOS 26 image review passed on 9a68c64a.
 - Test the actual row before hover, during hover and after exit at widths of 190, 340 and 600 points. Confirm the same hit target expands again without activating the parent or changing the selected reply.
 - All 22 tests across gesture delivery, tap routing and inline expansion passed on the Mac mini with macOS 27 and Xcode 27.2. Focused strict lint, format and whitespace checks passed. CI covers the full package. Test-only change.
+
+## 2026-12-12 — Agent — PR #435 hosted reader replacement
+
+- Run 48977820398 timed out waiting for the replacement document in the same mounted reader. The other variant and the updated thread gesture checks passed. The exact CI timing cause remains unconfirmed.
+- Explicitly lay out the hosting view after replacing its root and process pending layout while checking WebKit. Serialize the two variants and verify delegate identity for both reuse and remount. The original document assertion and retry budget remain intact.
+- On the Mac mini with Xcode 27.2 and macOS 27, all 31 HTMLBodyDocument tests passed with three iterations, including six replacement cases. Focused format, strict lint and whitespace checks passed. CI covers the full concurrent package run. No app changes.
