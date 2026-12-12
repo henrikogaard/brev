@@ -1,5 +1,30 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 4 (provider presets, OAuth PKCE, on-demand `/models`, Agent Memory UI, MCP scope toggles)
+
+- Goal: Make AI provider setup frictionless across macOS and iOS with goal-first categories, native streaming adapters, 1-click OpenRouter OAuth PKCE, build-time-gated ChatGPT OAuth PKCE seam, strictly user-initiated `/models` discovery, encrypted Agent Memory management UI, optional MCP scope toggles in Settings, and a chat header engine switcher (Slice 4 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #440 `feat/streaming-agentic-harness`).
+- Changed:
+  - `BrevAI`:
+    - Expanded `AIProviderKind` with `AIProviderSetupCategory` (`.onDevice`, `.subscriptionsAndSignIn`, `.apiKeysAndLocalServers`) and presets for `.openRouter`, `.openCode`, `.chatGPTOAuth`, `.anthropic`, `.openAIResponses`, `.mistral`, `.gemini`, `.lmStudio`, and `.openCodeLocalServer`.
+    - Upgraded `AIProviderBackendResolver` to route native adapters (`AnthropicMessagesBackend`, `OpenAIResponsesBackend`, `GeminiGenerateContentBackend`, `OpenAICompatibleBackend`) and added `availableEnabledProviders()` + `backend(for:)`.
+    - Added `AIProviderModelDiscovery` (strictly user-initiated `/models` fetch, remote HTTPS enforcement, cross-origin redirect blocker, header-only auth).
+    - Added `OpenRouterOAuthFlow` (RFC 7636 PKCE S256 via `ASWebAuthenticationSession` → `openrouter.ai/api/v1/auth/keys`) and `ChatGPTOAuthFlow` (build-time `BREV_OPENAI_OAUTH_CLIENT_ID` seam wired through `BrevConstants.swift`, `apps/macOS/Project.swift`, `apps/iOS/Project.swift`, and Info.plists; fails closed when unset).
+    - Added `AIProviderPresetsAndOAuthTests`.
+  - `BrevSettings`:
+    - Added 3-category preset chooser, 1-click OpenRouter/ChatGPT sign-in buttons, provider console link, and on-demand **Load models** picker in `AIProviderSettingsPanel` & `AIProviderSettings`.
+    - Added `AgentMemorySettingsGroup` (`AgentMemorySettingsController` decoupled bridge, search, category chips, pin/edit/delete/add/pause/clear-all) inside `AIWriterSection`, wired via `SettingsView`.
+    - Added **Optional read-only scopes** toggles (`allowCalendarAndTasksRead`, `allowAgentMemoryRead`) and dynamic `AgentAccessToolSpec.exposedTools(for:)` in `AgentAccessSection`.
+    - Added `AIProviderPresetsAndMemorySettingsTests`, `AIOnDeviceSettingsSnapshotTests.agentMemorySettingsGroupRenders` (light/dark, visually inspected), and refreshed `AgentAccessSectionSnapshotTests` baselines (light/dark, visually inspected).
+  - `BrevMail` & App Entry Points:
+    - Added `AgentMemoryStore.settingsController()`, `AppSession.availableAIProviders`, `AppSession.selectActiveAIProvider(...)`, and the 1-click engine switcher menu on `AssistantDestinationView`'s header transparency capsule; wired through `BrevMailRootView`, `apps/macOS/Sources/BrevApp.swift`, and `apps/iOS/Sources/BrevApp.swift`.
+  - Docs: updated `docs/design/privacy-and-security.md` (External Network Calls Ledger), `PRIVACY.md`, `docs/design/ai-and-agents.md`, and `CHANGELOG.md`.
+- Verification:
+  - `swift test --package-path packages/BrevAI` (105/105 tests in 15 suites passed).
+  - `swift test --package-path packages/BrevSettings --filter "AIProviderSettingsTests|AIProviderPresetsAndMemorySettingsTests|AIWriterSettingsTests|AIOnDeviceSettingsSnapshotTests|AgentAccessSettingsTests|AgentAccessSectionSnapshotTests"` (37/37 tests in 6 suites passed).
+  - `swift test --package-path packages/BrevMail --filter "AgentMemoryStoreTests|AssistantDestinationSnapshotTests|MailboxAgentRunnerTests"` passed.
+  - `swiftformat --lint`, `swiftlint lint --strict`, `scripts/test-swiftlint-coverage.sh`, and privacy/literal-color grep checks passed (`rg` not installed locally; CI runs full `scripts/privacy-audit.sh` and Tuist builds).
+- Next: open PR 4 targeting `feat/streaming-agentic-harness`, then branch Slice 5 (`feat/acp-sandbox-bridge`) off `feat/provider-presets-oauth-memory-ui`.
+
 ## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 3 (streaming & multi-step tool-calling built-in harness)
 
 - Goal: Upgrade `BrevAI` and `BrevMail`'s built-in assistant into a streaming, multi-step tool-calling agent harness with zero third-party LLM SDK dependencies, strict untrusted-email prompt-injection boundaries, and inline reversible approval cards (Slice 3 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #439 `feat/proactive-today-and-assistant-briefing`).

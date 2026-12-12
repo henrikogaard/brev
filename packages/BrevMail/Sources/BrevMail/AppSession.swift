@@ -48,6 +48,8 @@ public final class AppSession {
     /// provider identifier stays the same.
     public private(set) var aiBackendsGeneration = 0
     public var aiBackend: (any AIBackend)?
+    /// Currently enabled local AI provider profiles surfaced to the chat header engine switcher (zero network).
+    public private(set) var availableAIProviders: [AIProviderConfiguration] = []
     /// Session-owned local cache and scheduler for opt-in proactive zero-network on-device triage.
     public let onDeviceThreadTriageStore = OnDeviceThreadTriageStore()
     public var theme: BrevTheme {
@@ -1346,12 +1348,29 @@ public final class AppSession {
     /// route never contacts an AI endpoint; endpoints are contacted only by an
     /// explicit compose, summary, or mailbox-chat action.
     public func reloadConfiguredAIBackends() async {
+        availableAIProviders = await aiProviderBackendResolver.availableEnabledProviders()
         aiBackends = await aiProviderBackendResolver.backends(
             forAccountIDs: Array(backends.keys),
             builtInBackends: builtInAIBackends
         )
         aiBackend = backend.flatMap { aiBackends[$0.account.id] }
         onDeviceThreadTriageStore.clearAll()
+    }
+
+    /// Switches the active AI provider for `accountID` (or the active account) locally in one click.
+    public func selectActiveAIProvider(_ providerID: AIProviderID, forAccountID accountID: String? = nil) async {
+        guard let selectedBackend = await aiProviderBackendResolver.backend(for: providerID) else { return }
+        if let targetAccountID = accountID ?? backend?.account.id {
+            var updated = aiBackends
+            updated[targetAccountID] = selectedBackend
+            aiBackends = updated
+            if backend?.account.id == targetAccountID {
+                aiBackend = selectedBackend
+            }
+        } else {
+            aiBackend = selectedBackend
+            aiBackendsGeneration &+= 1
+        }
     }
 
     public func signIn(requestInitialMailboxSelection: Bool = true) async {

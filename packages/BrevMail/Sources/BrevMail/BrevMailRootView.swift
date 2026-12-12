@@ -617,6 +617,10 @@ public struct BrevMailRootView: View {
     private let proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator?
     /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
     private let mailboxToolRuntime: MailboxToolRuntime?
+    /// Enabled local AI provider configurations shown in the chat header switcher.
+    private let availableAIProviders: [AIProviderConfiguration]
+    /// Callback when the user switches active AI provider in the chat header menu.
+    private let onSelectAIProvider: ((AIProviderID, String?) -> Void)?
 
     private let unreadCountReconciler = UnreadCountReconciler()
 
@@ -663,7 +667,9 @@ public struct BrevMailRootView: View {
         agentMemoryStore: AgentMemoryStore? = nil,
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
-        mailboxToolRuntime: MailboxToolRuntime? = nil
+        mailboxToolRuntime: MailboxToolRuntime? = nil,
+        availableAIProviders: [AIProviderConfiguration] = [],
+        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
     ) {
         self.init(
             backends: [backend],
@@ -704,7 +710,9 @@ public struct BrevMailRootView: View {
             agentMemoryStore: agentMemoryStore,
             calendarSnapshotProvider: calendarSnapshotProvider,
             proactiveDailyBriefGenerator: proactiveDailyBriefGenerator,
-            mailboxToolRuntime: mailboxToolRuntime
+            mailboxToolRuntime: mailboxToolRuntime,
+            availableAIProviders: availableAIProviders,
+            onSelectAIProvider: onSelectAIProvider
         )
     }
 
@@ -757,7 +765,9 @@ public struct BrevMailRootView: View {
         agentMemoryStore: AgentMemoryStore? = nil,
         calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
-        mailboxToolRuntime: MailboxToolRuntime? = nil
+        mailboxToolRuntime: MailboxToolRuntime? = nil,
+        availableAIProviders: [AIProviderConfiguration] = [],
+        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
     ) {
         let firstBackend = backends[0]
         backend = firstBackend
@@ -822,6 +832,8 @@ public struct BrevMailRootView: View {
         self.calendarSnapshotProvider = calendarSnapshotProvider
         self.proactiveDailyBriefGenerator = proactiveDailyBriefGenerator
         self.mailboxToolRuntime = mailboxToolRuntime
+        self.availableAIProviders = availableAIProviders
+        self.onSelectAIProvider = onSelectAIProvider
     }
 
     /// Internal test seam allowing unit tests to drive navigation state
@@ -2162,6 +2174,12 @@ public struct BrevMailRootView: View {
                 }
             },
             onOpenSettings: onOpenSettings,
+            availableAIProviders: availableAIProviders,
+            onSelectAIProvider: onSelectAIProvider.map { handler in
+                { providerID in
+                    handler(providerID, resolvedSource?.accountID)
+                }
+            },
             proactiveBriefing: latestProactiveBriefing.isEmpty ? nil : latestProactiveBriefing,
             onOpenBriefingMessage: { sourceID, header in
                 navigation.selectFolder(header.folderID, in: sourceID)
