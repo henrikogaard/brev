@@ -10004,3 +10004,9 @@ buttons, and package-aware localization.
 
 - Integrated main's persistent disclosure and reviewed the affected inbox and reader snapshots. Brought the deterministic toolbar fixture forward from #446 so both widths exercise a selected message.
 - Passed 112 focused Mail tests on macOS 27. Reviewed the matching macOS 26 row and reader captures from #436's earlier CI run. The two thread-row images need a fresh macOS 26 runner because their disclosure changed on main.
+
+## 2026-12-12 — Agent — PR #436 macOS 26 thread references
+
+- Reviewed compact and narrow thread rows from run 48999126269 at 1fa0d89e. The macOS 26 references still used the previous 72 and 84 point heights. The current fixtures require 112 and 100 points.
+- Compared each recorded candidate with its independent failing verification capture after decoding to sRGB. Both matched pixel for pixel and retained a readable preview and persistent disclosure. The unchanged macOS 27 references show the same layout.
+- Only macOS 26 test images changed. The local host runs 27.2.1, so the strict 26 rerun stays with CI.
