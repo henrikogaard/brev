@@ -1879,10 +1879,11 @@ struct AttachmentQAAndHybridSearchTests {
             onProgress: { event in
                 syncOffMainEvents.append(event)
                 if case .textDelta = event {
-                    // Run revoke + re-enable synchronously on a background thread while @MainActor
-                    // stays occupied inside `onProgress`, so the queued `@MainActor` notification
-                    // Task CANNOT execute before `runTurn` reaches its terminal guard and exits.
-                    DispatchQueue.global(qos: .userInitiated).sync {
+                    // Run revoke + re-enable on a genuine background worker thread (`!Thread.isMainThread`)
+                    // while @MainActor waits on a bounded semaphore inside `onProgress`, so the queued
+                    // `@MainActor` notification Task CANNOT execute before `runTurn` reaches its
+                    // terminal guard and exits.
+                    runOnGenuineBackgroundThread {
                         consentStore.setEnabled(false, accountID: "acc-suspended")
                         consentStore.setEnabled(true, accountID: "acc-suspended")
                     }
@@ -1964,7 +1965,7 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(cancelAuditAI.streamTurnCallCount == 1)
         #expect(!cancelAuditAI.sawCancelledStreamTurnInvocation)
 
-        // Also verify an off-main revoke + re-enable while `read_attachment_text` is suspended
+        // Also verify a genuine off-main revoke + re-enable while `read_attachment_text` is suspended
         // blocks the excerpt via the synchronous latch before Round 1 transmits anything.
         let midReadGate = SearchPauseGate()
         let midReadBackend = AttachmentQATestBackend(
@@ -2007,7 +2008,7 @@ struct AttachmentQAAndHybridSearchTests {
             )
         }
         await midReadGate.waitUntilPaused()
-        DispatchQueue.global(qos: .userInitiated).sync {
+        runOnGenuineBackgroundThread {
             consentStore.setEnabled(false, accountID: "acc-suspended")
             consentStore.setEnabled(true, accountID: "acc-suspended")
         }
@@ -2025,6 +2026,151 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(!midReadPayload.contains("950000"))
         #expect(!midReadPayload.contains("Compensation.pdf"))
         #expect(midReadOutcome.citations.isEmpty)
+
+        // Part 5: Genuine off-main revoke + re-enable DURING Round 1's pre-`streamTurn` live
+        // consent lookup (inside `streamTask`, right after `revalidateAttachmentConsent()` passed
+        // and right before `aiBackend.streamTurn` would be called) must be caught by the post-lookup
+        // latch/cancellation re-check and NEVER invoke `streamTurn` for Round 1.
+        let preStreamProbeState = LookupTriggerCounter()
+        let preStreamRaceBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment],
+            consentStore: consentStore,
+            onConsentLookup: {
+                // Lookup #1 after sibling `list_accounts` is top-of-Round-1 `revalidateAttachmentConsent()`;
+                // lookup #2 is inside Round 1 `streamTask` immediately before `aiBackend.streamTurn`.
+                if preStreamProbeState.recordLookupAndShouldFire(targetCount: 2) {
+                    runOnGenuineBackgroundThread {
+                        consentStore.setEnabled(false, accountID: "acc-suspended")
+                        consentStore.setEnabled(true, accountID: "acc-suspended")
+                    }
+                }
+            }
+        )
+        let preStreamRaceRuntime = MailboxToolRuntime(
+            backendsProvider: { [preStreamRaceBackend] },
+            memoryStore: memoryStore
+        )
+        let preStreamRaceRunner = MailboxAgentRunner(
+            toolRuntime: preStreamRaceRuntime,
+            memoryStore: memoryStore,
+            attachmentConsentNotificationCenter: center
+        )
+        let preStreamRaceAI = CancelAuditingAttachmentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-prestream-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-suspended","message_id":"msg-susp-1"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "acc-prestream-2",
+                    name: "list_accounts",
+                    argumentsJSON: "{}"
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Must never invoke provider with 950000 NOK."),
+                .completed(usage: nil),
+            ],
+        ])
+        var sawFirstPreStreamToolStatus = false
+        let preStreamRaceOutcome = try await preStreamRaceRunner.runTurn(
+            userText: "Check the attached PDF",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-suspended", sourceID: nil),
+            aiBackend: preStreamRaceAI,
+            allowAttachmentReading: true,
+            onProgress: { event in
+                if case .toolStatus = event {
+                    if sawFirstPreStreamToolStatus {
+                        // Armed right as `list_accounts` starts (after `read_attachment_text` finished).
+                        preStreamProbeState.arm()
+                    }
+                    sawFirstPreStreamToolStatus = true
+                }
+            }
+        )
+        #expect(preStreamProbeState.didFire)
+        #expect(preStreamRaceAI.streamTurnCallCount == 1)
+        #expect(!preStreamRaceAI.sawCancelledStreamTurnInvocation)
+        #expect(preStreamRaceOutcome.assistantText.contains("Local attachment indexing was disabled"))
+        #expect(!preStreamRaceOutcome.assistantText.contains("950000"))
+        #expect(preStreamRaceOutcome.citations.isEmpty)
+
+        // Part 6: Genuine off-main revoke + re-enable DURING the terminal `requestedCalls.isEmpty`
+        // live consent lookup must still abort returning confidential text and citations.
+        let terminalProbeState = LookupTriggerCounter()
+        let terminalRaceBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment],
+            consentStore: consentStore,
+            onConsentLookup: {
+                // After `.textDelta`: lookup #1 is `.completed` event check, lookup #2 is post-stream
+                // revalidation, lookup #3 is the terminal `requestedCalls.isEmpty` validation.
+                if terminalProbeState.recordLookupAndShouldFire(targetCount: 3) {
+                    runOnGenuineBackgroundThread {
+                        consentStore.setEnabled(false, accountID: "acc-suspended")
+                        consentStore.setEnabled(true, accountID: "acc-suspended")
+                    }
+                }
+            }
+        )
+        let terminalRaceRuntime = MailboxToolRuntime(
+            backendsProvider: { [terminalRaceBackend] },
+            memoryStore: memoryStore
+        )
+        let terminalRaceRunner = MailboxAgentRunner(
+            toolRuntime: terminalRaceRuntime,
+            memoryStore: memoryStore,
+            attachmentConsentNotificationCenter: center
+        )
+        let terminalRaceAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-terminal-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-suspended","message_id":"msg-susp-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Compensation.pdf confirms base salary is 950000 NOK."),
+                .completed(usage: nil),
+            ],
+        ])
+        let terminalRaceOutcome = try await terminalRaceRunner.runTurn(
+            userText: "Check the attached PDF",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-suspended", sourceID: nil),
+            aiBackend: terminalRaceAI,
+            allowAttachmentReading: true,
+            onProgress: { event in
+                if case .textDelta = event {
+                    terminalProbeState.arm()
+                }
+            }
+        )
+        #expect(terminalProbeState.didFire)
+        #expect(terminalRaceOutcome.assistantText.contains("Local attachment indexing was disabled"))
+        #expect(!terminalRaceOutcome.assistantText.contains("950000"))
+        #expect(!terminalRaceOutcome.assistantText.contains("Compensation.pdf"))
+        #expect(terminalRaceOutcome.citations.isEmpty)
+        let terminalRaceHistory = terminalRaceOutcome.updatedHistory.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!terminalRaceHistory.contains("950000"))
+        #expect(!terminalRaceHistory.contains("Compensation.pdf"))
     }
 }
 
@@ -2038,11 +2184,13 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     private let saveDraftError: (any Error)?
     private let onSearch: (@Sendable (SearchQuery) async -> Void)?
     private let onAttachmentRead: (@Sendable () async -> Void)?
+    private let onConsentLookup: (@Sendable () -> Void)?
     private let consentStore: AttachmentIndexConsentStore?
     var attachmentIndexingEnabled: Bool
 
     var isAttachmentTextReadingEnabled: Bool {
-        consentStore?.isEnabled(accountID: account.id) ?? attachmentIndexingEnabled
+        onConsentLookup?()
+        return consentStore?.isEnabled(accountID: account.id) ?? attachmentIndexingEnabled
     }
 
     var capabilities: BackendCapabilities { wrapped.capabilities }
@@ -2058,7 +2206,8 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         attachmentIndexingEnabled: Bool = true,
         consentStore: AttachmentIndexConsentStore? = nil,
         onSearch: (@Sendable (SearchQuery) async -> Void)? = nil,
-        onAttachmentRead: (@Sendable () async -> Void)? = nil
+        onAttachmentRead: (@Sendable () async -> Void)? = nil,
+        onConsentLookup: (@Sendable () -> Void)? = nil
     ) {
         self.account = account
         wrapped = MockBackend()
@@ -2071,6 +2220,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         self.consentStore = consentStore
         self.onSearch = onSearch
         self.onAttachmentRead = onAttachmentRead
+        self.onConsentLookup = onConsentLookup
     }
 
     func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
@@ -2376,5 +2526,50 @@ private final class CancelAuditingAttachmentAIBackend: AIBackend, @unchecked Sen
             }
             continuation.finish()
         }
+    }
+}
+
+private func runOnGenuineBackgroundThread(_ work: @escaping @Sendable () -> Void) {
+    let finished = DispatchSemaphore(value: 0)
+    let stateLock = NSLock()
+    var ranOffMain = false
+    DispatchQueue.global(qos: .userInitiated).async {
+        let offMain = !Thread.isMainThread
+        stateLock.withLock { ranOffMain = offMain }
+        work()
+        finished.signal()
+    }
+    let waitResult = finished.wait(timeout: .now() + .seconds(5))
+    #expect(waitResult == .success)
+    #expect(stateLock.withLock { ranOffMain })
+}
+
+private final class LookupTriggerCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    private var count = 0
+    private var fired = false
+
+    func arm() {
+        lock.withLock {
+            armed = true
+            count = 0
+        }
+    }
+
+    func recordLookupAndShouldFire(targetCount: Int) -> Bool {
+        lock.withLock {
+            guard armed, !fired else { return false }
+            count += 1
+            if count == targetCount {
+                fired = true
+                return true
+            }
+            return false
+        }
+    }
+
+    var didFire: Bool {
+        lock.withLock { fired }
     }
 }

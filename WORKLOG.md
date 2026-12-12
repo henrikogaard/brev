@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-12 — Agent — Close post-lookup TOCTOU latch race, post-lookup stream cancellation guard, and genuine off-main test worker on PR #445 (Astra 6.3 v15 findings)
+
+- Goal: Fix all 3 remaining Round-15 findings on PR `#445` (`feat/attachment-qa-and-semantic-search`) — post-lookup synchronous latch re-check in `AttachmentConsentTurnTracker.isAccountRevoked`, post-lookup `Task.checkCancellation()` before `aiBackend.streamTurn` and event dispatch, explicit `"isEnabled"` payload on `AttachmentIndexConsentStore.didChangeNotification`, and genuine background worker (`DispatchQueue.global().async` + `DispatchSemaphore` asserting `!Thread.isMainThread`) regressions directly reproducing pre-stream and terminal consent-lookup races — verify all gates/tests, push `#445`, and launch Round-16 review (`gpt-6.3-astra`).
+- Changed:
+  - `AttachmentIndexConsentStore.swift`: included `"isEnabled": isEnabled` (`false` for `revokeConsent`) in `didChangeNotification` `userInfo` so concurrent off-main toggles cannot obscure a revocation event before the observer reads defaults.
+  - `MailboxAgentRunner.swift`: re-checked `latchedRevokedAccountIDs` and `syncState.isLatchedRevoked` AFTER the live `toolRuntime.isAttachmentTextReadingEnabled` lookup inside `isAccountRevoked` (eliminating the pre-stream and terminal TOCTOU gap); added trailing `try Task.checkCancellation()` right after `hasAnyRevokedReadAccount` before invoking `aiBackend.streamTurn(turnRequest)` and before dispatching each streamed event; read `notification.userInfo?["isEnabled"]` ahead of store polling.
+  - `AttachmentQAAndHybridSearchTests.swift`: replaced `DispatchQueue.global().sync` with `runOnGenuineBackgroundThread` (`DispatchQueue.global().async` + bounded `DispatchSemaphore` explicitly asserting `!Thread.isMainThread`), and added Parts 5 & 6 using `AttachmentQATestBackend.onConsentLookup` + `LookupTriggerCounter` to deterministically fire genuine off-main revoke-then-re-enable DURING Round 1's pre-`streamTurn` lookup and DURING the terminal `requestedCalls.isEmpty` lookup.
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `git diff --check origin/main`, zero-telemetry grep check, `BrevBackend` `AttachmentIndexingTests` (21/21), and `BrevMail` targeted suite (81/81 tests in 7 suites including Parts 1–6).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push PR `#445`, link PR, and launch Round-16 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Fix BrevAI direct app target linking (#441-#445) and PR #445 pre-stream/off-main revocation races (Astra 6.3 v14 findings)
 
 - Goal: Fix all 3 remaining Round-14 findings — missing direct `BrevAI` target dependency causing `BrevIOS` (`BrevApp.o`) linker failure on `BrevAI.AIProviderID` from PR `#441` onward, pre-stream cancellation/revocation check before invoking `aiBackend.streamTurn`, and synchronous lock-protected off-main revocation latching in `MailboxAgentRunner` on PR `#445` — cascade-rebase `#442`–`#445`, verify lint/tests/Tuist reproducibility/iOS & macOS builds, push updated branches, and launch Round-15 review (`gpt-6.3-astra`).

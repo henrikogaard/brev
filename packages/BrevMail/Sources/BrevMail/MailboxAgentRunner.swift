@@ -647,8 +647,10 @@ public final class MailboxAgentRunner {
                 queue: nil
             ) { [weak consentTracker] notification in
                 let changedAccountID = notification.userInfo?["accountID"] as? String
-                let wasDisabledAtPostTime: Bool? = if let changedAccountID,
-                                                      let store = notification.object as? AttachmentIndexConsentStore {
+                let wasDisabledAtPostTime: Bool? = if let explicit = notification.userInfo?["isEnabled"] as? Bool {
+                    !explicit
+                } else if let changedAccountID,
+                          let store = notification.object as? AttachmentIndexConsentStore {
                     !store.isEnabled(accountID: changedAccountID)
                 } else {
                     nil
@@ -699,8 +701,8 @@ public final class MailboxAgentRunner {
             let runtime = toolRuntime
             let streamTask = Task<([AIToolCall], String, Bool), Error> { @MainActor in
                 // Re-check cancellation and live/synchronous revocation immediately BEFORE invoking
-                // `aiBackend.streamTurn(turnRequest)` so a cancelled or revoked stream never
-                // transmits attachment excerpts to the provider.
+                // `aiBackend.streamTurn(turnRequest)` (including post-lookup cancellation) so a
+                // cancelled or revoked stream never transmits attachment excerpts to the provider.
                 try Task.checkCancellation()
                 if consentTracker.revokedDuringCurrentRound
                     || consentTracker.hasAnyRevokedReadAccount(toolRuntime: runtime, scope: scope) {
@@ -709,6 +711,7 @@ public final class MailboxAgentRunner {
                     consentTracker.onProgress?(.resetStream(revokedResponseNotice))
                     return ([], "", true)
                 }
+                try Task.checkCancellation()
                 var localText = ""
                 var localCalls: [AIToolCall] = []
                 for try await event in aiBackend.streamTurn(turnRequest) {
@@ -720,6 +723,7 @@ public final class MailboxAgentRunner {
                         consentTracker.onProgress?(.resetStream(revokedResponseNotice))
                         return ([], "", true)
                     }
+                    try Task.checkCancellation()
                     switch event {
                     case .textDelta(let delta):
                         localText += delta
@@ -3058,7 +3062,13 @@ private final class AttachmentConsentTurnTracker: @unchecked Sendable {
             latchedRevokedAccountIDs.insert(accountID)
             return true
         }
-        if !toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) {
+        let currentlyEnabled = toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope)
+        // Re-check the synchronous latch AFTER the live lookup so an off-main revoke -> re-enable
+        // occurring during `isAttachmentTextReadingEnabled` (leaving `currentlyEnabled == true`)
+        // cannot slip past pre-stream or terminal guards.
+        if !currentlyEnabled
+            || latchedRevokedAccountIDs.contains(accountID)
+            || syncState.isLatchedRevoked(accountID) {
             latchRevokedAccount(accountID)
             return true
         }
