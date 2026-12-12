@@ -58,6 +58,11 @@ final class MailboxChatController: ObservableObject {
     private var supportsAllMailArchive: Bool
     private var actionProviderLabel: String
     private var executeAction: ActionExecute?
+    private var toolRuntime: MailboxToolRuntime?
+    private var memoryStore: AgentMemoryStore?
+    private var activeContext: MailboxAgentActiveContext
+    private var undoQueue: UndoQueue?
+    private var agentHistory: [AIAgentMessage] = []
     private let maxMessages: Int
     private let maxBytes: Int
     private var inFlightTask: Task<MailboxChatTurnKind?, Never>?
@@ -72,6 +77,10 @@ final class MailboxChatController: ObservableObject {
         supportsAllMailArchive: Bool = false,
         actionProviderLabel: String = MailboxChatController.localActionProviderLabel,
         executeAction: ActionExecute? = nil,
+        toolRuntime: MailboxToolRuntime? = nil,
+        memoryStore: AgentMemoryStore? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        undoQueue: UndoQueue? = nil,
         maxMessages: Int = 12,
         maxBytes: Int = 48 * 1024,
         turns: [MailboxChatTurnKind] = [],
@@ -86,6 +95,14 @@ final class MailboxChatController: ObservableObject {
         self.supportsAllMailArchive = supportsAllMailArchive
         self.actionProviderLabel = actionProviderLabel
         self.executeAction = executeAction
+        self.toolRuntime = toolRuntime
+        self.memoryStore = memoryStore
+        self.activeContext = activeContext ?? Self.defaultActiveContext(
+            scope: scope,
+            sourceID: sourceID,
+            focusedFolder: focusedFolder
+        )
+        self.undoQueue = undoQueue
         self.maxMessages = maxMessages
         self.maxBytes = maxBytes
         self.turns = turns
@@ -102,6 +119,10 @@ final class MailboxChatController: ObservableObject {
         supportsAllMailArchive: Bool = false,
         actionProviderLabel: String = MailboxChatController.localActionProviderLabel,
         executeAction: ActionExecute? = nil,
+        toolRuntime: MailboxToolRuntime? = nil,
+        memoryStore: AgentMemoryStore? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        undoQueue: UndoQueue? = nil,
         search: @escaping Search
     ) {
         self.scope = scope
@@ -113,6 +134,14 @@ final class MailboxChatController: ObservableObject {
         self.supportsAllMailArchive = supportsAllMailArchive
         self.actionProviderLabel = actionProviderLabel
         self.executeAction = executeAction
+        self.toolRuntime = toolRuntime
+        self.memoryStore = memoryStore
+        self.activeContext = activeContext ?? Self.defaultActiveContext(
+            scope: scope,
+            sourceID: sourceID,
+            focusedFolder: focusedFolder
+        )
+        self.undoQueue = undoQueue
         self.search = search
     }
 
@@ -125,6 +154,15 @@ final class MailboxChatController: ObservableObject {
         guard !message.isEmpty else { return }
 
         turns.append(.user(message))
+
+        if starterIntent == nil,
+           let toolRuntime,
+           let aiBackend,
+           aiBackend.capabilities.contains(.toolCalling)
+           || MailboxAgentCleanupIntentParser.parse(userText: message, activeContext: activeContext) != nil {
+            await sendWithAgentRunner(message: message, aiBackend: aiBackend, toolRuntime: toolRuntime)
+            return
+        }
 
         if starterIntent == nil {
             switch MailboxChatIntentRouter.classify(message) {
@@ -450,6 +488,289 @@ final class MailboxChatController: ObservableObject {
             if case .actionReview(let plan, _) = turn {
                 return plan.id == id
             }
+            return false
+        }
+    }
+
+    // MARK: - Built-In Streaming Agent Runner & Approval Actions
+
+    private static func defaultActiveContext(
+        scope: MailboxChatScope,
+        sourceID: MailSourceID?,
+        focusedFolder: Folder?
+    ) -> MailboxAgentActiveContext {
+        let senderEmail: String?
+        if case .sender(let email) = scope {
+            senderEmail = email
+        } else {
+            senderEmail = nil
+        }
+        return MailboxAgentActiveContext(
+            accountID: sourceID?.accountID,
+            sourceID: sourceID,
+            selectedSenderEmail: senderEmail,
+            selectedFolderID: focusedFolder?.id,
+            selectedFolderName: focusedFolder?.name
+        )
+    }
+
+    private func sendWithAgentRunner(
+        message: String,
+        aiBackend: any AIBackend,
+        toolRuntime: MailboxToolRuntime
+    ) async {
+        cancel()
+        isSending = true
+
+        let providerLabel = aiBackend.transparencyLabel
+        turns.append(.streaming(text: "", status: nil, providerLabel: providerLabel))
+        let runner = MailboxAgentRunner(
+            toolRuntime: toolRuntime,
+            memoryStore: memoryStore ?? .shared
+        )
+        let currentHistory = agentHistory
+        let context = activeContext
+
+        let task = Task<MailboxChatTurnKind?, Never> { [weak self] in
+            guard let self else { return nil }
+            var streamedText = ""
+            var latestStatus: String?
+            do {
+                let outcome = try await runner.runTurn(
+                    userText: message,
+                    history: currentHistory,
+                    activeContext: context,
+                    aiBackend: aiBackend,
+                    onProgress: { [weak self] event in
+                        guard let self else { return }
+                        switch event {
+                        case .textDelta(let delta):
+                            streamedText += delta
+                        case .toolStatus(let status):
+                            latestStatus = status
+                        }
+                        replaceStreamingPlaceholder(
+                            text: streamedText,
+                            status: latestStatus,
+                            providerLabel: providerLabel
+                        )
+                    }
+                )
+                removeStreamingPlaceholders()
+                agentHistory = outcome.updatedHistory
+                for saved in outcome.savedMemoryEntries {
+                    turns.append(.memorySaved(saved, providerLabel: providerLabel))
+                }
+                if let plan = outcome.pendingCleanupPlan {
+                    if !outcome.assistantText.isEmpty {
+                        turns.append(.answer(
+                            text: outcome.assistantText,
+                            citations: outcome.citations,
+                            providerLabel: providerLabel
+                        ))
+                    }
+                    return .cleanupReview(plan, providerLabel: providerLabel)
+                }
+                if let proposal = outcome.pendingMemoryProposal {
+                    if !outcome.assistantText.isEmpty {
+                        turns.append(.answer(
+                            text: outcome.assistantText,
+                            citations: outcome.citations,
+                            providerLabel: providerLabel
+                        ))
+                    }
+                    return .memoryReview(proposal, providerLabel: providerLabel)
+                }
+                if let draft = outcome.pendingDraftProposal {
+                    if !outcome.assistantText.isEmpty {
+                        turns.append(.answer(
+                            text: outcome.assistantText,
+                            citations: outcome.citations,
+                            providerLabel: providerLabel
+                        ))
+                    }
+                    return .draftReview(draft, providerLabel: providerLabel)
+                }
+                if !outcome.assistantText.isEmpty {
+                    return .answer(
+                        text: outcome.assistantText,
+                        citations: outcome.citations,
+                        providerLabel: providerLabel
+                    )
+                }
+                return .clarification(
+                    text: String(localized: "I couldn't find enough local context to answer that yet.", bundle: .module),
+                    providerLabel: MailboxChatProviderLabelPolicy.localClarification()
+                )
+            } catch is CancellationError {
+                removeStreamingPlaceholders()
+                return nil
+            } catch {
+                removeStreamingPlaceholders()
+                let errText = error.localizedDescription.isEmpty
+                    ? String(localized: "Mailbox chat couldn't answer right now.", bundle: .module)
+                    : error.localizedDescription
+                return .error(
+                    text: errText,
+                    providerLabel: MailboxChatProviderLabelPolicy.aiError(backend: aiBackend)
+                )
+            }
+        }
+
+        inFlightTask = task
+        let nextTurn = await task.value
+        if inFlightTask?.isCancelled == false {
+            inFlightTask = nil
+        }
+        isSending = false
+        if let nextTurn {
+            turns.append(nextTurn)
+        }
+    }
+
+    private func replaceStreamingPlaceholder(text: String, status: String?, providerLabel: String) {
+        if let idx = turns.lastIndex(where: {
+            if case .streaming = $0 { return true }
+            return false
+        }) {
+            turns[idx] = .streaming(text: text, status: status, providerLabel: providerLabel)
+        }
+    }
+
+    private func removeStreamingPlaceholders() {
+        turns.removeAll { turn in
+            if case .streaming = turn { return true }
+            return false
+        }
+    }
+
+    /// Executes a user-confirmed `MailboxToolCleanupPlan` with undo registration for reversible moves.
+    func confirmCleanup(
+        plan: MailboxToolCleanupPlan,
+        alsoBlockSender: Bool,
+        confirmationPhrase: String?
+    ) async {
+        guard let toolRuntime else { return }
+        guard confirmingPlanID != plan.id else { return }
+        confirmingPlanID = plan.id
+        isSending = true
+        defer {
+            if confirmingPlanID == plan.id { confirmingPlanID = nil }
+            isSending = false
+        }
+        do {
+            let outcome = try await toolRuntime.executeCleanup(
+                plan,
+                confirmationPhrase: confirmationPhrase,
+                alsoBlockSender: alsoBlockSender,
+                undoQueue: undoQueue,
+                scope: .builtInAssistant()
+            )
+            turns.removeAll { turn in
+                if case .cleanupReview(let candidate, _) = turn { return candidate.id == plan.id }
+                return false
+            }
+            var summary = String(localized: "Updated \(outcome.affectedCount) messages.", bundle: .module)
+            if let blocked = outcome.blockedSenderEmail {
+                summary += " " + String(localized: "Blocked \(blocked).", bundle: .module)
+            }
+            turns.append(.clarification(text: summary, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
+        } catch {
+            turns.append(.error(
+                text: error.localizedDescription,
+                providerLabel: MailboxChatProviderLabelPolicy.localError()
+            ))
+        }
+    }
+
+    /// Dismisses a pending cleanup review card without mutating mail.
+    func cancelCleanup(id: UUID) {
+        turns.removeAll { turn in
+            if case .cleanupReview(let plan, _) = turn { return plan.id == id }
+            return false
+        }
+    }
+
+    /// Explicitly approves and persists a memory update proposed after untrusted content was read.
+    func approveMemory(_ proposal: MailboxAgentMemoryProposal) async {
+        guard let toolRuntime else { return }
+        do {
+            let entry = try await toolRuntime.rememberFact(
+                proposal.fact,
+                category: proposal.category,
+                readUntrustedContentInTurn: true,
+                userExplicitlyApproved: true,
+                scope: .builtInAssistant()
+            )
+            turns.removeAll { turn in
+                if case .memoryReview(let candidate, _) = turn { return candidate.id == proposal.id }
+                return false
+            }
+            turns.append(.memorySaved(entry, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
+        } catch {
+            turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
+        }
+    }
+
+    /// Ignores a pending memory update proposal without writing to `AgentMemoryStore`.
+    func dismissMemoryProposal(id: UUID) {
+        turns.removeAll { turn in
+            if case .memoryReview(let candidate, _) = turn { return candidate.id == id }
+            return false
+        }
+    }
+
+    /// Undoes a previously saved memory pill.
+    func undoSavedMemory(id: UUID) async {
+        if let toolRuntime {
+            _ = try? await toolRuntime.forgetFact(id: id, scope: .builtInAssistant())
+        } else if let memoryStore {
+            _ = try? await memoryStore.forget(id: id)
+        }
+        turns.removeAll { turn in
+            if case .memorySaved(let entry, _) = turn { return entry.id == id }
+            return false
+        }
+    }
+
+    /// Saves a reviewed draft proposal to Drafts (never sends).
+    func saveDraftProposal(_ proposal: MailboxAgentDraftProposal) async {
+        guard let toolRuntime else { return }
+        guard confirmingPlanID != proposal.id else { return }
+        confirmingPlanID = proposal.id
+        isSending = true
+        defer {
+            if confirmingPlanID == proposal.id { confirmingPlanID = nil }
+            isSending = false
+        }
+        do {
+            _ = try await toolRuntime.saveDraft(
+                accountID: proposal.accountID,
+                to: proposal.to,
+                cc: proposal.cc,
+                bcc: proposal.bcc,
+                subject: proposal.subject,
+                bodyText: proposal.bodyText,
+                inReplyToMessageID: proposal.inReplyToMessageID,
+                scope: .builtInAssistant()
+            )
+            turns.removeAll { turn in
+                if case .draftReview(let candidate, _) = turn { return candidate.id == proposal.id }
+                return false
+            }
+            turns.append(.clarification(
+                text: String(localized: "Saved draft “\(proposal.subject)” to Drafts for your review.", bundle: .module),
+                providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
+            ))
+        } catch {
+            turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
+        }
+    }
+
+    /// Dismisses a pending draft review card without saving.
+    func cancelDraftProposal(id: UUID) {
+        turns.removeAll { turn in
+            if case .draftReview(let candidate, _) = turn { return candidate.id == id }
             return false
         }
     }

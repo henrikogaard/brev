@@ -327,5 +327,103 @@ struct AssistantDestinationSnapshotTests {
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
+
+    @Test("Assistant renders inline cleanup, memory, and draft approval cards", arguments: ["light", "dark"])
+    func assistantAgentApprovalCards(_ mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0))!
+        let source = MailSourceID(accountID: "acct", mailboxID: "box")
+
+        let spamHeader = MessageHeader(
+            id: "spam-1",
+            threadID: "t-spam-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Promo Deals", email: "deals@promo.example"),
+            subject: "Flash Sale 80% off today",
+            snippet: "Unsubscribe anytime",
+            date: now.addingTimeInterval(-1800)
+        )
+        let cleanupPlan = MailboxToolCleanupPlan(
+            id: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,
+            accountID: "acct",
+            mode: .moveToSpam,
+            senderEmail: "deals@promo.example",
+            senderDomain: "promo.example",
+            targetFolder: Folder(id: "spam", name: "Spam", role: .spam),
+            matchedStates: [
+                MailboxToolMatchedMessageState(header: spamHeader),
+                MailboxToolMatchedMessageState(header: MessageHeader(
+                    id: "spam-2",
+                    threadID: "t-spam-2",
+                    folderID: "inbox",
+                    from: Correspondent(name: "Promo Deals", email: "deals@promo.example"),
+                    subject: "Last chance: weekend coupon",
+                    snippet: "Limited time offer",
+                    date: now.addingTimeInterval(-7200)
+                )),
+            ],
+            folderCounts: ["Inbox": 2],
+            sampleMessages: [
+                MailboxToolMessageSummary(
+                    id: "spam-1",
+                    threadID: "t-spam-1",
+                    folderID: "inbox",
+                    from: "Promo Deals <deals@promo.example>",
+                    to: ["me@brev.example"],
+                    subject: "Flash Sale 80% off today",
+                    snippet: "Unsubscribe anytime",
+                    date: now.addingTimeInterval(-1800),
+                    isRead: false,
+                    isFlagged: false,
+                    hasAttachments: false
+                ),
+            ],
+            alsoBlockSender: true,
+            canBlockSender: true,
+            requiredConfirmationPhrase: nil
+        )
+        let memoryProposal = MailboxAgentMemoryProposal(
+            id: UUID(uuidString: "66666666-7777-8888-9999-aaaaaaaaaaaa")!,
+            fact: "Prefer concise Norwegian replies for local clients",
+            category: .identityAndStyle
+        )
+        let draftProposal = MailboxAgentDraftProposal(
+            id: UUID(uuidString: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff")!,
+            accountID: "acct",
+            to: ["maya@northwind.example"],
+            subject: "Re: Q4 roadmap sign-off",
+            bodyText: "Hi Maya,\n\nLooks good — approved from my side.\n\nBest,\nHenrik",
+            inReplyToMessageID: "m1"
+        )
+        let turns: [MailboxChatTurnKind] = [
+            .cleanupReview(cleanupPlan, providerLabel: "Claude"),
+            .memoryReview(memoryProposal, providerLabel: "Claude"),
+            .draftReview(draftProposal, providerLabel: "Claude"),
+        ]
+        let view = AssistantDestinationView(
+            sourceID: source,
+            aiBackend: SnapshotAI(),
+            search: { _, _ in [] },
+            onOpenCard: { _ in },
+            onReplyCard: { _ in },
+            preloadedTurns: turns
+        )
+        .frame(width: 720, height: 860)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 720, height: 860)),
+            named: "assistant-agent-approval-cards-" + mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
 }
 #endif

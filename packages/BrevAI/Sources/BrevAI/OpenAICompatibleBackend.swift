@@ -30,6 +30,7 @@ public actor OpenAICompatibleBackend: AIBackend {
     public nonisolated let identifier: String
     public nonisolated let displayName: String
     public nonisolated let transparencyLabel: String
+    public nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling]
 
     // MARK: - Private state
 
@@ -134,6 +135,174 @@ public actor OpenAICompatibleBackend: AIBackend {
             OpenAIMessage(role: "user", content: bounded.messages[0].content)
         ]
         return try await complete(messages: messages)
+    }
+
+    public nonisolated func streamTurn(
+        _ request: AIAgentTurnRequest
+    ) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try await self.executeStreamTurn(request, continuation: continuation)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    // MARK: - Streaming Execution
+
+    private func executeStreamTurn(
+        _ request: AIAgentTurnRequest,
+        continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
+    ) async throws {
+        let url = baseURL.appendingPathComponent("chat/completions")
+        var httpRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        httpRequest.httpMethod = "POST"
+        httpRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        httpRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        if let apiKey {
+            httpRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        var serializedMessages: [[String: Any]] = [
+            ["role": "system", "content": AISafetyPolicy.untrustedMailSystemInstruction]
+        ]
+        for msg in request.messages {
+            switch msg {
+            case .system(let text):
+                serializedMessages.append(["role": "system", "content": text])
+            case .user(let text):
+                serializedMessages.append(["role": "user", "content": text])
+            case .assistant(let text, let toolCalls):
+                var entry: [String: Any] = ["role": "assistant"]
+                if !text.isEmpty {
+                    entry["content"] = text
+                }
+                if !toolCalls.isEmpty {
+                    entry["tool_calls"] = toolCalls.map { call in
+                        [
+                            "id": call.id,
+                            "type": "function",
+                            "function": [
+                                "name": call.name,
+                                "arguments": call.argumentsJSON
+                            ]
+                        ]
+                    }
+                }
+                serializedMessages.append(entry)
+            case .toolResult(let result):
+                serializedMessages.append([
+                    "role": "tool",
+                    "tool_call_id": result.toolCallID,
+                    "content": result.content
+                ])
+            }
+        }
+
+        var payload: [String: Any] = [
+            "model": modelID,
+            "messages": serializedMessages,
+            "max_tokens": request.maxOutputTokens,
+            "stream": true
+        ]
+        if let temperature = request.temperature {
+            payload["temperature"] = temperature
+        }
+        if !request.tools.isEmpty {
+            payload["tools"] = request.tools.map { tool in
+                [
+                    "type": "function",
+                    "function": [
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parametersObject()
+                    ]
+                ]
+            }
+        }
+        httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (bytes, response) = try await urlSession.bytes(for: httpRequest)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            guard (200 ..< 300).contains(status) else {
+                let preview = await redacted(AIShortcutPromptText.readErrorPreview(from: bytes))
+                if status == 429 { throw AIBackendError.rateLimited }
+                if status == 401 || status == 403 {
+                    throw AIBackendError.serverError(
+                        statusCode: status,
+                        message: "Authorization failed. Check your API key."
+                    )
+                }
+                throw AIBackendError.serverError(statusCode: status, message: preview)
+            }
+
+            var partialToolCalls: [Int: (id: String, name: String, arguments: String)] = [:]
+            var usage: AITokenUsage?
+
+            try await AIShortcutPromptText.readSSEFrames(from: bytes) { frame in
+                let raw = frame.data.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty, raw != "[DONE]",
+                      let data = raw.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else { return }
+
+                if let usageObj = json["usage"] as? [String: Any] {
+                    let prompt = usageObj["prompt_tokens"] as? Int ?? 0
+                    let completion = usageObj["completion_tokens"] as? Int ?? 0
+                    usage = AITokenUsage(inputTokens: prompt, outputTokens: completion)
+                }
+
+                guard let choices = json["choices"] as? [[String: Any]],
+                      let first = choices.first,
+                      let delta = first["delta"] as? [String: Any]
+                else { return }
+
+                if let text = delta["content"] as? String, !text.isEmpty {
+                    continuation.yield(.textDelta(text))
+                }
+                if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty {
+                    continuation.yield(.thinkingDelta(reasoning))
+                }
+                if let deltas = delta["tool_calls"] as? [[String: Any]] {
+                    for chunk in deltas {
+                        let index = chunk["index"] as? Int ?? 0
+                        var current = partialToolCalls[index] ?? (id: "", name: "", arguments: "")
+                        if let id = chunk["id"] as? String, !id.isEmpty {
+                            current.id = id
+                        }
+                        if let function = chunk["function"] as? [String: Any] {
+                            if let name = function["name"] as? String, !name.isEmpty {
+                                current.name += name
+                            }
+                            if let args = function["arguments"] as? String, !args.isEmpty {
+                                current.arguments += args
+                            }
+                        }
+                        partialToolCalls[index] = current
+                    }
+                }
+            }
+
+            for index in partialToolCalls.keys.sorted() {
+                guard let built = partialToolCalls[index], !built.name.isEmpty else { continue }
+                let resolvedID = built.id.isEmpty ? "call_\(index)" : built.id
+                let args = built.arguments.isEmpty ? "{}" : built.arguments
+                continuation.yield(.toolCallRequested(AIToolCall(id: resolvedID, name: built.name, argumentsJSON: args)))
+            }
+            continuation.yield(.completed(usage: usage))
+        } catch let error as AIBackendError {
+            throw error
+        } catch {
+            throw AIBackendError.networkError(redacted(error.localizedDescription))
+        }
     }
 
     // MARK: - Network

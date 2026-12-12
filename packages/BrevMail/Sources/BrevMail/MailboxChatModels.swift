@@ -21,8 +21,13 @@ enum MailboxChatScope: Equatable, Sendable {
 
 enum MailboxChatTurnKind: Equatable, Sendable {
     case user(String)
+    case streaming(text: String, status: String?, providerLabel: String)
     case answer(text: String, citations: [MailboxChatCitation], providerLabel: String)
     case actionReview(MailboxActionAgentPlan, providerLabel: String)
+    case cleanupReview(MailboxToolCleanupPlan, providerLabel: String)
+    case memoryReview(MailboxAgentMemoryProposal, providerLabel: String)
+    case memorySaved(AgentMemoryEntry, providerLabel: String)
+    case draftReview(MailboxAgentDraftProposal, providerLabel: String)
     case clarification(text: String, providerLabel: String)
     case error(text: String, providerLabel: String)
 }

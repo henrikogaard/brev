@@ -674,6 +674,28 @@
         }
       }
     },
+    "%lld cached messages from %@ (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld lokale meldinger fra %@ (%@)."
+          }
+        }
+      }
+    },
+    "%lld cached messages from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld lokale meldinger fra %@."
+          }
+        }
+      }
+    },
     "%lld calendar conflicts today": {
       "extractionState": "manual",
       "localizations": {
@@ -3124,6 +3146,17 @@
         }
       }
     },
+    "Approve memory update?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkjenn minneoppdatering?"
+          }
+        }
+      }
+    },
     "Apps": {
       "extractionState": "manual",
       "localizations": {
@@ -3650,6 +3683,17 @@
         }
       }
     },
+    "Block future mail from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blokker fremtidig e-post fra %@"
+          }
+        }
+      }
+    },
     "Block this sender?": {
       "extractionState": "manual",
       "localizations": {
@@ -3657,6 +3701,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Blokker denne avsenderen?"
+          }
+        }
+      }
+    },
+    "Blocked %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blokkerte %@."
           }
         }
       }
@@ -4399,6 +4454,17 @@
         }
       }
     },
+    "Checking calendar…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker kalender…"
+          }
+        }
+      }
+    },
     "Checking for mail…": {
       "extractionState": "manual",
       "localizations": {
@@ -4406,6 +4472,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ser etter e-post …"
+          }
+        }
+      }
+    },
+    "Checking local data…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker lokale data…"
+          }
+        }
+      }
+    },
+    "Checking messages from sender…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker meldinger fra avsender…"
+          }
+        }
+      }
+    },
+    "Checking tasks…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker oppgaver…"
           }
         }
       }
@@ -4984,6 +5083,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skriving er ikke tilgjengelig."
+          }
+        }
+      }
+    },
+    "Confirm permanent deletion": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft permanent sletting"
           }
         }
       }
@@ -6490,6 +6600,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Slett «%@»?"
+          }
+        }
+      }
+    },
+    "Delete %lld permanently": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld permanent"
           }
         }
       }
@@ -9099,6 +9220,17 @@
         }
       }
     },
+    "I couldn't find enough local context to answer that yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fant ikke nok lokal kontekst til å svare på dette ennå."
+          }
+        }
+      }
+    },
     "IMAP / SMTP": {
       "extractionState": "manual",
       "localizations": {
@@ -10889,6 +11021,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flytt"
+          }
+        }
+      }
+    },
+    "Move %lld to Spam": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt %lld til søppelpost"
+          }
+        }
+      }
+    },
+    "Move %lld to Spam & Block": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt %lld til søppelpost og blokker"
           }
         }
       }
@@ -12820,6 +12974,17 @@
         }
       }
     },
+    "Permanent deletion cannot be undone. Type %@ to confirm.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permanent sletting kan ikke angres. Skriv %@ for å bekrefte."
+          }
+        }
+      }
+    },
     "Permanently Delete?": {
       "extractionState": "manual",
       "localizations": {
@@ -13025,6 +13190,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Predikater"
+          }
+        }
+      }
+    },
+    "Preparing cleanup review…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbereder oppryddingsoversikt…"
+          }
+        }
+      }
+    },
+    "Preparing draft preview…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbereder utkastforhåndsvisning…"
           }
         }
       }
@@ -13378,6 +13565,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lesebekreftelser mottatt"
+          }
+        }
+      }
+    },
+    "Reading cached conversation…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser lokal samtale…"
           }
         }
       }
@@ -14104,6 +14302,17 @@
         }
       }
     },
+    "Review archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå arkivering"
+          }
+        }
+      }
+    },
     "Review details": {
       "extractionState": "manual",
       "localizations": {
@@ -14111,6 +14320,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Se detaljer"
+          }
+        }
+      }
+    },
+    "Review draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå utkast"
+          }
+        }
+      }
+    },
+    "Review move to Trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå flytting til papirkurv"
           }
         }
       }
@@ -14133,6 +14364,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Se gjennom planlagt melding"
+          }
+        }
+      }
+    },
+    "Review spam cleanup": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå søppelpostopprydding"
           }
         }
       }
@@ -14390,6 +14632,17 @@
         }
       }
     },
+    "Save to Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagre i minnet"
+          }
+        }
+      }
+    },
     "Saved %lld attachments": {
       "extractionState": "manual",
       "localizations": {
@@ -14445,6 +14698,17 @@
         }
       }
     },
+    "Saved draft “%@” to Drafts for your review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret utkastet «%@» i Utkast for gjennomgang."
+          }
+        }
+      }
+    },
     "Saved to Google Drive": {
       "extractionState": "manual",
       "localizations": {
@@ -14456,6 +14720,17 @@
         }
       }
     },
+    "Saved to Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret i minnet"
+          }
+        }
+      }
+    },
     "Saves the note body to local message workflow state": {
       "extractionState": "manual",
       "localizations": {
@@ -14463,6 +14738,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lagrer notat­teksten i lokal meldings­arbeidsflyt"
+          }
+        }
+      }
+    },
+    "Saves to Drafts for your review — never sends automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagres i Utkast for gjennomgang – sendes aldri automatisk."
           }
         }
       }
@@ -18254,6 +18540,17 @@
         }
       }
     },
+    "Updated %lld messages.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdaterte %lld meldinger."
+          }
+        }
+      }
+    },
     "Updated %lld messages; %lld failed. %@": {
       "extractionState": "manual",
       "localizations": {
@@ -18643,6 +18940,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Arbeid"
+          }
+        }
+      }
+    },
+    "Working…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jobber…"
           }
         }
       }

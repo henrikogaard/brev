@@ -195,6 +195,10 @@ struct MailboxChatPanel: View {
     let actionSourceScope: MailboxActionAgentSourceScope
     let actionProviderLabel: String
     let executeAction: MailboxChatActionExecute?
+    let toolRuntime: MailboxToolRuntime?
+    let memoryStore: AgentMemoryStore?
+    let activeContext: MailboxAgentActiveContext?
+    let undoQueue: UndoQueue?
     let search: MailboxChatSearch
     let onOpenCitation: (MailboxChatCitation) -> Void
     /// Absent when the host has no Settings surface to open; the notice's button
@@ -218,6 +222,10 @@ struct MailboxChatPanel: View {
         actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox,
         actionProviderLabel: String = MailboxChatController.localActionProviderLabel,
         executeAction: MailboxChatActionExecute? = nil,
+        toolRuntime: MailboxToolRuntime? = nil,
+        memoryStore: AgentMemoryStore? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        undoQueue: UndoQueue? = nil,
         search: @escaping MailboxChatSearch = { _, _ in [] },
         initialTurns: [MailboxChatTurnKind] = [],
         onOpenCitation: @escaping (MailboxChatCitation) -> Void = { _ in },
@@ -244,6 +252,10 @@ struct MailboxChatPanel: View {
         self.actionSourceScope = actionSourceScope
         self.actionProviderLabel = actionProviderLabel
         self.executeAction = executeAction
+        self.toolRuntime = toolRuntime
+        self.memoryStore = memoryStore
+        self.activeContext = activeContext
+        self.undoQueue = undoQueue
         self.search = search
         self.onOpenCitation = onOpenCitation
         self.onOpenSettings = onOpenSettings
@@ -257,6 +269,10 @@ struct MailboxChatPanel: View {
             actionSourceScope: actionSourceScope,
             actionProviderLabel: actionProviderLabel,
             executeAction: executeAction,
+            toolRuntime: toolRuntime,
+            memoryStore: memoryStore,
+            activeContext: activeContext,
+            undoQueue: undoQueue,
             turns: initialTurns,
             search: search
         ))
@@ -308,6 +324,10 @@ struct MailboxChatPanel: View {
                 actionSourceScope: actionSourceScope,
                 actionProviderLabel: actionProviderLabel,
                 executeAction: controllerExecuteAction,
+                toolRuntime: toolRuntime,
+                memoryStore: memoryStore,
+                activeContext: activeContext,
+                undoQueue: undoQueue,
                 search: controllerSearch
             )
         }
@@ -594,6 +614,12 @@ struct MailboxChatPanel: View {
                 fill: theme.accent.color.opacity(0.12),
                 border: theme.accent.color.opacity(0.3)
             )
+        case .streaming(let text, let status, let providerLabel):
+            MailboxAgentStreamingTurnView(
+                text: text,
+                status: status,
+                providerLabel: providerLabel
+            )
         case .answer(let text, let citations, let providerLabel):
             transcriptBubble(
                 text: text,
@@ -604,6 +630,52 @@ struct MailboxChatPanel: View {
             )
         case .actionReview(_, let providerLabel):
             actionReviewBubble(for: turn, providerLabel: providerLabel)
+        case .cleanupReview(let plan, let providerLabel):
+            MailboxAgentCleanupReviewCard(
+                plan: plan,
+                providerLabel: providerLabel,
+                isConfirming: controller.confirmingPlanID == plan.id,
+                isDisabled: controller.isSending,
+                onConfirm: { alsoBlock, phrase in
+                    Task {
+                        await controller.confirmCleanup(
+                            plan: plan,
+                            alsoBlockSender: alsoBlock,
+                            confirmationPhrase: phrase
+                        )
+                    }
+                },
+                onCancel: {
+                    controller.cancelCleanup(id: plan.id)
+                }
+            )
+        case .memoryReview(let proposal, let providerLabel):
+            MailboxAgentMemoryReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onApprove: {
+                    Task { await controller.approveMemory(proposal) }
+                },
+                onDismiss: {
+                    controller.dismissMemoryProposal(id: proposal.id)
+                }
+            )
+        case .memorySaved(let entry, _):
+            MailboxAgentMemorySavedPill(entry: entry) {
+                Task { await controller.undoSavedMemory(id: entry.id) }
+            }
+        case .draftReview(let proposal, let providerLabel):
+            MailboxAgentDraftReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                isSaving: controller.confirmingPlanID == proposal.id,
+                onSave: {
+                    Task { await controller.saveDraftProposal(proposal) }
+                },
+                onCancel: {
+                    controller.cancelDraftProposal(id: proposal.id)
+                }
+            )
         case .clarification(let text, let providerLabel):
             transcriptBubble(
                 text: text,
