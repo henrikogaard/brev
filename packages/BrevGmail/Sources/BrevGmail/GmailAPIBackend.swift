@@ -1613,12 +1613,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func shouldQueryLocalAttachmentIndex(trimmedText: String) -> Bool {
         guard !trimmedText.isEmpty,
               Self.isPlainPositiveSearchText(trimmedText),
-              localSearchIndex != nil
+              localSearchIndex != nil,
+              let attachmentIndexConsent
         else { return false }
-        if let attachmentIndexConsent, !attachmentIndexConsent.isEnabled(accountID: account.id) {
-            return false
-        }
-        return true
+        return attachmentIndexConsent.isEnabled(accountID: account.id)
     }
 
     private func localAttachmentSearchMatches(

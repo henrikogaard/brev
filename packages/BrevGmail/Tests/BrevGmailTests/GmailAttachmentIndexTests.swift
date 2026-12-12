@@ -72,10 +72,17 @@ struct GmailAttachmentIndexTests {
             excludedFolderIDs: [],
             limit: 5
         )
+        let unwiredMatchedNames = await unwired.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal"),
+            account: Self.account,
+            messageIDs: ["msg-att-1"]
+        )
         #expect(unwiredTexts.isEmpty)
         #expect(unwiredSearch.isEmpty)
+        #expect(unwiredMatchedNames.isEmpty)
 
-        // With consent wired, reads follow effective consent synchronously even while rows remain in storage.
+        // With consent wired, reads and filename matches follow effective consent synchronously even while rows remain in
+        // storage.
         let consent = AttachmentIndexConsentStore(defaults: defaults, notificationCenter: NotificationCenter())
         let backend = GmailAPIBackend(
             account: Self.account,
@@ -85,7 +92,13 @@ struct GmailAttachmentIndexTests {
             attachmentIndexConsent: consent
         )
         let disabledTexts = await backend.indexedAttachmentTexts(for: "msg-att-1")
+        let disabledNames = await backend.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal"),
+            account: Self.account,
+            messageIDs: ["msg-att-1"]
+        )
         #expect(disabledTexts.isEmpty)
+        #expect(disabledNames.isEmpty)
 
         consent.setEnabled(true, accountID: Self.account.id)
         let enabledTexts = await backend.indexedAttachmentTexts(for: "msg-att-1")
@@ -94,8 +107,14 @@ struct GmailAttachmentIndexTests {
             excludedFolderIDs: [],
             limit: 5
         )
+        let enabledNames = await backend.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal"),
+            account: Self.account,
+            messageIDs: ["msg-att-1"]
+        )
         #expect(enabledTexts.map(\.filename) == ["agreement.pdf"])
         #expect(enabledSearch.map(\.filename) == ["agreement.pdf"])
+        #expect(enabledNames["msg-att-1"] == "agreement.pdf")
 
         consent.setEnabled(false, accountID: Self.account.id)
         let revokedTexts = await backend.indexedAttachmentTexts(for: "msg-att-1")
@@ -104,8 +123,14 @@ struct GmailAttachmentIndexTests {
             excludedFolderIDs: [],
             limit: 5
         )
+        let revokedNames = await backend.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal"),
+            account: Self.account,
+            messageIDs: ["msg-att-1"]
+        )
         #expect(revokedTexts.isEmpty)
         #expect(revokedSearch.isEmpty)
+        #expect(revokedNames.isEmpty)
     }
 
     @Test("offline cached search matches cached bodies and indexed attachments while respecting label and metadata filters")
@@ -209,12 +234,19 @@ struct GmailAttachmentIndexTests {
             text: "Confidential solstice-clause-88 inside trashed PDF"
         )
 
+        let suite = "GmailOfflineAttachmentConsent-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let consent = AttachmentIndexConsentStore(defaults: defaults, notificationCenter: NotificationCenter())
+        consent.setEnabled(true, accountID: Self.account.id)
+
         let transport = OfflineSearchTransport(labels: labels)
         let backend = GmailAPIBackend(
             account: Self.account,
             transport: transport,
             store: store,
-            localSearchIndex: index
+            localSearchIndex: index,
+            attachmentIndexConsent: consent
         )
         try await backend.connect()
 
@@ -367,6 +399,12 @@ struct GmailAttachmentIndexTests {
             )
         }
 
+        let suite = "GmailOnlineAttachmentConsent-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let consent = AttachmentIndexConsentStore(defaults: defaults, notificationCenter: NotificationCenter())
+        consent.setEnabled(true, accountID: Self.account.id)
+
         let transport = OnlineSearchTransport(
             labels: labels,
             messagesByID: ["msg-online": onlineMessage]
@@ -375,7 +413,8 @@ struct GmailAttachmentIndexTests {
             account: Self.account,
             transport: transport,
             store: store,
-            localSearchIndex: index
+            localSearchIndex: index,
+            attachmentIndexConsent: consent
         )
         try await backend.connect()
 
@@ -757,6 +796,21 @@ private actor StubLocalSearchIndex: MailLocalSearchIndex {
             }
         }
         return hits
+    }
+
+    func matchedAttachmentNames(
+        matching query: SearchQuery,
+        account _: BrevAccount,
+        messageIDs: [MessageHeader.ID]
+    ) async -> [MessageHeader.ID: String] {
+        let trimmed = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result: [MessageHeader.ID: String] = [:]
+        for messageID in messageIDs {
+            if let match = (attachments[messageID] ?? []).first(where: { Self.matches(text: $0.text, queryText: trimmed) }) {
+                result[messageID] = match.name
+            }
+        }
+        return result
     }
 
     private static func matches(text: String, queryText: String) -> Bool {
