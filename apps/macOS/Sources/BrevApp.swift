@@ -518,6 +518,7 @@ struct BrevApp: App {
                     await session.reloadConfiguredAIBackends()
                 },
                 agentMemoryController: session.agentMemoryStore.settingsController(),
+                localCLIAgentsController: session.localCLIAgentsController(),
                 onSignInCodeConsentChanged: { accountID in
                     session.cancelSignInCodeArrival(accountID: accountID)
                 },

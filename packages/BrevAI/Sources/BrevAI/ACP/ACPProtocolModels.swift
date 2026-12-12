@@ -258,11 +258,19 @@ public struct ACPMCPServerSpec: Codable, Equatable, Sendable {
     }
 
     /// Standard MCP server entry pointing strictly at Brev's bundled `brev-mcp` stdio bridge.
-    public static func brevMCP(helperPath: String, socketPath: String) -> ACPMCPServerSpec {
-        ACPMCPServerSpec(
+    public static func brevMCP(
+        helperPath: String,
+        socketPath: String,
+        sessionToken: String? = nil
+    ) -> ACPMCPServerSpec {
+        var args = ["--socket", socketPath]
+        if let sessionToken, !sessionToken.isEmpty {
+            args.append(contentsOf: ["--session-token", sessionToken])
+        }
+        return ACPMCPServerSpec(
             name: "brev",
             command: helperPath,
-            args: ["--socket", socketPath]
+            args: args
         )
     }
 }
