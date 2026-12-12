@@ -768,6 +768,12 @@ struct MailboxToolRuntimeTests {
         let mcpUnknown = try await callTool("read_user_memory", arguments: ["category": "not_a_real_category"])
         #expect((mcpUnknown["error"] as? [String: Any])?["code"] as? Int == -32602)
 
+        for invalidCategory in [["identityAndStyle"], 123, true, ""] as [Any] {
+            let mcpInvalid = try await callTool("read_user_memory", arguments: ["category": invalidCategory])
+            #expect((mcpInvalid["error"] as? [String: Any])?["code"] as? Int == -32602)
+            #expect(mcpInvalid["result"] == nil)
+        }
+
         let iso = ISO8601DateFormatter()
         let freeResp = try await callTool(
             "find_free_slots",

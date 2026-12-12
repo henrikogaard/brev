@@ -1220,8 +1220,12 @@ public final class LocalMCPBroker {
             )
         }
         let category: AgentMemoryCategory?
-        if let rawCategory = arguments["category"] as? String, !rawCategory.isEmpty {
-            guard let parsed = AgentMemoryCategory(rawValue: rawCategory) else {
+        if let rawValue = arguments["category"], !(rawValue is NSNull) {
+            guard let rawCategory = rawValue as? String else {
+                return errorResponse(id: id, code: -32602, message: "Argument 'category' must be a string.")
+            }
+            let trimmedCategory = rawCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedCategory.isEmpty, let parsed = AgentMemoryCategory(rawValue: trimmedCategory) else {
                 return errorResponse(id: id, code: -32602, message: "Unknown memory category '\(rawCategory)'.")
             }
             category = parsed
