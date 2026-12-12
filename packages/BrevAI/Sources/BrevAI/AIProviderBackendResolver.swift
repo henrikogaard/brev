@@ -40,8 +40,8 @@ public actor AIProviderBackendResolver {
         localModelRuntime: any LocalModelInferenceRuntime = DefaultLocalModelInferenceRuntime(),
         chatGPTOAuthConfiguration: ChatGPTOAuthConfiguration = .fromBundle(),
         oauthCoordinator: ChatGPTOAuthTokenCoordinator = .shared,
-        oauthURLSession: URLSession = AIProviderModelDiscovery.makeNoRedirectSession(),
-        responsesURLSession: URLSession = .shared,
+        oauthURLSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession,
+        responsesURLSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         configurationStore = AIProviderConfigurationStore(defaults: defaults)
@@ -189,7 +189,8 @@ public actor AIProviderBackendResolver {
                 baseURL: configuration.endpointURL,
                 apiKey: apiKey,
                 modelID: configuration.modelID,
-                profileID: configuration.id.rawValue
+                profileID: configuration.id.rawValue,
+                urlSession: responsesURLSession
             )
         case .openAIResponses:
             guard let apiKey = resolvedSecret else { return nil }
@@ -236,7 +237,8 @@ public actor AIProviderBackendResolver {
                 baseURL: configuration.endpointURL,
                 apiKey: apiKey,
                 modelID: configuration.modelID,
-                profileID: configuration.id.rawValue
+                profileID: configuration.id.rawValue,
+                urlSession: responsesURLSession
             )
         case .openAICompatible, .openRouter, .openCode, .mistral,
              .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
@@ -246,7 +248,8 @@ public actor AIProviderBackendResolver {
                 baseURL: configuration.endpointURL,
                 apiKey: resolvedSecret,
                 modelID: configuration.modelID,
-                profileID: configuration.id.rawValue
+                profileID: configuration.id.rawValue,
+                urlSession: responsesURLSession
             )
         case .appleIntelligence, .onDeviceDownloadedModel:
             return nil

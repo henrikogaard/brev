@@ -536,4 +536,61 @@ struct AIProviderPresetsAndOAuthTests {
         #expect(tokens == Array(repeating: "fresh-sf-token", count: 5))
         #expect(lock.withLock { refreshRequests } == 1)
     }
+
+    @Test("R4-M11: inference sessions enforce same-origin redirect blocking and direct remote-HTTP rejection")
+    func inferenceEnforcesRedirectAndTransportPolicy() async throws {
+        // Redirect policy allows same-origin HTTPS (including implicit/explicit :443) and same-origin loopback HTTP.
+        #expect(AIProviderModelDiscovery.shouldAllowRedirect(
+            from: URL(string: "https://api.openai.com/v1/responses"),
+            to: URL(string: "https://api.openai.com:443/v2/responses")
+        ))
+        #expect(AIProviderModelDiscovery.shouldAllowRedirect(
+            from: URL(string: "http://127.0.0.1:4096/v1/chat/completions"),
+            to: URL(string: "http://127.0.0.1:4096/v2/chat/completions")
+        ))
+        // Blocks cross-origin redirects, HTTPS->HTTP downgrades, port switches, and remote HTTP targets.
+        #expect(!AIProviderModelDiscovery.shouldAllowRedirect(
+            from: URL(string: "https://api.openai.com/v1/responses"),
+            to: URL(string: "https://evil.example/v1/responses")
+        ))
+        #expect(!AIProviderModelDiscovery.shouldAllowRedirect(
+            from: URL(string: "https://api.openai.com/v1/responses"),
+            to: URL(string: "http://api.openai.com/v1/responses")
+        ))
+        #expect(!AIProviderModelDiscovery.shouldAllowRedirect(
+            from: URL(string: "https://api.openai.com/v1/responses"),
+            to: URL(string: "https://api.openai.com:8443/v1/responses")
+        ))
+        #expect(!AIProviderModelDiscovery.shouldAllowRedirect(
+            from: URL(string: "http://api.example.com/v1/chat"),
+            to: URL(string: "http://api.example.com/v2/chat")
+        ))
+
+        // Shared inference session uses ephemeral config and installs the redirect-blocking delegate.
+        let inferenceSession = AIProviderModelDiscovery.sharedInferenceSession
+        #expect(inferenceSession.delegate != nil)
+        #expect(inferenceSession.configuration.urlCache == nil)
+        #expect(inferenceSession.configuration.httpCookieStorage == nil)
+
+        // Direct adapter calls fail closed on remote plaintext HTTP before touching the network.
+        let remoteHTTP = URL(string: "http://api.example.com/v1")!
+        let anthropic = AnthropicMessagesBackend(baseURL: remoteHTTP, apiKey: "sk-ant-test")
+        let gemini = GeminiGenerateContentBackend(baseURL: remoteHTTP, apiKey: "gem-test")
+        let responses = OpenAIResponsesBackend(baseURL: remoteHTTP, apiKey: "sk-test")
+        let compatible = OpenAICompatibleBackend(
+            providerName: "Remote",
+            baseURL: remoteHTTP,
+            apiKey: "sk-test",
+            modelID: "gpt-4.1"
+        )
+        let sampleMessages = [AIMessage(role: .user, content: "Hello")]
+        for backend in [anthropic as any AIBackend, gemini, responses, compatible] {
+            do {
+                _ = try await backend.generateReply(to: sampleMessages, instruction: nil)
+                Issue.record("Expected remote HTTP inference to fail closed for \(backend.identifier)")
+            } catch {
+                // Expected AIBackendError.unavailable
+            }
+        }
+    }
 }

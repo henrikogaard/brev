@@ -33,7 +33,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
         apiKey: String,
         modelID: String = "gemini-2.5-flash",
         profileID: String? = nil,
-        urlSession: URLSession = .shared
+        urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "gemini-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
@@ -181,6 +181,9 @@ public actor GeminiGenerateContentBackend: AIBackend {
             ]]
         }
 
+        guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
+            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+        }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         do {

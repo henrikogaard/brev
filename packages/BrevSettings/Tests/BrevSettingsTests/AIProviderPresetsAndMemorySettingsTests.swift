@@ -72,4 +72,55 @@ struct AIProviderPresetsAndMemorySettingsTests {
         let allTools = AgentAccessToolSpec.exposedTools(for: bothEnabled).map(\.name)
         #expect(allTools.contains("read_user_memory"))
     }
+
+    @Test("R4-H4: OAuth callbacks reject credentials if draft identity, kind, or permitted origin changed mid-sign-in")
+    func oauthCallbackValidatesInitiatingBindingAndPermittedOrigin() {
+        // 1. Official OpenRouter draft produces a valid binding; tampered endpoint does not.
+        var openRouterDraft = AIProviderSettingsDraft.new(kind: .openRouter)
+        let openRouterBinding = openRouterDraft.oauthInitiationBinding(for: .openRouter)
+        #expect(openRouterBinding != nil)
+        #expect(openRouterDraft.oauthInitiationBinding(for: .chatGPTOAuth) == nil)
+
+        var tamperedOpenRouter = openRouterDraft
+        tamperedOpenRouter.endpointURLString = "https://evil.example/api/v1"
+        #expect(tamperedOpenRouter.oauthInitiationBinding(for: .openRouter) == nil)
+
+        // 2. If user edits endpoint, switches kind, or switches provider ID during OAuth, credential is discarded.
+        var editedOriginDraft = openRouterDraft
+        editedOriginDraft.endpointURLString = "https://evil.example/api/v1"
+        let appliedEditedOrigin = editedOriginDraft.applyOAuthCredential("sk-or-secret", matching: openRouterBinding!)
+        #expect(!appliedEditedOrigin)
+        #expect(editedOriginDraft.pendingAPIKey.isEmpty)
+
+        var switchedKindDraft = openRouterDraft
+        switchedKindDraft.kind = .anthropic
+        let appliedSwitchedKind = switchedKindDraft.applyOAuthCredential("sk-or-secret", matching: openRouterBinding!)
+        #expect(!appliedSwitchedKind)
+        #expect(switchedKindDraft.pendingAPIKey.isEmpty)
+
+        var rebasedDifferentIDDraft = openRouterDraft
+        rebasedDifferentIDDraft.id = AIProviderID("other-provider")
+        let appliedDifferentID = rebasedDifferentIDDraft.applyOAuthCredential("sk-or-secret", matching: openRouterBinding!)
+        #expect(!appliedDifferentID)
+        #expect(rebasedDifferentIDDraft.pendingAPIKey.isEmpty)
+
+        // 3. Matching draft accepts and binds the returned OAuth credential.
+        let appliedMatchingOpenRouter = openRouterDraft.applyOAuthCredential("sk-or-secret", matching: openRouterBinding!)
+        #expect(appliedMatchingOpenRouter)
+        #expect(openRouterDraft.pendingAPIKey == "sk-or-secret")
+        #expect(openRouterDraft.canUsePendingAPIKey)
+
+        // 4. Same guarantees hold for ChatGPT OAuth against https://api.openai.com.
+        var chatGPTDraft = AIProviderSettingsDraft.new(kind: .chatGPTOAuth)
+        let chatGPTBinding = chatGPTDraft.oauthInitiationBinding(for: .chatGPTOAuth)
+        #expect(chatGPTBinding != nil)
+        var chatGPTMutated = chatGPTDraft
+        chatGPTMutated.endpointURLString = "https://proxy.example/v1"
+        let appliedChatGPTMutated = chatGPTMutated.applyOAuthCredential("bundle-json", matching: chatGPTBinding!)
+        #expect(!appliedChatGPTMutated)
+        #expect(chatGPTMutated.pendingAPIKey.isEmpty)
+        let appliedChatGPTMatching = chatGPTDraft.applyOAuthCredential("bundle-json", matching: chatGPTBinding!)
+        #expect(appliedChatGPTMatching)
+        #expect(chatGPTDraft.canUsePendingAPIKey)
+    }
 }
