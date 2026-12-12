@@ -29,6 +29,8 @@ public actor ACPBridgeHost {
     private var activeConnection: BridgeConnection?
     private var connectionGeneration: UInt64 = 0
     private var clientConsumerTask: Task<Void, Never>?
+    private var onBridgeConnected: (@Sendable () async -> Void)?
+    private var onBridgeDisconnected: (@Sendable () async -> Void)?
     private var nextControlID = 1
     private var pendingControlCalls: [Int: CheckedContinuation<[String: Any], Error>] = [:]
     private var controlTimeoutTasks: [Int: Task<Void, Never>] = [:]
@@ -46,6 +48,15 @@ public actor ACPBridgeHost {
     ) {
         self.socketURL = socketURL
         self.controlTimeoutNanoseconds = controlTimeoutNanoseconds
+    }
+
+    /// Registers lifecycle callbacks invoked whenever `brev-agent-bridge` connects/reconnects or disconnects.
+    public func setConnectionHandlers(
+        onConnected: (@Sendable () async -> Void)?,
+        onDisconnected: (@Sendable () async -> Void)?
+    ) {
+        onBridgeConnected = onConnected
+        onBridgeDisconnected = onDisconnected
     }
 
     /// Starts binding and listening on the `0600` `AF_UNIX` bridge socket.
@@ -242,12 +253,15 @@ public actor ACPBridgeHost {
     }
 
     private func attachClient(fd: Int32) {
-        disconnectCurrentBridge()
+        disconnectCurrentBridge(notifyDisconnect: false)
         connectionGeneration &+= 1
         let generation = connectionGeneration
         let connection = BridgeConnection(fd: fd, generation: generation)
         activeConnection = connection
         isBridgeConnected = true
+        if let onConnected = onBridgeConnected {
+            Task { await onConnected() }
+        }
 
         var capturedContinuation: AsyncStream<Data>.Continuation?
         let frameStream = AsyncStream<Data> { continuation in
@@ -286,10 +300,14 @@ public actor ACPBridgeHost {
         disconnectCurrentBridge(ifGenerationMatches: generation)
     }
 
-    private func disconnectCurrentBridge(ifGenerationMatches expectedGeneration: UInt64? = nil) {
+    private func disconnectCurrentBridge(
+        notifyDisconnect: Bool = true,
+        ifGenerationMatches expectedGeneration: UInt64? = nil
+    ) {
         if let expectedGeneration, expectedGeneration != connectionGeneration {
             return
         }
+        let wasConnected = isBridgeConnected
         clientConsumerTask?.cancel()
         clientConsumerTask = nil
         if let connection = activeConnection {
@@ -313,6 +331,9 @@ public actor ACPBridgeHost {
         sessionStreams.removeAll()
         for (_, continuation) in streams {
             continuation.finish()
+        }
+        if notifyDisconnect, wasConnected, let onDisconnected = onBridgeDisconnected {
+            Task { await onDisconnected() }
         }
     }
 

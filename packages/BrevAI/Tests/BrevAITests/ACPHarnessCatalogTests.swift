@@ -131,8 +131,19 @@ struct ACPHarnessCatalogTests {
         #expect(!emptyProbe.isReachable)
         #expect(emptyProbe.modelIDs.isEmpty)
 
-        // 3. Valid /v1/models payload marks reachable and exposes exact model IDs.
-        StubProbeProtocol.responseBody = Data(#"{"data":[{"id":"claude-sonnet-4-5"},{"id":"gpt-5"}]}"#.utf8)
+        // 3. Whitespace-only model IDs must be rejected instead of passing validation.
+        StubProbeProtocol.responseBody = Data(#"{"data":[{"id":"   "},{"id":"\t\n"}]}"#.utf8)
+        let blankProbe = await ACPLocalServerProbe.probe(
+            id: "blank",
+            displayName: "Blank Model IDs",
+            baseURL: URL(string: "http://127.0.0.1:4096/v1")!,
+            urlSession: session
+        )
+        #expect(!blankProbe.isReachable)
+        #expect(blankProbe.modelIDs.isEmpty)
+
+        // 4. Valid /v1/models payload marks reachable, trims IDs, and exposes exact model IDs.
+        StubProbeProtocol.responseBody = Data(#"{"data":[{"id":"  claude-sonnet-4-5  "},{"id":"gpt-5"}]}"#.utf8)
         let validProbe = await ACPLocalServerProbe.probe(
             id: "opencode-serve",
             displayName: "OpenCode Server",

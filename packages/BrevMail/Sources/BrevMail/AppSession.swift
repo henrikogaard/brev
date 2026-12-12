@@ -124,7 +124,9 @@ public final class AppSession {
     public let acpBridgeHost = ACPBridgeHost()
     private var activeACPClient: ACPClient?
     private var activeACPSessionID: String?
+    private var activeACPHarnessID: String?
     private var activeACPBackend: ACPAgentBackend?
+    private var acpBridgeHandlersRegistered = false
 
     /// Sweeps unlocked/abandoned private local-AI prompt temp directories on macOS launch (#304).
     public static func cleanupAbandonedLocalAIPromptFiles() {
@@ -1361,22 +1363,56 @@ public final class AppSession {
             builtInBackends: builtInAIBackends
         )
         #if os(macOS)
+        if !acpBridgeHandlersRegistered {
+            acpBridgeHandlersRegistered = true
+            await acpBridgeHost.setConnectionHandlers(
+                onConnected: { [weak self] in
+                    await MainActor.run {
+                        guard let self else { return }
+                        Task { await self.reloadConfiguredAIBackends() }
+                    }
+                },
+                onDisconnected: { [weak self] in
+                    await MainActor.run {
+                        guard let self else { return }
+                        Task { await self.reloadConfiguredAIBackends() }
+                    }
+                }
+            )
+        }
         let localACPSettings = LocalACPAgentSettings.load()
-        if localACPSettings.isBridgeListenerEnabled,
-           let persistedHarnessID = localACPSettings.activeHarnessID,
-           !persistedHarnessID.isEmpty {
-            if let liveBackend = activeACPBackend {
-                for accountID in backends.keys {
-                    resolved[accountID] = liveBackend
+        if localACPSettings.isBridgeListenerEnabled {
+            // Restore bridge listener automatically on app startup without requiring Settings to open first.
+            try? await acpBridgeHost.start()
+            if let persistedHarnessID = localACPSettings.activeHarnessID,
+               !persistedHarnessID.isEmpty {
+                let bridgeConnected = await acpBridgeHost.isBridgeConnected
+                let isLiveReusable: Bool
+                if bridgeConnected,
+                   let liveBackend = activeACPBackend,
+                   activeACPHarnessID == persistedHarnessID {
+                    isLiveReusable = await liveBackend.isHealthy()
+                } else {
+                    isLiveReusable = false
                 }
-            } else if await acpBridgeHost.isBridgeConnected,
-                      let rehydrated = try? await spawnAndStoreACPHarness(
-                          persistedHarnessID,
-                          settings: localACPSettings
-                      ) {
-                for accountID in backends.keys {
-                    resolved[accountID] = rehydrated
+
+                if isLiveReusable, let liveBackend = activeACPBackend {
+                    for accountID in backends.keys {
+                        resolved[accountID] = liveBackend
+                    }
+                } else if bridgeConnected,
+                          let rehydrated = try? await spawnAndStoreACPHarness(
+                              persistedHarnessID,
+                              settings: localACPSettings
+                          ) {
+                    for accountID in backends.keys {
+                        resolved[accountID] = rehydrated
+                    }
+                } else if activeACPClient != nil || activeACPBackend != nil {
+                    await teardownActiveACPSession(clearPersistedSelection: false)
                 }
+            } else if activeACPClient != nil || activeACPBackend != nil {
+                await teardownActiveACPSession(clearPersistedSelection: false)
             }
         } else if activeACPClient != nil || activeACPBackend != nil {
             await teardownActiveACPSession(clearPersistedSelection: false)
@@ -1394,17 +1430,47 @@ public final class AppSession {
     /// Switches the active AI provider for `accountID` (or the active account) locally in one click.
     public func selectActiveAIProvider(_ providerID: AIProviderID, forAccountID accountID: String? = nil) async {
         guard let selectedBackend = await aiProviderBackendResolver.backend(for: providerID) else { return }
-        #if os(macOS)
-        await teardownActiveACPSession(clearPersistedSelection: true)
-        #endif
         if let targetAccountID = accountID ?? backend?.account.id {
+            #if os(macOS)
+            let otherAccountsStillUseACP: Bool = if let liveACP = activeACPBackend {
+                aiBackends.contains { $0.key != targetAccountID && $0.value.identifier == liveACP.identifier }
+            } else {
+                false
+            }
+            if !otherAccountsStillUseACP, activeACPClient != nil || activeACPBackend != nil {
+                await teardownActiveACPSession(clearPersistedSelection: true)
+            }
+            #endif
             var updated = aiBackends
+            #if os(macOS)
+            if activeACPBackend == nil {
+                // Rebuild routes for all accounts so no sibling account keeps pointing at a closed ACP backend.
+                let fresh = await aiProviderBackendResolver.backends(
+                    forAccountIDs: Array(backends.keys),
+                    builtInBackends: builtInAIBackends
+                )
+                for (acctID, existing) in updated where existing.capabilities.contains(.externalAgentSession) {
+                    updated[acctID] = fresh[acctID]
+                }
+            }
+            #endif
             updated[targetAccountID] = selectedBackend
             aiBackends = updated
             if backend?.account.id == targetAccountID {
                 aiBackend = selectedBackend
             }
         } else {
+            #if os(macOS)
+            await teardownActiveACPSession(clearPersistedSelection: true)
+            #endif
+            var rebuilt = await aiProviderBackendResolver.backends(
+                forAccountIDs: Array(backends.keys),
+                builtInBackends: builtInAIBackends
+            )
+            for accountID in backends.keys {
+                rebuilt[accountID] = selectedBackend
+            }
+            aiBackends = rebuilt
             aiBackend = selectedBackend
             aiBackendsGeneration &+= 1
         }
@@ -1504,6 +1570,7 @@ public final class AppSession {
         let sessionID = activeACPSessionID
         activeACPClient = nil
         activeACPSessionID = nil
+        activeACPHarnessID = nil
         activeACPBackend = nil
         if let client {
             await client.close()
@@ -1554,6 +1621,7 @@ public final class AppSession {
         )
         activeACPClient = client
         activeACPSessionID = sessionID
+        activeACPHarnessID = harnessID
         activeACPBackend = acpBackend
         return acpBackend
     }
@@ -1606,14 +1674,17 @@ public final class AppSession {
 
     private func attachDirectLoopbackServer(_ server: ACPLocalServerDetection) async throws -> String {
         let discoveredModelID: String?
-        if let preloaded = server.modelIDs.first, !preloaded.isEmpty {
+        let preloaded = server.modelIDs
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        if let preloaded {
             discoveredModelID = preloaded
         } else {
             discoveredModelID = await (try? AIProviderModelDiscovery.fetchModels(
                 kind: .openCodeLocalServer,
                 baseURL: server.baseURL,
                 apiKey: nil
-            ).first?.id)
+            ).map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty })
         }
         guard let modelID = discoveredModelID, !modelID.isEmpty else {
             throw ACPError.invalidJSONRPC(
