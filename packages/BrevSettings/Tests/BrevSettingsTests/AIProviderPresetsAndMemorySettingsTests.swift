@@ -123,4 +123,40 @@ struct AIProviderPresetsAndMemorySettingsTests {
         #expect(appliedChatGPTMatching)
         #expect(chatGPTDraft.canUsePendingAPIKey)
     }
+
+    @Test("ModelDiscoveryBinding rejects stale model catalogs after preset switch, endpoint edit, or draft switch")
+    func modelDiscoveryBindingRejectsStaleDraftMutations() throws {
+        let openAIDraft = AIProviderSettingsDraft.new(kind: .openAIResponses)
+        let binding = try #require(openAIDraft.modelDiscoveryBinding())
+        #expect(openAIDraft.matchesModelDiscoveryBinding(binding))
+
+        // Trailing slash normalizes identically to the initiating endpoint.
+        var trailingSlashDraft = openAIDraft
+        trailingSlashDraft.updateEndpointURLString("https://api.openai.com/v1/")
+        #expect(trailingSlashDraft.matchesModelDiscoveryBinding(binding))
+
+        // Switching preset invalidates the binding.
+        var switchedPresetDraft = openAIDraft
+        switchedPresetDraft.applyPreset(.anthropic)
+        #expect(!switchedPresetDraft.matchesModelDiscoveryBinding(binding))
+
+        // Editing endpoint host or path invalidates the binding.
+        var editedPathDraft = openAIDraft
+        editedPathDraft.updateEndpointURLString("https://api.openai.com/v2")
+        #expect(!editedPathDraft.matchesModelDiscoveryBinding(binding))
+
+        var editedHostDraft = openAIDraft
+        editedHostDraft.updateEndpointURLString("https://proxy.example/v1")
+        #expect(!editedHostDraft.matchesModelDiscoveryBinding(binding))
+
+        // Switching to a different provider ID invalidates the binding.
+        var otherDraft = AIProviderSettingsDraft.new(kind: .openAIResponses)
+        otherDraft.id = AIProviderID("different-provider")
+        #expect(!otherDraft.matchesModelDiscoveryBinding(binding))
+
+        // Plaintext remote HTTP endpoints cannot initiate model discovery.
+        var plaintextDraft = openAIDraft
+        plaintextDraft.updateEndpointURLString("http://api.example.com/v1")
+        #expect(plaintextDraft.modelDiscoveryBinding() == nil)
+    }
 }

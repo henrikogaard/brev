@@ -113,6 +113,42 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         let expectedOrigin: String
     }
 
+    /// Captures the initiating provider identity, kind, and normalized endpoint identity when
+    /// on-demand model discovery begins so stale responses never populate a modified draft.
+    struct ModelDiscoveryBinding: Equatable, Sendable {
+        let providerID: AIProviderID
+        let kind: AIProviderKind
+        let normalizedEndpointIdentity: String
+    }
+
+    /// Captures a validated discovery binding for the current draft before invoking `/models`.
+    func modelDiscoveryBinding() -> ModelDiscoveryBinding? {
+        guard kind.supportsModelDiscovery,
+              let url = URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)),
+              AIProviderConfiguration.isAllowedEndpointURL(url),
+              let endpointIdentity = Self.normalizedEndpointIdentity(url: url)
+        else {
+            return nil
+        }
+        return ModelDiscoveryBinding(
+            providerID: id,
+            kind: kind,
+            normalizedEndpointIdentity: endpointIdentity
+        )
+    }
+
+    /// Returns `true` only if this draft still matches `binding` (same provider ID, kind, and endpoint).
+    func matchesModelDiscoveryBinding(_ binding: ModelDiscoveryBinding) -> Bool {
+        modelDiscoveryBinding() == binding
+    }
+
+    /// Normalizes a URL to `scheme://host:port[/trimmed-path]` for model-discovery binding.
+    static func normalizedEndpointIdentity(url: URL) -> String? {
+        guard let origin = normalizedOrigin(url: url) else { return nil }
+        let trimmedPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return trimmedPath.isEmpty ? origin : "\(origin)/\(trimmedPath)"
+    }
+
     /// Returns a validated initiation binding for `expectedKind` only when the draft matches
     /// that OAuth kind AND its configured endpoint matches the provider's permitted origin.
     func oauthInitiationBinding(for expectedKind: AIProviderKind) -> OAuthInitiationBinding? {

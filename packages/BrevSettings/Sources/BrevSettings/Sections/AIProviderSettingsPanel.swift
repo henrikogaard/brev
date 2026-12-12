@@ -30,6 +30,8 @@ struct AIProviderSettingsPanel: View {
     @State private var isWorking = false
     @State private var isLoadingModels = false
     @State private var discoveredModels: [AIProviderDiscoveredModel] = []
+    @State private var modelDiscoveryGeneration: UInt64 = 0
+    @State private var activeDiscoveryBinding: AIProviderSettingsDraft.ModelDiscoveryBinding?
     @State private var statusMessage: ProviderStatusMessage?
     #if os(macOS)
     @State private var isProviderOptionsExpanded = false
@@ -623,6 +625,7 @@ struct AIProviderSettingsPanel: View {
             get: { draft.kind },
             set: { newValue in
                 draft.applyPreset(newValue)
+                invalidateDiscoveredModels()
                 statusMessage = nil
             }
         )
@@ -632,7 +635,11 @@ struct AIProviderSettingsPanel: View {
         Binding(
             get: { draft.endpointURLString },
             set: { newValue in
+                let previousBinding = draft.modelDiscoveryBinding()
                 draft.updateEndpointURLString(newValue)
+                if draft.modelDiscoveryBinding() != previousBinding {
+                    invalidateDiscoveredModels()
+                }
             }
         )
     }
@@ -803,9 +810,16 @@ struct AIProviderSettingsPanel: View {
         hasLoaded = true
     }
 
+    private func invalidateDiscoveredModels() {
+        modelDiscoveryGeneration &+= 1
+        discoveredModels = []
+        activeDiscoveryBinding = nil
+        isLoadingModels = false
+    }
+
     private func beginAddingProvider() {
         selectedProviderID = nil
-        discoveredModels = []
+        invalidateDiscoveredModels()
         statusMessage = nil
         isChoosingProviderPreset = true
         isEditingProvider = false
@@ -813,7 +827,7 @@ struct AIProviderSettingsPanel: View {
 
     private func beginEditingNewPreset(_ kind: AIProviderKind) {
         selectedProviderID = nil
-        discoveredModels = []
+        invalidateDiscoveredModels()
         let newDraft = AIProviderSettingsDraft.new(kind: kind)
         draft = newDraft
         baselineDraft = newDraft
@@ -917,42 +931,69 @@ struct AIProviderSettingsPanel: View {
 
     @MainActor
     private func loadAvailableModels() async {
-        guard let endpointURL = URL(string: draft.endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+        guard isEditingProvider,
+              let discoveryBinding = draft.modelDiscoveryBinding(),
+              let endpointURL = URL(string: draft.endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines))
+        else {
             statusMessage = ProviderStatusMessage(
                 message: AIProviderModelDiscoveryError.invalidEndpoint.errorDescription ?? "",
                 tone: .warning
             )
             return
         }
+        let initiatingKind = draft.kind
+        let initiatingProviderID = draft.id
+        let pending = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usePendingKey = draft.canUsePendingAPIKey
+        let useSavedKey = draft.canUseSavedAPIKey
+
+        modelDiscoveryGeneration &+= 1
+        let requestGeneration = modelDiscoveryGeneration
+        activeDiscoveryBinding = discoveryBinding
         isLoadingModels = true
-        defer { isLoadingModels = false }
+        defer {
+            if modelDiscoveryGeneration == requestGeneration {
+                isLoadingModels = false
+            }
+        }
         do {
-            let pending = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
             let apiKey: String?
-            if draft.canUsePendingAPIKey {
-                if draft.kind == .chatGPTOAuth,
+            if usePendingKey {
+                if initiatingKind == .chatGPTOAuth,
                    let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(pending) {
                     apiKey = bundle.accessToken
                 } else {
                     apiKey = pending
                 }
-            } else if draft.canUseSavedAPIKey {
-                if draft.kind == .chatGPTOAuth {
+            } else if useSavedKey {
+                if initiatingKind == .chatGPTOAuth {
                     apiKey = try await ChatGPTOAuthTokenCoordinator.shared.validAccessToken(
-                        providerID: draft.id,
+                        providerID: initiatingProviderID,
                         secretStore: secretStore
                     )
                 } else {
-                    apiKey = try? await secretStore.apiKey(for: draft.id)
+                    apiKey = try? await secretStore.apiKey(for: initiatingProviderID)
                 }
             } else {
                 apiKey = nil
             }
+            guard isEditingProvider,
+                  modelDiscoveryGeneration == requestGeneration,
+                  draft.matchesModelDiscoveryBinding(discoveryBinding)
+            else {
+                return
+            }
             let models = try await AIProviderModelDiscovery.fetchModels(
-                kind: draft.kind,
+                kind: initiatingKind,
                 baseURL: endpointURL,
                 apiKey: apiKey
             )
+            guard isEditingProvider,
+                  modelDiscoveryGeneration == requestGeneration,
+                  draft.matchesModelDiscoveryBinding(discoveryBinding)
+            else {
+                return
+            }
             discoveredModels = models
             if draft.modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let first = models.first {
@@ -966,6 +1007,12 @@ struct AIProviderSettingsPanel: View {
                 tone: .success
             )
         } catch {
+            guard isEditingProvider,
+                  modelDiscoveryGeneration == requestGeneration,
+                  draft.matchesModelDiscoveryBinding(discoveryBinding)
+            else {
+                return
+            }
             statusMessage = ProviderStatusMessage(
                 message: safeErrorMessage(error),
                 tone: .warning
@@ -980,7 +1027,7 @@ struct AIProviderSettingsPanel: View {
             configuredProviderIDs: configurations.map(\.id)
         )
         await loadSelectedDraft()
-        discoveredModels = []
+        invalidateDiscoveredModels()
         statusMessage = nil
         isChoosingProviderPreset = false
         isEditingProvider = false
@@ -990,12 +1037,14 @@ struct AIProviderSettingsPanel: View {
     private func selectProvider(_ providerID: AIProviderID?) async {
         guard hasLoaded, providerID != nil else { return }
         selectedProviderID = providerID
+        invalidateDiscoveredModels()
         await loadSelectedDraft()
         statusMessage = nil
     }
 
     @MainActor
     private func loadSelectedDraft() async {
+        invalidateDiscoveredModels()
         let loaded = await AIProviderSettingsPersistence.loadDraft(
             providerID: selectedProviderID,
             settingsStore: settingsStore,
@@ -1029,9 +1078,13 @@ struct AIProviderSettingsPanel: View {
         selectedProviderID = outcome.selectedProviderID
         if outcome.shouldExitEditing {
             isEditingProvider = false
+            invalidateDiscoveredModels()
         }
         if let rebasedDraft = outcome.rebasedDraft {
             draft = rebasedDraft
+            if let activeDiscoveryBinding, !rebasedDraft.matchesModelDiscoveryBinding(activeDiscoveryBinding) {
+                invalidateDiscoveredModels()
+            }
         }
         if let updatedBaselineDraft = outcome.updatedBaselineDraft {
             baselineDraft = updatedBaselineDraft
