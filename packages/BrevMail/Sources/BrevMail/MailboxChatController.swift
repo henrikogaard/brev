@@ -728,6 +728,9 @@ final class MailboxChatController: ObservableObject {
                             streamedText += delta
                         case .toolStatus(let status):
                             latestStatus = status
+                        case .resetStream(let replacement):
+                            streamedText = replacement
+                            latestStatus = nil
                         }
                         replaceStreamingPlaceholder(
                             text: streamedText,

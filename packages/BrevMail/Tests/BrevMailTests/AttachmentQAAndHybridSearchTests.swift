@@ -1416,8 +1416,9 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(!mcpResponseText.contains("Confidential salary schedule"))
         #expect(!mcpResponseText.contains("950000"))
 
-        // Part 3: Revocation during the final assistant stream clears returned attachment citations
-        // and replaces the streamed answer so neither filename nor 180-char excerpt leaks locally.
+        // Part 3: Revocation during the final assistant stream suppresses any subsequent sensitive
+        // delta from reaching `onProgress`, immediately emits `.resetStream` to clear the live UI
+        // bubble, clears returned attachment citations, and scrubs persisted history.
         let finalStreamBackend = AttachmentQATestBackend(
             account: account,
             folders: [inbox],
@@ -1436,10 +1437,12 @@ struct AttachmentQAAndHybridSearchTests {
                 .completed(usage: nil),
             ],
             [
+                .textDelta("Checking the document… "),
                 .textDelta("According to Compensation.pdf, base salary is 950000 NOK."),
                 .completed(usage: nil),
             ],
         ])
+        var recordedStreamEvents: [MailboxAgentProgressEvent] = []
         let finalStreamOutcome = try await finalStreamRunner.runTurn(
             userText: "Check the attached PDF",
             history: [],
@@ -1447,12 +1450,24 @@ struct AttachmentQAAndHybridSearchTests {
             aiBackend: finalStreamAI,
             allowAttachmentReading: true,
             onProgress: { event in
+                recordedStreamEvents.append(event)
                 if case .textDelta = event {
-                    // Consent revoked mid-stream during the final answer round.
+                    // Consent revoked right after delta 1, BEFORE delta 2 ("950000 NOK") is processed.
                     finalStreamBackend.attachmentIndexingEnabled = false
                 }
             }
         )
+        let forwardedDeltas = recordedStreamEvents.compactMap { event -> String? in
+            if case .textDelta(let delta) = event { return delta }
+            return nil
+        }.joined()
+        let sawResetStream = recordedStreamEvents.contains { event in
+            if case .resetStream = event { return true }
+            return false
+        }
+        #expect(!forwardedDeltas.contains("950000"))
+        #expect(!forwardedDeltas.contains("Compensation.pdf"))
+        #expect(sawResetStream)
         #expect(finalStreamOutcome.citations.isEmpty)
         #expect(!finalStreamOutcome.assistantText.contains("950000"))
         #expect(!finalStreamOutcome.assistantText.contains("Compensation.pdf"))
@@ -1523,6 +1538,91 @@ struct AttachmentQAAndHybridSearchTests {
         }.joined(separator: "\n")
         #expect(!approvalHistory.contains("950000"))
         #expect(!approvalHistory.contains("Compensation.pdf"))
+
+        // Part 5: Between-round revocation clears stale `latestAssistantText` and live streamed text
+        // so a subsequent textless approval round cannot surface the prior round's attachment-derived answer.
+        let betweenRoundBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment]
+        )
+        let betweenRoundRuntime = MailboxToolRuntime(backendsProvider: { [betweenRoundBackend] }, memoryStore: memoryStore)
+        let betweenRoundRunner = MailboxAgentRunner(toolRuntime: betweenRoundRuntime, memoryStore: memoryStore)
+        let betweenRoundAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-between-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-revoke","message_id":"msg-rev-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("According to Compensation.pdf, the base salary is 950000 NOK."),
+                .toolCallRequested(AIToolCall(
+                    id: "acc-between-2",
+                    name: "list_accounts",
+                    argumentsJSON: "{}"
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                // Textless approval round after between-round revocation.
+                .toolCallRequested(AIToolCall(
+                    id: "rule-between-3",
+                    name: "propose_mail_rule",
+                    argumentsJSON: #"{"name":"Archive Maya","sender_contains":"maya@northwind.example","action":"archive"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        var betweenRoundEvents: [MailboxAgentProgressEvent] = []
+        var sawBetweenRoundAnswerDelta = false
+        let betweenRoundOutcome = try await betweenRoundRunner.runTurn(
+            userText: "Check the attached PDF and help organize Maya's mail",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-revoke", sourceID: nil),
+            aiBackend: betweenRoundAI,
+            allowAttachmentReading: true,
+            onProgress: { event in
+                betweenRoundEvents.append(event)
+                if case .textDelta = event {
+                    sawBetweenRoundAnswerDelta = true
+                } else if case .toolStatus = event, sawBetweenRoundAnswerDelta {
+                    // Consent revoked during Round 1's list_accounts tool execution, BEFORE Round 2 starts.
+                    betweenRoundBackend.attachmentIndexingEnabled = false
+                }
+            }
+        )
+        #expect(betweenRoundEvents.contains(.resetStream("")))
+        #expect(betweenRoundOutcome.pendingRuleProposal != nil)
+        #expect(betweenRoundOutcome.assistantText.isEmpty)
+        #expect(!betweenRoundOutcome.assistantText.contains("950000"))
+        #expect(!betweenRoundOutcome.assistantText.contains("Compensation.pdf"))
+        #expect(betweenRoundOutcome.citations.isEmpty)
+        let betweenRoundRequests = await betweenRoundAI.recordedRequests
+        #expect(betweenRoundRequests.count == 3)
+        let round3Payload = try #require(betweenRoundRequests.last).messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!round3Payload.contains("950000"))
+        #expect(!round3Payload.contains("Compensation.pdf"))
+        let betweenRoundHistory = betweenRoundOutcome.updatedHistory.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!betweenRoundHistory.contains("950000"))
+        #expect(!betweenRoundHistory.contains("Compensation.pdf"))
     }
 }
 

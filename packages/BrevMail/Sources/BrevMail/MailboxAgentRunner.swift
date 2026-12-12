@@ -122,6 +122,9 @@ public struct MailboxAgentDraftProposal: Identifiable, Equatable, Sendable {
 public enum MailboxAgentProgressEvent: Equatable, Sendable {
     case textDelta(String)
     case toolStatus(String)
+    /// Immediately clears previously streamed text in the live UI bubble and replaces it with `String`
+    /// (for example, when live attachment-indexing consent is revoked mid-stream).
+    case resetStream(String)
 }
 
 /// Final structured output produced by one `MailboxAgentRunner.runTurn(...)` execution.
@@ -537,8 +540,9 @@ public final class MailboxAgentRunner {
             workingMessages.append(.user(trimmed))
         }
 
-        // Shared live attachment-consent revalidation called before every LLM round AND before
-        // every terminal outcome (final answer, approval pause, or round-limit return).
+        // Shared live attachment-consent revalidation called before every LLM round, before every
+        // streamed event, and before every terminal outcome (final answer, approval pause, or round-limit).
+        var attachmentConsentWasRevokedDuringTurn = false
         @discardableResult
         func revalidateAttachmentConsent() -> Bool {
             if !attachmentReadAccountIDs.isEmpty {
@@ -550,6 +554,8 @@ public final class MailboxAgentRunner {
                     tools.removeAll { $0.name == "read_attachment_text" }
                     canUseAttachmentTool = false
                     attachmentReadAccountIDs.subtract(revokedAccounts)
+                    attachmentConsentWasRevokedDuringTurn = true
+                    latestAssistantText = ""
                     var revokedCitationKeys = Set<String>()
                     for acctID in revokedAccounts {
                         if let trackedKeys = attachmentCitationKeysByAccountID.removeValue(forKey: acctID) {
@@ -574,13 +580,38 @@ public final class MailboxAgentRunner {
             return false
         }
 
+        func makeRevokedTurnOutcome(
+            notice: String,
+            reachedToolRoundLimit: Bool
+        ) -> MailboxAgentTurnOutcome {
+            workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
+            let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+            return MailboxAgentTurnOutcome(
+                assistantText: notice,
+                citations: groundedCitations,
+                pendingCleanupPlan: nil,
+                pendingMemoryProposal: nil,
+                pendingDraftProposal: nil,
+                updatedHistory: Self.stripSystemAndCompact(workingMessages),
+                didReadUntrustedContent: readUntrustedContentInSession,
+                reachedToolRoundLimit: reachedToolRoundLimit
+            )
+        }
+
+        let revokedResponseNotice = String(
+            localized: "Local attachment indexing was disabled before this response completed.",
+            bundle: .module
+        )
+
         for round in 0 ..< maxToolRounds {
             try Task.checkCancellation()
 
             // Live attachment-consent revalidation before every LLM round: if local attachment
-            // indexing was revoked mid-turn, scrub any already-read attachment excerpts from
-            // `workingMessages` and withdraw `read_attachment_text` before transmitting to the provider.
-            revalidateAttachmentConsent()
+            // indexing was revoked mid-turn, clear stale assistant text and live streaming text,
+            // scrub `workingMessages`, and withdraw `read_attachment_text` before transmitting.
+            if revalidateAttachmentConsent() {
+                onProgress?(.resetStream(""))
+            }
 
             var roundText = ""
             var rawRequestedCalls: [AIToolCall] = []
@@ -599,6 +630,13 @@ public final class MailboxAgentRunner {
 
             for try await event in aiBackend.streamTurn(turnRequest) {
                 try Task.checkCancellation()
+                if revalidateAttachmentConsent() {
+                    onProgress?(.resetStream(revokedResponseNotice))
+                    return makeRevokedTurnOutcome(
+                        notice: revokedResponseNotice,
+                        reachedToolRoundLimit: false
+                    )
+                }
                 switch event {
                 case .textDelta(let delta):
                     roundText += delta
@@ -612,6 +650,14 @@ public final class MailboxAgentRunner {
                 case .completed:
                     break
                 }
+            }
+
+            if revalidateAttachmentConsent() {
+                onProgress?(.resetStream(revokedResponseNotice))
+                return makeRevokedTurnOutcome(
+                    notice: revokedResponseNotice,
+                    reachedToolRoundLimit: false
+                )
             }
 
             // Guarantee tool call IDs are unique across the entire conversation history even if a
@@ -628,14 +674,18 @@ public final class MailboxAgentRunner {
             workingMessages.append(.assistant(text: roundText, toolCalls: requestedCalls))
 
             if requestedCalls.isEmpty {
-                let revokedBeforeReturn = revalidateAttachmentConsent()
-                let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
-                let finalAssistantText = revokedBeforeReturn
-                    ? String(
-                        localized: "Local attachment indexing was disabled before this response completed.",
-                        bundle: .module
+                if revalidateAttachmentConsent() {
+                    onProgress?(.resetStream(revokedResponseNotice))
+                    return makeRevokedTurnOutcome(
+                        notice: revokedResponseNotice,
+                        reachedToolRoundLimit: false
                     )
-                    : latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                let trimmedAssistantText = latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalAssistantText = (attachmentConsentWasRevokedDuringTurn && trimmedAssistantText.isEmpty)
+                    ? revokedResponseNotice
+                    : trimmedAssistantText
                 return MailboxAgentTurnOutcome(
                     assistantText: finalAssistantText,
                     citations: groundedCitations,
@@ -682,6 +732,11 @@ public final class MailboxAgentRunner {
                 }
 
                 func makeRevokedApprovalAbortOutcome() -> MailboxAgentTurnOutcome {
+                    let abortNotice = String(
+                        localized: "Local attachment indexing was disabled before this action could be staged.",
+                        bundle: .module
+                    )
+                    onProgress?(.resetStream(abortNotice))
                     workingMessages.append(.toolResult(AIToolResult(
                         toolCallID: call.id,
                         name: call.name,
@@ -689,19 +744,8 @@ public final class MailboxAgentRunner {
                         isError: true
                     )))
                     appendDeferredSiblingResults()
-                    workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
-                    let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
-                    return MailboxAgentTurnOutcome(
-                        assistantText: String(
-                            localized: "Local attachment indexing was disabled before this action could be staged.",
-                            bundle: .module
-                        ),
-                        citations: groundedCitations,
-                        pendingCleanupPlan: nil,
-                        pendingMemoryProposal: nil,
-                        pendingDraftProposal: nil,
-                        updatedHistory: Self.stripSystemAndCompact(workingMessages),
-                        didReadUntrustedContent: readUntrustedContentInSession,
+                    return makeRevokedTurnOutcome(
+                        notice: abortNotice,
                         reachedToolRoundLimit: false
                     )
                 }
@@ -800,14 +844,18 @@ public final class MailboxAgentRunner {
             }
 
             if round == maxToolRounds - 1 {
-                let revokedBeforeReturn = revalidateAttachmentConsent()
-                let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
-                let finalAssistantText = revokedBeforeReturn
-                    ? String(
-                        localized: "Local attachment indexing was disabled before this response completed.",
-                        bundle: .module
+                if revalidateAttachmentConsent() {
+                    onProgress?(.resetStream(revokedResponseNotice))
+                    return makeRevokedTurnOutcome(
+                        notice: revokedResponseNotice,
+                        reachedToolRoundLimit: true
                     )
-                    : latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                let trimmedAssistantText = latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalAssistantText = (attachmentConsentWasRevokedDuringTurn && trimmedAssistantText.isEmpty)
+                    ? revokedResponseNotice
+                    : trimmedAssistantText
                 return MailboxAgentTurnOutcome(
                     assistantText: finalAssistantText,
                     citations: groundedCitations,
@@ -821,12 +869,16 @@ public final class MailboxAgentRunner {
             }
         }
 
-        let revokedBeforeReturn = revalidateAttachmentConsent()
-        let finalAssistantText = revokedBeforeReturn
-            ? String(
-                localized: "Local attachment indexing was disabled before this response completed.",
-                bundle: .module
+        if revalidateAttachmentConsent() {
+            onProgress?(.resetStream(revokedResponseNotice))
+            return makeRevokedTurnOutcome(
+                notice: revokedResponseNotice,
+                reachedToolRoundLimit: true
             )
+        }
+        let trimmedFallback = latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalAssistantText = (attachmentConsentWasRevokedDuringTurn && trimmedFallback.isEmpty)
+            ? revokedResponseNotice
             : latestAssistantText
         return MailboxAgentTurnOutcome(
             assistantText: finalAssistantText,

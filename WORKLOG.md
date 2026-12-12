@@ -1,5 +1,16 @@
 # Worklog
 
+## 2026-12-12 — Agent — Fix live-stream revocation and stale assistant text on between-round revocation on PR #445 (Astra 6.3 v12 findings)
+
+- Goal: Fix both remaining Round-12 blockers on PR `#445` (`feat/attachment-qa-and-semantic-search`) — suppressing live streaming deltas and immediately resetting the streaming UI bubble upon mid-stream consent revocation, and clearing `latestAssistantText` + retaining revocation state across rounds so a subsequent textless approval round cannot surface stale attachment-derived text — verify all gates/tests, push `#445`, and launch Round-13 review (`gpt-6.3-astra`).
+- Changed:
+  - `MailboxAgentRunner.swift` & `MailboxChatController.swift`: added `MailboxAgentProgressEvent.resetStream(String)` handled immediately in `MailboxChatController` to overwrite `streamedText` and clear `latestStatus`; revalidated live attachment consent before every streamed `AIStreamEvent` (immediately emitting `.resetStream(revokedResponseNotice)` and returning a scrubbed non-approval outcome before any post-revocation delta can reach `onProgress` or the UI); cleared `latestAssistantText = ""` and set `attachmentConsentWasRevokedDuringTurn = true` inside `revalidateAttachmentConsent()` (emitting `.resetStream("")` on between-round revocation) so subsequent textless rounds cannot return stale attachment-derived text.
+  - `AttachmentQAAndHybridSearchTests.swift`: expanded Part 3 to verify a second sensitive delta after mid-stream revocation is never delivered to `onProgress` and `.resetStream` fires immediately, and added Part 5 verifying between-round revocation clears `latestAssistantText` before a subsequent textless approval round.
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 helper `-warnings-as-errors`, `git diff --check origin/main`, zero-telemetry grep check, `AgentAccessSectionSnapshotTests`, `AssistantDestinationSnapshotTests`, and full 7-package unit tests.
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push PR `#445`, link PR, and launch Round-13 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Fix PR #440 CI type-check timeout and PR #445 terminal-return attachment revocation (Astra 6.3 v11 findings)
 
 - Goal: Fix both remaining Round-11 blockers — `MailboxChatPanel.controllerConfigurationID` Swift type-checker timeout on PR `#440` (breaking CI `selection-profile`) and terminal-return attachment-indexing consent revocation on PR `#445` — cascade-rebase cleanly, verify all gates and tests, push atomically, and launch Round-12 review (`gpt-6.3-astra`).
