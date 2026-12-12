@@ -929,7 +929,7 @@ public final class LocalMCPBroker {
                 code: -32602,
                 message: "Searching Trash or Spam is permanently excluded from MCP."
             )
-        } catch MailboxToolError.accountNotFound, MailboxToolError.scopeNotPermitted {
+        } catch MailboxToolError.accountUnavailable, MailboxToolError.scopeNotPermitted {
             if let error = postAwaitAccountError(id: id, toolName: "search_messages", accountID: accountID, client: client) {
                 return error
             }
