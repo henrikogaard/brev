@@ -1261,6 +1261,161 @@ struct AttachmentQAAndHybridSearchTests {
         await broker.clearSemanticIndex(accountID: "acc-broker-sem")
         #expect(await brokerIndex.documentCount(accountID: "acc-broker-sem") == 0)
     }
+
+    @Test("Per-message attachment toggle capability gate excludes external ACP and non-tool-calling backends")
+    @MainActor
+    func supportsPerMessageAttachmentReadingExcludesACPAndNonToolBackends() {
+        let builtInToolBackend = ScriptedAttachmentQAAIBackend(
+            rounds: [],
+            capabilities: [.streaming, .toolCalling]
+        )
+        let streamingOnlyBackend = ScriptedAttachmentQAAIBackend(
+            rounds: [],
+            capabilities: [.streaming]
+        )
+        let externalACPBackend = ScriptedAttachmentQAAIBackend(
+            rounds: [],
+            capabilities: [.streaming, .toolCalling, .externalAgentSession]
+        )
+
+        #expect(MailboxAgentRunner.supportsPerMessageAttachmentReading(for: builtInToolBackend))
+        #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: streamingOnlyBackend))
+        #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: externalACPBackend))
+        #expect(!MailboxAgentRunner.supportsPerMessageAttachmentReading(for: nil))
+    }
+
+    @Test("Mid-turn attachment-indexing revocation scrubs workingMessages before next LLM round and blocks MCP post-await")
+    @MainActor
+    func midTurnAndMidFlightAttachmentConsentRevocationBlocksDisclosure() async throws {
+        let account = BrevAccount(id: "acc-att-revoke", displayName: "Work", emailAddress: "me@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "msg-rev-1",
+            threadID: "t-rev-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Quarterly notes",
+            snippet: "See attached",
+            date: Date(timeIntervalSince1970: 1_770_000_000),
+            hasAttachments: true
+        )
+        let secretAttachment = LocalIndexedAttachmentText(
+            messageID: "msg-rev-1",
+            folderID: "inbox",
+            attachmentID: "att-rev",
+            filename: "Compensation.pdf",
+            text: "Confidential salary schedule 2026: base 950000 NOK."
+        )
+
+        // Part 1: Runner reads attachment in Round 0; consent is revoked before Round 1 starts.
+        // Round 1 must NOT transmit any attachment text or advertise `read_attachment_text`.
+        let runnerBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runnerRuntime = MailboxToolRuntime(backendsProvider: { [runnerBackend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runnerRuntime, memoryStore: memoryStore)
+
+        var sawSecondToolCall = false
+        let multiRoundAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-r0",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-revoke","message_id":"msg-rev-1"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "acc-r0",
+                    name: "list_accounts",
+                    argumentsJSON: "{}"
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Done."),
+                .completed(usage: nil),
+            ],
+        ])
+        let outcome = try await runner.runTurn(
+            userText: "Check the attached PDF",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-revoke", sourceID: nil),
+            aiBackend: multiRoundAI,
+            allowAttachmentReading: true,
+            onProgress: { event in
+                if case .toolStatus = event {
+                    if sawSecondToolCall {
+                        // Revoke live attachment-indexing consent right after `read_attachment_text` finishes
+                        // and before Round 1 dispatches `workingMessages` to the AI provider.
+                        runnerBackend.attachmentIndexingEnabled = false
+                    }
+                    sawSecondToolCall = true
+                }
+            }
+        )
+        let requests = await multiRoundAI.recordedRequests
+        #expect(requests.count == 2)
+        let round2Request = try #require(requests.dropFirst().first)
+        #expect(!round2Request.tools.contains { $0.name == "read_attachment_text" })
+        let round2Payload = round2Request.messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!round2Payload.contains("Confidential salary schedule"))
+        #expect(!round2Payload.contains("950000"))
+        #expect(!round2Payload.contains("Compensation.pdf"))
+        #expect(outcome.citations.isEmpty)
+
+        // Part 2: MCP `read_attachment_text` suspends in-flight while consent is revoked -> fails closed with -32001.
+        let gate = SearchPauseGate()
+        let mcpBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment],
+            onAttachmentRead: {
+                await gate.pauseOnce()
+            }
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [mcpBackend] },
+            settingsProvider: {
+                AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acc-att-revoke"])
+            },
+            memoryStore: memoryStore
+        )
+        let mcpReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": [
+                "name": "read_attachment_text",
+                "arguments": ["account_id": "acc-att-revoke", "message_id": "msg-rev-1"],
+            ],
+        ])
+        let inFlightMCP = Task { @MainActor in
+            await broker.handleJSONRPCData(mcpReq, client: MCPClientContext(processName: "test-mcp", pid: 9))
+        }
+        await gate.waitUntilPaused()
+        mcpBackend.attachmentIndexingEnabled = false
+        await gate.resume()
+
+        let mcpResponseData = try #require(await inFlightMCP.value)
+        let mcpJSON = try #require(try JSONSerialization.jsonObject(with: mcpResponseData) as? [String: Any])
+        let mcpError = try #require(mcpJSON["error"] as? [String: Any])
+        #expect(mcpError["code"] as? Int == -32001)
+        #expect(mcpJSON["result"] == nil)
+        let mcpResponseText = String(decoding: mcpResponseData, as: UTF8.self)
+        #expect(!mcpResponseText.contains("Confidential salary schedule"))
+        #expect(!mcpResponseText.contains("950000"))
+    }
 }
 
 private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {
@@ -1272,7 +1427,10 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     private let failFolderSearchIDs: Set<Folder.ID>
     private let saveDraftError: (any Error)?
     private let onSearch: (@Sendable (SearchQuery) async -> Void)?
+    private let onAttachmentRead: (@Sendable () async -> Void)?
+    var attachmentIndexingEnabled: Bool
 
+    var isAttachmentTextReadingEnabled: Bool { attachmentIndexingEnabled }
     var capabilities: BackendCapabilities { wrapped.capabilities }
     var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
 
@@ -1283,7 +1441,9 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         indexedAttachments: [LocalIndexedAttachmentText],
         failFolderSearchIDs: Set<Folder.ID> = [],
         saveDraftError: (any Error)? = nil,
-        onSearch: (@Sendable (SearchQuery) async -> Void)? = nil
+        attachmentIndexingEnabled: Bool = true,
+        onSearch: (@Sendable (SearchQuery) async -> Void)? = nil,
+        onAttachmentRead: (@Sendable () async -> Void)? = nil
     ) {
         self.account = account
         wrapped = MockBackend()
@@ -1292,7 +1452,9 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         self.indexedAttachments = indexedAttachments
         self.failFolderSearchIDs = failFolderSearchIDs
         self.saveDraftError = saveDraftError
+        self.attachmentIndexingEnabled = attachmentIndexingEnabled
         self.onSearch = onSearch
+        self.onAttachmentRead = onAttachmentRead
     }
 
     func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
@@ -1368,7 +1530,12 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     }
 
     func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
-        indexedAttachments.filter { $0.messageID == messageID }
+        guard attachmentIndexingEnabled else { return [] }
+        if let onAttachmentRead {
+            await onAttachmentRead()
+        }
+        guard attachmentIndexingEnabled else { return [] }
+        return indexedAttachments.filter { $0.messageID == messageID }
     }
 
     func searchIndexedAttachments(
@@ -1393,14 +1560,18 @@ private actor ScriptedAttachmentQAAIBackend: AIBackend {
     nonisolated let displayName = "Scripted Attachment QA"
     nonisolated let transparencyLabel = "On this Mac"
     nonisolated let isOnDeviceZeroNetwork = true
-    nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling]
+    nonisolated let capabilities: AICapabilities
 
     private let rounds: [[AIStreamEvent]]
     private var nextIndex = 0
     private(set) var recordedRequests: [AIAgentTurnRequest] = []
 
-    init(rounds: [[AIStreamEvent]]) {
+    init(
+        rounds: [[AIStreamEvent]],
+        capabilities: AICapabilities = [.streaming, .toolCalling]
+    ) {
         self.rounds = rounds
+        self.capabilities = capabilities
     }
 
     func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {

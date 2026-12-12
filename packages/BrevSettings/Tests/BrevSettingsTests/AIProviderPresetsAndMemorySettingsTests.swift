@@ -53,6 +53,7 @@ struct AIProviderPresetsAndMemorySettingsTests {
         let baseTools = AgentAccessToolSpec.exposedTools(for: .defaults).map(\.name)
         #expect(baseTools.contains("get_cache_coverage"))
         #expect(baseTools.contains("read_thread"))
+        #expect(baseTools.contains("read_attachment_text"))
         #expect(!baseTools.contains("list_calendar_events"))
         #expect(!baseTools.contains("read_user_memory"))
 

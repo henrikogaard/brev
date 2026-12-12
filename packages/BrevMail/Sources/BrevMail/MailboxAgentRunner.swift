@@ -407,6 +407,15 @@ public final class MailboxAgentRunner {
         self.now = now
     }
 
+    /// Returns `true` only for built-in tool-calling backends where Brev's per-message
+    /// `allowAttachmentReading` toggle actually governs `read_attachment_text` exposure
+    /// (excluding streaming-only/non-tool-calling backends and external ACP agent sessions).
+    public static func supportsPerMessageAttachmentReading(for aiBackend: (any AIBackend)?) -> Bool {
+        guard let aiBackend else { return false }
+        return aiBackend.capabilities.contains(.toolCalling)
+            && !aiBackend.capabilities.contains(.externalAgentSession)
+    }
+
     /// Runs one user turn end-to-end, streaming deltas and returning either a grounded answer
     /// or a paused approval card for any mailbox cleanup, draft, or memory write.
     ///
@@ -490,9 +499,13 @@ public final class MailboxAgentRunner {
         let compactedHistory = Self.compactHistory(history)
         workingMessages.append(contentsOf: compactedHistory)
 
-        let tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
-            ? Self.builtInToolDefinitions(includeAttachmentReading: allowAttachmentReading)
+        var canUseAttachmentTool = allowAttachmentReading
+            && Self.supportsPerMessageAttachmentReading(for: aiBackend)
+            && hasLiveAttachmentIndexing(boundAccountID: boundAccountID, scope: scope)
+        var tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
+            ? Self.builtInToolDefinitions(includeAttachmentReading: canUseAttachmentTool)
             : []
+        var attachmentReadAccountIDs: Set<String> = []
         // Carry untrusted-content provenance across the entire conversation partition even after
         // earlier tool results age out of the compacted 16-message history window.
         var readUntrustedContentInSession = untrustedContentSeenInConversation
@@ -525,6 +538,34 @@ public final class MailboxAgentRunner {
 
         for round in 0 ..< maxToolRounds {
             try Task.checkCancellation()
+
+            // Live attachment-consent revalidation before every LLM round: if local attachment
+            // indexing was revoked mid-turn, scrub any already-read attachment excerpts from
+            // `workingMessages` and withdraw `read_attachment_text` before transmitting to the provider.
+            if !attachmentReadAccountIDs.isEmpty {
+                let revokedAccounts = attachmentReadAccountIDs.filter {
+                    !toolRuntime.isAttachmentTextReadingEnabled(accountID: $0, scope: scope)
+                }
+                if !revokedAccounts.isEmpty {
+                    workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
+                    tools.removeAll { $0.name == "read_attachment_text" }
+                    canUseAttachmentTool = false
+                    attachmentReadAccountIDs.subtract(revokedAccounts)
+                    let revokedCitationKeys = verifiedCitationsByID.compactMap { key, citation -> String? in
+                        guard let acctID = citation.sourceID?.accountID,
+                              revokedAccounts.contains(acctID)
+                        else { return nil }
+                        return key
+                    }
+                    for key in revokedCitationKeys {
+                        verifiedCitationsByID.removeValue(forKey: key)
+                    }
+                    citationOrder.removeAll { revokedCitationKeys.contains($0) }
+                }
+            } else if canUseAttachmentTool, !hasLiveAttachmentIndexing(boundAccountID: boundAccountID, scope: scope) {
+                canUseAttachmentTool = false
+                tools.removeAll { $0.name == "read_attachment_text" }
+            }
 
             var roundText = ""
             var rawRequestedCalls: [AIToolCall] = []
@@ -596,7 +637,8 @@ public final class MailboxAgentRunner {
                     call,
                     activeContext: activeContext,
                     scope: scope,
-                    allowAttachmentReading: allowAttachmentReading,
+                    allowAttachmentReading: canUseAttachmentTool,
+                    attachmentReadAccountIDs: &attachmentReadAccountIDs,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
@@ -737,6 +779,7 @@ public final class MailboxAgentRunner {
         activeContext: MailboxAgentActiveContext,
         scope: MailboxToolCallerScope,
         allowAttachmentReading: Bool,
+        attachmentReadAccountIDs: inout Set<String>,
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
@@ -876,6 +919,9 @@ public final class MailboxAgentRunner {
                 }
                 readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                    throw MailboxToolError.scopeNotPermitted("Local attachment indexing is disabled for this account.")
+                }
                 let explicitMessageID = args["message_id"] as? String
                 let query = args["query"] as? String
                 let messageID = (explicitMessageID?.isEmpty == false ? explicitMessageID : nil)
@@ -888,11 +934,17 @@ public final class MailboxAgentRunner {
                     limit: limit,
                     scope: scope
                 )
+                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                    throw MailboxToolError.scopeNotPermitted("Local attachment indexing was disabled before completion.")
+                }
                 let parentSummaries = try await toolRuntime.cachedHeaderSummaries(
                     accountID: accountID,
                     messageIDs: Set(excerpts.map(\.messageID)),
                     scope: scope
                 )
+                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                    throw MailboxToolError.scopeNotPermitted("Local attachment indexing was disabled before completion.")
+                }
                 let hasNarrowScope = activeContext.restrictedFolderID != nil || activeContext.restrictedSenderEmail != nil
                 let scopedExcerpts: [MailboxToolAttachmentTextExcerpt] = if hasNarrowScope {
                     excerpts.filter { item in
@@ -906,6 +958,9 @@ public final class MailboxAgentRunner {
                     throw MailboxToolError.scopeNotPermitted("Requested attachment is outside the active chat scope.")
                 }
                 let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
+                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                    throw MailboxToolError.scopeNotPermitted("Local attachment indexing was disabled before completion.")
+                }
                 for item in scopedExcerpts {
                     guard let parent = parentSummaries[item.messageID] else { continue }
                     let attributedSummary = MailboxToolMessageSummary(
@@ -928,6 +983,9 @@ public final class MailboxAgentRunner {
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
+                }
+                if !scopedExcerpts.isEmpty {
+                    attachmentReadAccountIDs.insert(accountID)
                 }
                 let formatted = scopedExcerpts.map { item in
                     let truncationNote = item.truncated ? " [truncated]" : ""
@@ -2265,14 +2323,78 @@ public final class MailboxAgentRunner {
         return keptUnits.reversed().flatMap { $0 }
     }
 
+    private func hasLiveAttachmentIndexing(
+        boundAccountID: String?,
+        scope: MailboxToolCallerScope
+    ) -> Bool {
+        if let boundAccountID, !boundAccountID.isEmpty {
+            return toolRuntime.isAttachmentTextReadingEnabled(accountID: boundAccountID, scope: scope)
+        }
+        let accounts = (try? toolRuntime.listAccounts(scope: scope)) ?? []
+        return accounts.contains { toolRuntime.isAttachmentTextReadingEnabled(accountID: $0.id, scope: scope) }
+    }
+
+    /// Scrubs any `read_attachment_text` excerpts, arguments, and attachment-derived responses from
+    /// an active turn's `workingMessages` while keeping leading `.system(...)` messages intact.
+    private static func scrubAttachmentContentInWorkingMessages(_ messages: [AIAgentMessage]) -> [AIAgentMessage] {
+        var result: [AIAgentMessage] = []
+        result.reserveCapacity(messages.count)
+        var turnReadAttachmentText = false
+        for message in messages {
+            switch message {
+            case .system:
+                result.append(message)
+            case .user:
+                turnReadAttachmentText = false
+                result.append(message)
+            case .assistant(let text, let toolCalls):
+                let callsAttachmentTool = toolCalls.contains { $0.name == "read_attachment_text" }
+                let sanitizedCalls: [AIToolCall] = if turnReadAttachmentText || callsAttachmentTool {
+                    toolCalls.map { call in
+                        if turnReadAttachmentText || call.name == "read_attachment_text" {
+                            return AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
+                        }
+                        return call
+                    }
+                } else {
+                    toolCalls
+                }
+                let sanitizedText: String = if turnReadAttachmentText, !text.isEmpty {
+                    Self.omittedHistoricalAttachmentAnswerPlaceholder
+                } else {
+                    text
+                }
+                result.append(.assistant(text: sanitizedText, toolCalls: sanitizedCalls))
+            case .toolResult(let toolResult) where toolResult.name == "read_attachment_text" && !toolResult.isError:
+                turnReadAttachmentText = true
+                result.append(.toolResult(AIToolResult(
+                    toolCallID: toolResult.toolCallID,
+                    name: toolResult.name,
+                    content: Self.omittedHistoricalAttachmentExcerptPlaceholder,
+                    isError: toolResult.isError
+                )))
+            case .toolResult(let toolResult) where turnReadAttachmentText:
+                result.append(.toolResult(AIToolResult(
+                    toolCallID: toolResult.toolCallID,
+                    name: toolResult.name,
+                    content: Self.omittedHistoricalAttachmentTurnToolResultPlaceholder,
+                    isError: toolResult.isError
+                )))
+            case .toolResult:
+                result.append(message)
+            }
+        }
+        return result
+    }
+
     static let omittedHistoricalAttachmentExcerptPlaceholder =
-        "[Prior attachment excerpt omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
+        "[Prior attachment excerpt omitted — enable 'Include indexed attachments' to re-read locally indexed text under current consent.]"
 
     static let omittedHistoricalAttachmentAnswerPlaceholder =
-        "[Prior attachment-based answer omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
+        "[Prior attachment-based answer omitted — enable 'Include indexed attachments' to re-read locally indexed text under current consent.]"
 
     static let omittedHistoricalAttachmentTurnToolResultPlaceholder =
-        "[Prior tool result in attachment-reading turn omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
+        "[Prior tool result in attachment-reading turn omitted — enable 'Include indexed attachments' to re-read locally indexed text under current consent.]"
 
     /// Compacts a prior tool output strictly within `maxBytes` UTF-8 bytes (including wrapper bytes),
     /// preserves opening and closing untrusted-content markers, compacts structured `list_tasks` JSON

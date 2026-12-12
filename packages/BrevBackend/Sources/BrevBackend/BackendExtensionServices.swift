@@ -358,6 +358,10 @@ public struct LocalIndexedAttachmentText: Equatable, Hashable, Sendable {
 /// Discovered through `MailBackend.extensionService(_:)` so callers never branch on
 /// concrete backend types.
 public protocol LocalAttachmentTextIndexing: BackendExtensionService {
+    /// Whether reading locally indexed attachment text is currently permitted by live account consent.
+    /// Backends backed by `AttachmentIndexConsentStore` MUST return `false` immediately on revocation.
+    var isAttachmentTextReadingEnabled: Bool { get }
+
     /// Inserts or replaces extracted text for one attachment in the local search index.
     func indexAttachmentText(
         messageID: MessageHeader.ID,
@@ -385,6 +389,9 @@ public protocol LocalAttachmentTextIndexing: BackendExtensionService {
 }
 
 public extension LocalAttachmentTextIndexing {
+    /// Default returns `true` for test doubles without a separate consent store; live backends override this.
+    var isAttachmentTextReadingEnabled: Bool { true }
+
     /// Default returns empty for adapters that only report message-level IDs.
     func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] { [:] }
 

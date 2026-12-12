@@ -4877,12 +4877,21 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
         await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
     }
 
+    /// Whether live attachment-indexing consent permits reading indexed text for this Gmail account.
+    public var isAttachmentTextReadingEnabled: Bool {
+        attachmentIndexConsent?.isEnabled(accountID: account.id) == true
+    }
+
     /// Returns locally indexed attachment texts for one Gmail message without network calls.
     public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
-        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+        guard isAttachmentTextReadingEnabled else {
             return []
         }
-        return await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+        let rows = await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
     }
 
     /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`.
@@ -4891,14 +4900,18 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
-        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+        guard isAttachmentTextReadingEnabled else {
             return []
         }
-        return await localSearchIndex?.searchIndexedAttachments(
+        let rows = await localSearchIndex?.searchIndexedAttachments(
             accountID: account.id,
             query: query,
             excludedFolderIDs: excludedFolderIDs,
             limit: limit
         ) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
     }
 }

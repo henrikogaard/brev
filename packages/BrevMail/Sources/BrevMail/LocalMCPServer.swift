@@ -1202,6 +1202,23 @@ public final class LocalMCPBroker {
             )
             return errorResponse(id: id, code: -32002, message: "Account not found.")
         }
+        guard toolRuntime.isAttachmentTextReadingEnabled(
+            accountID: accountID,
+            scope: .externalAgent(settings: settings)
+        ) else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "attachment_indexing_disabled",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(
+                id: id,
+                code: -32001,
+                message: "Local attachment indexing is disabled for this account."
+            )
+        }
         do {
             let excerpts = try await toolRuntime.readAttachmentText(
                 accountID: accountID,
@@ -1212,6 +1229,23 @@ public final class LocalMCPBroker {
             )
             if let error = postAwaitAccountError(id: id, toolName: "read_attachment_text", accountID: accountID, client: client) {
                 return error
+            }
+            guard toolRuntime.isAttachmentTextReadingEnabled(
+                accountID: accountID,
+                scope: .externalAgent(settings: effectiveSettings(for: client))
+            ) else {
+                recordAudit(
+                    client: client,
+                    toolName: "read_attachment_text",
+                    accountID: "none",
+                    parameterSummary: "attachment_indexing_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(
+                    id: id,
+                    code: -32001,
+                    message: "Local attachment indexing was disabled before completion."
+                )
             }
             let serialized: [[String: Any]] = excerpts.map { item in
                 [

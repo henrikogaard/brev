@@ -283,9 +283,11 @@ struct AssistantDestinationView: View {
             reconfigureController()
         }
         .onChange(of: aiRouteIdentity) { _, _ in
+            includeAttachmentsForNextMessage = false
             reconfigureController()
         }
         .onChange(of: activeContext) { _, _ in
+            includeAttachmentsForNextMessage = false
             reconfigureController()
         }
         .task(id: attachmentConsentAccountID) {
@@ -803,7 +805,7 @@ struct AssistantDestinationView: View {
             .onSubmit {
                 submitComposerPrompt()
             }
-            if isAttachmentIndexingEnabled {
+            if canIncludeAttachmentsForNextMessage {
                 attachmentReadingToggle
             }
             Button {
@@ -859,6 +861,11 @@ struct AssistantDestinationView: View {
         sourceID?.accountID ?? activeContext?.accountID
     }
 
+    private var canIncludeAttachmentsForNextMessage: Bool {
+        isAttachmentIndexingEnabled
+            && MailboxAgentRunner.supportsPerMessageAttachmentReading(for: aiBackend)
+    }
+
     private func refreshAttachmentIndexingAvailability() {
         let enabled = attachmentConsentAccountID.map {
             AttachmentIndexConsentStore.shared.isEnabled(accountID: $0)
@@ -870,7 +877,7 @@ struct AssistantDestinationView: View {
     }
 
     private func submitComposerPrompt() {
-        let allowAttachments = isAttachmentIndexingEnabled && includeAttachmentsForNextMessage
+        let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
         submit(draftPrompt, allowAttachmentReading: allowAttachments)
     }
 

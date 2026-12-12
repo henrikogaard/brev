@@ -231,6 +231,17 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
             ),
             at: 5
         )
+        tools.insert(
+            AgentAccessToolSpec(
+                name: "read_attachment_text",
+                permission: .read,
+                summary: String(
+                    localized: "Reads locally indexed attachment text for accounts with attachment indexing enabled (up to 16 KiB per excerpt, Trash/Spam excluded; never downloads attachments).",
+                    bundle: .module
+                )
+            ),
+            at: 6
+        )
         if settings.allowCalendarAndTasksRead {
             tools.append(contentsOf: [
                 AgentAccessToolSpec(

@@ -858,7 +858,9 @@ public final class MailboxToolRuntime {
             throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
         }
 
-        guard let attachmentIndex = backend.extensionService(LocalAttachmentTextIndexing.self) else {
+        guard let attachmentIndex = backend.extensionService(LocalAttachmentTextIndexing.self),
+              attachmentIndex.isAttachmentTextReadingEnabled
+        else {
             return []
         }
 
@@ -866,6 +868,9 @@ public final class MailboxToolRuntime {
         let rawRows: [LocalIndexedAttachmentText]
         if let targetID = trimmedMessageID {
             let rows = await attachmentIndex.indexedAttachmentTexts(for: targetID)
+            guard attachmentIndex.isAttachmentTextReadingEnabled else {
+                return []
+            }
             if rows.contains(where: { excludedFolderIDs.contains($0.folderID) }) {
                 throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
             }
@@ -882,6 +887,9 @@ public final class MailboxToolRuntime {
                 excludedFolderIDs: excludedFolderIDs,
                 limit: boundedLimit
             )
+            guard attachmentIndex.isAttachmentTextReadingEnabled else {
+                return []
+            }
         } else {
             rawRows = []
         }
@@ -901,6 +909,20 @@ public final class MailboxToolRuntime {
                     truncated: truncated
                 )
             }
+    }
+
+    /// Returns `true` only when `accountID` is accessible in `scope` and its live
+    /// `LocalAttachmentTextIndexing` capability currently permits reading indexed attachment text.
+    public func isAttachmentTextReadingEnabled(
+        accountID: String,
+        scope: MailboxToolCallerScope
+    ) -> Bool {
+        guard let backend = try? resolveBackend(accountID: accountID, scope: scope),
+              let attachmentIndex = backend.extensionService(LocalAttachmentTextIndexing.self)
+        else {
+            return false
+        }
+        return attachmentIndex.isAttachmentTextReadingEnabled
     }
 
     private func hybridRankCachedHeaders(

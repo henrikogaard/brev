@@ -1,5 +1,18 @@
 # Worklog
 
+## 2026-12-12 — Agent — Address all 4 Astra 6.3 v10 review findings on PR #445
+
+- Goal: Fix all 4 remaining Round-10 findings on PR `#445` (`feat/attachment-qa-and-semantic-search`) — scope-chip reset, capability-gated ACP/non-tool hiding, live pre/post-await & mid-turn attachment-indexing revocation, and `read_attachment_text` listing in Agent Access Settings — plus align `docs/design/ai-and-agents.md` memory wording, refresh `AgentAccessSectionSnapshotTests`, verify all gates, push `#445`, and launch Round-11 review (`gpt-6.3-astra`).
+- Changed:
+  - `MailboxChatPanel.swift` & `AssistantDestinationView.swift`: gated the **Include indexed attachments** toggle on `MailboxAgentRunner.supportsPerMessageAttachmentReading(for: aiBackend)` (`.toolCalling && !.externalAgentSession`), hiding it for external ACP and non-tool-calling backends; reset `includeAttachmentsForNextMessage = false` synchronously on scope chip taps and on `.onChange` of `selectedChipKind`, `controllerConfigurationID`, `aiRouteIdentity`, and `activeContext`.
+  - `BackendExtensionServices.swift`, `IMAPSMTPBackend.swift`, `GmailAPIBackend.swift`, `MailboxToolRuntime.swift`, `LocalMCPServer.swift`, `MailboxAgentRunner.swift`: added `LocalAttachmentTextIndexing.isAttachmentTextReadingEnabled` backed by live `AttachmentIndexConsentStore`, enforced pre- and post-await checks across IMAP, Gmail, `MailboxToolRuntime.readAttachmentText`, and `LocalMCPBroker.handleReadAttachmentText` (returning `-32001` on revocation), and added pre-round live consent revalidation in `MailboxAgentRunner.runTurn` that immediately scrubs `workingMessages` and strips `read_attachment_text` if consent is revoked mid-turn.
+  - `AgentAccessSettings.swift` & `AgentAccessSectionSnapshotTests`: added `read_attachment_text` to `AgentAccessToolSpec.exposedTools(for:)` and refreshed light/dark `AgentAccessSection` snapshot baselines.
+  - Updated `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/design/ai-and-agents.md`, `AIProviderPresetsAndMemorySettingsTests.swift`, and `AttachmentQAAndHybridSearchTests.swift`.
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 helper `-warnings-as-errors`, `git diff --check origin/main`, zero-telemetry grep check, `AgentAccessSectionSnapshotTests`, `AssistantDestinationSnapshotTests`, and full 7-package non-snapshot unit test sweep.
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push PR `#445`, link PRs, and launch Round-11 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Replace remaining NL consent heuristics with explicit UI/approval gates (Astra 6.3 v9 findings across PR stack #438–#445)
 
 - Goal: Eliminate all 4 remaining Round-9 findings structurally (zero NL regex guessing) across PRs `#440`, `#441`, `#444`, and `#445`, cascade-rebase cleanly, verify lint/privacy/release/7-package unit tests, push updated stack branches atomically, and request Round-10 review (`gpt-6.3-astra`).

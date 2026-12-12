@@ -344,6 +344,12 @@ struct MailboxChatPanel: View {
                 search: controllerSearch
             )
         }
+        .onChange(of: selectedChipKind) { _, _ in
+            includeAttachmentsForNextMessage = false
+        }
+        .onChange(of: controllerConfigurationID) { _, _ in
+            includeAttachmentsForNextMessage = false
+        }
         .onChange(of: scopeContextIdentity) { _, _ in
             selectedChipKind = scopeContext.defaultChipKind
             includeAttachmentsForNextMessage = false
@@ -419,6 +425,9 @@ struct MailboxChatPanel: View {
     private func scopeChipControl(_ chip: MailboxChatScopeChip) -> some View {
         if chip.isEnabled {
             Button {
+                if selectedChipKind != chip.kind {
+                    includeAttachmentsForNextMessage = false
+                }
                 selectedChipKind = chip.kind
             } label: {
                 scopeChip(chip)
@@ -492,7 +501,7 @@ struct MailboxChatPanel: View {
                         .frame(minHeight: 44)
                     #endif
                 } else if disabledReason == nil {
-                    if isAttachmentIndexingEnabled {
+                    if canIncludeAttachmentsForNextMessage {
                         HStack(spacing: BrevSpacing.xs) {
                             attachmentReadingToggle
                             Spacer(minLength: 0)
@@ -554,6 +563,11 @@ struct MailboxChatPanel: View {
 
     private var attachmentConsentAccountID: String? {
         sourceID?.accountID ?? activeContext?.accountID
+    }
+
+    private var canIncludeAttachmentsForNextMessage: Bool {
+        isAttachmentIndexingEnabled
+            && MailboxAgentRunner.supportsPerMessageAttachmentReading(for: aiBackend)
     }
 
     private func refreshAttachmentIndexingAvailability() {
@@ -1148,7 +1162,7 @@ struct MailboxChatPanel: View {
         case .ignore:
             return
         }
-        let allowAttachments = isAttachmentIndexingEnabled && includeAttachmentsForNextMessage
+        let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
         includeAttachmentsForNextMessage = false
         draft = ""
         await controller.send(userText: message, allowAttachmentReading: allowAttachments)
