@@ -24,6 +24,10 @@ public actor AIProviderBackendResolver {
     private let appleIntelligenceGenerator: any AppleIntelligenceTextGenerating
     private let localModelDownloadManager: LocalModelDownloadManager
     private let localModelRuntime: any LocalModelInferenceRuntime
+    private let chatGPTOAuthConfiguration: ChatGPTOAuthConfiguration
+    private let oauthURLSession: URLSession
+    private let responsesURLSession: URLSession
+    private let now: @Sendable () -> Date
 
     /// Creates a resolver backed by device-local provider metadata and Keychain secrets.
     public init(
@@ -32,7 +36,11 @@ public actor AIProviderBackendResolver {
         appleIntelligenceAvailability: @escaping @Sendable () -> AppleIntelligenceAvailability = { .current() },
         appleIntelligenceGenerator: any AppleIntelligenceTextGenerating = SystemAppleIntelligenceGenerator(),
         localModelDownloadManager: LocalModelDownloadManager = .shared,
-        localModelRuntime: any LocalModelInferenceRuntime = DefaultLocalModelInferenceRuntime()
+        localModelRuntime: any LocalModelInferenceRuntime = DefaultLocalModelInferenceRuntime(),
+        chatGPTOAuthConfiguration: ChatGPTOAuthConfiguration = .fromBundle(),
+        oauthURLSession: URLSession = AIProviderModelDiscovery.makeNoRedirectSession(),
+        responsesURLSession: URLSession = .shared,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         configurationStore = AIProviderConfigurationStore(defaults: defaults)
         assignmentStore = AIProviderAccountAssignmentStore(defaults: defaults)
@@ -41,6 +49,10 @@ public actor AIProviderBackendResolver {
         self.appleIntelligenceGenerator = appleIntelligenceGenerator
         self.localModelDownloadManager = localModelDownloadManager
         self.localModelRuntime = localModelRuntime
+        self.chatGPTOAuthConfiguration = chatGPTOAuthConfiguration
+        self.oauthURLSession = oauthURLSession
+        self.responsesURLSession = responsesURLSession
+        self.now = now
     }
 
     /// Resolves one backend per account without making a network request.
@@ -170,14 +182,33 @@ public actor AIProviderBackendResolver {
                 apiKey: apiKey,
                 modelID: configuration.modelID
             )
-        case .openAIResponses, .chatGPTOAuth:
+        case .openAIResponses:
             guard let apiKey = resolvedSecret else { return nil }
             return OpenAIResponsesBackend(
                 providerName: configuration.displayName,
                 transparencyLabel: configuration.transparencyLabel,
                 baseURL: configuration.endpointURL,
                 apiKey: apiKey,
-                modelID: configuration.modelID
+                modelID: configuration.modelID,
+                urlSession: responsesURLSession
+            )
+        case .chatGPTOAuth:
+            guard let apiKey = resolvedSecret else { return nil }
+            let refresher = ChatGPTOAuthTokenRefresher(
+                providerID: configuration.id,
+                secretStore: secretStore,
+                configuration: chatGPTOAuthConfiguration,
+                urlSession: oauthURLSession,
+                now: now
+            )
+            return OpenAIResponsesBackend(
+                providerName: configuration.displayName,
+                transparencyLabel: configuration.transparencyLabel,
+                baseURL: configuration.endpointURL,
+                apiKey: apiKey,
+                tokenProvider: { try await refresher.validAccessToken() },
+                modelID: configuration.modelID,
+                urlSession: responsesURLSession
             )
         case .gemini:
             guard let apiKey = resolvedSecret else { return nil }
@@ -199,6 +230,75 @@ public actor AIProviderBackendResolver {
             )
         case .appleIntelligence, .onDeviceDownloadedModel:
             return nil
+        }
+    }
+}
+
+/// Serializes ChatGPT OAuth token expiration checks and refresh-token rotation per provider
+/// so concurrent explicit requests do not burn the same rotating refresh token twice.
+private actor ChatGPTOAuthTokenRefresher {
+    private let providerID: AIProviderID
+    private let secretStore: any AIProviderSecretStore
+    private let configuration: ChatGPTOAuthConfiguration
+    private let urlSession: URLSession
+    private let now: @Sendable () -> Date
+
+    init(
+        providerID: AIProviderID,
+        secretStore: any AIProviderSecretStore,
+        configuration: ChatGPTOAuthConfiguration,
+        urlSession: URLSession,
+        now: @escaping @Sendable () -> Date
+    ) {
+        self.providerID = providerID
+        self.secretStore = secretStore
+        self.configuration = configuration
+        self.urlSession = urlSession
+        self.now = now
+    }
+
+    func validAccessToken() async throws -> String {
+        guard let stored = try await secretStore.apiKey(for: providerID),
+              !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw AIBackendError.serverError(
+                statusCode: 401,
+                message: "ChatGPT session is missing. Sign in again in Settings."
+            )
+        }
+        guard let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(stored) else {
+            return stored
+        }
+        let currentNow = now()
+        if !bundle.isExpired(now: currentNow) {
+            return bundle.accessToken
+        }
+        guard let refreshToken = bundle.refreshToken, !refreshToken.isEmpty else {
+            throw AIBackendError.serverError(
+                statusCode: 401,
+                message: "ChatGPT session expired. Sign in again in Settings."
+            )
+        }
+        do {
+            let refreshed = try await ChatGPTOAuthFlow.refreshAccessToken(
+                refreshToken: refreshToken,
+                configuration: configuration,
+                urlSession: urlSession,
+                now: currentNow
+            )
+            let merged = ChatGPTOAuthTokenBundle(
+                accessToken: refreshed.accessToken,
+                refreshToken: refreshed.refreshToken ?? refreshToken,
+                expiresAt: refreshed.expiresAt
+            )
+            let encoded = try merged.encodeStoredSecret()
+            try await secretStore.setAPIKey(encoded, for: providerID)
+            return merged.accessToken
+        } catch {
+            throw AIBackendError.serverError(
+                statusCode: 401,
+                message: "ChatGPT token refresh failed (\(error.localizedDescription)). Sign in again in Settings."
+            )
         }
     }
 }

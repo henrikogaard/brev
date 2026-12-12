@@ -346,4 +346,147 @@ struct AIProviderPresetsAndOAuthTests {
         #expect(decoded.accessToken == bundle.accessToken)
         #expect(decoded.refreshToken == bundle.refreshToken)
     }
+
+    @Test("ChatGPT OAuth backend refreshes expired token bundle, persists rotated tokens, and sends refreshed bearer header")
+    func chatGPTOAuthBackendAutoRefreshesExpiredBundle() async throws {
+        let suite = "AIProviderChatGPTRefresh-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_765_530_000)
+        let providerID = AIProviderID("p-chatgpt-refresh")
+        let config = try #require(AIProviderConfiguration(
+            id: providerID,
+            kind: .chatGPTOAuth,
+            displayName: "ChatGPT",
+            endpointURL: URL(string: AIProviderKind.chatGPTOAuth.defaultEndpointURLString),
+            modelID: AIProviderKind.chatGPTOAuth.defaultModelID,
+            isEnabled: true,
+            isDefault: true,
+            assignedAccountID: nil
+        ))
+        try AIProviderConfigurationStore(defaults: defaults).save([config])
+
+        let secrets = InMemorySecretStore()
+        let expiredBundle = ChatGPTOAuthTokenBundle(
+            accessToken: "expired-access-token",
+            refreshToken: "refresh-tok-v1",
+            expiresAt: fixedNow.addingTimeInterval(-30)
+        )
+        try await secrets.setAPIKey(expiredBundle.encodeStoredSecret(), for: providerID)
+
+        var refreshCalls = 0
+        var seenAuthHeaders: [String] = []
+        let stubSession = makeStubSession { request in
+            if request.url == ChatGPTOAuthConfiguration.tokenEndpoint {
+                refreshCalls += 1
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                return (
+                    response,
+                    Data(#"{"access_token":"fresh-access-v2","refresh_token":"refresh-tok-v2","expires_in":3600}"#.utf8)
+                )
+            }
+            seenAuthHeaders.append(request.value(forHTTPHeaderField: "Authorization") ?? "")
+            let sse = """
+            event: response.output_text.delta
+            data: {"type":"response.output_text.delta","delta":"Refreshed ok"}
+
+            event: response.completed
+            data: {"type":"response.completed","response":{"status":"completed"}}
+
+            """
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "text/event-stream"]
+            )!
+            return (response, Data(sse.utf8))
+        }
+
+        let resolver = AIProviderBackendResolver(
+            defaults: defaults,
+            secretStore: secrets,
+            chatGPTOAuthConfiguration: ChatGPTOAuthConfiguration(clientID: "oaiapp_test123"),
+            oauthURLSession: stubSession,
+            responsesURLSession: stubSession,
+            now: { fixedNow }
+        )
+
+        let backend = try #require(await resolver.backend(for: providerID))
+        let firstReply = try await backend.generateReply(
+            to: [AIMessage(role: .user, content: "Hello")],
+            instruction: nil
+        )
+        #expect(firstReply.text == "Refreshed ok")
+        #expect(refreshCalls == 1)
+        #expect(seenAuthHeaders == ["Bearer fresh-access-v2"])
+
+        // Verify rotated tokens were persisted back into Keychain secret store.
+        let persisted = try #require(await secrets.apiKey(for: providerID))
+        let persistedBundle = try #require(ChatGPTOAuthTokenBundle.decodeStoredSecret(persisted))
+        #expect(persistedBundle.accessToken == "fresh-access-v2")
+        #expect(persistedBundle.refreshToken == "refresh-tok-v2")
+        #expect(!persistedBundle.isExpired(now: fixedNow))
+
+        // Second request uses the persisted fresh token without calling /oauth/token again.
+        _ = try await backend.generateReply(
+            to: [AIMessage(role: .user, content: "Again")],
+            instruction: nil
+        )
+        #expect(refreshCalls == 1)
+        #expect(seenAuthHeaders == ["Bearer fresh-access-v2", "Bearer fresh-access-v2"])
+    }
+
+    @Test("ChatGPT OAuth backend surfaces 401 error when expired token refresh fails")
+    func chatGPTOAuthBackendSurfacesRefreshFailure() async throws {
+        let suite = "AIProviderChatGPTRefreshFail-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_765_530_000)
+        let providerID = AIProviderID("p-chatgpt-fail")
+        let config = try #require(AIProviderConfiguration(
+            id: providerID,
+            kind: .chatGPTOAuth,
+            displayName: "ChatGPT",
+            endpointURL: URL(string: AIProviderKind.chatGPTOAuth.defaultEndpointURLString),
+            modelID: AIProviderKind.chatGPTOAuth.defaultModelID,
+            isEnabled: true,
+            isDefault: true,
+            assignedAccountID: nil
+        ))
+        try AIProviderConfigurationStore(defaults: defaults).save([config])
+
+        let secrets = InMemorySecretStore()
+        let expiredNoRefresh = ChatGPTOAuthTokenBundle(
+            accessToken: "expired-tok",
+            refreshToken: nil,
+            expiresAt: fixedNow.addingTimeInterval(-10)
+        )
+        try await secrets.setAPIKey(expiredNoRefresh.encodeStoredSecret(), for: providerID)
+
+        let resolver = AIProviderBackendResolver(
+            defaults: defaults,
+            secretStore: secrets,
+            chatGPTOAuthConfiguration: ChatGPTOAuthConfiguration(clientID: "oaiapp_test123"),
+            now: { fixedNow }
+        )
+        let backend = try #require(await resolver.backend(for: providerID))
+        do {
+            _ = try await backend.generateReply(to: [AIMessage(role: .user, content: "Hi")], instruction: nil)
+            Issue.record("Expected 401 error for expired OAuth bundle without refresh token")
+        } catch let error as AIBackendError {
+            guard case .serverError(let status, _) = error else {
+                Issue.record("Unexpected AIBackendError: \(error)")
+                return
+            }
+            #expect(status == 401)
+        }
+    }
 }

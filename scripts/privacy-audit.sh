@@ -138,7 +138,7 @@ check_has_match \
 
 check_has_match \
   "PRIVACY.md documents BYOK/local AI" \
-  'BYOK / custom endpoints \(OpenAI-compatible.*Ollama/local\)' \
+  'BYOK, subscriptions & local servers \(.*Ollama' \
   PRIVACY.md
 
 check_has_match \

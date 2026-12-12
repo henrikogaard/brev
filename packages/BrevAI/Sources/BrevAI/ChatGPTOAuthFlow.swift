@@ -74,6 +74,12 @@ public struct ChatGPTOAuthTokenBundle: Codable, Equatable, Sendable {
         self.expiresAt = expiresAt
     }
 
+    /// Returns `true` when this bundle's access token has expired or is within `leeway` seconds of expiring.
+    public func isExpired(leeway: TimeInterval = 60, now: Date = Date()) -> Bool {
+        guard let expiresAt else { return false }
+        return expiresAt.timeIntervalSince(now) <= leeway
+    }
+
     /// Encodes this bundle into an opaque string for `AIProviderSecretStore` Keychain storage.
     public func encodeStoredSecret() throws -> String {
         let encoder = JSONEncoder()
