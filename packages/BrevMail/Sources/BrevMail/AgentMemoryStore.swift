@@ -679,7 +679,7 @@ public actor AgentMemoryStore {
 
     private func settingsSnapshot() -> AgentMemorySettingsSnapshot {
         let paused = (try? isPaused()) ?? false
-        let items = (try? entries(includeExpired: false)) ?? []
+        let items = (try? inspectableEntries(includeExpired: false)) ?? []
         return AgentMemorySettingsSnapshot(
             isPaused: paused,
             entries: items.map { entry in

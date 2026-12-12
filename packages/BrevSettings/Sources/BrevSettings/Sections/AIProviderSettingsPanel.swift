@@ -812,7 +812,6 @@ struct AIProviderSettingsPanel: View {
             let flow = OpenRouterOAuthFlow()
             let apiKey = try await flow.signIn()
             draft.pendingAPIKey = apiKey
-            draft.hasSavedAPIKey = true
             statusMessage = ProviderStatusMessage(
                 message: String(
                     localized: "Signed in with OpenRouter. Click Save provider to store the key in Keychain and enable it.",
@@ -838,7 +837,6 @@ struct AIProviderSettingsPanel: View {
             let flow = ChatGPTOAuthFlow()
             let bundle = try await flow.signIn()
             draft.pendingAPIKey = try bundle.encodeStoredSecret()
-            draft.hasSavedAPIKey = true
             statusMessage = ProviderStatusMessage(
                 message: String(
                     localized: "Signed in with ChatGPT. Click Save provider to store the session in Keychain on this device.",
@@ -871,9 +869,21 @@ struct AIProviderSettingsPanel: View {
             let pending = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
             let apiKey: String?
             if !pending.isEmpty {
-                apiKey = pending
-            } else if draft.hasSavedAPIKey {
-                apiKey = try? await secretStore.apiKey(for: draft.id)
+                if draft.kind == .chatGPTOAuth,
+                   let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(pending) {
+                    apiKey = bundle.accessToken
+                } else {
+                    apiKey = pending
+                }
+            } else if draft.canUseSavedAPIKey {
+                if draft.kind == .chatGPTOAuth {
+                    apiKey = try await ChatGPTOAuthTokenCoordinator.shared.validAccessToken(
+                        providerID: draft.id,
+                        secretStore: secretStore
+                    )
+                } else {
+                    apiKey = try? await secretStore.apiKey(for: draft.id)
+                }
             } else {
                 apiKey = nil
             }
@@ -1038,7 +1048,7 @@ struct AIProviderSettingsPanel: View {
                 secretStore: secretStore
             )
             let hasSavedKey = saved.requiresAPIKey
-                && (draft.hasSavedAPIKey || !draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                && (draft.canUseSavedAPIKey || !draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             let savedDraft = AIProviderSettingsDraft(
                 configuration: saved,
                 hasSavedAPIKey: hasSavedKey

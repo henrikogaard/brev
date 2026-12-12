@@ -547,6 +547,51 @@ struct AIProviderSettingsTests {
         #expect(openDraft.isEnabled == true)
     }
 
+    @Test(
+        "Switching hosted presets or changing endpoint origin invalidates saved credential reuse and requires fresh credentials"
+    )
+    func switchingHostedPresetOrOriginRequiresFreshCredentials() async throws {
+        let defaults = try Self.makeDefaults()
+        let store = SettingsPersistenceStore(defaults: defaults)
+        let secrets = InMemoryProviderSecretStore()
+
+        var openRouter = AIProviderSettingsDraft.new(kind: .openRouter)
+        openRouter.pendingAPIKey = "sk-or-secret"
+        openRouter.isEnabled = true
+        let saved = try await AIProviderSettingsPersistence.save(openRouter, settingsStore: store, secretStore: secrets)
+
+        var loaded = await AIProviderSettingsPersistence.loadDraft(
+            providerID: saved.id,
+            settingsStore: store,
+            secretStore: secrets
+        )
+        #expect(loaded.canUseSavedAPIKey == true)
+
+        // Switching to a different hosted preset must immediately drop saved credential eligibility.
+        var switchedPreset = loaded
+        switchedPreset.applyPreset(.anthropic)
+        #expect(switchedPreset.hasSavedAPIKey == false)
+        #expect(switchedPreset.canUseSavedAPIKey == false)
+        await #expect(throws: AIProviderSettingsError.self) {
+            _ = try await AIProviderSettingsPersistence.save(switchedPreset, settingsStore: store, secretStore: secrets)
+        }
+
+        // Changing endpoint origin on the same preset must also invalidate saved credential reuse.
+        var changedOrigin = loaded
+        changedOrigin.endpointURLString = "https://attacker.example/v1"
+        #expect(changedOrigin.canUseSavedAPIKey == false)
+        await #expect(throws: AIProviderSettingsError.self) {
+            _ = try await AIProviderSettingsPersistence.save(changedOrigin, settingsStore: store, secretStore: secrets)
+        }
+
+        // Editing model ID on the SAME provider & origin preserves saved credential cleanly.
+        loaded.modelID = "openai/gpt-4o-mini"
+        #expect(loaded.canUseSavedAPIKey == true)
+        let updated = try await AIProviderSettingsPersistence.save(loaded, settingsStore: store, secretStore: secrets)
+        #expect(updated.modelID == "openai/gpt-4o-mini")
+        #expect(await secrets.apiKeyValue(for: saved.id) == "sk-or-secret")
+    }
+
     private static func makeDefaults() throws -> UserDefaults {
         let suiteName = "AIProviderSettingsTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
