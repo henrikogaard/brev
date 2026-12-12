@@ -1566,8 +1566,23 @@ public final class MailboxToolRuntime {
             throw MailboxToolError.excludedFolder("Targeting Trash or Spam is excluded.")
         }
 
-        let cutoffDate: Date? = olderThanDays.flatMap { days in
-            days > 0 ? now.addingTimeInterval(TimeInterval(-days * 86400)) : nil
+        let maxCleanupAgeDays = 36500 // 100 years; prevents signed integer overflow and invalid Date.distantPast ranges.
+        let cutoffDate: Date?
+        if let days = olderThanDays {
+            guard days >= 1, days <= maxCleanupAgeDays else {
+                throw MailboxToolError.invalidArgument(
+                    "older_than_days must be between 1 and \(maxCleanupAgeDays)."
+                )
+            }
+            let candidate = now.addingTimeInterval(-Double(days) * 86400)
+            guard candidate >= Date.distantPast else {
+                throw MailboxToolError.invalidArgument(
+                    "older_than_days produces a cutoff outside the supported date range."
+                )
+            }
+            cutoffDate = candidate
+        } else {
+            cutoffDate = nil
         }
         let dateRange = cutoffDate.map { Date.distantPast ... $0 }
         let searchSenderToken = senderEmail ?? senderDomain
