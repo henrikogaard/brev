@@ -605,6 +605,48 @@ struct MailboxToolRuntimeTests {
         #expect(undoQueue.current == nil)
         #expect(outcome.warnings.contains { $0.contains("Undo is unavailable") })
     }
+
+    @Test("deletePermanently revalidates live Trash membership and rejects messages restored after planning")
+    func deletePermanentlyRevalidatesLiveTrashMembership() async throws {
+        let account = BrevAccount(id: "acct-trash-reval", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "trash", name: "Trash", role: .trash)
+        let msgTrash = MessageHeader(
+            id: "msg-trash-1",
+            threadID: "t-trash",
+            folderID: "trash",
+            from: Correspondent(name: "Old", email: "old@example.org"),
+            subject: "Old mail",
+            snippet: "In trash",
+            date: baseDate
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, trash],
+            messagesByFolder: ["inbox": [], "trash": [msgTrash]]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let plan = try await runtime.planCleanup(
+            accountID: account.id,
+            senderEmail: "old@example.org",
+            mode: .deletePermanently,
+            alsoBlockSender: false,
+            scope: .builtInAssistant()
+        )
+        #expect(plan.matchedStates.count == 1)
+
+        // Simulate the user restoring the message from Trash back to Inbox before clicking Confirm.
+        try await backend.move(messageIDs: ["msg-trash-1"], to: inbox)
+
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.executeCleanup(plan, undoQueue: nil, scope: .builtInAssistant())
+        }
+        let inboxAfter = try await backend.messages(in: inbox, pageToken: nil).headers
+        #expect(inboxAfter.map(\.id) == ["msg-trash-1"])
+    }
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {

@@ -182,6 +182,20 @@ public enum AgentMemorySecretFilter {
     }
 }
 
+/// Receipt returned when saving a memory fact so Undo can restore updates or delete inserts losslessly.
+public struct AgentMemoryMutationReceipt: Equatable, Sendable {
+    /// Resulting persisted entry.
+    public let entry: AgentMemoryEntry
+    /// Prior entry overwritten by a deduplicated update, or `nil` when newly inserted.
+    public let previousEntry: AgentMemoryEntry?
+
+    /// Creates a memory mutation receipt.
+    public init(entry: AgentMemoryEntry, previousEntry: AgentMemoryEntry?) {
+        self.entry = entry
+        self.previousEntry = previousEntry
+    }
+}
+
 /// Encrypted, sandbox-scoped persistent memory store shared across Brev's built-in assistant
 /// and (when explicitly opted in) local ACP/MCP agents.
 ///
@@ -271,9 +285,9 @@ public actor AgentMemoryStore {
         try entries(category: category, includeExpired: includeExpired, includeWhenPaused: true, now: now)
     }
 
-    /// Stores or updates a persistent memory fact after enforcing pause, prompt-injection, and secret checks.
+    /// Stores or updates a persistent memory fact and returns a mutation receipt supporting lossless Undo.
     @discardableResult
-    public func remember(
+    public func rememberWithReceipt(
         _ rawFact: String,
         category: AgentMemoryCategory,
         provenance: AgentMemoryProvenance = .userExplicit,
@@ -282,7 +296,7 @@ public actor AgentMemoryStore {
         expiresAt: Date? = nil,
         isPinned: Bool = false,
         now: Date = Date()
-    ) throws -> AgentMemoryEntry {
+    ) throws -> AgentMemoryMutationReceipt {
         var state = try loadState()
         guard !state.isPaused else {
             throw AgentMemoryWriteError.paused
@@ -306,7 +320,8 @@ public actor AgentMemoryStore {
         if let existingIndex = state.entries.firstIndex(where: {
             Self.normalizedComparisonKey($0.fact) == normalizedNew
         }) {
-            var updated = state.entries[existingIndex]
+            let previous = state.entries[existingIndex]
+            var updated = previous
             updated.category = category
             updated.updatedAt = now
             updated.expiresAt = expiresAt ?? updated.expiresAt
@@ -316,7 +331,7 @@ public actor AgentMemoryStore {
             }
             state.entries[existingIndex] = updated
             try persist(state)
-            return updated
+            return AgentMemoryMutationReceipt(entry: updated, previousEntry: previous)
         }
 
         let entry = AgentMemoryEntry(
@@ -331,7 +346,49 @@ public actor AgentMemoryStore {
         state.entries.append(entry)
         Self.enforceCapacity(&state.entries, now: now)
         try persist(state)
-        return entry
+        return AgentMemoryMutationReceipt(entry: entry, previousEntry: nil)
+    }
+
+    /// Reverts a previous `rememberWithReceipt` mutation: restores `previousEntry` for updates or removes an insert.
+    public func undoRemember(_ receipt: AgentMemoryMutationReceipt) throws {
+        var state = try loadState()
+        if let previous = receipt.previousEntry {
+            if let index = state.entries.firstIndex(where: { $0.id == previous.id }) {
+                state.entries[index] = previous
+            } else {
+                state.entries.append(previous)
+            }
+            try persist(state)
+        } else {
+            let before = state.entries.count
+            state.entries.removeAll { $0.id == receipt.entry.id }
+            guard state.entries.count != before else { return }
+            try persist(state)
+        }
+    }
+
+    /// Stores or updates a persistent memory fact after enforcing pause, prompt-injection, and secret checks.
+    @discardableResult
+    public func remember(
+        _ rawFact: String,
+        category: AgentMemoryCategory,
+        provenance: AgentMemoryProvenance = .userExplicit,
+        readUntrustedContentInTurn: Bool = false,
+        userExplicitlyApproved: Bool = false,
+        expiresAt: Date? = nil,
+        isPinned: Bool = false,
+        now: Date = Date()
+    ) throws -> AgentMemoryEntry {
+        try rememberWithReceipt(
+            rawFact,
+            category: category,
+            provenance: provenance,
+            readUntrustedContentInTurn: readUntrustedContentInTurn,
+            userExplicitlyApproved: userExplicitlyApproved,
+            expiresAt: expiresAt,
+            isPinned: isPinned,
+            now: now
+        ).entry
     }
 
     /// Updates an existing memory entry by `id`.

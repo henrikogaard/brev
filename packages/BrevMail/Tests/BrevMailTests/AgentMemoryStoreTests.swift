@@ -201,6 +201,47 @@ struct AgentMemoryStoreTests {
             _ = try await store.remember("Unpersisted second fact", category: .identityAndStyle)
         }
         // In-memory state must remain at the last persisted snapshot instead of publishing the failed write.
-        #expect(try await store.entries().map(\.fact) == ["Original persisted fact"])
+        let persistedFacts = try await store.entries().map(\.fact)
+        #expect(persistedFacts == ["Original persisted fact"])
+    }
+
+    @Test("undoRemember deletes newly inserted facts and restores prior state for deduplicated updates")
+    func undoRememberRestoresUpdatesAndDeletesInserts() async throws {
+        let store = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = t1.addingTimeInterval(3600)
+
+        let insertReceipt = try await store.rememberWithReceipt(
+            "Prefer concise replies",
+            category: .identityAndStyle,
+            provenance: .approvedSuggestion,
+            isPinned: false,
+            now: t1
+        )
+        #expect(insertReceipt.previousEntry == nil)
+
+        // Deduplicated update changes category & pin state on the same entry.
+        let updateReceipt = try await store.rememberWithReceipt(
+            "Prefer concise replies",
+            category: .triageAndRules,
+            provenance: .userExplicit,
+            isPinned: true,
+            now: t2
+        )
+        #expect(updateReceipt.previousEntry?.id == insertReceipt.entry.id)
+        #expect(updateReceipt.previousEntry?.category == .identityAndStyle)
+        #expect(updateReceipt.previousEntry?.isPinned == false)
+
+        // Undoing the update restores the original entry instead of deleting it.
+        try await store.undoRemember(updateReceipt)
+        let afterUpdateUndo = try await store.entries(now: t2)
+        #expect(afterUpdateUndo.count == 1)
+        #expect(afterUpdateUndo.first?.category == .identityAndStyle)
+        #expect(afterUpdateUndo.first?.isPinned == false)
+
+        // Undoing the original insert removes the entry.
+        try await store.undoRemember(insertReceipt)
+        let afterInsertUndo = try await store.entries(now: t2)
+        #expect(afterInsertUndo.isEmpty)
     }
 }
