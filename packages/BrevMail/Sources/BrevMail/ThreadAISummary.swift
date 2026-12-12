@@ -62,6 +62,45 @@ enum ThreadAISummaryAvailability {
     }
 }
 
+/// Optional cache-only calendar & commitment context enriching a thread "Catch Me Up + Next Step" summary (Slice 7).
+public struct ThreadCalendarSummaryContext: Equatable, Sendable {
+    public let upcomingMeetingLines: [String]
+    public let conflictNotes: [String]
+    public let commitmentSummaries: [String]
+
+    /// Creates calendar/commitment enrichment context for a thread summary.
+    public init(
+        upcomingMeetingLines: [String] = [],
+        conflictNotes: [String] = [],
+        commitmentSummaries: [String] = []
+    ) {
+        self.upcomingMeetingLines = upcomingMeetingLines
+        self.conflictNotes = conflictNotes
+        self.commitmentSummaries = commitmentSummaries
+    }
+
+    /// True when no calendar or commitment notes are present.
+    public var isEmpty: Bool {
+        upcomingMeetingLines.isEmpty && conflictNotes.isEmpty && commitmentSummaries.isEmpty
+    }
+
+    /// Formats a compact, redacted context block appended to the thread summary prompt.
+    public func renderedBlock() -> String? {
+        guard !isEmpty else { return nil }
+        var lines = ["Related local calendar & commitment context:"]
+        for meeting in upcomingMeetingLines.prefix(3) {
+            lines.append("- Upcoming meeting: \(MailboxToolRuntime.redactSignInCodes(meeting))")
+        }
+        for conflict in conflictNotes.prefix(2) {
+            lines.append("- Scheduling conflict: \(MailboxToolRuntime.redactSignInCodes(conflict))")
+        }
+        for commitment in commitmentSummaries.prefix(3) {
+            lines.append("- Open commitment: \(MailboxToolRuntime.redactSignInCodes(commitment))")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 struct ThreadAISummaryContext: Equatable, Sendable {
     let messages: [AIMessage]
     let instruction: String
@@ -87,6 +126,7 @@ enum ThreadAISummaryContextBuilder {
     static func context(
         headers: [MessageHeader],
         bodies: [MessageHeader.ID: MessageBody],
+        calendarContext: ThreadCalendarSummaryContext? = nil,
         maxMessages: Int = defaultMaxMessages,
         maxCharacters: Int = defaultMaxCharacters,
         maxUTF8Bytes: Int? = nil
@@ -106,6 +146,9 @@ enum ThreadAISummaryContextBuilder {
                 body: bodies[header.id]
             ))
         }
+        if let calendarBlock = calendarContext?.renderedBlock() {
+            parts.append(calendarBlock)
+        }
 
         let joined = parts.joined(separator: "\n\n")
         let charBounded = truncated(joined, maxCharacters: maxCharacters)
@@ -121,14 +164,20 @@ enum ThreadAISummaryContextBuilder {
             content = charBounded
             byteTruncated = false
         }
+        let hasCalendarContext = calendarContext?.isEmpty == false
+        var instructionParts = [
+            "Summarize the provided email thread for the user.",
+            "Return a concise 'Summary' section with bullets and a separate 'Next actions' section.",
+        ]
+        if hasCalendarContext {
+            instructionParts
+                .append("Highlight any relevant upcoming meeting, scheduling conflict, or open commitment in Next actions.")
+        }
+        instructionParts.append("If there are no clear next actions, write 'None' under Next actions.")
+        instructionParts.append("Do not invent facts or commitments.")
         return ThreadAISummaryContext(
             messages: [AIMessage(role: .user, content: content)],
-            instruction: [
-                "Summarize the provided email thread for the user.",
-                "Return a concise 'Summary' section with bullets and a separate 'Next actions' section.",
-                "If there are no clear next actions, write 'None' under Next actions.",
-                "Do not invent facts or commitments."
-            ].joined(separator: " "),
+            instruction: instructionParts.joined(separator: " "),
             includedMessageCount: includedHeaders.count,
             totalMessageCount: headers.count,
             wasTruncated: omittedCount > 0 || byteTruncated || content.hasSuffix("...")

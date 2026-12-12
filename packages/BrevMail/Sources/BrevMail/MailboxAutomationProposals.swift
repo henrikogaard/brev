@@ -1,0 +1,202 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevBackend
+import BrevSettings
+import Foundation
+
+/// Errors thrown when validating AI-proposed local mail rules or smart mailboxes.
+public enum MailboxAutomationProposalError: Error, LocalizedError, Equatable, Sendable {
+    case emptyName
+    case emptyConditions
+    case emptyActions
+    case destructiveActionNotAllowed
+
+    public var errorDescription: String? {
+        switch self {
+        case .emptyName:
+            return String(localized: "Enter a name for the proposed rule or smart view.", bundle: .module)
+        case .emptyConditions:
+            return String(localized: "At least one match condition is required.", bundle: .module)
+        case .emptyActions:
+            return String(localized: "At least one non-destructive rule action is required.", bundle: .module)
+        case .destructiveActionNotAllowed:
+            return String(
+                localized: "Assistant cannot propose rules that permanently delete or auto-forward mail.",
+                bundle: .module
+            )
+        }
+    }
+}
+
+/// Validated, non-destructive local mail rule proposal awaiting explicit user confirmation.
+public struct MailboxRuleProposal: Identifiable, Equatable, Sendable {
+    public var id: String { rule.id }
+    public let rule: ServerRule
+    public let humanSummary: String
+    public let matchingCachedCount: Int
+
+    /// Creates a validated local mail rule proposal.
+    public init(rule: ServerRule, humanSummary: String, matchingCachedCount: Int) {
+        self.rule = rule
+        self.humanSummary = humanSummary
+        self.matchingCachedCount = matchingCachedCount
+    }
+}
+
+/// Validated Smart Mailbox (saved search view) proposal awaiting explicit user confirmation.
+public struct MailboxSmartMailboxProposal: Identifiable, Equatable, Sendable {
+    public var id: String { mailbox.id }
+    public let mailbox: SmartMailbox
+    public let humanSummary: String
+    public let matchingCachedCount: Int
+
+    /// Creates a validated smart mailbox proposal.
+    public init(mailbox: SmartMailbox, humanSummary: String, matchingCachedCount: Int) {
+        self.mailbox = mailbox
+        self.humanSummary = humanSummary
+        self.matchingCachedCount = matchingCachedCount
+    }
+}
+
+/// Validates and persists user-confirmed local mail rules and smart mailboxes (Slice 7).
+///
+/// Safety invariants:
+/// - Never saves silently; proposals are pure value objects until the user explicitly confirms.
+/// - Rejects `.delete` and `.forward` actions fail-closed.
+public enum MailboxAutomationProposalBuilder {
+    /// Builds a validated non-destructive local `ServerRule` proposal.
+    public static func buildRuleProposal(
+        name: String,
+        senderContains: String? = nil,
+        subjectContains: String? = nil,
+        hasAttachment: Bool = false,
+        isUnread: Bool = false,
+        actions: [ServerRuleAction],
+        matchingCachedCount: Int = 0
+    ) throws -> MailboxRuleProposal {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw MailboxAutomationProposalError.emptyName
+        }
+        var conditions: [ServerRuleCondition] = []
+        if let sender = senderContains?.trimmingCharacters(in: .whitespacesAndNewlines), !sender.isEmpty {
+            conditions.append(.senderContains(sender))
+        }
+        if let subject = subjectContains?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty {
+            conditions.append(.subjectContains(subject))
+        }
+        if hasAttachment {
+            conditions.append(.hasAttachment)
+        }
+        if isUnread {
+            conditions.append(.isUnread)
+        }
+        guard !conditions.isEmpty else {
+            throw MailboxAutomationProposalError.emptyConditions
+        }
+        guard !actions.isEmpty else {
+            throw MailboxAutomationProposalError.emptyActions
+        }
+        // Fail closed: assistant may never propose silent deletion or auto-forwarding rules.
+        guard !actions.contains(where: \.isDestructive) else {
+            throw MailboxAutomationProposalError.destructiveActionNotAllowed
+        }
+
+        let rule = ServerRule(
+            id: UUID().uuidString,
+            name: trimmedName,
+            isEnabled: true,
+            conditions: conditions,
+            actions: actions
+        )
+        let summary = "Local rule '\(trimmedName)' (\(conditions.count) condition\(conditions.count == 1 ? "" : "s"), \(actions.count) action\(actions.count == 1 ? "" : "s"))."
+        return MailboxRuleProposal(
+            rule: rule,
+            humanSummary: summary,
+            matchingCachedCount: matchingCachedCount
+        )
+    }
+
+    /// Persists a user-confirmed `MailboxRuleProposal` into `LocalRulesSettings`.
+    public static func saveConfirmedRule(
+        _ proposal: MailboxRuleProposal,
+        defaults: UserDefaults = .standard
+    ) throws {
+        guard !proposal.rule.requiresDestructiveConfirmation else {
+            throw MailboxAutomationProposalError.destructiveActionNotAllowed
+        }
+        var settings = LocalRulesSettings.load(from: defaults)
+        settings.rules.removeAll { $0.id == proposal.rule.id }
+        settings.rules.append(proposal.rule)
+        settings.save(to: defaults)
+        NotificationCenter.default.post(name: .brevLocalRulesDidChange, object: nil)
+    }
+
+    /// Builds a validated `SmartMailbox` proposal from structured criteria.
+    public static func buildSmartMailboxProposal(
+        name: String,
+        text: String = "",
+        from: String? = nil,
+        hasAttachment: Bool? = nil,
+        isUnread: Bool? = nil,
+        isStarred: Bool? = nil,
+        matchingCachedCount: Int = 0
+    ) throws -> MailboxSmartMailboxProposal {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw MailboxAutomationProposalError.emptyName
+        }
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedFrom = from?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasAnyCriterion = !trimmedText.isEmpty
+            || (trimmedFrom?.isEmpty == false)
+            || hasAttachment == true
+            || isUnread == true
+            || isStarred == true
+        guard hasAnyCriterion else {
+            throw MailboxAutomationProposalError.emptyConditions
+        }
+
+        let query = SmartMailbox.SavedQuery(
+            text: trimmedText,
+            from: trimmedFrom?.isEmpty == false ? trimmedFrom : nil,
+            hasAttachment: hasAttachment,
+            isUnread: isUnread,
+            isStarred: isStarred
+        )
+        let mailbox = SmartMailbox(
+            id: UUID().uuidString,
+            name: trimmedName,
+            kind: .messageSearch,
+            query: query,
+            isEnabled: true
+        )
+        let summary = "Smart View '\(trimmedName)' matching \(matchingCachedCount) cached messages."
+        return MailboxSmartMailboxProposal(
+            mailbox: mailbox,
+            humanSummary: summary,
+            matchingCachedCount: matchingCachedCount
+        )
+    }
+
+    /// Persists a user-confirmed `MailboxSmartMailboxProposal` into `SmartMailboxSettings`.
+    public static func saveConfirmedSmartMailbox(
+        _ proposal: MailboxSmartMailboxProposal,
+        defaults: UserDefaults = .standard
+    ) {
+        var settings = SmartMailboxSettings.load(from: defaults)
+        settings.mailboxes.removeAll { $0.id == proposal.mailbox.id }
+        settings.mailboxes.append(proposal.mailbox)
+        settings.save(to: defaults)
+    }
+}

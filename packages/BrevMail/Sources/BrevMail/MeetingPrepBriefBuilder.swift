@@ -1,0 +1,174 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevBackend
+import BrevCalendar
+import Foundation
+
+/// Grounded, cache-only preparation brief for an upcoming calendar event (Slice 7).
+public struct MeetingPrepBrief: Identifiable, Equatable, Sendable {
+    public var id: String { event.id }
+    public let event: PIMEventOccurrence
+    public let attendeeEmails: [String]
+    public let relatedMessages: [MessageHeader]
+    public let openTasks: [PIMTask]
+    public let conflictSummary: String?
+    public let oneLineSummary: String
+
+    /// Creates a meeting preparation brief.
+    public init(
+        event: PIMEventOccurrence,
+        attendeeEmails: [String],
+        relatedMessages: [MessageHeader],
+        openTasks: [PIMTask],
+        conflictSummary: String?,
+        oneLineSummary: String
+    ) {
+        self.event = event
+        self.attendeeEmails = attendeeEmails
+        self.relatedMessages = relatedMessages
+        self.openTasks = openTasks
+        self.conflictSummary = conflictSummary
+        self.oneLineSummary = oneLineSummary
+    }
+}
+
+/// Pure, zero-network builder assembling meeting preparation briefs from already-cached
+/// calendar events, mail headers, conflict reports, and open tasks.
+public enum MeetingPrepBriefBuilder {
+    public static let maxRelatedMessages = 5
+    public static let maxOpenTasks = 4
+
+    /// Builds a prep brief for `occurrence` using only locally cached mail and tasks.
+    public static func build(
+        for occurrence: PIMEventOccurrence,
+        cachedHeaders: [MessageHeader],
+        excludedFolderIDs: Set<Folder.ID> = [],
+        tasks: [PIMTask] = [],
+        conflicts: [CalendarConflict] = [],
+        userEmails: Set<String> = []
+    ) -> MeetingPrepBrief {
+        let normalizedUserEmails = Set(userEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        var attendeeSet: Set<String> = []
+        if let organizer = occurrence.event.organizer?.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !organizer.isEmpty, !normalizedUserEmails.contains(organizer) {
+            attendeeSet.insert(organizer)
+        }
+        for attendee in occurrence.event.attendees {
+            let email = attendee.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !email.isEmpty, !normalizedUserEmails.contains(email) {
+                attendeeSet.insert(email)
+            }
+        }
+        let sortedAttendees = attendeeSet.sorted()
+        let titleKeywords = meaningfulKeywords(from: occurrence.event.summary ?? "")
+
+        // Rank cached non-Trash/non-Spam messages by attendee match first, then title keyword match.
+        let scoredMessages: [(score: Int, header: MessageHeader)] = cachedHeaders.compactMap { header -> (Int, MessageHeader)? in
+            guard !excludedFolderIDs.contains(header.folderID) else { return nil }
+            let fromEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let recipientEmails = (header.to + header.cc).map {
+                $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+            let participants = Set([fromEmail] + recipientEmails)
+
+            var score = 0
+            if !attendeeSet.isEmpty, !attendeeSet.isDisjoint(with: participants) {
+                score += 10
+            }
+            if !titleKeywords.isEmpty {
+                let haystack = "\(header.subject) \(header.snippet)".lowercased()
+                let hits = titleKeywords.filter { haystack.contains($0) }.count
+                if hits >= min(2, titleKeywords.count) {
+                    score += hits * 3
+                }
+            }
+            guard score > 0 else { return nil }
+            return (score, header)
+        }
+        let relatedMessages = scoredMessages
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.header.date > rhs.header.date
+            }
+            .prefix(maxRelatedMessages)
+            .map(\.header)
+
+        let openTasks: [PIMTask] = tasks
+            .filter { task in
+                guard task.status != .completed, task.status != .cancelled else { return false }
+                let taskText = "\(task.title ?? "") \(task.notes ?? "")".lowercased()
+                guard !taskText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                if !titleKeywords.isEmpty, titleKeywords.contains(where: { taskText.contains($0) }) {
+                    return true
+                }
+                for email in sortedAttendees {
+                    let localPart = email.split(separator: "@").first.map(String.init) ?? email
+                    if localPart.count >= 3, taskText.contains(localPart) {
+                        return true
+                    }
+                }
+                return false
+            }
+            .prefix(maxOpenTasks)
+            .map { $0 }
+
+        let matchingConflict = conflicts.first {
+            $0.primary.event.id == occurrence.event.id || $0.secondary.event.id == occurrence.event.id
+        }
+        let conflictSummary: String? = matchingConflict.map { conflict in
+            let other = conflict.primary.event.id == occurrence.event.id ? conflict.secondary : conflict.primary
+            let otherTitle = other.event.summary ?? ""
+            switch conflict.kind {
+            case .duplicateBooking:
+                return "Possible duplicate booking with '\(otherTitle)'."
+            case .overlap:
+                return "Overlaps with '\(otherTitle)'."
+            }
+        }
+
+        var summaryBits: [String] = []
+        if !relatedMessages.isEmpty {
+            summaryBits.append("\(relatedMessages.count) recent thread\(relatedMessages.count == 1 ? "" : "s")")
+        }
+        if !openTasks.isEmpty {
+            summaryBits.append("\(openTasks.count) open task\(openTasks.count == 1 ? "" : "s")")
+        }
+        if let conflictSummary {
+            summaryBits.append(conflictSummary)
+        }
+        let oneLineSummary = summaryBits.isEmpty
+            ? "No linked cached threads or conflicts."
+            : summaryBits.joined(separator: " · ")
+
+        return MeetingPrepBrief(
+            event: occurrence,
+            attendeeEmails: sortedAttendees,
+            relatedMessages: relatedMessages,
+            openTasks: openTasks,
+            conflictSummary: conflictSummary,
+            oneLineSummary: oneLineSummary
+        )
+    }
+
+    private static let stopWords: Set<String> = [
+        "the", "and", "for", "with", "from", "meeting", "sync", "call", "chat",
+        "weekly", "daily", "monthly", "standup", "review", "update", "møte", "med", "fra", "til", "om",
+    ]
+
+    private static func meaningfulKeywords(from title: String) -> [String] {
+        title
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 && !stopWords.contains($0) }
+    }
+}

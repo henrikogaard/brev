@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Added smart mailbox and calendar workflows powered by encrypted local memory and cache-only intelligence (Slice 7 of the expanded mailbox agent harness):
+  - Added voice-matched Compose/Reply cues (`ComposeVoiceStyleContext`) injecting local `.identityAndStyle` memory facts plus up to 3 OTP-redacted recent Sent samples to the recipient/domain with zero network calls.
+  - Added `MeetingPrepBriefBuilder` (linking upcoming meetings to attendee threads, open tasks, and conflicts), multilingual English/Norwegian `CommitmentExtractor` (resolving relative deadlines into 1-click `FollowUpReminder`s), `InvoiceRadar` (ranking payment failures, unpaid invoices, and receipts with extracted amounts and non-destructive filing proposals), and calendar-aware thread "Catch Me Up + Next Step" summary context (`ThreadCalendarSummaryContext`).
+  - Added built-in Assistant tools `prepare_meeting_brief`, `extract_commitments`, `scan_invoices_and_receipts`, `propose_mail_rule` (blocking destructive delete/forward rules fail-closed and saving only after user confirmation), and `propose_smart_mailbox`.
+
 - Added macOS local CLI harness auto-detection, 1-click ACP sign-in, and direct loopback local-server attach (Slice 6 of the expanded mailbox agent harness):
   - Added `ACPHarnessCatalog`, `LocalACPAgentSettings` (off by default, device-local only), and strictly loopback-only `ACPLocalServerProbe` (`127.0.0.1` for `opencode serve` / `codex app-server` with zero bridge needed).
   - Added **Settings → Writing → AI Writer → Local CLI agents (ACP)** on macOS (`LocalCLIAgentsSettingsGroup`): 1-line copyable `brev-agent-bridge install` command, live bridge connection status, detected harness list (*OpenCode*, *Mistral Vibe*, *Antigravity*, *Claude Code*, *Codex CLI*, *Gemini CLI*, *Goose*, plus custom ACP command), 1-click **Sign in…** via ACP `authenticate`, **Use in Chat** activation, and a **Prefer Mistral Vibe subscription login** toggle that unsets `MISTRAL_API_KEY` in Vibe's child environment so Le Chat Pro/Team keyring auth is not overridden.
