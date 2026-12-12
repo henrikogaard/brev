@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevAI
 import BrevBackend
 import BrevCalendar
 import BrevDesign
@@ -482,6 +483,7 @@ public final class LocalMCPBroker {
         approvalTimeoutSeconds: TimeInterval = 60,
         calendarProvider: @escaping @Sendable () async -> MailboxToolCalendarSnapshot = { .empty },
         memoryStore: AgentMemoryStore = .shared,
+        semanticSearchIndex: LocalSemanticSearchIndex = LocalSemanticSearchIndex(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.backendsProvider = backendsProvider
@@ -494,8 +496,14 @@ public final class LocalMCPBroker {
             backendsProvider: backendsProvider,
             calendarProvider: calendarProvider,
             memoryStore: memoryStore,
+            semanticSearchIndex: semanticSearchIndex,
             now: now
         )
+    }
+
+    /// Evicts any retained offline semantic search vectors for `accountID` in the broker's runtime.
+    public func clearSemanticIndex(accountID: String) async {
+        await toolRuntime.clearSemanticIndex(accountID: accountID)
     }
 
     /// Registers a server-side session token restricting an ACP-spawned `brev-mcp` helper to `allowedAccountIDs`
@@ -668,6 +676,8 @@ public final class LocalMCPBroker {
             return await handleReadMessage(id: id, arguments: arguments, settings: settings, client: client)
         case "read_thread":
             return await handleReadThread(id: id, arguments: arguments, settings: settings, client: client)
+        case "read_attachment_text":
+            return await handleReadAttachmentText(id: id, arguments: arguments, settings: settings, client: client)
         case "list_calendar_events":
             return await handleListCalendarEvents(id: id, arguments: arguments, settings: settings, client: client)
         case "find_scheduling_conflicts":
@@ -742,6 +752,38 @@ public final class LocalMCPBroker {
         return toolSuccessResponse(id: id, payload: ["accounts": optedIn])
     }
 
+    private func postAwaitAccountError(
+        id: Any,
+        toolName: String,
+        accountID: String,
+        client: MCPClientContext,
+        parameterSuffix: String = ""
+    ) -> [String: Any]? {
+        let suffix = parameterSuffix.isEmpty ? "" : " \(parameterSuffix)"
+        let liveSettings = effectiveSettings(for: client)
+        guard liveSettings.isAccountEnabled(accountID) else {
+            recordAudit(
+                client: client,
+                toolName: toolName,
+                accountID: "none",
+                parameterSummary: "consent_revoked\(suffix)",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+        }
+        guard resolveOptedInBackend(accountID: accountID, settings: liveSettings) != nil else {
+            recordAudit(
+                client: client,
+                toolName: toolName,
+                accountID: "none",
+                parameterSummary: "account_unavailable\(suffix)",
+                outcome: .blockedAccount
+            )
+            return errorResponse(id: id, code: -32002, message: "Account not found.")
+        }
+        return nil
+    }
+
     private func handleListFolders(
         id: Any,
         arguments: [String: Any],
@@ -764,15 +806,8 @@ public final class LocalMCPBroker {
 
         do {
             let folders = try await backend.folders()
-            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
-                recordAudit(
-                    client: client,
-                    toolName: "list_folders",
-                    accountID: "none",
-                    parameterSummary: "consent_revoked",
-                    outcome: .blockedDisabled
-                )
-                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            if let error = postAwaitAccountError(id: id, toolName: "list_folders", accountID: accountID, client: client) {
+                return error
             }
             let serialized = folders.map { folder -> [String: Any] in
                 [
@@ -844,17 +879,16 @@ public final class LocalMCPBroker {
             let searchResult = try await toolRuntime.searchMessages(
                 accountID: accountID,
                 filter: filter,
-                scope: .externalAgent(settings: settings)
+                scope: .externalAgent(settings: settings),
+                isStillAuthorized: { [weak self] in
+                    guard let self else { return false }
+                    let liveSettings = effectiveSettings(for: client)
+                    return liveSettings.isAccountEnabled(accountID)
+                        && resolveOptedInBackend(accountID: accountID, settings: liveSettings) != nil
+                }
             )
-            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
-                recordAudit(
-                    client: client,
-                    toolName: "search_messages",
-                    accountID: "none",
-                    parameterSummary: "consent_revoked",
-                    outcome: .blockedDisabled
-                )
-                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            if let error = postAwaitAccountError(id: id, toolName: "search_messages", accountID: accountID, client: client) {
+                return error
             }
             let formatter = ISO8601DateFormatter()
             let results = searchResult.messages.map { item -> [String: Any] in
@@ -895,6 +929,18 @@ public final class LocalMCPBroker {
                 code: -32602,
                 message: "Searching Trash or Spam is permanently excluded from MCP."
             )
+        } catch MailboxToolError.accountUnavailable, MailboxToolError.scopeNotPermitted {
+            if let error = postAwaitAccountError(id: id, toolName: "search_messages", accountID: accountID, client: client) {
+                return error
+            }
+            recordAudit(
+                client: client,
+                toolName: "search_messages",
+                accountID: "none",
+                parameterSummary: "account_unavailable",
+                outcome: .blockedAccount
+            )
+            return errorResponse(id: id, code: -32002, message: "Account not found.")
         } catch {
             recordAudit(
                 client: client,
@@ -931,15 +977,8 @@ public final class LocalMCPBroker {
                 accountID: accountID,
                 scope: .externalAgent(settings: settings)
             )
-            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
-                recordAudit(
-                    client: client,
-                    toolName: "get_cache_coverage",
-                    accountID: "none",
-                    parameterSummary: "consent_revoked",
-                    outcome: .blockedDisabled
-                )
-                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            if let error = postAwaitAccountError(id: id, toolName: "get_cache_coverage", accountID: accountID, client: client) {
+                return error
             }
             let formatter = ISO8601DateFormatter()
             let folderPayloads: [[String: Any]] = coverage.folders.map { folder in
@@ -1005,15 +1044,8 @@ public final class LocalMCPBroker {
                 messageID: messageID,
                 scope: .externalAgent(settings: settings)
             )
-            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
-                recordAudit(
-                    client: client,
-                    toolName: "read_thread",
-                    accountID: "none",
-                    parameterSummary: "consent_revoked",
-                    outcome: .blockedDisabled
-                )
-                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            if let error = postAwaitAccountError(id: id, toolName: "read_thread", accountID: accountID, client: client) {
+                return error
             }
             let formatter = ISO8601DateFormatter()
             let serializedMessages: [[String: Any]] = thread.messages.map { item in
@@ -1071,6 +1103,103 @@ public final class LocalMCPBroker {
                 outcome: .denied
             )
             return errorResponse(id: id, code: -32004, message: "Thread not found in local cache.")
+        }
+    }
+
+    private func handleReadAttachmentText(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard let accountID = arguments["account_id"] as? String, !accountID.isEmpty else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: "none",
+                parameterSummary: "missing_account_id",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32602, message: "Missing required argument 'account_id'.")
+        }
+        let messageID = arguments["message_id"] as? String
+        let query = arguments["query"] as? String
+        let limit = min(max(1, arguments["limit"] as? Int ?? 5), 10)
+        guard (messageID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            || (query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "missing_message_id_and_query",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32602, message: "Provide either 'message_id' or 'query'.")
+        }
+        guard resolveOptedInBackend(accountID: accountID, settings: settings) != nil else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: "none",
+                parameterSummary: "account_unavailable",
+                outcome: .blockedAccount
+            )
+            return errorResponse(id: id, code: -32002, message: "Account not found.")
+        }
+        do {
+            let excerpts = try await toolRuntime.readAttachmentText(
+                accountID: accountID,
+                messageID: messageID,
+                query: query,
+                limit: limit,
+                scope: .externalAgent(settings: settings)
+            )
+            if let error = postAwaitAccountError(id: id, toolName: "read_attachment_text", accountID: accountID, client: client) {
+                return error
+            }
+            let serialized: [[String: Any]] = excerpts.map { item in
+                [
+                    "message_id": item.messageID,
+                    "attachment_id": item.attachmentID,
+                    "filename": item.filename,
+                    "excerpt": item.excerpt,
+                    "truncated": item.truncated
+                ]
+            }
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "count=\(serialized.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: [
+                "account_id": accountID,
+                "attachments": serialized
+            ])
+        } catch MailboxToolError.excludedFolder {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "blocked_trash_or_spam",
+                outcome: .denied
+            )
+            return errorResponse(
+                id: id,
+                code: -32602,
+                message: "Reading attachments in Trash or Spam is permanently excluded from MCP."
+            )
+        } catch {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "attachment_read_error",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32004, message: error.localizedDescription)
         }
     }
 
@@ -1505,15 +1634,14 @@ public final class LocalMCPBroker {
                     message: "Message body is not in Brev's local cache."
                 )
             }
-            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
-                recordAudit(
-                    client: client,
-                    toolName: "read_message",
-                    accountID: "none",
-                    parameterSummary: "consent_revoked message_id=\(messageID)",
-                    outcome: .blockedDisabled
-                )
-                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            if let error = postAwaitAccountError(
+                id: id,
+                toolName: "read_message",
+                accountID: accountID,
+                client: client,
+                parameterSuffix: "message_id=\(messageID)"
+            ) {
+                return error
             }
             let rawText = Self.sanitizedPlainText(from: body)
             let safeBody = Self.redactedForSignInCodes(rawText)
@@ -2416,6 +2544,21 @@ public final class LocalMCPBroker {
                         "message_id": ["type": "string"]
                     ],
                     "required": ["account_id", "message_id"],
+                    "additionalProperties": false
+                ]
+            ],
+            [
+                "name": "read_attachment_text",
+                "description": "Read locally indexed attachment text for a message or search query (cache-only, OTP-redacted, Trash/Spam excluded).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "account_id": ["type": "string"],
+                        "message_id": ["type": "string"],
+                        "query": ["type": "string"],
+                        "limit": ["type": "integer", "minimum": 1, "maximum": 10]
+                    ],
+                    "required": ["account_id"],
                     "additionalProperties": false
                 ]
             ]

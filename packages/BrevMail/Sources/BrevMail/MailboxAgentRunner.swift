@@ -360,8 +360,9 @@ public final class MailboxAgentRunner {
         let compactedHistory = Self.compactHistory(history)
         workingMessages.append(contentsOf: compactedHistory)
 
+        let explicitAttachmentQuestion = Self.isExplicitAttachmentQuestion(trimmed)
         let tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
-            ? Self.builtInToolDefinitions()
+            ? Self.builtInToolDefinitions(includeAttachmentReading: explicitAttachmentQuestion)
             : []
         // Carry untrusted-content provenance across the entire conversation partition even after
         // earlier tool results age out of the compacted 16-message history window.
@@ -468,6 +469,7 @@ public final class MailboxAgentRunner {
                     activeContext: activeContext,
                     scope: scope,
                     explicitUserMemoryInstruction: explicitUserMemoryInstruction,
+                    explicitAttachmentQuestion: explicitAttachmentQuestion,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
@@ -625,6 +627,7 @@ public final class MailboxAgentRunner {
         activeContext: MailboxAgentActiveContext,
         scope: MailboxToolCallerScope,
         explicitUserMemoryInstruction: Bool,
+        explicitAttachmentQuestion: Bool,
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
@@ -695,10 +698,11 @@ public final class MailboxAgentRunner {
                     limit: min(max(1, args["limit"] as? Int ?? 15), 50)
                 )
                 let result = try await toolRuntime.searchMessages(accountID: accountID, filter: filter, scope: scope)
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
                 for summary in result.messages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
@@ -742,6 +746,81 @@ public final class MailboxAgentRunner {
                 }.joined(separator: "\n---\n")
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(payload)))
 
+            case "read_attachment_text":
+                guard explicitAttachmentQuestion else {
+                    throw MailboxToolError.scopeNotPermitted(
+                        "Reading indexed attachment text requires an explicit question about an attachment or document."
+                    )
+                }
+                readUntrustedContentInSession = true
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let explicitMessageID = args["message_id"] as? String
+                let query = args["query"] as? String
+                let messageID = (explicitMessageID?.isEmpty == false ? explicitMessageID : nil)
+                    ?? (query == nil ? activeContext.selectedMessageID : nil)
+                let limit = min(max(1, args["limit"] as? Int ?? 5), 10)
+                let excerpts = try await toolRuntime.readAttachmentText(
+                    accountID: accountID,
+                    messageID: messageID,
+                    query: query,
+                    limit: limit,
+                    scope: scope
+                )
+                let parentSummaries = try await toolRuntime.cachedHeaderSummaries(
+                    accountID: accountID,
+                    messageIDs: Set(excerpts.map(\.messageID)),
+                    scope: scope
+                )
+                let hasNarrowScope = activeContext.restrictedFolderID != nil || activeContext.restrictedSenderEmail != nil
+                let scopedExcerpts: [MailboxToolAttachmentTextExcerpt] = if hasNarrowScope {
+                    excerpts.filter { item in
+                        guard let parent = parentSummaries[item.messageID] else { return false }
+                        return Self.messageSummaryMatchesScope(parent, activeContext: activeContext)
+                    }
+                } else {
+                    excerpts
+                }
+                if hasNarrowScope, messageID != nil, !excerpts.isEmpty, scopedExcerpts.isEmpty {
+                    throw MailboxToolError.scopeNotPermitted("Requested attachment is outside the active chat scope.")
+                }
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
+                for item in scopedExcerpts {
+                    guard let parent = parentSummaries[item.messageID] else { continue }
+                    let attributedSummary = MailboxToolMessageSummary(
+                        id: parent.id,
+                        threadID: parent.threadID,
+                        folderID: parent.folderID,
+                        from: parent.from,
+                        to: parent.to,
+                        subject: parent.subject,
+                        snippet: String(item.excerpt.prefix(180)),
+                        date: parent.date,
+                        isRead: parent.isRead,
+                        isFlagged: parent.isFlagged,
+                        hasAttachments: true
+                    )
+                    recordCitation(
+                        from: attributedSummary,
+                        sourceID: citationSourceID,
+                        attachmentFilename: item.filename,
+                        into: &verifiedCitationsByID,
+                        order: &citationOrder
+                    )
+                }
+                let formatted = scopedExcerpts.map { item in
+                    let truncationNote = item.truncated ? " [truncated]" : ""
+                    return "[\(item.messageID)] Attachment: \(item.filename)\(truncationNote)\n\(item.excerpt)"
+                }.joined(separator: "\n---\n")
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrusted(
+                        formatted.isEmpty
+                            ? "No locally indexed attachment text matched (attachments are never downloaded automatically)."
+                            : formatted
+                    )
+                ))
+
             case "find_sender_messages":
                 readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
@@ -764,10 +843,11 @@ public final class MailboxAgentRunner {
                     olderThanDays: olderThanDays,
                     scope: scope
                 )
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
                 for summary in preview.sampleMessages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
@@ -1149,6 +1229,22 @@ public final class MailboxAgentRunner {
         return true
     }
 
+    private static func messageSummaryMatchesScope(
+        _ summary: MailboxToolMessageSummary,
+        activeContext: MailboxAgentActiveContext
+    ) -> Bool {
+        if let restrictedFolder = activeContext.restrictedFolderID, summary.folderID != restrictedFolder {
+            return false
+        }
+        if let restrictedSender = activeContext.restrictedSenderEmail {
+            let senderEmail = summary.fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if senderEmail != restrictedSender {
+                return false
+            }
+        }
+        return true
+    }
+
     private static func validateMessageDetailScope(
         _ detail: MailboxToolMessageDetail,
         activeContext: MailboxAgentActiveContext
@@ -1321,19 +1417,67 @@ public final class MailboxAgentRunner {
         return id
     }
 
+    private func resolvedSourceID(
+        for accountID: String,
+        activeContext: MailboxAgentActiveContext,
+        scope: MailboxToolCallerScope
+    ) async -> MailSourceID {
+        if let activeSource = activeContext.sourceID, activeSource.accountID == accountID {
+            return activeSource
+        }
+        if let resolved = await toolRuntime.resolvedSourceID(accountID: accountID, scope: scope) {
+            return resolved
+        }
+        return MailSourceID(accountID: accountID, mailboxID: accountID)
+    }
+
     private func recordCitation(
         from summary: MailboxToolMessageSummary,
         sourceID: MailSourceID?,
+        attachmentFilename: String? = nil,
         into map: inout [String: MailboxChatCitation],
         order: inout [String]
     ) {
-        guard map[summary.id] == nil else { return }
-        order.append(summary.id)
-        map[summary.id] = MailboxChatCitation(
+        let citationKey = "\(sourceID?.accountID ?? "")|\(sourceID?.mailboxID ?? "")|\(summary.id)"
+        let trimmedAttachment = attachmentFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedAttachment = (trimmedAttachment?.isEmpty == false) ? trimmedAttachment : nil
+        let effectiveSubject: String = if let normalizedAttachment,
+                                          !summary.subject.contains(normalizedAttachment) {
+            "\(summary.subject) — \(normalizedAttachment)"
+        } else {
+            summary.subject
+        }
+        if let existing = map[citationKey] {
+            let needsAttachment = normalizedAttachment.map { !existing.subject.contains($0) } ?? false
+            let needsSource = existing.sourceID == nil && sourceID != nil
+            guard needsAttachment || needsSource else { return }
+            let upgradedSubject = if let normalizedAttachment, needsAttachment {
+                "\(existing.subject) — \(normalizedAttachment)"
+            } else {
+                existing.subject
+            }
+            let upgradedSnippet = (needsAttachment && !summary.snippet.isEmpty) ? summary.snippet : existing.snippet
+            map[citationKey] = MailboxChatCitation(
+                id: existing.id,
+                folderID: existing.folderID,
+                sourceID: existing.sourceID ?? sourceID,
+                subject: upgradedSubject,
+                date: existing.date,
+                senderName: existing.senderName,
+                senderEmail: existing.senderEmail,
+                snippet: upgradedSnippet,
+                isRead: existing.isRead,
+                isFlagged: existing.isFlagged,
+                isAnswered: existing.isAnswered
+            )
+            return
+        }
+        order.append(citationKey)
+        map[citationKey] = MailboxChatCitation(
             id: summary.id,
             folderID: summary.folderID,
             sourceID: sourceID,
-            subject: summary.subject,
+            subject: effectiveSubject,
             date: summary.date,
             senderName: nil,
             senderEmail: summary.from,
@@ -1498,10 +1642,15 @@ public final class MailboxAgentRunner {
                 }
             }
             if !matchedMessages.isEmpty {
+                let citationSourceID = await resolvedSourceID(
+                    for: accountID,
+                    activeContext: activeContext,
+                    scope: scope
+                )
                 for summary in matchedMessages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
@@ -1571,37 +1720,85 @@ public final class MailboxAgentRunner {
             }
         }
 
+        // Scrub prior attachment-reading turns BEFORE slicing `maxMessages` so even if an early
+        // `read_attachment_text` tool-call unit ages out of the 16-message window, any assistant
+        // text or follow-up tool arguments derived from it in that turn are still scrubbed.
+        var scrubbedUnits: [[AIAgentMessage]] = []
+        scrubbedUnits.reserveCapacity(units.count)
+        var turnReadAttachmentText = false
+        for unit in units {
+            var scrubbedUnit: [AIAgentMessage] = []
+            scrubbedUnit.reserveCapacity(unit.count)
+            for message in unit {
+                switch message {
+                case .user:
+                    turnReadAttachmentText = false
+                    scrubbedUnit.append(message)
+                case .assistant(let text, let toolCalls):
+                    let callsAttachmentTool = toolCalls.contains { $0.name == "read_attachment_text" }
+                    let sanitizedCalls: [AIToolCall] = if turnReadAttachmentText || callsAttachmentTool {
+                        toolCalls.map { call in
+                            if turnReadAttachmentText || call.name == "read_attachment_text" {
+                                return AIToolCall(id: call.id, name: call.name, argumentsJSON: "{}")
+                            }
+                            return call
+                        }
+                    } else {
+                        toolCalls
+                    }
+                    let sanitizedText: String = if turnReadAttachmentText, !text.isEmpty {
+                        Self.omittedHistoricalAttachmentAnswerPlaceholder
+                    } else {
+                        text
+                    }
+                    scrubbedUnit.append(.assistant(text: sanitizedText, toolCalls: sanitizedCalls))
+                case .toolResult(let result) where result.name == "read_attachment_text" && !result.isError:
+                    // Never carry locally indexed attachment excerpts across turns so ordinary follow-up
+                    // questions and revoked attachment-indexing consent never retransmit earlier excerpts.
+                    turnReadAttachmentText = true
+                    scrubbedUnit.append(.toolResult(AIToolResult(
+                        toolCallID: result.toolCallID,
+                        name: result.name,
+                        content: Self.omittedHistoricalAttachmentExcerptPlaceholder,
+                        isError: result.isError
+                    )))
+                case .toolResult(let result) where result.content.utf8.count > compactedToolResultBytes:
+                    let compacted = Self.compactToolResultContent(
+                        result.content,
+                        toolName: result.name,
+                        maxBytes: compactedToolResultBytes
+                    )
+                    scrubbedUnit.append(.toolResult(AIToolResult(
+                        toolCallID: result.toolCallID,
+                        name: result.name,
+                        content: compacted,
+                        isError: result.isError
+                    )))
+                default:
+                    scrubbedUnit.append(message)
+                }
+            }
+            scrubbedUnits.append(scrubbedUnit)
+        }
+
         // Keep newest atomic units within maxMessages without breaking any unit apart.
         var keptUnits: [[AIAgentMessage]] = []
         var count = 0
-        for unit in units.reversed() {
+        for unit in scrubbedUnits.reversed() {
             if count + unit.count > maxMessages, !keptUnits.isEmpty {
                 break
             }
             keptUnits.append(unit)
             count += unit.count
         }
-        let flattened = keptUnits.reversed().flatMap { $0 }
-
-        return flattened.map { message in
-            switch message {
-            case .toolResult(let result) where result.content.utf8.count > compactedToolResultBytes:
-                let compacted = Self.compactToolResultContent(
-                    result.content,
-                    toolName: result.name,
-                    maxBytes: compactedToolResultBytes
-                )
-                return .toolResult(AIToolResult(
-                    toolCallID: result.toolCallID,
-                    name: result.name,
-                    content: compacted,
-                    isError: result.isError
-                ))
-            default:
-                return message
-            }
-        }
+        return keptUnits.reversed().flatMap { $0 }
     }
+
+    static let omittedHistoricalAttachmentExcerptPlaceholder =
+        "[Prior attachment excerpt omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
+
+    static let omittedHistoricalAttachmentAnswerPlaceholder =
+        "[Prior attachment-based answer omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
 
     /// Compacts a prior tool output strictly within `maxBytes` UTF-8 bytes (including wrapper bytes)
     /// and remains idempotent across repeated compaction passes without nesting wrappers.
@@ -1660,6 +1857,7 @@ public final class MailboxAgentRunner {
         switch name {
         case "search_messages": String(localized: "Searching local mail…", bundle: .module)
         case "read_message", "read_thread": String(localized: "Reading cached conversation…", bundle: .module)
+        case "read_attachment_text": String(localized: "Reading cached attachment text…", bundle: .module)
         case "find_sender_messages": String(localized: "Checking messages from sender…", bundle: .module)
         case "list_calendar_events", "find_scheduling_conflicts", "find_free_slots":
             String(localized: "Checking calendar…", bundle: .module)
@@ -1680,8 +1878,97 @@ public final class MailboxAgentRunner {
         return ISO8601DateFormatter().date(from: raw)
     }
 
-    private static func builtInToolDefinitions() -> [AIToolDefinition] {
-        [
+    private static let directAttachmentTerms: Set<String> = [
+        "attachment", "attachments", "attached", "pdf", "pdfs",
+        "vedlegg", "vedlegget", "vedleggene", "vedlagt", "vedlagte",
+    ]
+
+    private static let documentAttachmentNouns: Set<String> = [
+        "document", "documents", "contract", "contracts", "spreadsheet", "spreadsheets",
+        "brochure", "manual", "slides", "deck",
+        "dokument", "dokumentet", "dokumenter", "kontrakt", "kontrakten", "regneark", "regnearket",
+    ]
+
+    private static let documentReadingIntentTerms: Set<String> = [
+        "read", "reading", "check", "checking", "inspect", "inspecting", "open", "opening",
+        "summarize", "summarizing", "summarise", "compare", "comparing", "quote", "quoting",
+        "extract", "extracting", "explain", "review", "reviewing", "analyze", "analyse",
+        "inside", "contents", "content", "clause", "clauses", "terms", "details",
+        "section", "page", "pages", "say", "says", "state", "states", "mention", "mentions",
+        "les", "lese", "sjekk", "sjekke", "åpne", "apne", "oppsummer", "oppsummere",
+        "sammenlign", "sammenligne", "siter", "forklar", "gjennomgå", "analyser",
+        "innhold", "innholdet", "klausul", "vilkår", "vilkar", "detaljer",
+        "side", "sider", "står", "star", "sier",
+    ]
+
+    private static let attachmentContentPrepositionPatterns: [String] = [
+        #"\b(?:in|inside|from|within|on)\s+(?:the\s+|this\s+|that\s+|its\s+|their\s+|my\s+|both\s+)?(?:attached\b|attachments?\b|pdfs?\b|documents?\b|contracts?\b|spreadsheets?\b|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b)"#,
+        #"\b(?:i|fra|inni)\s+(?:det\s+|den\s+|de\s+|dette\s+)?(?:vedlagt[e]?\b|vedlegg(?:et|ene)?\b|pdf(?:-en|en)?\b|dokument(?:et|er)?\b|kontrakt(?:en)?\b|regneark(?:et)?\b|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b)"#,
+    ]
+
+    private static let attachmentNegationPatterns: [String] = [
+        #"\b(?:do\s+not|don't|dont|never|not|shouldn't|mustn't|can't|cant|cannot|won't|avoid|stop|skip|ignore|exclude|without)\s+(?:read(?:ing)?|open(?:ing)?|check(?:ing)?|inspect(?:ing)?|search(?:ing)?|scan(?:ning)?|parse|parsing|load(?:ing)?|extract(?:ing)?|quot(?:e|ing)|summariz(?:e|ing)|summaris(?:e|ing)|includ(?:e|ing)|us(?:e|ing)|review(?:ing)?|analy[sz](?:e|ing)|look(?:ing)?\s+(?:at|in|into|inside)|touch(?:ing)?|access(?:ing)?)\b[^.?!;\n]{0,48}\b(?:attachment|attachments|attached|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
+        #"\b(?:no|without|skip|skipping|ignore|ignoring|avoid|avoiding|exclude|excluding|never|not|don't\s+want|do\s+not\s+want)\s+(?:the\s+|any\s+|my\s+|its\s+|their\s+|this\s+|these\s+|those\s+)?(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts)|pdf|pdfs|document|documents|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter)\b"#,
+        #"\b(?:ikke|aldri|uten\s+å|uten\s+a|dropp\s+å|dropp\s+a|hopp\s+over\s+å|unngå\s+å)\s+(?:les|lese|åpne|apne|sjekk|sjekke|undersøk|undersøke|oppsummer|oppsummere|inkluder|inkludere|bruk|bruke|søk|søke|se\s+(?:på|i))\b[^.?!;\n]{0,48}\b(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|kontrakt|kontrakten|attachment|attachments|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
+        #"\b(?:ingen|uten|dropp|hopp\s+over|ignorer|ekskluder|ikke)\s+(?:noen\s+|alle\s+)?(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|attachment|attachments)\b"#,
+        // English passive/modal refusals ("Attachments should never be opened", "PDF must not be read").
+        #"\b(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts)|pdf|pdfs|document|documents|contract|contracts|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:should\s+(?:not|never)|must\s+(?:not|never)|shall\s+(?:not|never)|will\s+(?:not|never)|can\s+(?:not|never)|cannot|can't|cant|shouldn't|mustn't|won't|don't|do\s+not|never)\b[^.?!;\n]{0,24}\b(?:be\s+)?(?:read|opened|checked|inspected|included|used|parsed|searched|extracted|summarized|summarised|accessed|touched|sent|shared)\b"#,
+        // Norwegian passive/modal refusals ("Vedleggene skal ikke leses", "Vedlegget må aldri åpnes").
+        #"\b(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:(?:skal|må|ma|bør|bor|kan|vil)\s+(?:ikke|aldri)|(?:ikke|aldri)\s+(?:skal|må|ma|bør|bor|kan|vil)|ikke|aldri)\b[^.?!;\n]{0,24}\b(?:leses|åpnes|apnes|sjekkes|undersøkes|inkluderes|brukes|sendes|deles|oppsummeres)\b"#,
+    ]
+
+    private static let metadataOnlyAttachmentPatterns: [String] = [
+        #"\b(?:how\s+many|count\s+(?:the\s+|of\s+)?|number\s+of)\s+(?:attached\s+)?(?:attachments?|pdfs?|documents?|files?)\b"#,
+        #"\b(?:hvor\s+mange|antall)\s+(?:vedlagt[e]?\s+)?(?:vedlegg|pdf(?:-er|er)?|dokumenter|filer)\b"#,
+        #"^\s*(?:which|what|list|show|find)\s+(?:emails?|messages?|mails?|threads?)\s+(?:have|with)\s+(?:any\s+|an?\s+)?(?:attachments?|pdfs?)\b[^?]*\??\s*$"#,
+        #"^\s*(?:does|do|is|are)\s+[^?]{0,60}\b(?:have|has|any|there)\s+(?:an?\s+|any\s+)?(?:attachments?|pdfs?)\b[^?]*\??\s*$"#,
+        #"^\s*(?:hvilke|vis|finn|list)\s+(?:e-poster|meldinger|tråder)\s+(?:har|med)\s+(?:vedlegg|pdf)\b[^?]*\??\s*$"#,
+        #"^\s*(?:har|er\s+det)\s+[^?]{0,60}\b(?:vedlegg|pdf)\b[^?]*\??\s*$"#,
+    ]
+
+    /// Returns `true` only when the user affirmatively asks to read, inspect, or answer from an
+    /// attachment, attachment filename, or document's contents — rejecting active/passive negations,
+    /// count/existence/metadata-only queries, and ambiguous standalone words.
+    static func isExplicitAttachmentQuestion(_ userText: String) -> Bool {
+        let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let normalized = trimmed
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2032}", with: "'")
+            .lowercased()
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+
+        for pattern in attachmentNegationPatterns {
+            if normalized.range(of: pattern, options: .regularExpression) != nil {
+                return false
+            }
+        }
+        for pattern in metadataOnlyAttachmentPatterns {
+            if normalized.range(of: pattern, options: .regularExpression) != nil {
+                return false
+            }
+        }
+        let hasFilename = normalized.range(
+            of: #"\b[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b"#,
+            options: .regularExpression
+        ) != nil
+        let tokens = Set(normalized.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
+        let hasAttachmentTarget = hasFilename
+            || !tokens.isDisjoint(with: directAttachmentTerms)
+            || !tokens.isDisjoint(with: documentAttachmentNouns)
+        guard hasAttachmentTarget else { return false }
+
+        if !tokens.isDisjoint(with: documentReadingIntentTerms) {
+            return true
+        }
+        return attachmentContentPrepositionPatterns.contains {
+            normalized.range(of: $0, options: .regularExpression) != nil
+        }
+    }
+
+    private static func builtInToolDefinitions(includeAttachmentReading: Bool) -> [AIToolDefinition] {
+        var tools: [AIToolDefinition] = [
             AIToolDefinition(
                 name: "search_messages",
                 description: "Search locally cached messages with optional sender/subject/unread/flagged filters (Trash/Spam excluded).",
@@ -1697,6 +1984,15 @@ public final class MailboxAgentRunner {
                 description: "Read chronological cached messages in a conversation thread.",
                 parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"message_id":{"type":"string"}},"required":["message_id"]}"#
             ),
+        ]
+        if includeAttachmentReading {
+            tools.append(AIToolDefinition(
+                name: "read_attachment_text",
+                description: "Read locally indexed PDF/document attachment text for a message or search query (cache-only; Trash/Spam excluded; cites filename).",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"message_id":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"}}}"#
+            ))
+        }
+        tools.append(contentsOf: [
             AIToolDefinition(
                 name: "find_sender_messages",
                 description: "Count and preview all cached messages from a sender email or domain across non-Trash/non-Spam folders.",
@@ -1786,7 +2082,8 @@ public final class MailboxAgentRunner {
                 name: "propose_smart_mailbox",
                 description: "Draft a Smart View saved-search proposal for user review.",
                 parametersJSONSchema: #"{"type":"object","properties":{"name":{"type":"string"},"text":{"type":"string"},"from":{"type":"string"},"has_attachment":{"type":"boolean"},"is_unread":{"type":"boolean"}},"required":["name"]}"#
-            )
-        ]
+            ),
+        ])
+        return tools
     }
 }

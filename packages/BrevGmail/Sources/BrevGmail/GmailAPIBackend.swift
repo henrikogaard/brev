@@ -1613,12 +1613,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func shouldQueryLocalAttachmentIndex(trimmedText: String) -> Bool {
         guard !trimmedText.isEmpty,
               Self.isPlainPositiveSearchText(trimmedText),
-              localSearchIndex != nil
+              localSearchIndex != nil,
+              let attachmentIndexConsent
         else { return false }
-        if let attachmentIndexConsent, !attachmentIndexConsent.isEnabled(accountID: account.id) {
-            return false
-        }
-        return true
+        return attachmentIndexConsent.isEnabled(accountID: account.id)
     }
 
     private func localAttachmentSearchMatches(
@@ -4856,5 +4854,30 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
     /// Returns per-message sets of attachment IDs currently indexed for this Gmail account.
     public func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] {
         await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
+    }
+
+    /// Returns locally indexed attachment texts for one Gmail message without network calls.
+    public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return []
+        }
+        return await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+    }
+
+    /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`.
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return []
+        }
+        return await localSearchIndex?.searchIndexedAttachments(
+            accountID: account.id,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            limit: limit
+        ) ?? []
     }
 }

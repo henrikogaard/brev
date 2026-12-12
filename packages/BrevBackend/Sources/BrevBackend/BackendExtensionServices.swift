@@ -312,7 +312,36 @@ public protocol CachedMessageBodyProviding: AnyObject, Sendable {
     func cachedBody(for messageID: MessageHeader.ID, sourceID: MailSourceID?) async -> MessageBody?
 }
 
-/// Persists extracted searchable attachment text into the backend's local FTS index.
+/// One locally extracted attachment text record stored in the opt-in attachment FTS index (cache-only; zero network).
+public struct LocalIndexedAttachmentText: Equatable, Hashable, Sendable {
+    /// Owning message identifier.
+    public let messageID: MessageHeader.ID
+    /// Folder identifier recorded when the attachment was indexed.
+    public let folderID: Folder.ID
+    /// Attachment identifier within the message.
+    public let attachmentID: String
+    /// Original attachment filename used for grounded citations.
+    public let filename: String
+    /// Extracted plain text stored locally for this attachment.
+    public let text: String
+
+    /// Creates a locally indexed attachment text record.
+    public init(
+        messageID: MessageHeader.ID,
+        folderID: Folder.ID,
+        attachmentID: String,
+        filename: String,
+        text: String
+    ) {
+        self.messageID = messageID
+        self.folderID = folderID
+        self.attachmentID = attachmentID
+        self.filename = filename
+        self.text = text
+    }
+}
+
+/// Persists and reads extracted searchable attachment text in the backend's local FTS index.
 /// Discovered through `MailBackend.extensionService(_:)` so callers never branch on
 /// concrete backend types.
 public protocol LocalAttachmentTextIndexing: BackendExtensionService {
@@ -330,11 +359,39 @@ public protocol LocalAttachmentTextIndexing: BackendExtensionService {
 
     /// Returns the per-message sets of attachment IDs currently stored in the local FTS index.
     func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>]
+
+    /// Returns all locally indexed attachment texts for `messageID` without hitting the network.
+    func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts across cached folders excluding `excludedFolderIDs`.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
 }
 
 public extension LocalAttachmentTextIndexing {
     /// Default returns empty for adapters that only report message-level IDs.
     func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] { [:] }
+
+    /// Default returns empty for adapters that do not support local attachment text reads.
+    func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        _ = messageID
+        return []
+    }
+
+    /// Default returns empty for adapters that do not support local attachment text search.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        _ = query
+        _ = excludedFolderIDs
+        _ = limit
+        return []
+    }
 }
 
 /// Low-priority, size-bounded body fetch and FTS indexing seam used by
