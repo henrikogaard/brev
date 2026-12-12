@@ -2023,6 +2023,7 @@ public struct BrevMailRootView: View {
             }
             return fallbackBackend
         }
+        let anchorHeader = navigation.selectedHeader ?? navigation.assistantAnchorHeader
         return AssistantDestinationView(
             sourceID: resolvedSource,
             aiBackend: resolvedAIBackend,
@@ -2039,10 +2040,10 @@ public struct BrevMailRootView: View {
             activeContext: MailboxAgentActiveContext(
                 accountID: resolvedSource?.accountID,
                 sourceID: resolvedSource,
-                selectedMessageID: navigation.selectedHeader?.id,
-                selectedThreadID: navigation.selectedHeader?.threadID,
-                selectedSenderName: navigation.selectedHeader?.from.name,
-                selectedSenderEmail: navigation.selectedHeader?.from.email,
+                selectedMessageID: anchorHeader?.id,
+                selectedThreadID: anchorHeader?.threadID,
+                selectedSenderName: anchorHeader?.from.name,
+                selectedSenderEmail: anchorHeader?.from.email,
                 selectedFolderID: selectedFolder?.id,
                 selectedFolderName: selectedFolder?.name
             ),

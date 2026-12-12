@@ -63,6 +63,7 @@ final class MailboxChatController: ObservableObject {
     private var activeContext: MailboxAgentActiveContext
     private var undoQueue: UndoQueue?
     private var agentHistory: [AIAgentMessage] = []
+    private var pendingApprovalToolCall: AIToolCall?
     private let maxMessages: Int
     private let maxBytes: Int
     private var inFlightTask: Task<MailboxChatTurnKind?, Never>?
@@ -159,7 +160,12 @@ final class MailboxChatController: ObservableObject {
            let toolRuntime,
            let aiBackend,
            aiBackend.capabilities.contains(.toolCalling)
+           || aiBackend.capabilities.contains(.streaming)
            || MailboxAgentCleanupIntentParser.parse(userText: message, activeContext: activeContext) != nil {
+            resolvePendingApprovalToolCallIfNeeded(
+                resultText: "User moved on without approving the pending action.",
+                isError: false
+            )
             await sendWithAgentRunner(message: message, aiBackend: aiBackend, toolRuntime: toolRuntime)
             return
         }
@@ -558,6 +564,7 @@ final class MailboxChatController: ObservableObject {
                 )
                 removeStreamingPlaceholders()
                 agentHistory = outcome.updatedHistory
+                pendingApprovalToolCall = outcome.pendingApprovalToolCall
                 for saved in outcome.savedMemoryEntries {
                     turns.append(.memorySaved(saved, providerLabel: providerLabel))
                 }
@@ -674,8 +681,19 @@ final class MailboxChatController: ObservableObject {
             if let blocked = outcome.blockedSenderEmail {
                 summary += " " + String(localized: "Blocked \(blocked).", bundle: .module)
             }
+            if !outcome.warnings.isEmpty {
+                summary += " " + outcome.warnings.joined(separator: " ")
+            }
+            resolvePendingApprovalToolCallIfNeeded(
+                resultText: "User approved cleanup. \(summary)",
+                isError: outcome.failedCount > 0
+            )
             turns.append(.clarification(text: summary, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
         } catch {
+            resolvePendingApprovalToolCallIfNeeded(
+                resultText: "Cleanup failed: \(error.localizedDescription)",
+                isError: true
+            )
             turns.append(.error(
                 text: error.localizedDescription,
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
@@ -689,6 +707,10 @@ final class MailboxChatController: ObservableObject {
             if case .cleanupReview(let plan, _) = turn { return plan.id == id }
             return false
         }
+        resolvePendingApprovalToolCallIfNeeded(
+            resultText: "User declined the proposed cleanup action.",
+            isError: false
+        )
     }
 
     /// Explicitly approves and persists a memory update proposed after untrusted content was read.
@@ -706,8 +728,16 @@ final class MailboxChatController: ObservableObject {
                 if case .memoryReview(let candidate, _) = turn { return candidate.id == proposal.id }
                 return false
             }
+            resolvePendingApprovalToolCallIfNeeded(
+                resultText: "User approved and saved memory fact: \(entry.fact)",
+                isError: false
+            )
             turns.append(.memorySaved(entry, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
         } catch {
+            resolvePendingApprovalToolCallIfNeeded(
+                resultText: "Saving memory failed: \(error.localizedDescription)",
+                isError: true
+            )
             turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
         }
     }
@@ -718,6 +748,10 @@ final class MailboxChatController: ObservableObject {
             if case .memoryReview(let candidate, _) = turn { return candidate.id == id }
             return false
         }
+        resolvePendingApprovalToolCallIfNeeded(
+            resultText: "User declined saving the proposed memory fact.",
+            isError: false
+        )
     }
 
     /// Undoes a previously saved memory pill.
@@ -758,11 +792,19 @@ final class MailboxChatController: ObservableObject {
                 if case .draftReview(let candidate, _) = turn { return candidate.id == proposal.id }
                 return false
             }
+            resolvePendingApprovalToolCallIfNeeded(
+                resultText: "User approved and saved draft '\(proposal.subject)' to Drafts.",
+                isError: false
+            )
             turns.append(.clarification(
                 text: String(localized: "Saved draft “\(proposal.subject)” to Drafts for your review.", bundle: .module),
                 providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
             ))
         } catch {
+            resolvePendingApprovalToolCallIfNeeded(
+                resultText: "Saving draft failed: \(error.localizedDescription)",
+                isError: true
+            )
             turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
         }
     }
@@ -773,6 +815,21 @@ final class MailboxChatController: ObservableObject {
             if case .draftReview(let candidate, _) = turn { return candidate.id == id }
             return false
         }
+        resolvePendingApprovalToolCallIfNeeded(
+            resultText: "User declined saving the proposed draft.",
+            isError: false
+        )
+    }
+
+    private func resolvePendingApprovalToolCallIfNeeded(resultText: String, isError: Bool) {
+        guard let pending = pendingApprovalToolCall else { return }
+        pendingApprovalToolCall = nil
+        agentHistory = MailboxAgentRunner.resolvingPendingToolCall(
+            pending,
+            in: agentHistory,
+            resultText: resultText,
+            isError: isError
+        )
     }
 
     private var isScopeReadyForAnswers: Bool {

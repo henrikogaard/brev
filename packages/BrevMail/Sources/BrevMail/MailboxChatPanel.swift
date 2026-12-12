@@ -927,7 +927,10 @@ struct MailboxChatPanel: View {
             aiBackendIdentifier: aiBackend?.identifier,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
-            actionSourceScope: actionSourceScope
+            actionSourceScope: actionSourceScope,
+            selectedMessageID: activeContext?.selectedMessageID,
+            selectedThreadID: activeContext?.selectedThreadID,
+            selectedSenderEmail: activeContext?.selectedSenderEmail
         )
     }
 
@@ -1039,7 +1042,10 @@ struct MailboxChatPanel: View {
         aiBackendIdentifier: String?,
         actionFolders: [Folder],
         focusedFolder: Folder?,
-        actionSourceScope: MailboxActionAgentSourceScope
+        actionSourceScope: MailboxActionAgentSourceScope,
+        selectedMessageID: String? = nil,
+        selectedThreadID: String? = nil,
+        selectedSenderEmail: String? = nil
     ) -> String {
         return [
             selectedChipKind.rawValue,
@@ -1047,6 +1053,9 @@ struct MailboxChatPanel: View {
             sourceID?.accountID ?? "no-account",
             sourceID?.mailboxID ?? "no-mailbox",
             aiBackendIdentifier ?? "no-ai",
+            selectedMessageID ?? "no-msg",
+            selectedThreadID ?? "no-thread",
+            selectedSenderEmail ?? "no-sender",
             actionFolders
                 .map { "\($0.id):\($0.name):\(String(describing: $0.role))" }
                 .joined(separator: ","),

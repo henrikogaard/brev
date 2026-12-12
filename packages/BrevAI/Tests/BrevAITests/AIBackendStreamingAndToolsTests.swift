@@ -215,7 +215,7 @@ struct AIBackendStreamingAndToolsTests {
         let sse = """
         data: {"candidates":[{"content":{"parts":[{"text":"Looking up mail."}]}}]}
 
-        data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"search_messages","args":{"query":"receipt"}}}]}}],"usageMetadata":{"promptTokenCount":30,"candidatesTokenCount":10}}
+        data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"search_messages","args":{"query":"receipt"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":30,"candidatesTokenCount":10}}
 
         """
 
@@ -249,6 +249,93 @@ struct AIBackendStreamingAndToolsTests {
         #expect(toolCalls.first?.argumentsJSON.contains("receipt") == true)
         #expect(capture.lastRequest?.value(forHTTPHeaderField: "x-goog-api-key") == "gemini-secret-key")
         #expect(capture.lastRequest?.url?.absoluteString.contains("gemini-secret-key") == false)
+    }
+
+    @Test("streaming adapters reject truncated EOF, malformed tool JSON, and HTTP-200 in-stream error frames")
+    func streamingAdaptersRejectIncompleteAndErrorStreams() async {
+        // 1. OpenAI-compatible: truncated tool call JSON without [DONE]/finish_reason -> throws.
+        let truncatedOpenAI = """
+        data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"search_messages","arguments":"{\\"query\\":"}}]}}]}
+
+        """
+        let openAIBackend = OpenAICompatibleBackend(
+            providerName: "OpenAI",
+            baseURL: URL(string: "https://api.openai.com/v1")!,
+            apiKey: "sk-secret-key",
+            modelID: "gpt-4o",
+            urlSession: Self.makeMockSession(body: truncatedOpenAI)
+        )
+        await #expect(throws: AIBackendError.self) {
+            for try await _ in openAIBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [Self.sampleTool])) {}
+        }
+
+        // 2. OpenAI-compatible: HTTP 200 in-stream error redacts API key and throws serverError.
+        let errorOpenAI = """
+        data: {"error":{"message":"Quota exceeded for sk-secret-key"}}
+
+        """
+        let openAIErrorBackend = OpenAICompatibleBackend(
+            providerName: "OpenAI",
+            baseURL: URL(string: "https://api.openai.com/v1")!,
+            apiKey: "sk-secret-key",
+            modelID: "gpt-4o",
+            urlSession: Self.makeMockSession(body: errorOpenAI)
+        )
+        do {
+            for try await _ in openAIErrorBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
+            Issue.record("Expected serverError for HTTP 200 in-stream error")
+        } catch AIBackendError.serverError(_, let message) {
+            #expect(!message.contains("sk-secret-key"))
+            #expect(message.contains("[REDACTED]"))
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        // 3. OpenAI Responses: response.failed and premature EOF -> throw.
+        let failedResponses = """
+        event: response.failed
+        data: {"type":"response.failed","response":{"error":{"message":"Upstream failure"}}}
+
+        """
+        let responsesBackend = OpenAIResponsesBackend(
+            providerName: "OpenAI",
+            baseURL: URL(string: "https://api.openai.com/v1")!,
+            apiKey: "sk-resp",
+            modelID: "gpt-5",
+            urlSession: Self.makeMockSession(body: failedResponses)
+        )
+        await #expect(throws: AIBackendError.self) {
+            for try await _ in responsesBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
+        }
+
+        // 4. Anthropic: premature EOF before message_stop -> throws.
+        let truncatedAnthropic = """
+        event: content_block_delta
+        data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Partial"}}
+
+        """
+        let anthropicBackend = AnthropicMessagesBackend(
+            apiKey: "sk-ant",
+            modelID: "claude-sonnet-4-5",
+            urlSession: Self.makeMockSession(body: truncatedAnthropic)
+        )
+        await #expect(throws: AIBackendError.self) {
+            for try await _ in anthropicBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
+        }
+
+        // 5. Gemini: SAFETY finishReason and premature EOF -> throw.
+        let safetyGemini = """
+        data: {"candidates":[{"content":{"parts":[{"text":"..."}]},"finishReason":"SAFETY"}]}
+
+        """
+        let geminiBackend = GeminiGenerateContentBackend(
+            apiKey: "gem-key",
+            modelID: "gemini-2.5-flash",
+            urlSession: Self.makeMockSession(body: safetyGemini)
+        )
+        await #expect(throws: AIBackendError.contentFiltered) {
+            for try await _ in geminiBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
+        }
     }
 
     @Test("default AIBackend.streamTurn synthesizes textDelta + completed for non-streaming backends")

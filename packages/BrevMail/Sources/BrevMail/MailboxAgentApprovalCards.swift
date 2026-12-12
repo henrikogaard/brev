@@ -316,12 +316,17 @@ struct MailboxAgentMemorySavedPill: View {
 /// Inline draft review card; saving stores a Draft for manual review in Brev and never sends mail.
 struct MailboxAgentDraftReviewCard: View {
     @Environment(\.brevTheme) private var theme
+    @State private var isBodyExpanded = false
 
     let proposal: MailboxAgentDraftProposal
     let providerLabel: String
     let isSaving: Bool
     let onSave: () -> Void
     let onCancel: () -> Void
+
+    private var needsExpansionToggle: Bool {
+        proposal.bodyText.count > 420 || proposal.bodyText.split(separator: "\n", omittingEmptySubsequences: false).count > 8
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
@@ -339,9 +344,44 @@ struct MailboxAgentDraftReviewCard: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: "To: \(proposal.to.joined(separator: ", "))")
+                if let accountLabel = proposal.accountLabel, !accountLabel.isEmpty {
+                    Text(
+                        String(
+                            format: String(localized: "Account: %@", bundle: .module),
+                            accountLabel
+                        )
+                    )
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
+                }
+                Text(
+                    String(
+                        format: String(localized: "To: %@", bundle: .module),
+                        proposal.to.joined(separator: ", ")
+                    )
+                )
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+                if !proposal.cc.isEmpty {
+                    Text(
+                        String(
+                            format: String(localized: "Cc: %@", bundle: .module),
+                            proposal.cc.joined(separator: ", ")
+                        )
+                    )
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                }
+                if !proposal.bcc.isEmpty {
+                    Text(
+                        String(
+                            format: String(localized: "Bcc: %@", bundle: .module),
+                            proposal.bcc.joined(separator: ", ")
+                        )
+                    )
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                }
                 Text(verbatim: proposal.subject)
                     .brevFont(.callout)
                     .fontWeight(.semibold)
@@ -349,9 +389,24 @@ struct MailboxAgentDraftReviewCard: View {
                 Text(verbatim: proposal.bodyText)
                     .brevFont(.callout)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(8)
+                    .lineLimit(isBodyExpanded ? nil : 8)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
+                if needsExpansionToggle {
+                    Button {
+                        isBodyExpanded.toggle()
+                    } label: {
+                        Text(
+                            isBodyExpanded
+                                ? String(localized: "Show less", bundle: .module)
+                                : String(localized: "Show full draft", bundle: .module)
+                        )
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.accent.color)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                }
             }
 
             Text("Saves to Drafts for your review — never sends automatically.", bundle: .module)

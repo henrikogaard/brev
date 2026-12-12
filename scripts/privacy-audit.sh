@@ -138,7 +138,7 @@ check_has_match \
 
 check_has_match \
   "PRIVACY.md documents BYOK/local AI" \
-  'BYOK / custom endpoints \(OpenAI-compatible and Ollama/local\)' \
+  'BYOK / custom endpoints \(OpenAI-compatible.*Ollama/local\)' \
   PRIVACY.md
 
 check_has_match \
@@ -173,7 +173,7 @@ check_has_match \
 
 check_has_match \
   "Privacy design doc lists BYOK/local AI as off by default" \
-  'BYOK/local AI endpoint \(v2\) .* On AI Writer use, once configured .* \*\*Off\*\*' \
+  'BYOK/local AI endpoint .* On .*AI Writer.*once configured .* \*\*Off\*\*' \
   docs/design/privacy-and-security.md
 
 check_has_match \

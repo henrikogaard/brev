@@ -449,31 +449,40 @@ enum AIShortcutPromptText {
     /// (unlike `AsyncBytes.lines` which omits empty lines on some Foundation builds).
     static func readSSEFrames(
         from bytes: URLSession.AsyncBytes,
-        onFrame: (AISSEEventParser.Frame) -> Void
+        onFrame: (AISSEEventParser.Frame) throws -> Void
     ) async throws {
         var parser = AISSEEventParser()
         var lineBuffer: [UInt8] = []
         lineBuffer.reserveCapacity(1024)
         for try await byte in bytes {
+            try Task.checkCancellation()
             if byte == 0x0A { // '\n'
                 let line = String(decoding: lineBuffer, as: UTF8.self)
                 lineBuffer.removeAll(keepingCapacity: true)
                 if let frame = parser.feedLine(line) {
-                    onFrame(frame)
+                    try onFrame(frame)
                 }
             } else {
                 lineBuffer.append(byte)
             }
         }
+        try Task.checkCancellation()
         if !lineBuffer.isEmpty {
             let line = String(decoding: lineBuffer, as: UTF8.self)
             if let frame = parser.feedLine(line) {
-                onFrame(frame)
+                try onFrame(frame)
             }
         }
         if let trailing = parser.flush() {
-            onFrame(trailing)
+            try onFrame(trailing)
         }
+    }
+
+    /// Validates that a streamed tool-call arguments string is a complete JSON object (`{...}`).
+    static func isValidJSONObjectString(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return false }
+        return (try? JSONSerialization.jsonObject(with: data)) is [String: Any]
     }
 }
 
