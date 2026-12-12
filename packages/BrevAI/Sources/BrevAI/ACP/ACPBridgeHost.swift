@@ -26,6 +26,7 @@ public actor ACPBridgeHost {
 
     private var listenFD: Int32 = -1
     private var acceptQueue: DispatchQueue?
+    private let writeQueue = DispatchQueue(label: "eu.brevmail.acp-bridge-write", qos: .userInitiated)
     private var activeClientFD: Int32 = -1
     private var clientConsumerTask: Task<Void, Never>?
     private var nextControlID = 1
@@ -178,7 +179,7 @@ public actor ACPBridgeHost {
                 "line": lineString,
             ],
         ]
-        try writeFrame(envelope)
+        try await writeFrameOffActor(envelope)
     }
 
     /// Runs a local downloaded GGUF model via Homebrew `llama-cli` on the unsandboxed bridge.
@@ -312,15 +313,20 @@ public actor ACPBridgeHost {
         }
     }
 
-    private func failPendingControl(id: Int, error: Error) {
+    private func failPendingControl(id: Int, error: Error, disconnectIfStalled: Bool = false) {
         controlTimeoutTasks.removeValue(forKey: id)?.cancel()
-        guard let continuation = pendingControlCalls.removeValue(forKey: id) else { return }
-        continuation.resume(throwing: error)
+        if let continuation = pendingControlCalls.removeValue(forKey: id) {
+            continuation.resume(throwing: error)
+        }
+        if disconnectIfStalled {
+            disconnectCurrentBridge()
+        }
     }
 
     private func sendControlRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
         try Task.checkCancellation()
-        guard activeClientFD >= 0 else {
+        let fd = activeClientFD
+        guard fd >= 0 else {
             throw ACPError.bridgeNotConnected
         }
         let id = nextControlID
@@ -331,7 +337,13 @@ public actor ACPBridgeHost {
             "method": method,
             "params": params,
         ]
+        var encoded = try JSONSerialization.data(withJSONObject: frame)
+        encoded.append(0x0A)
+        let payload = encoded
         let timeoutNanos = controlTimeoutNanoseconds
+        let writeTimeoutMs = Self.pollTimeoutMilliseconds(from: timeoutNanos)
+        let queue = writeQueue
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 pendingControlCalls[id] = continuation
@@ -344,14 +356,24 @@ public actor ACPBridgeHost {
                             error: ACPError.remoteError(
                                 code: -32008,
                                 message: "Bridge control request '\(method)' timed out"
-                            )
+                            ),
+                            disconnectIfStalled: true
                         )
                     }
                 }
-                do {
-                    try writeFrame(frame)
-                } catch {
-                    failPendingControl(id: id, error: error)
+                // Perform bounded non-blocking socket writes off the actor so a stalled peer
+                // can never block timeout or cancellation handlers from executing.
+                queue.async { [weak self] in
+                    let ok = Self.writeDataNonBlocking(payload, to: fd, timeoutMilliseconds: writeTimeoutMs)
+                    if !ok {
+                        Task {
+                            await self?.failPendingControl(
+                                id: id,
+                                error: ACPError.bridgeNotConnected,
+                                disconnectIfStalled: true
+                            )
+                        }
+                    }
                 }
             }
         } onCancel: {
@@ -361,23 +383,68 @@ public actor ACPBridgeHost {
         }
     }
 
-    private func writeFrame(_ frame: [String: Any]) throws {
-        guard activeClientFD >= 0 else { throw ACPError.bridgeNotConnected }
+    private func writeFrameOffActor(_ frame: [String: Any]) async throws {
+        let fd = activeClientFD
+        guard fd >= 0 else { throw ACPError.bridgeNotConnected }
         var data = try JSONSerialization.data(withJSONObject: frame)
         data.append(0x0A)
-        let fd = activeClientFD
-        let ok = data.withUnsafeBytes { rawPtr -> Bool in
+        let payload = data
+        let timeoutMs = Self.pollTimeoutMilliseconds(from: controlTimeoutNanoseconds)
+        let queue = writeQueue
+        let ok: Bool = await withCheckedContinuation { continuation in
+            queue.async {
+                let wrote = Self.writeDataNonBlocking(payload, to: fd, timeoutMilliseconds: timeoutMs)
+                continuation.resume(returning: wrote)
+            }
+        }
+        if !ok {
+            disconnectCurrentBridge()
+            throw ACPError.bridgeNotConnected
+        }
+    }
+
+    private nonisolated static func pollTimeoutMilliseconds(from nanoseconds: UInt64) -> Int32 {
+        guard nanoseconds > 0 else { return 5000 }
+        let ms = max(UInt64(50), min(nanoseconds / 1_000_000, UInt64(Int32.max)))
+        return Int32(ms)
+    }
+
+    private nonisolated static func writeDataNonBlocking(
+        _ data: Data,
+        to fd: Int32,
+        timeoutMilliseconds: Int32
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(TimeInterval(timeoutMilliseconds) / 1000.0)
+        return data.withUnsafeBytes { rawPtr -> Bool in
             guard let base = rawPtr.baseAddress else { return false }
             var writtenTotal = 0
             while writtenTotal < data.count {
-                let n = write(fd, base.advanced(by: writtenTotal), data.count - writtenTotal)
-                if n <= 0 { return false }
-                writtenTotal += n
+                if deadline.timeIntervalSinceNow <= 0 {
+                    return false
+                }
+                let remainingMs = Int32(max(1, min(Double(Int32.max), deadline.timeIntervalSinceNow * 1000.0)))
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let ready = Darwin.poll(&pfd, 1, remainingMs)
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                if ready == 0 {
+                    return false
+                }
+                if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                    return false
+                }
+                let sent = Darwin.send(fd, base.advanced(by: writtenTotal), data.count - writtenTotal, MSG_DONTWAIT)
+                if sent > 0 {
+                    writtenTotal += sent
+                } else if sent < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK {
+                    continue
+                } else {
+                    return false
+                }
             }
             return true
-        }
-        if !ok {
-            throw ACPError.bridgeNotConnected
         }
     }
 

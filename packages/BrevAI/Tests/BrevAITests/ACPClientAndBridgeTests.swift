@@ -435,7 +435,20 @@ struct ACPClientAndBridgeTests {
             try await Task.sleep(for: .milliseconds(10))
         }
 
-        // Stalled bridge (never replies to detectAgents) must fail cleanly on timeout rather than hanging forever.
+        // Send bridge/hello first and verify FIFO processing before testing stalled timeout teardown.
+        let helloLine =
+            #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"2.0.0","bridgePID":5678,"protocolVersion":1}}"# +
+            "\n"
+        _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
+            write(fd, ptr.baseAddress, helloLine.utf8.count)
+        }
+        for _ in 0 ..< 25 {
+            if await host.connectedBridgeHello?.bridgePID == 5678 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await host.connectedBridgeHello?.bridgePID == 5678)
+
+        // Stalled bridge (never replies to detectAgents) must fail cleanly on timeout and terminate the stalled peer.
         do {
             _ = try await host.detectAgents()
             Issue.record("Expected timeout error from stalled bridge")
@@ -448,23 +461,197 @@ struct ACPClientAndBridgeTests {
             #expect(code == -32008)
             #expect(msg.contains("timed out"))
         }
-
-        // Send a burst of frames followed immediately by EOF; verify bridge/hello is processed before disconnect.
-        let helloLine =
-            #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"2.0.0","bridgePID":5678,"protocolVersion":1}}"# +
-            "\n"
-        _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd, ptr.baseAddress, helloLine.utf8.count)
-        }
-        for _ in 0 ..< 25 {
-            if await host.connectedBridgeHello?.bridgePID == 5678 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await host.connectedBridgeHello?.bridgePID == 5678)
+        #expect(await host.isBridgeConnected == false)
         close(fd)
         await host.stop()
     }
     #endif
+
+    @Test("cancelled ACP prompt drains trailing updates or replaces session so the next prompt is never contaminated")
+    func cancelledPromptDrainsAndNeverContaminatesNextPrompt() async throws {
+        // Case 1: Subprocess sends trailing stale chunks after cancel, then terminal response -> drained cleanly!
+        let drainingTransport = CancelContaminationTransport(mode: .drainWithTrailingChunk)
+        let drainingClient = ACPClient(transport: drainingTransport, cancelDrainTimeoutNanoseconds: 1_000_000_000)
+        let drainingBackend = ACPAgentBackend(
+            identifier: "acp-cancel-drain",
+            displayName: "Draining ACP",
+            client: drainingClient,
+            sessionCWD: "/tmp/scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+        )
+
+        let cancelledTask = Task {
+            for try await _ in drainingBackend.streamTurn(AIAgentTurnRequest(messages: [.user("First turn")])) {}
+        }
+        await drainingTransport.waitUntilFirstPromptStarted()
+        cancelledTask.cancel()
+        _ = await cancelledTask.result
+
+        var secondReply = ""
+        for try await event in drainingBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Second turn")])) {
+            if case .textDelta(let chunk) = event {
+                secondReply += chunk
+            }
+        }
+        #expect(secondReply == "CLEAN-SECOND-REPLY")
+        #expect(!secondReply.contains("STALE"))
+        await drainingClient.close()
+
+        // Case 2: Subprocess ignores session/cancel beyond drain timeout -> session is tainted and replaced!
+        let hungTransport = CancelContaminationTransport(mode: .ignoreCancel)
+        let hungClient = ACPClient(transport: hungTransport, cancelDrainTimeoutNanoseconds: 120_000_000)
+        let hungBackend = ACPAgentBackend(
+            identifier: "acp-cancel-hung",
+            displayName: "Hung ACP",
+            client: hungClient,
+            sessionCWD: "/tmp/scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+        )
+
+        let hungTask = Task {
+            for try await _ in hungBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hung turn")])) {}
+        }
+        await hungTransport.waitUntilFirstPromptStarted()
+        hungTask.cancel()
+        _ = await hungTask.result
+
+        var freshReply = ""
+        for try await event in hungBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Fresh turn")])) {
+            if case .textDelta(let chunk) = event {
+                freshReply += chunk
+            }
+        }
+        #expect(freshReply == "CLEAN-SECOND-REPLY")
+        #expect(hungTransport.sessionCreationCount == 2)
+        await hungClient.close()
+    }
+}
+
+private final class CancelContaminationTransport: ACPTransport, @unchecked Sendable {
+    enum Mode {
+        case drainWithTrailingChunk
+        case ignoreCancel
+    }
+
+    private let mode: Mode
+    private let lock = NSLock()
+    private var continuation: AsyncStream<Data>.Continuation?
+    private let stream: AsyncStream<Data>
+    private var firstPromptID: Any?
+    private var firstPromptStarted = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var sessionCounter = 0
+    private var promptCounter = 0
+
+    var sessionCreationCount: Int {
+        lock.withLock { sessionCounter }
+    }
+
+    init(mode: Mode) {
+        self.mode = mode
+        var captured: AsyncStream<Data>.Continuation?
+        stream = AsyncStream<Data> { continuation in
+            captured = continuation
+        }
+        continuation = captured
+    }
+
+    func waitUntilFirstPromptStarted() async {
+        await withCheckedContinuation { waiter in
+            let alreadyStarted = lock.withLock { () -> Bool in
+                if firstPromptStarted { return true }
+                startWaiters.append(waiter)
+                return false
+            }
+            if alreadyStarted {
+                waiter.resume()
+            }
+        }
+    }
+
+    func sendLine(_ data: Data) async throws {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let method = obj["method"] as? String
+        else { return }
+        let id = obj["id"]
+        switch method {
+        case "initialize":
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["protocolVersion": 1]])
+        case "session/new":
+            let sessNum = lock.withLock { () -> Int in
+                sessionCounter += 1
+                return sessionCounter
+            }
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["sessionId": "sess-\(sessNum)"]])
+        case "session/prompt":
+            let (turn, waiters) = lock.withLock { () -> (Int, [CheckedContinuation<Void, Never>]) in
+                promptCounter += 1
+                if promptCounter == 1 {
+                    firstPromptID = id
+                    firstPromptStarted = true
+                    let pending = startWaiters
+                    startWaiters.removeAll()
+                    return (1, pending)
+                }
+                return (promptCounter, [])
+            }
+            for waiter in waiters {
+                waiter.resume()
+            }
+            if turn == 1 {
+                // Hold prompt 1 open until cancelled (or ignored in .ignoreCancel mode).
+                return
+            }
+            let targetSession = ((obj["params"] as? [String: Any])?["sessionId"] as? String) ?? "sess-1"
+            emit([
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": [
+                    "sessionId": targetSession,
+                    "update": [
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": ["type": "text", "text": "CLEAN-SECOND-REPLY"],
+                    ],
+                ],
+            ])
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["stopReason": "end_turn"]])
+        case "session/cancel":
+            guard mode == .drainWithTrailingChunk else { return }
+            let targetSession = ((obj["params"] as? [String: Any])?["sessionId"] as? String) ?? "sess-1"
+            let pendingID = lock.withLock { firstPromptID }
+            // Emit trailing stale chunk AFTER cancel, then acknowledge cancel with terminal prompt response.
+            try? await Task.sleep(for: .milliseconds(30))
+            emit([
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": [
+                    "sessionId": targetSession,
+                    "update": [
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": ["type": "text", "text": "STALE-CHUNK-FROM-CANCELLED-TURN"],
+                    ],
+                ],
+            ])
+            if let pendingID {
+                emit(["jsonrpc": "2.0", "id": pendingID, "result": ["stopReason": "cancelled"]])
+            }
+        default:
+            break
+        }
+    }
+
+    func incomingLines() -> AsyncStream<Data> {
+        stream
+    }
+
+    func close() async {
+        continuation?.finish()
+    }
+
+    private func emit(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        continuation?.yield(data)
+    }
 }
 
 private final class SerializedConcurrencyTransport: ACPTransport, @unchecked Sendable {

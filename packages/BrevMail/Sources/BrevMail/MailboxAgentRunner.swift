@@ -243,7 +243,7 @@ public final class MailboxAgentRunner {
 
     private let toolRuntime: MailboxToolRuntime
     private let memoryStore: AgentMemoryStore
-    private let externalMemorySharingAllowed: @Sendable () -> Bool
+    private let externalAccessSettingsProvider: @Sendable () -> AgentAccessSettings
     private let maxToolRounds: Int
     private let now: @Sendable () -> Date
 
@@ -251,15 +251,15 @@ public final class MailboxAgentRunner {
     public init(
         toolRuntime: MailboxToolRuntime,
         memoryStore: AgentMemoryStore = .shared,
-        externalMemorySharingAllowed: @escaping @Sendable () -> Bool = {
-            AgentAccessSettings.load(from: .standard).allowAgentMemoryRead
+        externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
+            AgentAccessSettings.load(from: .standard)
         },
         maxToolRounds: Int = MailboxAgentRunner.defaultMaxToolRounds,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.toolRuntime = toolRuntime
         self.memoryStore = memoryStore
-        self.externalMemorySharingAllowed = externalMemorySharingAllowed
+        self.externalAccessSettingsProvider = externalAccessSettingsProvider
         self.maxToolRounds = max(1, maxToolRounds)
         self.now = now
     }
@@ -317,12 +317,25 @@ public final class MailboxAgentRunner {
         }
 
         let isExternalAgentSession = aiBackend.capabilities.contains(.externalAgentSession)
-        let shouldInjectMemory = !isExternalAgentSession || externalMemorySharingAllowed()
+        let externalSettings = isExternalAgentSession ? externalAccessSettingsProvider() : nil
+        let externalAccountConsented: Bool = if let externalSettings {
+            externalSettings.isEnabled
+                && (boundAccountID.map { externalSettings.isAccountEnabled($0) } ?? false)
+        } else {
+            false
+        }
+        let shouldInjectMemory = !isExternalAgentSession
+            || (externalAccountConsented && (externalSettings?.canReadAgentMemory ?? false))
         let memorySummary = await shouldInjectMemory
             ? ((try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? "")
             : ""
+        // Never leak selected sender, message, folder, or account metadata into an external ACP prompt
+        // unless Agent Access is enabled and the active account is explicitly opted in.
+        let promptContext = (isExternalAgentSession && !externalAccountConsented)
+            ? MailboxAgentActiveContext()
+            : activeContext
         let systemPrompt = Self.buildSystemPrompt(
-            activeContext: activeContext,
+            activeContext: promptContext,
             memorySummary: memorySummary,
             now: now()
         )

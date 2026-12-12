@@ -14,6 +14,7 @@ import BrevAI
 import BrevBackend
 import BrevCalendar
 @testable import BrevMail
+import BrevSettings
 import Foundation
 import Testing
 
@@ -1101,50 +1102,100 @@ struct MailboxAgentRunnerTests {
         #expect(toolErrors.allSatisfy { $0.isError })
     }
 
-    @Test("external ACP session omits Agent Memory unless externalMemorySharingAllowed opt-in is true")
+    @Test("external ACP session enforces effective master, account, and memory consent and scrubs metadata when denied")
     func externalAgentSessionRespectsMemorySharingOptIn() async throws {
         let (_, runtime, memoryStore) = makeFixture()
         _ = try await memoryStore.remember("Private preference: always cc finance@ogard.no", category: .triageAndRules)
 
-        let externalDeniedAI = RecordingExternalSessionAIBackend()
-        let deniedRunner = MailboxAgentRunner(
+        let richContext = MailboxAgentActiveContext(
+            accountID: "acct-main",
+            sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
+            selectedMessageID: "msg-contract",
+            selectedSenderName: "Ingrid",
+            selectedSenderEmail: "ingrid@partner.example"
+        )
+
+        // 1. Raw allowAgentMemoryRead=true but master isEnabled=false -> MUST omit memory AND selected sender metadata!
+        let masterDisabledAI = RecordingExternalSessionAIBackend()
+        let masterDisabledRunner = MailboxAgentRunner(
             toolRuntime: runtime,
             memoryStore: memoryStore,
-            externalMemorySharingAllowed: { false },
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: false,
+                    enabledAccountIDs: ["acct-main"],
+                    allowAgentMemoryRead: true
+                )
+            },
             now: { [baseDate] in baseDate }
         )
-        _ = try await deniedRunner.runTurn(
+        _ = try await masterDisabledRunner.runTurn(
             userText: "Check my schedule",
             history: [],
-            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
-            aiBackend: externalDeniedAI
+            activeContext: richContext,
+            aiBackend: masterDisabledAI
         )
-        let deniedRequests = await externalDeniedAI.recordedRequests
-        let deniedPrompt = deniedRequests[0].messages.compactMap { msg -> String? in
+        let masterDisabledPrompt = await (masterDisabledAI.recordedRequests)[0].messages.compactMap { msg -> String? in
             if case .system(let text) = msg { return text }
             return nil
         }.joined(separator: "\n")
-        #expect(!deniedPrompt.contains("finance@ogard.no"))
+        #expect(!masterDisabledPrompt.contains("finance@ogard.no"))
+        #expect(!masterDisabledPrompt.contains("ingrid@partner.example"))
+        #expect(!masterDisabledPrompt.contains("msg-contract"))
 
+        // 2. Master enabled + memory enabled, but acct-main is NOT opted in -> MUST omit memory AND metadata!
+        let acctDeniedAI = RecordingExternalSessionAIBackend()
+        let acctDeniedRunner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-other"],
+                    allowAgentMemoryRead: true
+                )
+            },
+            now: { [baseDate] in baseDate }
+        )
+        _ = try await acctDeniedRunner.runTurn(
+            userText: "Check my schedule",
+            history: [],
+            activeContext: richContext,
+            aiBackend: acctDeniedAI
+        )
+        let acctDeniedPrompt = await (acctDeniedAI.recordedRequests)[0].messages.compactMap { msg -> String? in
+            if case .system(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(!acctDeniedPrompt.contains("finance@ogard.no"))
+        #expect(!acctDeniedPrompt.contains("ingrid@partner.example"))
+
+        // 3. Master enabled + acct-main opted in + allowAgentMemoryRead=true -> injects memory and context.
         let externalAllowedAI = RecordingExternalSessionAIBackend()
         let allowedRunner = MailboxAgentRunner(
             toolRuntime: runtime,
             memoryStore: memoryStore,
-            externalMemorySharingAllowed: { true },
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-main"],
+                    allowAgentMemoryRead: true
+                )
+            },
             now: { [baseDate] in baseDate }
         )
         _ = try await allowedRunner.runTurn(
             userText: "Check my schedule",
             history: [],
-            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
+            activeContext: richContext,
             aiBackend: externalAllowedAI
         )
-        let allowedRequests = await externalAllowedAI.recordedRequests
-        let allowedPrompt = allowedRequests[0].messages.compactMap { msg -> String? in
+        let allowedPrompt = await (externalAllowedAI.recordedRequests)[0].messages.compactMap { msg -> String? in
             if case .system(let text) = msg { return text }
             return nil
         }.joined(separator: "\n")
         #expect(allowedPrompt.contains("finance@ogard.no"))
+        #expect(allowedPrompt.contains("ingrid@partner.example"))
     }
 }
 

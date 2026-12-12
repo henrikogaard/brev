@@ -33,21 +33,41 @@ public actor ACPClient {
     public static let protocolVersion = 1
 
     private let transport: any ACPTransport
+    private let cancelDrainTimeoutNanoseconds: UInt64
     private var nextRequestID = 1
     private var pendingResponses: [Int: CheckedContinuation<[String: Any], Error>] = [:]
+    private var drainingCancelledPromptIDs: Set<Int> = []
+    private var pendingPromptDrainWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
     private var isPromptInFlight = false
     private var promptWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
     private var activePromptToken: UUID?
+    private var activePromptSessionID: String?
     private var activeStreamContinuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
     private var activeSessionID: String?
+    private var taintedSessionIDs: Set<String> = []
+    private var isTransportClosed = false
     private var readerTask: Task<Void, Never>?
     private var initializedResult: ACPInitializeResult?
     /// Count of inbound permission/fs/terminal requests automatically denied fail-closed.
     public private(set) var deniedInboundRequestsCount = 0
 
     /// Creates an ACP client bound to `transport`.
-    public init(transport: any ACPTransport) {
+    public init(
+        transport: any ACPTransport,
+        cancelDrainTimeoutNanoseconds: UInt64 = 2_000_000_000
+    ) {
         self.transport = transport
+        self.cancelDrainTimeoutNanoseconds = cancelDrainTimeoutNanoseconds
+    }
+
+    /// Returns `true` while the underlying ACP transport has not closed.
+    public var isConnected: Bool {
+        !isTransportClosed
+    }
+
+    /// Returns `true` when `sessionID` is still valid and has not been tainted by an unacknowledged cancel timeout.
+    public func isSessionUsable(_ sessionID: String) -> Bool {
+        !isTransportClosed && !taintedSessionIDs.contains(sessionID)
     }
 
     deinit {
@@ -231,7 +251,15 @@ public actor ACPClient {
         guard let targetSessionID = sessionID ?? activeSessionID else {
             throw ACPError.sessionNotInitialized
         }
+        guard !taintedSessionIDs.contains(targetSessionID) else {
+            throw ACPError.sessionNotInitialized
+        }
+        activePromptSessionID = targetSessionID
         activeStreamContinuation = continuation
+        defer {
+            activeStreamContinuation = nil
+            activePromptSessionID = nil
+        }
 
         let params: [String: Any] = [
             "sessionId": targetSessionID,
@@ -242,13 +270,93 @@ public actor ACPClient {
                 ],
             ],
         ]
+
+        // Issue `session/prompt` with cancel-aware draining: if the caller cancels mid-turn,
+        // `markPromptCancelled` detaches the stream continuation immediately and wakes this task
+        // while keeping `drainingCancelledPromptIDs[id]` tracked. We send `session/cancel` and
+        // continue holding the prompt turn until the cancelled RPC's terminal JSON-RPC response
+        // arrives (or the drain timeout expires and taints the session for replacement).
+        let requestID = nextRequestID
+        nextRequestID += 1
         do {
-            _ = try await sendRequest(method: "session/prompt", params: params)
+            _ = try await sendPromptRequest(id: requestID, params: params)
             continuation.yield(.completed(usage: nil))
         } catch is CancellationError {
+            activeStreamContinuation = nil
             await sendCancelNotification(sessionID: targetSessionID)
+            let drained = await waitForCancelledPromptDrain(id: requestID)
+            if !drained {
+                taintedSessionIDs.insert(targetSessionID)
+                if activeSessionID == targetSessionID {
+                    activeSessionID = nil
+                }
+            }
             throw CancellationError()
         }
+    }
+
+    private func sendPromptRequest(id: Int, params: [String: Any]) async throws -> [String: Any] {
+        let frame: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": params,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: frame)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pendingResponses[id] = continuation
+                Task {
+                    do {
+                        try await transport.sendLine(data)
+                    } catch {
+                        self.failPending(id: id, error: error)
+                    }
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.markPromptCancelled(id: id)
+            }
+        }
+    }
+
+    private func markPromptCancelled(id: Int) {
+        activeStreamContinuation = nil
+        guard let continuation = pendingResponses.removeValue(forKey: id) else { return }
+        drainingCancelledPromptIDs.insert(id)
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func waitForCancelledPromptDrain(id: Int) async -> Bool {
+        guard drainingCancelledPromptIDs.contains(id) else {
+            return true
+        }
+        let timeoutNanos = cancelDrainTimeoutNanoseconds
+        // Await on an unstructured Task so the caller's already-cancelled task cannot abort the drain.
+        return await Task<Bool, Never> { [weak self] in
+            guard let self else { return false }
+            return await awaitDrainOrTimeout(id: id, timeoutNanos: timeoutNanos)
+        }.value
+    }
+
+    private func awaitDrainOrTimeout(id: Int, timeoutNanos: UInt64) async -> Bool {
+        guard drainingCancelledPromptIDs.contains(id) else {
+            return true
+        }
+        return await withCheckedContinuation { continuation in
+            pendingPromptDrainWaiters[id] = continuation
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: timeoutNanos)
+                await self?.finishDrainTimeout(id: id)
+            }
+        }
+    }
+
+    private func finishDrainTimeout(id: Int) {
+        drainingCancelledPromptIDs.remove(id)
+        guard let waiter = pendingPromptDrainWaiters.removeValue(forKey: id) else { return }
+        waiter.resume(returning: false)
     }
 
     private func sendCancelNotification(sessionID: String?) async {
@@ -309,10 +417,17 @@ public actor ACPClient {
     }
 
     private func failAllPending(_ error: Error) {
+        isTransportClosed = true
         let pending = pendingResponses
         pendingResponses.removeAll()
         for (_, continuation) in pending {
             continuation.resume(throwing: error)
+        }
+        drainingCancelledPromptIDs.removeAll()
+        let drainWaiters = pendingPromptDrainWaiters
+        pendingPromptDrainWaiters.removeAll()
+        for (_, waiter) in drainWaiters {
+            waiter.resume(returning: false)
         }
         let waiters = promptWaiters
         promptWaiters.removeAll()
@@ -332,6 +447,10 @@ public actor ACPClient {
 
         // 1. Response to one of our outbound client requests.
         if object["method"] == nil, let rawID = object["id"] as? Int {
+            if drainingCancelledPromptIDs.remove(rawID) != nil {
+                pendingPromptDrainWaiters.removeValue(forKey: rawID)?.resume(returning: true)
+                return
+            }
             guard let continuation = pendingResponses.removeValue(forKey: rawID) else { return }
             if let errorObj = object["error"] as? [String: Any] {
                 let code = (errorObj["code"] as? Int) ?? -32000
@@ -394,6 +513,11 @@ public actor ACPClient {
     }
 
     private func handleSessionUpdate(params: [String: Any]) {
+        if let incomingSessionID = params["sessionId"] as? String,
+           let activePromptSessionID,
+           incomingSessionID != activePromptSessionID {
+            return
+        }
         guard let continuation = activeStreamContinuation,
               let update = params["update"] as? [String: Any],
               let kind = update["sessionUpdate"] as? String
