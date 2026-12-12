@@ -4,6 +4,13 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Added the shared local mailbox agent tool runtime, calendar conflict analysis, and encrypted sandboxed Agent Memory (Slice 1 of the expanded mailbox agent harness):
+  - Added `CalendarConflictAnalyzer` in `BrevCalendar` to detect overlapping meetings, cross-calendar duplicate bookings, and incoming invite collisions alongside working-hours free-slot suggestions.
+  - Added encrypted, device-local `AgentMemoryStore` (`agent-memory.brv1`, `LocalStoreCipher` AES-256-GCM inside Brev's sandbox, excluded from backups and iCloud sync, disabled in mock/demo mode) with secret/OTP/IBAN/payment-card rejection, prompt-injection write guards after untrusted email reads, pause/forget/clear-all controls, expiry, and bounded prompt summaries.
+  - Added shared `MailboxToolRuntime` unifying cache-only Mail, Calendar/Tasks, Agent Memory, and built-in-only staged sender cleanup (with reversible `UndoQueue` spam/trash/archive moves + sender blocking, and `DELETE N` typed confirmation for permanent deletion) across the built-in assistant and macOS `LocalMCPBroker`.
+  - Extended macOS `LocalMCPBroker` with `get_cache_coverage`, `read_thread`, structured `search_messages` filters, and separate off-by-default device-local opt-in read-only scopes for Calendar & Tasks (`list_calendar_events`, `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and Agent Memory (`read_user_memory`), keeping them hidden from `tools/list` and fail-closed unless opted in.
+  - Redacted sign-in codes and verification links in `MailboxChatController` message headers and snippets before constructing mailbox chat prompts.
+
 - Search in Mac mail, Find, Move, Settings, attachments and the command palette now shares a field style. Settings keeps the selected category visible during search, avoids repeated names and keeps phone results above the search field.
 - Rules and Signatures have shorter guidance. Adding an account takes less space when only one provider route is available. Smart Views explain how to populate empty lists. Subscriptions and All Attachments use the available width. The Assistant avoids duplicate provider names and uses singular labels for a single message.
 - Reply and Quick Reply now follow a selected message within a conversation. Brev keeps unsent text with its intended recipient and warns if the selected message has no usable reply address. Narrow Mac windows show the inspector over the reader when requested and restore the wider layout when space permits.

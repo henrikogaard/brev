@@ -1,0 +1,1562 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevAI
+import BrevBackend
+import BrevCalendar
+import BrevSettings
+import Foundation
+
+/// Execution scope enforcing strict permission boundaries between Brev's built-in assistant
+/// and external MCP/ACP agents.
+public enum MailboxToolCallerScope: Equatable, Sendable {
+    /// First-party Assistant / Mailbox Chat inside Brev. `nil` account set allows all visible accounts.
+    case builtInAssistant(allowedAccountIDs: Set<String>? = nil)
+    /// External local MCP or ACP harness gated by device-local `AgentAccessSettings`.
+    case externalAgent(settings: AgentAccessSettings)
+}
+
+/// Errors returned by `MailboxToolRuntime` operations.
+public enum MailboxToolError: Error, LocalizedError, Equatable, Sendable {
+    case disabled(String)
+    case accountUnavailable
+    case scopeNotPermitted(String)
+    case invalidArgument(String)
+    case excludedFolder(String)
+    case messageNotFound
+    case bodyNotCached
+    case folderNotFound(String)
+    case confirmationRequired(expectedPhrase: String)
+    case operationFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .disabled(let message): message
+        case .accountUnavailable: String(localized: "Account not found.", bundle: .module)
+        case .scopeNotPermitted(let message): message
+        case .invalidArgument(let message): message
+        case .excludedFolder(let message): message
+        case .messageNotFound: String(localized: "Message not found in local cache.", bundle: .module)
+        case .bodyNotCached: String(localized: "Message body is not in Brev's local cache.", bundle: .module)
+        case .folderNotFound(let name): String(localized: "Folder not found: \(name)", bundle: .module)
+        case .confirmationRequired(let phrase): String(localized: "Type \(phrase) to confirm.", bundle: .module)
+        case .operationFailed(let message): message
+        }
+    }
+}
+
+/// Immutable cache-only snapshot of local Calendar and Tasks data used by `MailboxToolRuntime`.
+public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
+    public let events: [PIMEvent]
+    public let tasks: [PIMTask]
+    public let calendarNamesByCollectionID: [PIMCollection.ID: String]
+    public let taskListNamesByCollectionID: [PIMCollection.ID: String]
+    public let userEmails: Set<String>
+
+    /// Empty calendar/tasks snapshot when no PIM sources are connected.
+    public static let empty = MailboxToolCalendarSnapshot()
+
+    /// Creates a cached calendar/tasks snapshot.
+    public init(
+        events: [PIMEvent] = [],
+        tasks: [PIMTask] = [],
+        calendarNamesByCollectionID: [PIMCollection.ID: String] = [:],
+        taskListNamesByCollectionID: [PIMCollection.ID: String] = [:],
+        userEmails: Set<String> = []
+    ) {
+        self.events = events
+        self.tasks = tasks
+        self.calendarNamesByCollectionID = calendarNamesByCollectionID
+        self.taskListNamesByCollectionID = taskListNamesByCollectionID
+        self.userEmails = userEmails
+    }
+
+    /// Reads already-cached local PIM events and tasks across connected sources with zero network calls.
+    public static func loadCached(
+        coordinator: PIMSourceCoordinator?,
+        collectionService: PIMCollectionService?,
+        eventSyncService: PIMEventSyncService?,
+        taskSyncService: PIMTaskSyncService?,
+        userEmails: Set<String>
+    ) async -> MailboxToolCalendarSnapshot {
+        guard let coordinator else {
+            return MailboxToolCalendarSnapshot(userEmails: userEmails)
+        }
+        let sources = await (try? coordinator.allSources()) ?? []
+        var allEvents: [PIMEvent] = []
+        var allTasks: [PIMTask] = []
+        var calendarNames: [PIMCollection.ID: String] = [:]
+        var taskListNames: [PIMCollection.ID: String] = [:]
+
+        for source in sources {
+            if let collections = try? await collectionService?.collections(for: source.id) {
+                for collection in collections {
+                    switch collection.kind {
+                    case .calendar:
+                        calendarNames[collection.id] = collection.displayName
+                    case .tasks:
+                        taskListNames[collection.id] = collection.displayName
+                    case .contacts:
+                        break
+                    }
+                }
+            }
+            if source.kind == .calendar, let events = try? await eventSyncService?.events(for: source.id) {
+                allEvents.append(contentsOf: events)
+            }
+            if source.kind == .tasks, let tasks = try? await taskSyncService?.tasks(for: source.id) {
+                allTasks.append(contentsOf: tasks)
+            }
+        }
+        return MailboxToolCalendarSnapshot(
+            events: allEvents,
+            tasks: allTasks,
+            calendarNamesByCollectionID: calendarNames,
+            taskListNamesByCollectionID: taskListNames,
+            userEmails: userEmails
+        )
+    }
+}
+
+/// Structured cache-only search parameters for `MailboxToolRuntime.searchMessages`.
+public struct MailboxToolSearchFilter: Equatable, Sendable {
+    public var query: String
+    public var from: String?
+    public var to: String?
+    public var subject: String?
+    public var folderID: String?
+    public var after: Date?
+    public var before: Date?
+    public var isUnread: Bool?
+    public var isFlagged: Bool?
+    public var hasAttachments: Bool?
+    public var limit: Int
+
+    /// Creates a structured cache-only message search filter.
+    public init(
+        query: String = "",
+        from: String? = nil,
+        to: String? = nil,
+        subject: String? = nil,
+        folderID: String? = nil,
+        after: Date? = nil,
+        before: Date? = nil,
+        isUnread: Bool? = nil,
+        isFlagged: Bool? = nil,
+        hasAttachments: Bool? = nil,
+        limit: Int = 20
+    ) {
+        self.query = query
+        self.from = from
+        self.to = to
+        self.subject = subject
+        self.folderID = folderID
+        self.after = after
+        self.before = before
+        self.isUnread = isUnread
+        self.isFlagged = isFlagged
+        self.hasAttachments = hasAttachments
+        self.limit = limit
+    }
+}
+
+/// Summary of one visible mail account returned by `listAccounts`.
+public struct MailboxToolAccountSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let emailAddress: String?
+}
+
+/// Summary of one mailbox folder returned by `listFolders`.
+public struct MailboxToolFolderSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let role: FolderRole
+    public let unreadCount: Int
+}
+
+/// Local cache coverage report for one account so assistants can distinguish partial caches from empty mailboxes.
+public struct MailboxToolCacheCoverage: Equatable, Sendable {
+    public struct FolderCoverage: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let role: FolderRole
+        public let isIncomplete: Bool
+    }
+
+    public let accountID: String
+    public let retryAvailableAt: Date?
+    public let folders: [FolderCoverage]
+
+    /// `true` if any visible folder reports an incomplete local cache.
+    public var hasIncompleteFolders: Bool {
+        folders.contains(where: \.isIncomplete)
+    }
+}
+
+/// Redacted header summary returned by `searchMessages`.
+public struct MailboxToolMessageSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let threadID: String
+    public let folderID: String
+    public let from: String
+    public let to: [String]
+    public let subject: String
+    public let snippet: String
+    public let date: Date
+    public let isRead: Bool
+    public let isFlagged: Bool
+    public let hasAttachments: Bool
+}
+
+/// Bounded result set returned by `searchMessages`.
+public struct MailboxToolSearchResult: Equatable, Sendable {
+    public let messages: [MailboxToolMessageSummary]
+    public let truncated: Bool
+}
+
+/// Attachment metadata exposed by `readMessage` and `readThread`.
+public struct MailboxToolAttachmentSummary: Equatable, Sendable {
+    public let name: String
+    public let mimeType: String
+    public let sizeBytes: Int
+}
+
+/// Redacted, bounded plain-text message detail returned by `readMessage`.
+public struct MailboxToolMessageDetail: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let threadID: String
+    public let folderID: String
+    public let from: String
+    public let to: [String]
+    public let cc: [String]
+    public let subject: String
+    public let date: Date
+    public let bodyText: String
+    public let isBodyTruncated: Bool
+    public let attachments: [MailboxToolAttachmentSummary]
+}
+
+/// Chronological cached conversation returned by `readThread`.
+public struct MailboxToolThreadDetail: Equatable, Sendable {
+    public let accountID: String
+    public let anchorMessageID: String
+    public let messages: [MailboxToolMessageDetail]
+    public let omittedMessageCount: Int
+}
+
+/// Local contact search result returned by `lookupContact`.
+public struct MailboxToolContactSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let displayName: String?
+    public let email: String
+    public let sourceLabel: String?
+}
+
+/// Preview of cached messages matching a sender or domain for inbox cleanup workflows.
+public struct MailboxToolSenderCleanupPreview: Equatable, Sendable {
+    public let accountID: String
+    public let matchedSenderEmail: String?
+    public let matchedSenderDomain: String?
+    public let totalCount: Int
+    public let messageIDs: [MessageHeader.ID]
+    public let folderCounts: [String: Int]
+    public let sampleMessages: [MailboxToolMessageSummary]
+    public let canBlockSender: Bool
+    public let hasSpamFolder: Bool
+    public let hasTrashFolder: Bool
+    public let unsubscribeOptions: ListUnsubscribeOptions?
+}
+
+/// Supported cleanup operations staged by `planCleanup`.
+public enum MailboxToolCleanupMode: String, Codable, Equatable, Sendable {
+    case moveToSpam
+    case moveToTrash
+    case archive
+    case deletePermanently
+
+    /// Whether this cleanup operation can be reversed via `UndoQueue` / folder move.
+    public var isReversible: Bool {
+        self != .deletePermanently
+    }
+
+    /// Only permanent deletion requires typing an explicit confirmation phrase.
+    public var requiresTypedConfirmation: Bool {
+        self == .deletePermanently
+    }
+}
+
+/// Snapshot of a matched message's state before a staged cleanup executes.
+public struct MailboxToolMatchedMessageState: Equatable, Identifiable, Sendable {
+    public let id: MessageHeader.ID
+    public let folderID: Folder.ID
+    public let isRead: Bool
+    public let isFlagged: Bool
+
+    /// Creates a matched-message snapshot from a local message header.
+    public init(header: MessageHeader) {
+        id = header.id
+        folderID = header.folderID
+        isRead = header.isRead
+        isFlagged = header.isFlagged
+    }
+}
+
+/// Reviewed cleanup plan targeting exact locally matched messages before execution.
+public struct MailboxToolCleanupPlan: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let accountID: String
+    public let mode: MailboxToolCleanupMode
+    public let senderEmail: String?
+    public let senderDomain: String?
+    public let targetFolder: Folder?
+    public let matchedStates: [MailboxToolMatchedMessageState]
+    public let folderCounts: [String: Int]
+    public let sampleMessages: [MailboxToolMessageSummary]
+    public let alsoBlockSender: Bool
+    public let canBlockSender: Bool
+    public let requiredConfirmationPhrase: String?
+
+    /// Total number of locally matched messages in this plan.
+    public var messageCount: Int { matchedStates.count }
+    /// Ordered IDs of matched messages.
+    public var messageIDs: [MessageHeader.ID] { matchedStates.map(\.id) }
+    /// Whether this action is reversible after confirmation.
+    public var isReversible: Bool { mode.isReversible }
+    /// Whether this plan requires a typed confirmation phrase before executing.
+    public var requiresTypedConfirmation: Bool { mode.requiresTypedConfirmation }
+}
+
+/// Summary returned after executing a confirmed `MailboxToolCleanupPlan`.
+public struct MailboxToolCleanupOutcome: Equatable, Sendable {
+    public let affectedCount: Int
+    public let mode: MailboxToolCleanupMode
+    public let blockedSenderEmail: String?
+    public let undoDescription: String?
+}
+
+/// Summary returned after marking messages read/unread or flagged/unflagged.
+public struct MailboxToolMarkOutcome: Equatable, Sendable {
+    public let affectedCount: Int
+    public let isRead: Bool?
+    public let isFlagged: Bool?
+}
+
+/// Redacted summary of one projected calendar occurrence returned by `listCalendarEvents`.
+public struct MailboxToolCalendarEventSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let eventID: PIMEvent.ID
+    public let sourceID: PIMSource.ID
+    public let collectionID: PIMCollection.ID
+    public let calendarName: String?
+    public let title: String
+    public let start: Date?
+    public let end: Date?
+    public let isAllDay: Bool
+    public let location: String?
+    public let attendees: [String]
+    public let status: PIMEventStatus
+}
+
+/// Summary of one overlap or duplicate booking returned by `findSchedulingConflicts`.
+public struct MailboxToolConflictSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: CalendarConflictKind
+    public let primary: MailboxToolCalendarEventSummary
+    public let secondary: MailboxToolCalendarEventSummary
+    public let overlapStart: Date
+    public let overlapEnd: Date
+    public let isCrossCalendar: Bool
+}
+
+/// Redacted summary of one cached task returned by `listTasks`.
+public struct MailboxToolTaskSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let sourceID: PIMSource.ID
+    public let collectionID: PIMCollection.ID
+    public let listName: String?
+    public let title: String
+    public let notes: String?
+    public let due: Date?
+    public let status: PIMTaskStatus
+}
+
+/// Shared, cache-only, privacy-enforcing tool runtime used by both Brev's built-in assistant
+/// and `LocalMCPBroker` (external MCP/ACP agents).
+@MainActor
+public final class MailboxToolRuntime {
+    /// Maximum messages returned by `searchMessages`.
+    public static let maxSearchResults = 50
+    /// Maximum UTF-8 bytes returned for one message body.
+    public static let maxReadMessageBytes = 24 * 1024
+    /// Maximum messages included in one `readThread` response.
+    public static let maxThreadMessages = 12
+    /// Maximum combined UTF-8 bytes returned by `readThread`.
+    public static let maxThreadBytes = 48 * 1024
+    /// Maximum calendar query window in days.
+    public static let maxCalendarRangeDays = 90
+    /// Maximum messages staged in a single built-in sender cleanup plan.
+    public static let maxCleanupBatchSize = 250
+    /// Maximum messages mutated in a single mark-read/flag batch.
+    public static let maxMarkBatchSize = 250
+
+    private let backendsProvider: @MainActor () -> [any MailBackend]
+    private let calendarProvider: @Sendable () async -> MailboxToolCalendarSnapshot
+    private let memoryStore: AgentMemoryStore
+    private let now: @Sendable () -> Date
+
+    /// Creates a shared mailbox, calendar, task, cleanup, and memory tool runtime.
+    public init(
+        backendsProvider: @escaping @MainActor () -> [any MailBackend],
+        calendarProvider: @escaping @Sendable () async -> MailboxToolCalendarSnapshot = { .empty },
+        memoryStore: AgentMemoryStore = .shared,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.backendsProvider = backendsProvider
+        self.calendarProvider = calendarProvider
+        self.memoryStore = memoryStore
+        self.now = now
+    }
+
+    // MARK: - Mail Read Tools
+
+    /// Lists visible accounts allowed under `scope`.
+    public func listAccounts(scope: MailboxToolCallerScope) throws -> [MailboxToolAccountSummary] {
+        let backends = try authorizedBackends(for: scope)
+        let includeEmail: Bool
+        switch scope {
+        case .builtInAssistant: includeEmail = true
+        case .externalAgent: includeEmail = false
+        }
+        return backends.map { backend in
+            let label = backend.account.displayName.isEmpty
+                ? backend.account.emailAddress
+                : backend.account.displayName
+            return MailboxToolAccountSummary(
+                id: backend.account.id,
+                label: label,
+                emailAddress: includeEmail ? backend.account.emailAddress : nil
+            )
+        }
+    }
+
+    /// Lists local folders for `accountID`.
+    public func listFolders(
+        accountID: String,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MailboxToolFolderSummary] {
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        return folders.map { folder in
+            MailboxToolFolderSummary(
+                id: folder.id,
+                name: folder.name,
+                role: folder.role,
+                unreadCount: folder.unreadCount
+            )
+        }
+    }
+
+    /// Reports per-folder local cache coverage using `MailboxAvailabilityProviding` when available.
+    public func getCacheCoverage(
+        accountID: String,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolCacheCoverage {
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let availability = backend.extensionService(MailboxAvailabilityProviding.self)
+        let folderRows = folders
+            .filter { $0.role != .trash && $0.role != .spam }
+            .map { folder in
+                MailboxToolCacheCoverage.FolderCoverage(
+                    id: folder.id,
+                    name: folder.name,
+                    role: folder.role,
+                    isIncomplete: availability?.hasIncompleteCache(in: folder) ?? false
+                )
+            }
+        return MailboxToolCacheCoverage(
+            accountID: accountID,
+            retryAvailableAt: availability?.retryAvailableAt,
+            folders: folderRows
+        )
+    }
+
+    /// Searches locally cached mail with structured filters, excluding Trash/Spam and redacting sign-in codes.
+    public func searchMessages(
+        accountID: String,
+        filter: MailboxToolSearchFilter,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolSearchResult {
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+
+        let trimmedFolder = filter.folderID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetFolderID = trimmedFolder?.isEmpty == false ? trimmedFolder : nil
+        if let targetFolderID, excludedFolderIDs.contains(targetFolderID) {
+            throw MailboxToolError.excludedFolder("Searching Trash or Spam is permanently excluded.")
+        }
+
+        let dateRange: ClosedRange<Date>?
+        if let after = filter.after, let before = filter.before {
+            guard after <= before else {
+                throw MailboxToolError.invalidArgument("'after' date must be earlier than or equal to 'before' date.")
+            }
+            dateRange = after ... before
+        } else if let after = filter.after {
+            dateRange = after ... Date.distantFuture
+        } else if let before = filter.before {
+            dateRange = Date.distantPast ... before
+        } else {
+            dateRange = nil
+        }
+
+        let query = SearchQuery(
+            text: filter.query.trimmingCharacters(in: .whitespacesAndNewlines),
+            folderID: targetFolderID,
+            from: Self.nonEmptyTrimmed(filter.from),
+            to: Self.nonEmptyTrimmed(filter.to),
+            dateRange: dateRange,
+            hasAttachments: filter.hasAttachments,
+            isUnread: filter.isUnread,
+            isFlagged: filter.isFlagged,
+            subject: Self.nonEmptyTrimmed(filter.subject),
+            execution: .cacheOnly
+        )
+
+        let excludedMessageIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        let headers = try await backend.search(query)
+        let filtered = headers.filter { header in
+            !excludedFolderIDs.contains(header.folderID)
+                && !excludedMessageIDs.contains(header.id)
+                && Self.matchesPostFilters(header, filter: filter, dateRange: dateRange)
+        }
+        let limit = min(max(1, filter.limit), Self.maxSearchResults)
+        let summaries = filtered.prefix(limit).map(Self.makeSummary(from:))
+        return MailboxToolSearchResult(
+            messages: summaries,
+            truncated: filtered.count > limit
+        )
+    }
+
+    /// Reads one cached message body as sanitized, OTP-redacted plain text without hitting the network.
+    public func readMessage(
+        accountID: String,
+        messageID: String,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolMessageDetail {
+        let trimmedID = messageID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw MailboxToolError.invalidArgument("Missing required 'message_id'.")
+        }
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        if excludedIDs.contains(trimmedID) {
+            throw MailboxToolError.excludedFolder("Reading messages in Trash or Spam is permanently excluded.")
+        }
+
+        let headers = try await Self.findHeaders(
+            messageIDs: [trimmedID],
+            in: backend,
+            folders: folders,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedIDs
+        )
+        guard let header = headers[trimmedID] else {
+            throw MailboxToolError.messageNotFound
+        }
+        guard let cacheProvider = backend.extensionService(CachedMessageBodyProviding.self),
+              let body = await cacheProvider.cachedBody(for: trimmedID, sourceID: nil)
+        else {
+            throw MailboxToolError.bodyNotCached
+        }
+        return Self.makeMessageDetail(header: header, body: body, maxBytes: Self.maxReadMessageBytes)
+    }
+
+    /// Reads the chronological cached conversation around `messageID`, strictly cache-only and Trash/Spam-excluded.
+    public func readThread(
+        accountID: String,
+        messageID: String,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolThreadDetail {
+        let trimmedID = messageID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw MailboxToolError.invalidArgument("Missing required 'message_id'.")
+        }
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        if excludedIDs.contains(trimmedID) {
+            throw MailboxToolError.excludedFolder("Reading messages in Trash or Spam is permanently excluded.")
+        }
+
+        let anchorMap = try await Self.findHeaders(
+            messageIDs: [trimmedID],
+            in: backend,
+            folders: folders,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedIDs
+        )
+        guard let anchor = anchorMap[trimmedID] else {
+            throw MailboxToolError.messageNotFound
+        }
+
+        var threadHeaders: [MessageHeader] = []
+        if let conversationProvider = backend.extensionService(CachedConversationProviding.self),
+           let mailbox = try? await backend.currentMailbox() {
+            let sourceID = backend.sourceID(for: mailbox)
+            let member = ConversationMember(sourceID: sourceID, header: anchor)
+            if let snapshot = try? await conversationProvider.cachedConversation(
+                around: member,
+                includeSpamAndTrash: false
+            ) {
+                threadHeaders = snapshot.members.map(\.header).filter {
+                    !excludedFolderIDs.contains($0.folderID) && !excludedIDs.contains($0.id)
+                }
+            }
+        }
+
+        if threadHeaders.isEmpty {
+            for folder in folders where folder.role != .trash && folder.role != .spam {
+                let matches = try await backend.search(SearchQuery(
+                    text: "",
+                    folderID: folder.id,
+                    execution: .cacheOnly
+                ))
+                for header in matches where !excludedFolderIDs.contains(header.folderID)
+                    && !excludedIDs.contains(header.id)
+                    && (header.id == anchor.id || (!anchor.threadID.isEmpty && header.threadID == anchor.threadID)) {
+                    threadHeaders.append(header)
+                }
+            }
+        }
+
+        if !threadHeaders.contains(where: { $0.id == anchor.id }) {
+            threadHeaders.append(anchor)
+        }
+
+        // Deduplicate by message ID and sort oldest -> newest for chronological reading.
+        var seen = Set<MessageHeader.ID>()
+        let uniqueSorted = threadHeaders
+            .sorted { lhs, rhs in
+                if lhs.date != rhs.date { return lhs.date < rhs.date }
+                return lhs.id < rhs.id
+            }
+            .filter { seen.insert($0.id).inserted }
+
+        let totalCount = uniqueSorted.count
+        let window = Array(uniqueSorted.suffix(Self.maxThreadMessages))
+        let cacheProvider = backend.extensionService(CachedMessageBodyProviding.self)
+
+        var details: [MailboxToolMessageDetail] = []
+        var usedBytes = 0
+        for header in window {
+            let remaining = max(Self.maxThreadBytes - usedBytes, 0)
+            guard remaining > 0 else { break }
+            let perMessageCap = min(Self.maxReadMessageBytes, remaining)
+
+            if let body = await cacheProvider?.cachedBody(for: header.id, sourceID: nil) {
+                let detail = Self.makeMessageDetail(header: header, body: body, maxBytes: perMessageCap)
+                usedBytes += detail.bodyText.utf8.count
+                details.append(detail)
+            } else {
+                let safeSnippet = Self.redactSignInCodes(header.snippet)
+                let (bounded, truncated) = Self.truncateUTF8(safeSnippet, maxBytes: perMessageCap)
+                usedBytes += bounded.utf8.count
+                details.append(
+                    MailboxToolMessageDetail(
+                        id: header.id,
+                        threadID: header.threadID,
+                        folderID: header.folderID,
+                        from: Self.formatCorrespondent(header.from),
+                        to: header.to.map(Self.formatCorrespondent),
+                        cc: header.cc.map(Self.formatCorrespondent),
+                        subject: Self.redactSignInCodes(header.subject),
+                        date: header.date,
+                        bodyText: bounded,
+                        isBodyTruncated: truncated,
+                        attachments: []
+                    )
+                )
+            }
+        }
+
+        return MailboxToolThreadDetail(
+            accountID: accountID,
+            anchorMessageID: anchor.id,
+            messages: details,
+            omittedMessageCount: max(0, totalCount - details.count)
+        )
+    }
+
+    /// Searches local cached contacts for `accountID` without making network calls or prompting OS Contacts.
+    public func lookupContact(
+        accountID: String,
+        query: String,
+        limit: Int = 8,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MailboxToolContactSummary] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw MailboxToolError.invalidArgument("Missing required contact search query.")
+        }
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        guard let contactLookup = backend.extensionService(ContactLookupProviding.self),
+              let mailbox = try? await backend.currentMailbox()
+        else { return [] }
+
+        let sourceID = backend.sourceID(for: mailbox)
+        let boundedLimit = min(max(1, limit), 25)
+        let results = try await contactLookup.contacts(
+            matching: ContactLookupQuery(text: trimmed, sourceID: sourceID, limit: boundedLimit)
+        )
+        return results.map { match in
+            MailboxToolContactSummary(
+                id: match.id,
+                displayName: match.displayName,
+                email: match.email,
+                sourceLabel: match.sourceLabel
+            )
+        }
+    }
+
+    // MARK: - Built-In Inbox Cleanup & Unsubscribe Tools (Excluded from External MCP/ACP)
+
+    /// Finds cached messages from a specific sender email or domain for built-in inbox cleanup planning.
+    public func findSenderMessages(
+        accountID: String,
+        senderEmail: String? = nil,
+        senderDomain: String? = nil,
+        folderID: String? = nil,
+        olderThanDays: Int? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolSenderCleanupPreview {
+        try requireBuiltInScope(scope, toolName: "find_sender_messages")
+        let normalizedEmail = Self.normalizedEmail(senderEmail)
+        let normalizedDomain = Self.normalizedDomain(senderDomain)
+        guard normalizedEmail != nil || normalizedDomain != nil else {
+            throw MailboxToolError.invalidArgument("Provide a sender email address or domain.")
+        }
+
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let matched = try await Self.matchedSenderHeaders(
+            in: backend,
+            folders: folders,
+            senderEmail: normalizedEmail,
+            senderDomain: normalizedDomain,
+            folderID: folderID,
+            olderThanDays: olderThanDays,
+            now: now()
+        )
+
+        let folderNamesByID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0.name) })
+        var folderCounts: [String: Int] = [:]
+        for header in matched {
+            let name = folderNamesByID[header.folderID] ?? header.folderID
+            folderCounts[name, default: 0] += 1
+        }
+
+        var unsubscribeOptions: ListUnsubscribeOptions?
+        if let first = matched.first,
+           let provider = backend.extensionService(CachedListUnsubscribeProviding.self),
+           let mailbox = try? await backend.currentMailbox() {
+            unsubscribeOptions = await provider.cachedListUnsubscribe(
+                for: first.id,
+                sourceID: backend.sourceID(for: mailbox)
+            )
+        }
+
+        return MailboxToolSenderCleanupPreview(
+            accountID: accountID,
+            matchedSenderEmail: normalizedEmail,
+            matchedSenderDomain: normalizedDomain,
+            totalCount: matched.count,
+            messageIDs: matched.map(\.id),
+            folderCounts: folderCounts,
+            sampleMessages: matched.prefix(5).map(Self.makeSummary(from:)),
+            canBlockSender: backend.capabilities.contains(.blockSender),
+            hasSpamFolder: folders.contains { $0.role == .spam },
+            hasTrashFolder: folders.contains { $0.role == .trash },
+            unsubscribeOptions: unsubscribeOptions
+        )
+    }
+
+    /// Builds a reviewed inbox cleanup plan (Spam + optional Block, Trash, Archive, or Permanent Delete).
+    /// Strictly restricted to Brev's built-in assistant; never exposed to external MCP/ACP agents.
+    public func planCleanup(
+        accountID: String,
+        senderEmail: String? = nil,
+        senderDomain: String? = nil,
+        folderID: String? = nil,
+        olderThanDays: Int? = nil,
+        mode: MailboxToolCleanupMode,
+        alsoBlockSender: Bool = false,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolCleanupPlan {
+        try requireBuiltInScope(scope, toolName: "plan_cleanup")
+        let normalizedEmail = Self.normalizedEmail(senderEmail)
+        let normalizedDomain = Self.normalizedDomain(senderDomain)
+        guard normalizedEmail != nil || normalizedDomain != nil else {
+            throw MailboxToolError.invalidArgument("Provide a sender email address or domain to clean up.")
+        }
+
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let targetFolder: Folder?
+        switch mode {
+        case .moveToSpam:
+            guard let spam = folders.first(where: { $0.role == .spam }) else {
+                throw MailboxToolError.folderNotFound("Spam")
+            }
+            targetFolder = spam
+        case .moveToTrash:
+            guard let trash = folders.first(where: { $0.role == .trash }) else {
+                throw MailboxToolError.folderNotFound("Trash")
+            }
+            targetFolder = trash
+        case .archive:
+            guard let archive = NotificationActionExecutor.archiveDestinationFolder(in: folders) else {
+                throw MailboxToolError.folderNotFound("Archive")
+            }
+            targetFolder = archive
+        case .deletePermanently:
+            targetFolder = nil
+        }
+
+        let matched = try await Array(
+            Self.matchedSenderHeaders(
+                in: backend,
+                folders: folders,
+                senderEmail: normalizedEmail,
+                senderDomain: normalizedDomain,
+                folderID: folderID,
+                olderThanDays: olderThanDays,
+                now: now()
+            ).prefix(Self.maxCleanupBatchSize)
+        )
+
+        let folderNamesByID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0.name) })
+        var folderCounts: [String: Int] = [:]
+        for header in matched {
+            let name = folderNamesByID[header.folderID] ?? header.folderID
+            folderCounts[name, default: 0] += 1
+        }
+
+        let canBlock = normalizedEmail != nil && backend.capabilities.contains(.blockSender)
+        let phrase = mode.requiresTypedConfirmation && !matched.isEmpty ? "DELETE \(matched.count)" : nil
+
+        return MailboxToolCleanupPlan(
+            id: UUID(),
+            accountID: accountID,
+            mode: mode,
+            senderEmail: normalizedEmail,
+            senderDomain: normalizedDomain,
+            targetFolder: targetFolder,
+            matchedStates: matched.map(MailboxToolMatchedMessageState.init(header:)),
+            folderCounts: folderCounts,
+            sampleMessages: matched.prefix(5).map(Self.makeSummary(from:)),
+            alsoBlockSender: alsoBlockSender && canBlock,
+            canBlockSender: canBlock,
+            requiredConfirmationPhrase: phrase
+        )
+    }
+
+    /// Executes a user-confirmed `MailboxToolCleanupPlan` with undo registration for reversible moves.
+    public func executeCleanup(
+        _ plan: MailboxToolCleanupPlan,
+        confirmationPhrase: String? = nil,
+        alsoBlockSender: Bool? = nil,
+        undoQueue: UndoQueue? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolCleanupOutcome {
+        try requireBuiltInScope(scope, toolName: "execute_cleanup")
+        if let requiredPhrase = plan.requiredConfirmationPhrase {
+            let trimmed = confirmationPhrase?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard trimmed == requiredPhrase else {
+                throw MailboxToolError.confirmationRequired(expectedPhrase: requiredPhrase)
+            }
+        }
+
+        let backend = try resolveBackend(accountID: plan.accountID, scope: scope)
+        let folders = try await backend.folders()
+        let ids = plan.messageIDs
+
+        var undoDescription: String?
+        if !ids.isEmpty {
+            switch plan.mode {
+            case .moveToSpam, .moveToTrash, .archive:
+                guard let destination = plan.targetFolder else {
+                    throw MailboxToolError.folderNotFound(plan.mode.rawValue)
+                }
+                let bySourceFolder = Dictionary(grouping: plan.matchedStates, by: \.folderID)
+                let sourceID: MailSourceID? = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
+                let label: String
+                switch plan.mode {
+                case .moveToSpam: label = String(localized: "Moved to Spam", bundle: .module)
+                case .moveToTrash: label = String(localized: "Moved to Trash", bundle: .module)
+                case .archive: label = String(localized: "Archived", bundle: .module)
+                case .deletePermanently: label = ""
+                }
+
+                if let undoQueue, let sourceID {
+                    var receipts: [MailMoveUndo?] = []
+                    let lease = undoQueue.beginMutation()
+                    defer { undoQueue.endMutation(lease) }
+                    for folderID in bySourceFolder.keys.sorted() where folderID != destination.id {
+                        let batch = bySourceFolder[folderID, default: []].map(\.id)
+                        guard !batch.isEmpty else { continue }
+                        let sourceFolder = folders.first { $0.id == folderID }
+                            ?? Folder(id: folderID, name: folderID, role: .custom)
+                        let receipt = try await backend.moveWithUndo(
+                            messageIDs: batch,
+                            from: sourceFolder,
+                            to: destination,
+                            sourceID: sourceID
+                        )
+                        receipts.append(receipt)
+                    }
+                    if !receipts.isEmpty {
+                        undoQueue.registerMoves(receipts, description: label, lease: lease)
+                        undoDescription = label
+                    }
+                } else {
+                    try await backend.move(messageIDs: ids, to: destination)
+                }
+
+            case .deletePermanently:
+                try await backend.delete(messageIDs: ids)
+            }
+        }
+
+        let shouldBlock = (alsoBlockSender ?? plan.alsoBlockSender) && plan.canBlockSender
+        var blockedEmail: String?
+        if shouldBlock, let email = plan.senderEmail {
+            try await backend.blockSender(email: email)
+            blockedEmail = email
+        }
+
+        return MailboxToolCleanupOutcome(
+            affectedCount: ids.count,
+            mode: plan.mode,
+            blockedSenderEmail: blockedEmail,
+            undoDescription: undoDescription
+        )
+    }
+
+    /// Marks messages read/unread and/or flagged/unflagged after explicit confirmation.
+    public func executeMarkMessages(
+        accountID: String,
+        messageIDs: [MessageHeader.ID],
+        isRead: Bool? = nil,
+        isFlagged: Bool? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> MailboxToolMarkOutcome {
+        try requireBuiltInScope(scope, toolName: "mark_messages")
+        guard isRead != nil || isFlagged != nil else {
+            throw MailboxToolError.invalidArgument("Specify 'is_read' or 'is_flagged'.")
+        }
+        let uniqueIDs = Array(NSOrderedSet(array: messageIDs.filter { !$0.isEmpty })) as? [String] ?? []
+        guard !uniqueIDs.isEmpty else {
+            throw MailboxToolError.invalidArgument("Provide at least one message ID.")
+        }
+        guard uniqueIDs.count <= Self.maxMarkBatchSize else {
+            throw MailboxToolError.invalidArgument("Batch size exceeds maximum of \(Self.maxMarkBatchSize) messages.")
+        }
+
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        if let isRead {
+            try await backend.setRead(isRead, for: uniqueIDs)
+        }
+        if let isFlagged {
+            try await backend.setFlagged(isFlagged, for: uniqueIDs)
+        }
+        return MailboxToolMarkOutcome(
+            affectedCount: uniqueIDs.count,
+            isRead: isRead,
+            isFlagged: isFlagged
+        )
+    }
+
+    /// Reads cached `List-Unsubscribe` options for `messageID` without performing any network request.
+    public func proposeUnsubscribe(
+        accountID: String,
+        messageID: MessageHeader.ID,
+        scope: MailboxToolCallerScope
+    ) async throws -> ListUnsubscribeOptions? {
+        try requireBuiltInScope(scope, toolName: "propose_unsubscribe")
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        guard let provider = backend.extensionService(CachedListUnsubscribeProviding.self),
+              let mailbox = try? await backend.currentMailbox()
+        else { return nil }
+        return await provider.cachedListUnsubscribe(
+            for: messageID,
+            sourceID: backend.sourceID(for: mailbox)
+        )
+    }
+
+    // MARK: - Calendar & Tasks Read Tools
+
+    /// Lists projected cached calendar events inside `[start, end)` (capped at 90 days, zero network).
+    public func listCalendarEvents(
+        start: Date,
+        end: Date,
+        collectionIDs: Set<PIMCollection.ID>? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MailboxToolCalendarEventSummary] {
+        try requireCalendarReadPermission(scope)
+        let interval = try validatedCalendarInterval(start: start, end: end)
+        let snapshot = await calendarProvider()
+        let filteredEvents = snapshot.events.filter { event in
+            if let collectionIDs, !collectionIDs.isEmpty, !collectionIDs.contains(event.collectionID) {
+                return false
+            }
+            return event.status != .cancelled
+        }
+        let projection = PIMOccurrenceProjector.project(filteredEvents, in: interval)
+        return projection.occurrences.map { occurrence in
+            Self.makeCalendarSummary(from: occurrence, names: snapshot.calendarNamesByCollectionID)
+        }
+    }
+
+    /// Finds overlapping meetings and duplicate bookings across cached calendars inside `[start, end)`.
+    public func findSchedulingConflicts(
+        start: Date,
+        end: Date,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MailboxToolConflictSummary] {
+        try requireCalendarReadPermission(scope)
+        let interval = try validatedCalendarInterval(start: start, end: end)
+        let snapshot = await calendarProvider()
+        let report = CalendarConflictAnalyzer.analyze(
+            events: snapshot.events,
+            in: interval,
+            userEmails: snapshot.userEmails
+        )
+        return report.allConflicts.map { conflict in
+            MailboxToolConflictSummary(
+                id: conflict.id,
+                kind: conflict.kind,
+                primary: Self.makeCalendarSummary(from: conflict.primary, names: snapshot.calendarNamesByCollectionID),
+                secondary: Self.makeCalendarSummary(from: conflict.secondary, names: snapshot.calendarNamesByCollectionID),
+                overlapStart: conflict.overlapInterval.start,
+                overlapEnd: conflict.overlapInterval.end,
+                isCrossCalendar: conflict.isCrossCalendar
+            )
+        }
+    }
+
+    /// Suggests open meeting slots inside `[start, end)` after subtracting busy projected events.
+    public func findFreeSlots(
+        start: Date,
+        end: Date,
+        durationMinutes: Int,
+        workingHours: CalendarWorkingHours = .standard(),
+        bufferMinutes: Int = 0,
+        maxSuggestions: Int = 5,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MeetingTimeSlot] {
+        try requireCalendarReadPermission(scope)
+        guard durationMinutes > 0, durationMinutes <= 480 else {
+            throw MailboxToolError.invalidArgument("Duration must be between 1 and 480 minutes.")
+        }
+        let interval = try validatedCalendarInterval(start: start, end: end)
+        let snapshot = await calendarProvider()
+        return CalendarConflictAnalyzer.findFreeSlots(
+            events: snapshot.events,
+            in: interval,
+            duration: TimeInterval(durationMinutes * 60),
+            workingHours: workingHours,
+            bufferMinutes: bufferMinutes,
+            maxSuggestions: min(max(1, maxSuggestions), 15),
+            userEmails: snapshot.userEmails
+        )
+    }
+
+    /// Lists cached tasks, optionally including completed/cancelled items.
+    public func listTasks(
+        includeCompleted: Bool = false,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MailboxToolTaskSummary] {
+        try requireCalendarReadPermission(scope)
+        let snapshot = await calendarProvider()
+        return snapshot.tasks
+            .filter { task in
+                if includeCompleted { return true }
+                return task.status == .needsAction || task.status == .inProcess
+            }
+            .sorted { lhs, rhs in
+                let left = lhs.due ?? .distantFuture
+                let right = rhs.due ?? .distantFuture
+                if left != right { return left < right }
+                return lhs.id < rhs.id
+            }
+            .map { task in
+                MailboxToolTaskSummary(
+                    id: task.id,
+                    sourceID: task.sourceID,
+                    collectionID: task.collectionID,
+                    listName: snapshot.taskListNamesByCollectionID[task.collectionID],
+                    title: Self.redactSignInCodes(task.title ?? ""),
+                    notes: task.notes.map { Self.redactSignInCodes($0) },
+                    due: task.due,
+                    status: task.status
+                )
+            }
+    }
+
+    // MARK: - Shared Agent Memory Tools
+
+    /// Reads the bounded persistent user memory summary allowed under `scope`.
+    public func readUserMemory(
+        category: AgentMemoryCategory? = nil,
+        maxBytes: Int = AgentMemoryStore.defaultPromptMaxBytes,
+        scope: MailboxToolCallerScope
+    ) async throws -> (summary: String, entries: [AgentMemoryEntry]) {
+        try requireMemoryReadPermission(scope)
+        let current = now()
+        let entries = try await memoryStore.entries(category: category, includeExpired: false, now: current)
+        let summary = try await memoryStore.promptSummary(maxBytes: maxBytes, now: current)
+        return (summary, entries)
+    }
+
+    /// Saves a persistent memory fact (built-in assistant only; enforces secret & prompt-injection guards).
+    @discardableResult
+    public func rememberFact(
+        _ fact: String,
+        category: AgentMemoryCategory,
+        provenance: AgentMemoryProvenance = .userExplicit,
+        readUntrustedContentInTurn: Bool = false,
+        userExplicitlyApproved: Bool = false,
+        expiresAt: Date? = nil,
+        isPinned: Bool = false,
+        scope: MailboxToolCallerScope
+    ) async throws -> AgentMemoryEntry {
+        try requireBuiltInScope(scope, toolName: "remember_fact")
+        return try await memoryStore.remember(
+            fact,
+            category: category,
+            provenance: provenance,
+            readUntrustedContentInTurn: readUntrustedContentInTurn,
+            userExplicitlyApproved: userExplicitlyApproved,
+            expiresAt: expiresAt,
+            isPinned: isPinned,
+            now: now()
+        )
+    }
+
+    /// Removes memory entries matching an `id` or text `query` (built-in assistant only).
+    @discardableResult
+    public func forgetFact(
+        id: UUID? = nil,
+        matchingQuery query: String? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> Int {
+        try requireBuiltInScope(scope, toolName: "forget_fact")
+        if let id {
+            return try await memoryStore.forget(id: id) ? 1 : 0
+        }
+        if let query {
+            return try await memoryStore.forget(matchingQuery: query)
+        }
+        throw MailboxToolError.invalidArgument("Provide a memory ID or matching text to forget.")
+    }
+
+    // MARK: - Shared Sanitization & Redaction Helpers
+
+    /// Fail-closed sign-in code and magic-link redactor shared across Mailbox Chat, `MailboxToolRuntime`,
+    /// and `LocalMCPBroker` (ADR-0088 / ADR-0095).
+    public nonisolated static func redactSignInCodes(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        if SignInCodeDetector.detect(in: text) != nil || containsFallbackSignInCredential(text) {
+            return "[Redacted: sign-in code or verification link hidden per ADR-0088]"
+        }
+        let redacted = ProactiveTriageRedactor.redactSignInCodes(text)
+        if redacted != text {
+            return redacted
+        }
+        return text
+    }
+
+    private nonisolated static let fallbackCredentialPatterns: [String] = [
+        #"(?i)\b(?:verification|verify|sign[- ]?in|log[- ]?in|one[- ]?time|passcode|otp|2fa|two[- ]factor|security|auth(?:entication)?|bekreftelses|engangs|innloggings)\s*(?:code|pin|token|kode)\b.{0,48}\b[A-Z0-9]{4,8}\b"#,
+        #"(?i)\b\d{4,8}\b.{0,32}\b(?:verification|verify|sign[- ]?in|log[- ]?in|one[- ]?time|passcode|otp|bekreftelseskode|engangskode)\b"#,
+        #"(?i)https?://\S*(?:magic[-_]?link|sign[-_]?in|log[-_]?in|verify|verification|auth|token=|code=|otp=|reset[-_]?password)\S*"#
+    ]
+
+    private nonisolated static func containsFallbackSignInCredential(_ text: String) -> Bool {
+        fallbackCredentialPatterns.contains { pattern in
+            text.range(of: pattern, options: .regularExpression) != nil
+        }
+    }
+
+    /// Extracts plain text from a `MessageBody`, stripping scripts/styles/HTML markup and capping UTF-8 bytes.
+    public nonisolated static func sanitizedPlainText(from body: MessageBody) -> String {
+        if let plain = body.plainText?.trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
+            return plain
+        }
+        guard let html = body.html else { return "" }
+        return html
+            .replacingOccurrences(of: #"(?is)<(script|style)[^>]*>.*?</\1>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?s)<[^>]+>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Formats a `Correspondent` as `"Display Name <email>"` or bare email.
+    public nonisolated static func formatCorrespondent(_ correspondent: Correspondent) -> String {
+        if let name = correspondent.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return "\(name) <\(correspondent.email)>"
+        }
+        return correspondent.email
+    }
+
+    // MARK: - Private Authorization & Matching Helpers
+
+    private func authorizedBackends(for scope: MailboxToolCallerScope) throws -> [any MailBackend] {
+        switch scope {
+        case .builtInAssistant(let allowedAccountIDs):
+            let all = backendsProvider()
+            guard let allowedAccountIDs else { return all }
+            return all.filter { allowedAccountIDs.contains($0.account.id) }
+        case .externalAgent(let settings):
+            guard settings.isEnabled else {
+                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Agent access.")
+            }
+            return backendsProvider().filter { settings.isAccountEnabled($0.account.id) }
+        }
+    }
+
+    private func resolveBackend(
+        accountID: String,
+        scope: MailboxToolCallerScope
+    ) throws -> any MailBackend {
+        let trimmed = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw MailboxToolError.invalidArgument("Missing required argument 'account_id'.")
+        }
+        let authorized = try authorizedBackends(for: scope)
+        guard let backend = authorized.first(where: { $0.account.id == trimmed }) else {
+            throw MailboxToolError.accountUnavailable
+        }
+        return backend
+    }
+
+    private func requireBuiltInScope(_ scope: MailboxToolCallerScope, toolName: String) throws {
+        guard case .builtInAssistant = scope else {
+            throw MailboxToolError.scopeNotPermitted("Tool '\(toolName)' is not exposed to external agents.")
+        }
+    }
+
+    private func requireCalendarReadPermission(_ scope: MailboxToolCallerScope) throws {
+        switch scope {
+        case .builtInAssistant:
+            return
+        case .externalAgent(let settings):
+            guard settings.isEnabled else {
+                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Agent access.")
+            }
+            guard settings.canReadCalendarAndTasks else {
+                throw MailboxToolError.disabled(
+                    "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+                )
+            }
+        }
+    }
+
+    private func requireMemoryReadPermission(_ scope: MailboxToolCallerScope) throws {
+        switch scope {
+        case .builtInAssistant:
+            return
+        case .externalAgent(let settings):
+            guard settings.isEnabled else {
+                throw MailboxToolError.disabled("Agent access is disabled in Brev Settings → Agent access.")
+            }
+            guard settings.canReadAgentMemory else {
+                throw MailboxToolError.disabled(
+                    "Agent memory sharing for external agents is turned off in Brev Settings → Agent access."
+                )
+            }
+        }
+    }
+
+    private func validatedCalendarInterval(start: Date, end: Date) throws -> DateInterval {
+        guard end > start else {
+            throw MailboxToolError.invalidArgument("Calendar 'end' must be later than 'start'.")
+        }
+        let maxDuration = TimeInterval(Self.maxCalendarRangeDays * 86400)
+        guard end.timeIntervalSince(start) <= maxDuration else {
+            throw MailboxToolError.invalidArgument(
+                "Calendar queries are bounded to \(Self.maxCalendarRangeDays) days per call."
+            )
+        }
+        return DateInterval(start: start, end: end)
+    }
+
+    private static func matchedSenderHeaders(
+        in backend: any MailBackend,
+        folders: [Folder],
+        senderEmail: String?,
+        senderDomain: String?,
+        folderID: String?,
+        olderThanDays: Int?,
+        now: Date
+    ) async throws -> [MessageHeader] {
+        let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let trimmedFolderID = nonEmptyTrimmed(folderID)
+        if let trimmedFolderID, excludedFolderIDs.contains(trimmedFolderID) {
+            throw MailboxToolError.excludedFolder("Targeting Trash or Spam is excluded.")
+        }
+
+        let cutoffDate: Date? = olderThanDays.flatMap { days in
+            days > 0 ? now.addingTimeInterval(TimeInterval(-days * 86400)) : nil
+        }
+        let dateRange = cutoffDate.map { Date.distantPast ... $0 }
+        let searchSenderToken = senderEmail ?? senderDomain
+
+        let excludedIDs = await excludedMessageIDs(in: folders, backend: backend)
+        let candidates = try await backend.search(SearchQuery(
+            text: "",
+            folderID: trimmedFolderID,
+            from: searchSenderToken,
+            dateRange: dateRange,
+            execution: .cacheOnly
+        ))
+
+        var seen = Set<MessageHeader.ID>()
+        return candidates
+            .filter { header in
+                guard !excludedFolderIDs.contains(header.folderID),
+                      !excludedIDs.contains(header.id)
+                else { return false }
+                let headerEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if let senderEmail, headerEmail != senderEmail {
+                    return false
+                }
+                if let senderDomain {
+                    let parts = headerEmail.split(separator: "@", maxSplits: 1)
+                    guard parts.count == 2, String(parts[1]) == senderDomain else { return false }
+                }
+                if let cutoffDate, header.date > cutoffDate {
+                    return false
+                }
+                return seen.insert(header.id).inserted
+            }
+            .sorted { lhs, rhs in
+                if lhs.date != rhs.date { return lhs.date > rhs.date }
+                return lhs.id < rhs.id
+            }
+    }
+
+    private static func excludedMessageIDs(
+        in folders: [Folder],
+        backend: any MailBackend
+    ) async -> Set<MessageHeader.ID> {
+        var excluded: Set<MessageHeader.ID> = []
+        for folder in folders where folder.role == .trash || folder.role == .spam {
+            if let matches = try? await backend.search(SearchQuery(
+                text: "",
+                folderID: folder.id,
+                execution: .cacheOnly
+            )) {
+                for header in matches {
+                    excluded.insert(header.id)
+                }
+            }
+        }
+        return excluded
+    }
+
+    private static func findHeaders(
+        messageIDs: Set<String>,
+        in backend: any MailBackend,
+        folders: [Folder],
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>
+    ) async throws -> [String: MessageHeader] {
+        guard !messageIDs.isEmpty else { return [:] }
+        var remaining = messageIDs
+        var resolved: [String: MessageHeader] = [:]
+        for folder in folders where folder.role != .trash && folder.role != .spam {
+            let matches = try await backend.search(SearchQuery(
+                text: "",
+                folderID: folder.id,
+                execution: .cacheOnly
+            ))
+            for header in matches where remaining.contains(header.id) {
+                resolved[header.id] = header
+                remaining.remove(header.id)
+            }
+            if remaining.isEmpty { break }
+        }
+        if !remaining.isEmpty {
+            let unscoped = try await backend.search(SearchQuery(text: "", folderID: nil, execution: .cacheOnly))
+            for header in unscoped where remaining.contains(header.id)
+                && !excludedFolderIDs.contains(header.folderID)
+                && !excludedMessageIDs.contains(header.id) {
+                resolved[header.id] = header
+                remaining.remove(header.id)
+            }
+        }
+        return resolved
+    }
+
+    private static func matchesPostFilters(
+        _ header: MessageHeader,
+        filter: MailboxToolSearchFilter,
+        dateRange: ClosedRange<Date>?
+    ) -> Bool {
+        if let from = nonEmptyTrimmed(filter.from)?.lowercased() {
+            let match = header.from.email.lowercased().contains(from)
+                || (header.from.name?.lowercased().contains(from) == true)
+            if !match { return false }
+        }
+        if let to = nonEmptyTrimmed(filter.to)?.lowercased() {
+            let match = (header.to + header.cc).contains { person in
+                person.email.lowercased().contains(to) || (person.name?.lowercased().contains(to) == true)
+            }
+            if !match { return false }
+        }
+        if let subject = nonEmptyTrimmed(filter.subject)?.lowercased(),
+           !header.subject.lowercased().contains(subject) {
+            return false
+        }
+        if let dateRange, !dateRange.contains(header.date) {
+            return false
+        }
+        if let isUnread = filter.isUnread, header.isRead == isUnread {
+            return false
+        }
+        if let isFlagged = filter.isFlagged, header.isFlagged != isFlagged {
+            return false
+        }
+        if let hasAttachments = filter.hasAttachments, header.hasAttachments != hasAttachments {
+            return false
+        }
+        return true
+    }
+
+    private static func makeSummary(from header: MessageHeader) -> MailboxToolMessageSummary {
+        MailboxToolMessageSummary(
+            id: header.id,
+            threadID: header.threadID,
+            folderID: header.folderID,
+            from: formatCorrespondent(header.from),
+            to: header.to.map(formatCorrespondent),
+            subject: redactSignInCodes(header.subject),
+            snippet: redactSignInCodes(header.snippet),
+            date: header.date,
+            isRead: header.isRead,
+            isFlagged: header.isFlagged,
+            hasAttachments: header.hasAttachments
+        )
+    }
+
+    private static func makeMessageDetail(
+        header: MessageHeader,
+        body: MessageBody,
+        maxBytes: Int
+    ) -> MailboxToolMessageDetail {
+        let rawPlain = sanitizedPlainText(from: body)
+        let safeBody = redactSignInCodes(rawPlain)
+        let (bounded, truncated) = truncateUTF8(safeBody, maxBytes: maxBytes)
+        let attachments = body.attachments.map { attachment in
+            MailboxToolAttachmentSummary(
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                sizeBytes: attachment.sizeBytes
+            )
+        }
+        return MailboxToolMessageDetail(
+            id: header.id,
+            threadID: header.threadID,
+            folderID: header.folderID,
+            from: formatCorrespondent(header.from),
+            to: header.to.map(formatCorrespondent),
+            cc: header.cc.map(formatCorrespondent),
+            subject: redactSignInCodes(header.subject),
+            date: header.date,
+            bodyText: bounded,
+            isBodyTruncated: truncated,
+            attachments: attachments
+        )
+    }
+
+    private static func makeCalendarSummary(
+        from occurrence: PIMEventOccurrence,
+        names: [PIMCollection.ID: String]
+    ) -> MailboxToolCalendarEventSummary {
+        let event = occurrence.event
+        return MailboxToolCalendarEventSummary(
+            id: occurrence.id,
+            eventID: event.id,
+            sourceID: event.sourceID,
+            collectionID: event.collectionID,
+            calendarName: names[event.collectionID],
+            title: redactSignInCodes(event.summary ?? ""),
+            start: occurrence.start,
+            end: occurrence.end,
+            isAllDay: event.isAllDay,
+            location: event.location.map { redactSignInCodes($0) },
+            attendees: event.attendees.map { attendee in
+                if let name = attendee.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                    return "\(name) <\(attendee.email)>"
+                }
+                return attendee.email
+            },
+            status: event.status
+        )
+    }
+
+    private static func nonEmptyTrimmed(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func normalizedEmail(_ value: String?) -> String? {
+        guard let trimmed = nonEmptyTrimmed(value)?.lowercased(),
+              trimmed.contains("@")
+        else { return nil }
+        return trimmed
+    }
+
+    private static func normalizedDomain(_ value: String?) -> String? {
+        guard var trimmed = nonEmptyTrimmed(value)?.lowercased() else { return nil }
+        if trimmed.hasPrefix("@") {
+            trimmed = String(trimmed.dropFirst())
+        }
+        guard !trimmed.isEmpty, trimmed.contains("."), !trimmed.contains("@") else { return nil }
+        return trimmed
+    }
+
+    private static func truncateUTF8(_ text: String, maxBytes: Int) -> (text: String, isTruncated: Bool) {
+        guard maxBytes > 0 else { return ("", !text.isEmpty) }
+        guard text.utf8.count > maxBytes else { return (text, false) }
+
+        let suffix = "…"
+        let budget = max(0, maxBytes - suffix.utf8.count)
+        var result = ""
+        var used = 0
+        for scalar in text.unicodeScalars {
+            let size = String(scalar).utf8.count
+            if used + size > budget { break }
+            result.unicodeScalars.append(scalar)
+            used += size
+        }
+        return (result + suffix, true)
+    }
+}

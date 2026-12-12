@@ -28,6 +28,8 @@ public struct AgentAccessSettings: Equatable, Sendable {
     enum Key {
         static let isEnabled = "agentAccess.isEnabled.v1"
         static let enabledAccountIDs = "agentAccess.enabledAccountIDs.v1"
+        static let allowCalendarAndTasksRead = "agentAccess.allowCalendarAndTasksRead.v1"
+        static let allowAgentMemoryRead = "agentAccess.allowAgentMemoryRead.v1"
     }
 
     /// Master switch (off by default).
@@ -36,21 +38,46 @@ public struct AgentAccessSettings: Equatable, Sendable {
     /// Explicit per-account opt-ins keyed by stable `BrevAccount.ID` (empty by default).
     public var enabledAccountIDs: Set<String>
 
-    /// Default configuration: master switch off, zero accounts opted in.
+    /// Separate opt-in allowing external MCP/ACP agents read-only access to cached Calendar & Tasks (off by default).
+    public var allowCalendarAndTasksRead: Bool
+
+    /// Separate opt-in allowing external MCP/ACP agents read-only access to shared Agent Memory (off by default).
+    public var allowAgentMemoryRead: Bool
+
+    /// Default configuration: master switch off, zero accounts opted in, optional read scopes off.
     public static let defaults = AgentAccessSettings(
         isEnabled: false,
-        enabledAccountIDs: []
+        enabledAccountIDs: [],
+        allowCalendarAndTasksRead: false,
+        allowAgentMemoryRead: false
     )
 
     /// Creates device-local agent access settings.
-    public init(isEnabled: Bool = false, enabledAccountIDs: Set<String> = []) {
+    public init(
+        isEnabled: Bool = false,
+        enabledAccountIDs: Set<String> = [],
+        allowCalendarAndTasksRead: Bool = false,
+        allowAgentMemoryRead: Bool = false
+    ) {
         self.isEnabled = isEnabled
         self.enabledAccountIDs = Set(enabledAccountIDs.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        self.allowCalendarAndTasksRead = allowCalendarAndTasksRead
+        self.allowAgentMemoryRead = allowAgentMemoryRead
     }
 
     /// Returns whether both the master switch and the specific account opt-in are enabled.
     public func isAccountEnabled(_ accountID: String) -> Bool {
         isEnabled && enabledAccountIDs.contains(accountID)
+    }
+
+    /// Returns whether external agents may read cached Calendar events and Tasks.
+    public var canReadCalendarAndTasks: Bool {
+        isEnabled && allowCalendarAndTasksRead
+    }
+
+    /// Returns whether external agents may read Brev's shared Agent Memory summary.
+    public var canReadAgentMemory: Bool {
+        isEnabled && allowAgentMemoryRead
     }
 
     /// Toggles per-account opt-in without altering the master switch.
@@ -68,9 +95,13 @@ public struct AgentAccessSettings: Equatable, Sendable {
     public static func load(from defaults: UserDefaults = .standard) -> AgentAccessSettings {
         let isEnabled = defaults.bool(forKey: Key.isEnabled)
         let rawIDs = defaults.stringArray(forKey: Key.enabledAccountIDs) ?? []
+        let allowCalendarAndTasksRead = defaults.bool(forKey: Key.allowCalendarAndTasksRead)
+        let allowAgentMemoryRead = defaults.bool(forKey: Key.allowAgentMemoryRead)
         return AgentAccessSettings(
             isEnabled: isEnabled,
-            enabledAccountIDs: Set(rawIDs)
+            enabledAccountIDs: Set(rawIDs),
+            allowCalendarAndTasksRead: allowCalendarAndTasksRead,
+            allowAgentMemoryRead: allowAgentMemoryRead
         )
     }
 
@@ -78,6 +109,8 @@ public struct AgentAccessSettings: Equatable, Sendable {
     public func save(to defaults: UserDefaults = .standard) {
         defaults.set(isEnabled, forKey: Key.isEnabled)
         defaults.set(Array(enabledAccountIDs).sorted(), forKey: Key.enabledAccountIDs)
+        defaults.set(allowCalendarAndTasksRead, forKey: Key.allowCalendarAndTasksRead)
+        defaults.set(allowAgentMemoryRead, forKey: Key.allowAgentMemoryRead)
         if defaults === UserDefaults.standard {
             NotificationCenter.default.post(name: .brevAgentAccessSettingsDidChange, object: nil)
         }
