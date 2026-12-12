@@ -137,13 +137,20 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
             formatter.timeStyle = .short
 
             func isRelevantToThread(_ occurrence: PIMEventOccurrence) -> Bool {
-                let attendees = Set(occurrence.event.attendees.map { $0.email.lowercased() })
-                if !participantEmails.isEmpty, !attendees.isDisjoint(with: participantEmails) {
+                let externalAttendees = Set(
+                    occurrence.event.attendees
+                        .map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                        .filter { !$0.isEmpty && $0 != normalizedUserEmail }
+                )
+                if !participantEmails.isEmpty, !externalAttendees.isDisjoint(with: participantEmails) {
                     return true
                 }
-                // Without direct attendee overlap, require at least two distinctive (non-generic)
-                // shared title tokens so generic subjects like "Weekly meeting" never disclose
-                // unrelated private calendar appointments containing "meeting".
+                // If the event explicitly lists external attendees and none overlap this thread,
+                // never disclose its private title based on subject-token similarity alone.
+                guard externalAttendees.isEmpty else { return false }
+                // Without direct attendee overlap, require at least two distinctive (non-generic,
+                // non-temporal) shared title tokens so generic subjects like "Monday morning meeting"
+                // never disclose unrelated private calendar appointments like "Monday morning therapy".
                 guard distinctiveSubjectTokens.count >= 2 else { return false }
                 let titleTokens = Self.distinctiveTitleTokens(from: occurrence.event.summary ?? "")
                 return titleTokens.intersection(distinctiveSubjectTokens).count >= 2
@@ -201,23 +208,77 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
     }
 
     private static let genericSubjectStopWords: Set<String> = [
+        // Generic meeting & office vocabulary (EN + NB)
         "meeting", "meetings", "sync", "call", "calls", "weekly", "daily", "monthly",
         "standup", "review", "update", "updates", "chat", "check", "checkin", "status",
         "agenda", "follow", "followup", "notes", "invite", "invitation", "reminder",
         "session", "catch", "catchup", "quick", "team", "project", "discussion",
-        "planning", "briefing", "lunch", "dinner", "coffee", "appointment", "schedule",
-        "calendar", "event", "time", "today", "tomorrow", "general", "private", "personal",
-        "mote", "møte", "ukentlig", "daglig", "månedlig", "oppdatering", "samtale",
-        "statusmøte", "avtale", "planlegging", "invitasjon", "påminnelse", "lunsj",
-        "middag", "kaffe",
+        "planning", "briefing", "lunch", "dinner", "coffee", "breakfast", "appointment",
+        "schedule", "calendar", "event", "events", "time", "general", "private", "personal",
+        "office", "work", "home", "room", "zoom", "teams", "meet", "video", "phone",
+        "online", "virtual", "hybrid", "group", "block", "hold", "busy", "focus",
+        "mote", "møte", "moter", "møter", "ukentlig", "daglig", "månedlig", "manedlig",
+        "oppdatering", "samtale", "statusmøte", "statusmote", "avtale", "avtaler",
+        "planlegging", "invitasjon", "påminnelse", "paminnelse", "lunsj", "middag",
+        "frokost", "kaffe", "kontor", "jobb", "hjemme", "telefon", "gruppe", "kalender",
+        "hendelse", "gjennomgang", "oppfølging", "oppfolging",
+        // Weekdays (EN + NB)
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
+        "weekday", "weekdays", "weekend", "weekends",
+        "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "lordag", "søndag", "sondag",
+        "mandager", "tirsdager", "onsdager", "torsdager", "fredager", "lørdager", "søndager",
+        "ukedag", "ukedager", "helg", "helgen",
+        // Months & seasons (EN + NB)
+        "january", "february", "march", "april", "june", "july", "august", "september",
+        "october", "november", "december",
+        "januar", "februar", "mars", "juni", "juli", "oktober", "desember",
+        "spring", "summer", "autumn", "fall", "winter", "sommer", "høst", "host", "vinter",
+        // Time-of-day, relative dates & recurrence (EN + NB)
+        "morning", "mornings", "afternoon", "afternoons", "evening", "evenings",
+        "night", "nights", "noon", "midday", "midnight", "tonight", "today", "tomorrow",
+        "yesterday", "early", "late", "hour", "hours", "minute", "minutes", "week", "weeks",
+        "month", "months", "year", "years", "quarter", "quarterly", "biweekly", "annual",
+        "yearly", "recurring", "regular", "routine", "next", "this", "last", "first",
+        "second", "third", "fourth",
+        "morgen", "morgenen", "formiddag", "formiddagen", "ettermiddag", "ettermiddagen",
+        "kveld", "kvelden", "natt", "natten", "midnatt", "ikveld", "idag", "imorgen",
+        "igår", "igar", "tidlig", "sent", "timer", "minutt", "minutter", "uken", "uker",
+        "måned", "måneden", "maned", "maneden", "kvartal", "neste", "denne", "forrige",
+        "første", "forste", "andre", "tredje", "årlig", "arlig", "fast", "faste", "vanlig",
+        // Common filler / prepositions / pronouns (EN + NB)
+        "with", "from", "about", "regarding", "your", "their", "ours", "have", "will",
+        "would", "could", "should", "just", "some", "more", "very", "also", "then", "than",
+        "that", "them", "they", "into", "onto", "over", "under", "after", "before", "during",
+        "between", "other", "another", "each", "every", "both", "still", "here", "there",
+        "where", "when", "what", "which", "while",
+        "angående", "angaende", "vedrørende", "vedrorende", "omkring", "etter", "mellom",
+        "hver", "begge", "bare", "også", "ogsa", "dette", "disse", "deres", "våre", "vare",
     ]
+
+    private static func isTemporalOrNumericToken(_ token: String) -> Bool {
+        if token.allSatisfy(\.isNumber) {
+            return true
+        }
+        if token.hasPrefix("kl"), token.count > 2, token.dropFirst(2).allSatisfy(\.isNumber) {
+            return true
+        }
+        let digitPrefixCount = token.prefix(while: \.isNumber).count
+        if digitPrefixCount > 0 {
+            let suffix = String(token.dropFirst(digitPrefixCount))
+            if ["am", "pm", "st", "nd", "rd", "th", "h", "m", "hr", "hrs", "min", "mins"].contains(suffix) {
+                return true
+            }
+        }
+        return false
+    }
 
     private static func distinctiveTitleTokens(from text: String) -> Set<String> {
         Set(
             text
                 .lowercased()
                 .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { $0.count >= 4 && !genericSubjectStopWords.contains($0) }
+                .filter { $0.count >= 4 && !genericSubjectStopWords.contains($0) && !isTemporalOrNumericToken($0) }
         )
     }
 }

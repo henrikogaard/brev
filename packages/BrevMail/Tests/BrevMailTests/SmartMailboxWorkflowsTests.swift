@@ -1013,6 +1013,142 @@ struct SmartMailboxWorkflowsTests {
         #expect(!distinctiveContext.upcomingMeetingLines.contains { $0.contains("Private dental meeting") })
     }
 
+    @Test(
+        "R4-H6: weekday and time-of-day expressions (EN & NB) and unrelated external attendees never disclose private calendar titles"
+    )
+    func weekdayAndTimeOfDayExpressionsDoNotDisclosePrivateCalendarEvents() {
+        let now = Date(timeIntervalSince1970: 1_770_000_000)
+        let start = now.addingTimeInterval(3600)
+        let end = now.addingTimeInterval(7200)
+
+        let englishMeeting = PIMEvent(
+            id: "ev-mon-work",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-mon-work",
+            summary: "Monday morning meeting",
+            start: start,
+            end: end,
+            attendees: [PIMEventPerson(name: "Maya", email: "maya@northwind.example")]
+        )
+        let englishTherapy = PIMEvent(
+            id: "ev-mon-therapy",
+            sourceID: "cal",
+            collectionID: "personal",
+            providerItemKey: "ev-mon-therapy",
+            summary: "Monday morning therapy",
+            start: start.addingTimeInterval(600),
+            end: end,
+            attendees: []
+        )
+        let norwegianMeeting = PIMEvent(
+            id: "ev-man-work",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-man-work",
+            summary: "Mandag morgen møte",
+            start: start.addingTimeInterval(10800),
+            end: end.addingTimeInterval(10800),
+            attendees: [PIMEventPerson(name: "Kari", email: "kari@nord.example")]
+        )
+        let norwegianDentist = PIMEvent(
+            id: "ev-man-tannlege",
+            sourceID: "cal",
+            collectionID: "personal",
+            providerItemKey: "ev-man-tannlege",
+            summary: "Mandag morgen tannlege",
+            start: start.addingTimeInterval(11400),
+            end: end.addingTimeInterval(10800),
+            attendees: []
+        )
+        let differentAttendeeEvent = PIMEvent(
+            id: "ev-other-attendee",
+            sourceID: "cal",
+            collectionID: "personal",
+            providerItemKey: "ev-other-attendee",
+            summary: "Aurora Migration Consult",
+            start: start.addingTimeInterval(21600),
+            end: end.addingTimeInterval(21600),
+            attendees: [PIMEventPerson(name: "Dr. Smith", email: "dr.smith@clinic.example")]
+        )
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [englishMeeting, englishTherapy, norwegianMeeting, norwegianDentist, differentAttendeeEvent],
+            tasks: [],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        let englishHeader = MessageHeader(
+            id: "m-mon",
+            threadID: "t-mon",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Monday morning meeting",
+            snippet: "See you Monday morning.",
+            date: now
+        )
+        let englishContext = ThreadCalendarSummaryContext.build(
+            headers: [englishHeader],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(englishContext.upcomingMeetingLines.count == 1)
+        #expect(englishContext.upcomingMeetingLines[0].contains("Monday morning meeting"))
+        #expect(!englishContext.upcomingMeetingLines.joined(separator: "\n").contains("Monday morning therapy"))
+        #expect(englishContext.conflictNotes.count == 1)
+        #expect(englishContext.conflictNotes[0].contains("another calendar commitment"))
+        #expect(!englishContext.conflictNotes[0].contains("Monday morning therapy"))
+
+        let norwegianHeader = MessageHeader(
+            id: "m-man",
+            threadID: "t-man",
+            folderID: "inbox",
+            from: Correspondent(name: "Kari", email: "kari@nord.example"),
+            subject: "Mandag morgen møte",
+            snippet: "Vi sees mandag morgen.",
+            date: now
+        )
+        let norwegianContext = ThreadCalendarSummaryContext.build(
+            headers: [norwegianHeader],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(norwegianContext.upcomingMeetingLines.count == 1)
+        #expect(norwegianContext.upcomingMeetingLines[0].contains("Mandag morgen møte"))
+        #expect(!norwegianContext.upcomingMeetingLines.joined(separator: "\n").contains("Mandag morgen tannlege"))
+        #expect(norwegianContext.conflictNotes.count == 1)
+        #expect(norwegianContext.conflictNotes[0].contains("another calendar commitment"))
+        #expect(!norwegianContext.conflictNotes[0].contains("Mandag morgen tannlege"))
+
+        let auroraHeader = MessageHeader(
+            id: "m-aurora-ext",
+            threadID: "t-aurora-ext",
+            folderID: "inbox",
+            from: Correspondent(name: "Alex", email: "alex@partner.example"),
+            subject: "Aurora Migration Roadmap",
+            snippet: "Timeline.",
+            date: now
+        )
+        let auroraContext = ThreadCalendarSummaryContext.build(
+            headers: [auroraHeader],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(auroraContext.upcomingMeetingLines.isEmpty)
+    }
+
     @Test("R4-H3 & R4-M1: rule and smart-mailbox approval pauses propagate savedMemoryReceipts and didReadUntrustedContent")
     @MainActor
     func ruleAndSmartMailboxPausesPreserveProvenanceAndMemoryReceipts() async throws {
