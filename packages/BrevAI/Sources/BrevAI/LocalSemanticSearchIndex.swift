@@ -178,10 +178,12 @@ public actor LocalSemanticSearchIndex {
     }
 
     /// Searches locally indexed documents for `accountID` excluding `excludedFolderIDs`.
+    /// When `allowedIDs` is provided, only documents in that set are scored and counted toward `limit`.
     public func search(
         query: String,
         accountID: String,
         excludedFolderIDs: Set<String> = [],
+        allowedIDs: Set<String>? = nil,
         limit: Int = 25,
         minimumScore: Double = 0.22
     ) -> [LocalSemanticSearchHit] {
@@ -197,6 +199,9 @@ public actor LocalSemanticSearchIndex {
         hits.reserveCapacity(min(bucket.count, limit))
 
         for record in bucket.values where !excludedFolderIDs.contains(record.folderID) {
+            if let allowedIDs, !allowedIDs.contains(record.id) {
+                continue
+            }
             let sparseScore = Self.sparseCosine(querySparse, record.sparseVector)
             let finalScore: Double
             if let qDense = queryDense, let rDense = record.denseVector, qDense.count == rDense.count {

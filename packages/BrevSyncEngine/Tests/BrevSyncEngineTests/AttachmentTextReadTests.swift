@@ -125,4 +125,39 @@ struct AttachmentTextReadTests {
         )
         #expect(matches.map(\.messageID) == ["m1"])
     }
+
+    @Test("SQLiteSyncStore filters excluded Trash/Spam folders in SQL before LIMIT so Trash hits cannot crowd out Inbox matches")
+    func sqliteExclusionAppliedBeforeLimit() throws {
+        let url = Self.databaseURL()
+        defer { Self.removeDatabase(at: url) }
+
+        let store = try SQLiteSyncStore(databaseURL: url)
+        for i in 0 ..< 10 {
+            try store.indexAttachmentText(
+                accountID: "acc-1",
+                messageID: "trash-\(i)",
+                folderID: "trash",
+                attachmentID: "att-t-\(i)",
+                name: "A\(i)-Invoice.pdf",
+                text: "Invoice total due from vendor"
+            )
+        }
+        try store.indexAttachmentText(
+            accountID: "acc-1",
+            messageID: "inbox-valid",
+            folderID: "inbox",
+            attachmentID: "att-ok",
+            name: "Z-Inbox-Invoice.pdf",
+            text: "Invoice total due from vendor"
+        )
+
+        let hits = store.searchIndexedAttachments(
+            accountID: "acc-1",
+            query: "Invoice",
+            excludedFolderIDs: ["trash", "spam"],
+            limit: 2
+        )
+        #expect(hits.map(\.messageID) == ["inbox-valid"])
+        #expect(hits.map(\.filename) == ["Z-Inbox-Invoice.pdf"])
+    }
 }
