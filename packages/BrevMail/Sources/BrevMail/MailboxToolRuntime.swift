@@ -2591,37 +2591,28 @@ public final class MailboxToolRuntime {
 
     /// Collects deduplicated locally cached headers across non-Trash, non-Spam folders strictly using
     /// `SearchExecution.cacheOnly` and excluding multi-label messages that also carry Trash or Spam.
+    /// Fails closed if Trash/Spam exclusion lookup throws so multi-label Trash/Spam messages never leak.
     private func collectCachedEligibleHeaders(
         in backend: any MailBackend,
         folders: [Folder]
-    ) async -> (headers: [MessageHeader], excludedFolderIDs: Set<Folder.ID>, sourceID: MailSourceID) {
+    ) async throws -> (headers: [MessageHeader], excludedFolderIDs: Set<Folder.ID>, sourceID: MailSourceID) {
         let excludedFolders = folders.filter { $0.role == .trash || $0.role == .spam }
         let excludedFolderIDs = Set(excludedFolders.map(\.id))
-        var excludedMessageIDs = Set<MessageHeader.ID>()
-        for folder in excludedFolders {
-            if let page = try? await backend.search(
-                SearchQuery(text: "", folderID: folder.id, execution: .cacheOnly)
-            ) {
-                for header in page {
-                    excludedMessageIDs.insert(header.id)
-                }
-            }
-        }
+        let excludedMessageIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
 
         let eligibleFolders = folders.filter { $0.role != .trash && $0.role != .spam }
         var seenMessageIDs = Set<MessageHeader.ID>()
         var cachedHeaders: [MessageHeader] = []
         for folder in eligibleFolders {
-            if let page = try? await backend.search(
+            let page = try await backend.search(
                 SearchQuery(text: "", folderID: folder.id, execution: .cacheOnly)
-            ) {
-                for header in page {
-                    guard !excludedFolderIDs.contains(header.folderID),
-                          !excludedMessageIDs.contains(header.id),
-                          seenMessageIDs.insert(header.id).inserted
-                    else { continue }
-                    cachedHeaders.append(header)
-                }
+            )
+            for header in page {
+                guard !excludedFolderIDs.contains(header.folderID),
+                      !excludedMessageIDs.contains(header.id),
+                      seenMessageIDs.insert(header.id).inserted
+                else { continue }
+                cachedHeaders.append(header)
             }
         }
         let resolvedSourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
@@ -2646,8 +2637,8 @@ public final class MailboxToolRuntime {
             in: window,
             userEmails: snapshot.userEmails
         )
-        let folders = await (try? backend.folders()) ?? []
-        let collected = await collectCachedEligibleHeaders(in: backend, folders: folders)
+        let folders = try await backend.folders()
+        let collected = try await collectCachedEligibleHeaders(in: backend, folders: folders)
         return occurrences.prefix(8).map { occurrence in
             MeetingPrepBriefBuilder.build(
                 for: occurrence,
@@ -2667,10 +2658,10 @@ public final class MailboxToolRuntime {
         scope: MailboxToolCallerScope
     ) async throws -> [ExtractedCommitment] {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = await (try? backend.folders()) ?? []
+        let folders = try await backend.folders()
         let sentFolderIDs = Set(folders.filter { $0.role == .sent }.map(\.id))
         let userEmail = backend.account.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let collected = await collectCachedEligibleHeaders(in: backend, folders: folders)
+        let collected = try await collectCachedEligibleHeaders(in: backend, folders: folders)
         let cappedLimit = max(1, min(limit, 50))
 
         var commitments: [ExtractedCommitment] = []
@@ -2694,8 +2685,8 @@ public final class MailboxToolRuntime {
         scope: MailboxToolCallerScope
     ) async throws -> (items: [InvoiceRadarItem], filingProposal: ReceiptFilingProposal?) {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = await (try? backend.folders()) ?? []
-        let collected = await collectCachedEligibleHeaders(in: backend, folders: folders)
+        let folders = try await backend.folders()
+        let collected = try await collectCachedEligibleHeaders(in: backend, folders: folders)
         let items = InvoiceRadar.scan(
             headers: collected.headers,
             excludedFolderIDs: collected.excludedFolderIDs,
@@ -2705,13 +2696,14 @@ public final class MailboxToolRuntime {
         return (items, filing)
     }
 
-    /// Executes a user-confirmed reversible receipt-filing proposal, recording completed moves on `UndoQueue`.
+    /// Executes a user-confirmed reversible receipt-filing proposal, recording completed moves on `UndoQueue`
+    /// only when every moved batch returned a concrete provider undo receipt.
     public func executeReceiptFiling(
         accountID: String,
         proposal: ReceiptFilingProposal,
         undoQueue: UndoQueue?,
         scope: MailboxToolCallerScope
-    ) async throws -> (movedCount: Int, failedCount: Int) {
+    ) async throws -> (movedCount: Int, failedCount: Int, undoRegistered: Bool) {
         try requireBuiltInScope(scope, toolName: "file_receipts")
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let folders = try await backend.folders()
@@ -2722,15 +2714,17 @@ public final class MailboxToolRuntime {
 
         var movedCount = 0
         var failedCount = 0
+        var undoRegistered = false
         let grouped = Dictionary(grouping: proposal.items, by: \.header.folderID)
         let movableFolderIDs = grouped.keys.sorted().filter { $0 != proposal.targetFolder.id }
 
         if let undoQueue {
-            var receipts: [MailMoveUndo?] = []
+            var receipts: [MailMoveUndo] = []
+            var missingUndoCount = 0
             let lease = undoQueue.beginMutation()
             defer {
-                if !receipts.isEmpty {
-                    undoQueue.registerMoves(receipts, description: label, lease: lease)
+                if !receipts.isEmpty, missingUndoCount == 0 {
+                    undoQueue.registerMoves(receipts.map(Optional.some), description: label, lease: lease)
                 }
                 undoQueue.endMutation(lease)
             }
@@ -2739,18 +2733,22 @@ public final class MailboxToolRuntime {
                 guard !ids.isEmpty else { continue }
                 let sourceFolder = foldersByID[folderID] ?? Folder(id: folderID, name: folderID, role: .custom)
                 do {
-                    let receipt = try await backend.moveWithUndo(
+                    if let receipt = try await backend.moveWithUndo(
                         messageIDs: ids,
                         from: sourceFolder,
                         to: proposal.targetFolder,
                         sourceID: sourceID
-                    )
-                    receipts.append(receipt)
+                    ) {
+                        receipts.append(receipt)
+                    } else {
+                        missingUndoCount += ids.count
+                    }
                     movedCount += ids.count
                 } catch {
                     failedCount += ids.count
                 }
             }
+            undoRegistered = !receipts.isEmpty && missingUndoCount == 0
         } else {
             for folderID in movableFolderIDs {
                 let ids = grouped[folderID, default: []].map(\.header.id)
@@ -2763,7 +2761,7 @@ public final class MailboxToolRuntime {
                 }
             }
         }
-        return (movedCount, failedCount)
+        return (movedCount, failedCount, undoRegistered)
     }
 
     /// Proposes a validated non-destructive local mail rule (never saved until explicit user confirmation).
