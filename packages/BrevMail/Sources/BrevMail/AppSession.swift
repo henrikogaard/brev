@@ -1554,10 +1554,16 @@ public final class AppSession {
             },
             updateSettings: { [weak self] updated in
                 guard let self else {
-                    updated.save()
                     return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false, settings: updated)
                 }
-                updated.save(to: aiSettingsDefaults)
+                // Merge ONLY Settings-editable preference fields into freshly loaded routing settings
+                // so a stale Settings snapshot can never overwrite concurrent per-account route changes
+                // (`participatingAccountIDs`), `activeHarnessID`, or `isBridgeListenerEnabled`.
+                var current = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+                current.customCommand = updated.customCommand
+                current.customArguments = updated.customArguments
+                current.mistralVibePreferSubscriptionAuth = updated.mistralVibePreferSubscriptionAuth
+                current.save(to: aiSettingsDefaults)
                 return await buildLocalCLIAgentsSnapshot(probeServers: false)
             },
             attachLocalServer: { [weak self] server in

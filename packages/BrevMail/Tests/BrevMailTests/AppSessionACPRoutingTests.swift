@@ -317,7 +317,7 @@ struct AppSessionACPRoutingTests {
         #expect(await host.isBridgeConnected)
 
         // Activate OpenCode ACP -> both acct-a and acct-b participate.
-        _ = try await controller.activateHarness("opencode")
+        let preSwitchSnapshot = try await controller.activateHarness("opencode")
         #expect(session.aiBackends["acct-a"]?.identifier == "acp-opencode")
         #expect(session.aiBackends["acct-b"]?.identifier == "acp-opencode")
 
@@ -325,6 +325,16 @@ struct AppSessionACPRoutingTests {
         await session.selectActiveAIProvider(hostedProviderID, forAccountID: "acct-a")
         #expect(session.aiBackends["acct-a"]?.identifier.contains("hosted-openai") == true)
         #expect(session.aiBackends["acct-b"]?.identifier == "acp-opencode")
+
+        // R4-M5: Editing an unrelated preference from a stale Settings snapshot taken BEFORE the
+        // account switch must preserve the freshly persisted per-account exclusion (`participatingAccountIDs`).
+        var staleSettings = preSwitchSnapshot.settings
+        staleSettings.mistralVibePreferSubscriptionAuth = false
+        staleSettings.customCommand = "custom-cli"
+        let mergedSnapshot = try await controller.updateSettings(staleSettings)
+        #expect(mergedSnapshot.settings.mistralVibePreferSubscriptionAuth == false)
+        #expect(mergedSnapshot.settings.customCommand == "custom-cli")
+        #expect(mergedSnapshot.settings.participatingAccountIDs == ["acct-b"])
 
         // M-04: Reloading routes (e.g. after bridge reconnect or restart) must NOT overwrite acct-a back to ACP.
         await session.reloadConfiguredAIBackends()
