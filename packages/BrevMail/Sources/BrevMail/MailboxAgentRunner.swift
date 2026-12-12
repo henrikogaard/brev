@@ -550,10 +550,12 @@ public final class MailboxAgentRunner {
                         pendingCleanupPlan: nil,
                         pendingMemoryProposal: nil,
                         savedMemoryEntries: savedMemoryEntries,
+                        savedMemoryReceipts: savedMemoryReceipts,
                         pendingDraftProposal: nil,
                         pendingRuleProposal: proposal,
                         pendingApprovalToolCall: call,
                         updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
                         reachedToolRoundLimit: false
                     )
                 case .pauseForSmartMailboxApproval(let proposal):
@@ -565,10 +567,12 @@ public final class MailboxAgentRunner {
                         pendingCleanupPlan: nil,
                         pendingMemoryProposal: nil,
                         savedMemoryEntries: savedMemoryEntries,
+                        savedMemoryReceipts: savedMemoryReceipts,
                         pendingDraftProposal: nil,
                         pendingSmartMailboxProposal: proposal,
                         pendingApprovalToolCall: call,
                         updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
                         reachedToolRoundLimit: false
                     )
                 }

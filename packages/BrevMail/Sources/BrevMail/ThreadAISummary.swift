@@ -118,13 +118,8 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                 .filter { !$0.isEmpty && $0 != normalizedUserEmail }
         )
-        let subjectTokens = Set(
-            headers.flatMap { header in
-                header.subject
-                    .lowercased()
-                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                    .filter { $0.count >= 4 }
-            }
+        let distinctiveSubjectTokens = Set(
+            headers.flatMap { Self.distinctiveTitleTokens(from: $0.subject) }
         )
 
         var meetingLines: [String] = []
@@ -146,13 +141,12 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
                 if !participantEmails.isEmpty, !attendees.isDisjoint(with: participantEmails) {
                     return true
                 }
-                let titleTokens = Set(
-                    (occurrence.event.summary ?? "")
-                        .lowercased()
-                        .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                        .filter { $0.count >= 4 }
-                )
-                return !subjectTokens.isEmpty && !titleTokens.isDisjoint(with: subjectTokens)
+                // Without direct attendee overlap, require at least two distinctive (non-generic)
+                // shared title tokens so generic subjects like "Weekly meeting" never disclose
+                // unrelated private calendar appointments containing "meeting".
+                guard distinctiveSubjectTokens.count >= 2 else { return false }
+                let titleTokens = Self.distinctiveTitleTokens(from: occurrence.event.summary ?? "")
+                return titleTokens.intersection(distinctiveSubjectTokens).count >= 2
             }
 
             var relevantOccurrenceIDs: Set<String> = []
@@ -203,6 +197,27 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
             upcomingMeetingLines: meetingLines,
             conflictNotes: conflictNotes,
             commitmentSummaries: Array(commitmentSummaries.prefix(3))
+        )
+    }
+
+    private static let genericSubjectStopWords: Set<String> = [
+        "meeting", "meetings", "sync", "call", "calls", "weekly", "daily", "monthly",
+        "standup", "review", "update", "updates", "chat", "check", "checkin", "status",
+        "agenda", "follow", "followup", "notes", "invite", "invitation", "reminder",
+        "session", "catch", "catchup", "quick", "team", "project", "discussion",
+        "planning", "briefing", "lunch", "dinner", "coffee", "appointment", "schedule",
+        "calendar", "event", "time", "today", "tomorrow", "general", "private", "personal",
+        "mote", "møte", "ukentlig", "daglig", "månedlig", "oppdatering", "samtale",
+        "statusmøte", "avtale", "planlegging", "invitasjon", "påminnelse", "lunsj",
+        "middag", "kaffe",
+    ]
+
+    private static func distinctiveTitleTokens(from text: String) -> Set<String> {
+        Set(
+            text
+                .lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 4 && !genericSubjectStopWords.contains($0) }
         )
     }
 }

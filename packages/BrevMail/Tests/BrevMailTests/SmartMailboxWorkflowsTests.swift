@@ -921,6 +921,339 @@ struct SmartMailboxWorkflowsTests {
         controller.confirmRuleProposal(stagedRule, defaults: defaults)
         #expect(LocalRulesSettings.load(from: defaults).rules.isEmpty)
     }
+
+    @Test("R4-H6: generic subject tokens like 'Weekly meeting' never disclose unrelated private calendar titles")
+    func genericCalendarSubjectTokensDoNotDiscloseUnrelatedPrivateEvents() {
+        let now = Date(timeIntervalSince1970: 1_770_000_000)
+        let start = now.addingTimeInterval(3600)
+        let end = now.addingTimeInterval(7200)
+
+        let threadEvent = PIMEvent(
+            id: "ev-weekly-maya",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-weekly-maya",
+            summary: "Weekly meeting",
+            start: start,
+            end: end,
+            attendees: [PIMEventPerson(name: "Maya", email: "maya@northwind.example")]
+        )
+        let unrelatedDental = PIMEvent(
+            id: "ev-dental",
+            sourceID: "cal",
+            collectionID: "personal",
+            providerItemKey: "ev-dental",
+            summary: "Private dental meeting",
+            start: start.addingTimeInterval(600),
+            end: end,
+            attendees: []
+        )
+        let distinctiveSubjectMatch = PIMEvent(
+            id: "ev-aurora",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-aurora",
+            summary: "Aurora Migration Kickoff",
+            start: start.addingTimeInterval(10800),
+            end: end.addingTimeInterval(10800),
+            attendees: []
+        )
+
+        let genericHeader = MessageHeader(
+            id: "m-weekly",
+            threadID: "t-weekly",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Weekly meeting",
+            snippet: "Let's sync tomorrow.",
+            date: now
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [threadEvent, unrelatedDental, distinctiveSubjectMatch],
+            tasks: [],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        let genericContext = ThreadCalendarSummaryContext.build(
+            headers: [genericHeader],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(genericContext.upcomingMeetingLines.count == 1)
+        #expect(genericContext.upcomingMeetingLines[0].contains("Weekly meeting"))
+        #expect(!genericContext.upcomingMeetingLines.joined(separator: "\n").contains("Private dental meeting"))
+        #expect(genericContext.conflictNotes.count == 1)
+        #expect(genericContext.conflictNotes[0].contains("another calendar commitment"))
+        #expect(!genericContext.conflictNotes[0].contains("Private dental meeting"))
+
+        // Distinctive 2-token subject match without attendee overlap still qualifies.
+        let distinctiveHeader = MessageHeader(
+            id: "m-aurora",
+            threadID: "t-aurora",
+            folderID: "inbox",
+            from: Correspondent(name: "Alex", email: "alex@partner.example"),
+            subject: "Aurora Migration Roadmap",
+            snippet: "Timeline attached.",
+            date: now
+        )
+        let distinctiveContext = ThreadCalendarSummaryContext.build(
+            headers: [distinctiveHeader],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(distinctiveContext.upcomingMeetingLines.contains { $0.contains("Aurora Migration Kickoff") })
+        #expect(!distinctiveContext.upcomingMeetingLines.contains { $0.contains("Private dental meeting") })
+    }
+
+    @Test("R4-H3 & R4-M1: rule and smart-mailbox approval pauses propagate savedMemoryReceipts and didReadUntrustedContent")
+    @MainActor
+    func ruleAndSmartMailboxPausesPreserveProvenanceAndMemoryReceipts() async throws {
+        let account = BrevAccount(id: "acct-s7-prov", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let mail = MessageHeader(
+            id: "m-news-1",
+            threadID: "t-news-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Newsletter", email: "news@example.com"),
+            subject: "Weekly digest",
+            snippet: "Hello",
+            date: Date(timeIntervalSince1970: 1_770_000_000)
+        )
+        let backend = RecordingCacheOnlyBackend(
+            account: account,
+            folders: [inbox],
+            messagesByFolder: ["inbox": [mail]]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let original = try await memoryStore.remember("Use brief replies", category: .identityAndStyle)
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { .empty },
+            memoryStore: memoryStore
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+
+        // 1. Rule pause after explicit memory update + search_messages carries BOTH receipt & untrusted taint.
+        let ruleAI = ScriptedAutomationAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "mem-1",
+                    name: "remember_fact",
+                    argumentsJSON: #"{"fact":"USE BRIEF REPLIES","category":"triageAndRules"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "search-1",
+                    name: "search_messages",
+                    argumentsJSON: #"{"account_id":"acct-s7-prov","query":"digest"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "rule-1",
+                    name: "propose_mail_rule",
+                    argumentsJSON: #"{"name":"Archive newsletters","sender_contains":"news@example.com","action":"archive"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        let ruleOutcome = try await runner.runTurn(
+            userText: "Remember that I use brief replies, and create a rule for news@example.com",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id, sourceID: nil),
+            aiBackend: ruleAI
+        )
+        #expect(ruleOutcome.pendingRuleProposal != nil)
+        #expect(ruleOutcome.didReadUntrustedContent == true)
+        #expect(ruleOutcome.savedMemoryReceipts.count == 1)
+        #expect(ruleOutcome.savedMemoryReceipts.first?.previousEntry?.fact == original.fact)
+        #expect(ruleOutcome.savedMemoryReceipts.first?.previousEntry?.category == .identityAndStyle)
+        #expect(ruleOutcome.savedMemoryReceipts.first?.entry.category == .triageAndRules)
+
+        // Undo via the carried receipt restores the prior fact (original casing & category) rather than deleting it.
+        let receipt = try #require(ruleOutcome.savedMemoryReceipts.first)
+        try await memoryStore.undoRemember(receipt)
+        let restored = try await memoryStore.entries()
+        #expect(restored.contains { $0.fact == "Use brief replies" && $0.category == .identityAndStyle })
+
+        // 2. Smart Mailbox pause after search_messages also carries didReadUntrustedContent == true.
+        let smartAI = ScriptedAutomationAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "search-2",
+                    name: "search_messages",
+                    argumentsJSON: #"{"account_id":"acct-s7-prov","query":"digest"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "smart-1",
+                    name: "propose_smart_mailbox",
+                    argumentsJSON: #"{"name":"Digests","text":"digest"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        let smartOutcome = try await runner.runTurn(
+            userText: "Create a smart mailbox for digests",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id, sourceID: nil),
+            aiBackend: smartAI
+        )
+        #expect(smartOutcome.pendingSmartMailboxProposal != nil)
+        #expect(smartOutcome.didReadUntrustedContent == true)
+    }
+
+    @Test("R4-M4: receipt filing completion feedback survives concurrent chat cancel or send in the same conversation")
+    @MainActor
+    func receiptFilingCompletionFeedbackSurvivesChatCancel() async throws {
+        let account = BrevAccount(id: "acct-s7-rcpt", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let receiptsFolder = Folder(id: "receipts", name: "Receipts", role: .custom)
+        let receiptHeader = MessageHeader(
+            id: "m-rcpt-1",
+            threadID: "t-rcpt-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Stripe", email: "receipts@stripe.com"),
+            subject: "Invoice #404",
+            snippet: "Total USD 29.00",
+            date: Date(timeIntervalSince1970: 1_770_000_000)
+        )
+        let slowMoveBackend = SlowMoveBackend(
+            account: account,
+            folders: [inbox, receiptsFolder],
+            messagesByFolder: ["inbox": [receiptHeader], "receipts": []]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [slowMoveBackend] },
+            calendarProvider: { .empty },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let proposal = ReceiptFilingProposal(
+            targetFolder: receiptsFolder,
+            items: [InvoiceRadarItem(
+                header: receiptHeader,
+                sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+                category: .receipt,
+                vendor: "Stripe",
+                amountText: "USD 29.00"
+            )]
+        )
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+            aiBackend: nil,
+            toolRuntime: runtime,
+            activeContext: MailboxAgentActiveContext(accountID: account.id, sourceID: nil),
+            turns: [.receiptFilingReview(proposal, accountID: account.id, providerLabel: "Local planner")],
+            search: { _, _ in [] }
+        )
+
+        let confirmTask = Task { @MainActor in
+            await controller.confirmReceiptFiling(proposal, accountID: account.id)
+        }
+        await slowMoveBackend.waitUntilMoveStarted()
+        // Triggering cancel() bumps activeRequestGeneration while receipt filing is in flight.
+        controller.cancel()
+        await slowMoveBackend.releaseMove()
+        await confirmTask.value
+
+        let hasReceiptCard = controller.turns.contains {
+            if case .receiptFilingReview = $0 { return true }
+            return false
+        }
+        #expect(!hasReceiptCard)
+        let clarificationTexts = controller.turns.compactMap { turn -> String? in
+            if case .clarification(let text, _) = turn { return text }
+            return nil
+        }
+        #expect(clarificationTexts.contains { $0.contains("Filed 1 receipts") && $0.contains("Receipts") })
+    }
+}
+
+private final class SlowMoveBackend: MailBackend, @unchecked Sendable {
+    let inner: MockBackend
+    private let gate = SlowMoveGate()
+
+    init(account: BrevAccount, folders: [Folder], messagesByFolder: [Folder.ID: [MessageHeader]]) {
+        inner = MockBackend(account: account, folders: folders, messagesByFolder: messagesByFolder)
+    }
+
+    func waitUntilMoveStarted() async { await gate.waitUntilStarted() }
+    func releaseMove() async { await gate.release() }
+
+    var account: BrevAccount { inner.account }
+    var capabilities: BackendCapabilities { inner.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { inner.extendedCapabilities }
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? { inner.extensionService(serviceType) }
+    func connect() async throws { try await inner.connect() }
+    func disconnect() async { await inner.disconnect() }
+    func folders() async throws -> [Folder] { try await inner.folders() }
+    func refresh(folder: Folder) async throws { try await inner.refresh(folder: folder) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await inner.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { try await inner.body(for: messageID) }
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {
+        try await inner.setRead(isRead, for: messageIDs)
+    }
+
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
+        try await inner.setFlagged(isFlagged, for: messageIDs)
+    }
+
+    func move(messageIDs: [String], to folder: Folder) async throws {
+        await gate.recordAndWait()
+        try await inner.move(messageIDs: messageIDs, to: folder)
+    }
+
+    func delete(messageIDs: [String]) async throws { try await inner.delete(messageIDs: messageIDs) }
+    func save(draft: Draft) async throws -> Draft { try await inner.save(draft: draft) }
+    func discard(draftID: String) async throws { try await inner.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await inner.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await inner.search(query) }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await inner.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await inner.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { inner.subscribeToChanges() }
+}
+
+private actor SlowMoveGate {
+    private var started = false
+    private var released = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func recordAndWait() async {
+        started = true
+        let pending = startWaiters
+        startWaiters.removeAll()
+        pending.forEach { $0.resume() }
+        if !released {
+            await withCheckedContinuation { releaseWaiters.append($0) }
+        }
+    }
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        let pending = releaseWaiters
+        releaseWaiters.removeAll()
+        pending.forEach { $0.resume() }
+    }
 }
 
 private final class RecordingCacheOnlyBackend: MailBackend, @unchecked Sendable {
