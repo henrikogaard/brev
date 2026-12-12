@@ -12,6 +12,7 @@
 
 import BrevAI
 import BrevBackend
+import BrevCalendar
 import Foundation
 
 struct ThreadAISummaryAvailabilityState: Equatable, Sendable {
@@ -98,6 +99,111 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
             lines.append("- Open commitment: \(MailboxToolRuntime.redactSignInCodes(commitment))")
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Builds bounded thread-summary calendar and commitment context strictly honoring consent
+    /// and anonymizing any unrelated overlapping calendar event titles (Hard Rule 5).
+    public static func build(
+        headers: [MessageHeader],
+        bodies: [MessageHeader.ID: MessageBody],
+        userEmail: String,
+        calendarSnapshot: MailboxToolCalendarSnapshot?,
+        allowCalendarContext: Bool,
+        sourceID: MailSourceID?,
+        now: Date = Date()
+    ) -> ThreadCalendarSummaryContext {
+        let normalizedUserEmail = userEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let participantEmails = Set(
+            headers.flatMap { [$0.from.email] + $0.to.map(\.email) + $0.cc.map(\.email) }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty && $0 != normalizedUserEmail }
+        )
+        let subjectTokens = Set(
+            headers.flatMap { header in
+                header.subject
+                    .lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { $0.count >= 4 }
+            }
+        )
+
+        var meetingLines: [String] = []
+        var conflictNotes: [String] = []
+        if allowCalendarContext, let snapshot = calendarSnapshot, !snapshot.events.isEmpty {
+            let window = DateInterval(start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(7 * 86400))
+            let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
+            let report = CalendarConflictAnalyzer.analyze(
+                events: snapshot.events,
+                in: window,
+                userEmails: snapshot.userEmails
+            )
+            let formatter = DateFormatter()
+            formatter.dateStyle = .short
+            formatter.timeStyle = .short
+
+            func isRelevantToThread(_ occurrence: PIMEventOccurrence) -> Bool {
+                let attendees = Set(occurrence.event.attendees.map { $0.email.lowercased() })
+                if !participantEmails.isEmpty, !attendees.isDisjoint(with: participantEmails) {
+                    return true
+                }
+                let titleTokens = Set(
+                    (occurrence.event.summary ?? "")
+                        .lowercased()
+                        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                        .filter { $0.count >= 4 }
+                )
+                return !subjectTokens.isEmpty && !titleTokens.isDisjoint(with: subjectTokens)
+            }
+
+            var relevantOccurrenceIDs: Set<String> = []
+            for occurrence in occurrences where isRelevantToThread(occurrence) {
+                relevantOccurrenceIDs.insert(occurrence.id)
+                let title = occurrence.event.summary ?? String(localized: "Untitled event", bundle: .module)
+                if let start = occurrence.start {
+                    meetingLines.append("\(title) (\(formatter.string(from: start)))")
+                } else {
+                    meetingLines.append(title)
+                }
+                if meetingLines.count >= 3 { break }
+            }
+
+            let anonymousOverlapTitle = String(localized: "another calendar commitment", bundle: .module)
+            let untitledEventTitle = String(localized: "Untitled event", bundle: .module)
+            for conflict in report.allConflicts {
+                let primaryRelevant = relevantOccurrenceIDs.contains(conflict.primary.id)
+                    || isRelevantToThread(conflict.primary)
+                let secondaryRelevant = relevantOccurrenceIDs.contains(conflict.secondary.id)
+                    || isRelevantToThread(conflict.secondary)
+                guard primaryRelevant || secondaryRelevant else { continue }
+                let firstTitle = primaryRelevant
+                    ? (conflict.primary.event.summary ?? untitledEventTitle)
+                    : anonymousOverlapTitle
+                let secondTitle = secondaryRelevant
+                    ? (conflict.secondary.event.summary ?? untitledEventTitle)
+                    : anonymousOverlapTitle
+                conflictNotes.append("\(firstTitle) overlaps \(secondTitle)")
+                if conflictNotes.count >= 2 { break }
+            }
+        }
+
+        var commitmentSummaries: [String] = []
+        for header in headers.suffix(4) {
+            let isFromUser = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedUserEmail
+            let extracted = CommitmentExtractor.extract(
+                from: header,
+                bodyText: bodies[header.id]?.plainText,
+                sourceID: sourceID,
+                isFromUser: isFromUser
+            )
+            commitmentSummaries.append(contentsOf: extracted.map(\.summary))
+            if commitmentSummaries.count >= 3 { break }
+        }
+
+        return ThreadCalendarSummaryContext(
+            upcomingMeetingLines: meetingLines,
+            conflictNotes: conflictNotes,
+            commitmentSummaries: Array(commitmentSummaries.prefix(3))
+        )
     }
 }
 

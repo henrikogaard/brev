@@ -3979,6 +3979,9 @@ public struct ComposeView: View {
     }
 
     private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
+        guard AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable else {
+            return .empty
+        }
         let isExternalSession = aiBackend.capabilities.contains(.externalAgentSession)
         let allowSentSamples: Bool
         let effectiveMemoryStore: AgentMemoryStore?

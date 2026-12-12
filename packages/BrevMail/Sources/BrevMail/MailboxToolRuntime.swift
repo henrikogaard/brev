@@ -1889,13 +1889,33 @@ public final class MailboxToolRuntime {
     /// Fails closed if Trash/Spam exclusion lookup throws so multi-label Trash/Spam messages never leak.
     private func collectCachedEligibleHeaders(
         in backend: any MailBackend,
-        folders: [Folder]
+        folders: [Folder],
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil
     ) async throws -> (headers: [MessageHeader], excludedFolderIDs: Set<Folder.ID>, sourceID: MailSourceID) {
         let excludedFolders = folders.filter { $0.role == .trash || $0.role == .spam }
         let excludedFolderIDs = Set(excludedFolders.map(\.id))
-        let excludedMessageIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
+        let resolvedSourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
+            ?? MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
 
-        let eligibleFolders = folders.filter { $0.role != .trash && $0.role != .spam }
+        let eligibleFolders: [Folder]
+        if let restrictedFolderID {
+            guard let target = folders.first(where: { $0.id == restrictedFolderID }),
+                  target.role != .trash,
+                  target.role != .spam
+            else {
+                return ([], excludedFolderIDs, resolvedSourceID)
+            }
+            eligibleFolders = [target]
+        } else {
+            eligibleFolders = folders.filter { $0.role != .trash && $0.role != .spam }
+        }
+
+        let excludedMessageIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
+        let normalizedRestrictedSender = restrictedSenderEmail?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+
         var seenMessageIDs = Set<MessageHeader.ID>()
         var cachedHeaders: [MessageHeader] = []
         for folder in eligibleFolders {
@@ -1907,11 +1927,16 @@ public final class MailboxToolRuntime {
                       !excludedMessageIDs.contains(header.id),
                       seenMessageIDs.insert(header.id).inserted
                 else { continue }
+                if let restrictedFolderID, header.folderID != restrictedFolderID {
+                    continue
+                }
+                if let normalizedRestrictedSender, !normalizedRestrictedSender.isEmpty {
+                    let fromEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    guard fromEmail == normalizedRestrictedSender else { continue }
+                }
                 cachedHeaders.append(header)
             }
         }
-        let resolvedSourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
-            ?? MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
         return (cachedHeaders, excludedFolderIDs, resolvedSourceID)
     }
 
@@ -1920,6 +1945,8 @@ public final class MailboxToolRuntime {
         accountID: String,
         start: Date,
         end: Date,
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil,
         scope: MailboxToolCallerScope
     ) async throws -> [MeetingPrepBrief] {
         try requireCalendarReadPermission(scope)
@@ -1933,7 +1960,12 @@ public final class MailboxToolRuntime {
             userEmails: snapshot.userEmails
         )
         let folders = try await backend.folders()
-        let collected = try await collectCachedEligibleHeaders(in: backend, folders: folders)
+        let collected = try await collectCachedEligibleHeaders(
+            in: backend,
+            folders: folders,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail
+        )
         return occurrences.prefix(8).map { occurrence in
             MeetingPrepBriefBuilder.build(
                 for: occurrence,
@@ -1950,13 +1982,20 @@ public final class MailboxToolRuntime {
     public func extractCommitments(
         accountID: String,
         limit: Int = 20,
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil,
         scope: MailboxToolCallerScope
     ) async throws -> [ExtractedCommitment] {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let folders = try await backend.folders()
         let sentFolderIDs = Set(folders.filter { $0.role == .sent }.map(\.id))
         let userEmail = backend.account.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let collected = try await collectCachedEligibleHeaders(in: backend, folders: folders)
+        let collected = try await collectCachedEligibleHeaders(
+            in: backend,
+            folders: folders,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail
+        )
         let cappedLimit = max(1, min(limit, 50))
 
         var commitments: [ExtractedCommitment] = []
@@ -1977,11 +2016,18 @@ public final class MailboxToolRuntime {
     /// Scans locally cached mail for payment failures, due invoices, and receipts (zero network).
     public func scanInvoicesAndReceipts(
         accountID: String,
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil,
         scope: MailboxToolCallerScope
     ) async throws -> (items: [InvoiceRadarItem], filingProposal: ReceiptFilingProposal?) {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let folders = try await backend.folders()
-        let collected = try await collectCachedEligibleHeaders(in: backend, folders: folders)
+        let collected = try await collectCachedEligibleHeaders(
+            in: backend,
+            folders: folders,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail
+        )
         let items = InvoiceRadar.scan(
             headers: collected.headers,
             excludedFolderIDs: collected.excludedFolderIDs,

@@ -932,6 +932,8 @@ public final class MailboxAgentRunner {
                     accountID: accountID,
                     start: start,
                     end: end,
+                    restrictedFolderID: activeContext.restrictedFolderID,
+                    restrictedSenderEmail: activeContext.restrictedSenderEmail,
                     scope: scope
                 )
                 let payload = briefs.map { brief in
@@ -956,6 +958,8 @@ public final class MailboxAgentRunner {
                 let items = try await toolRuntime.extractCommitments(
                     accountID: accountID,
                     limit: limit,
+                    restrictedFolderID: activeContext.restrictedFolderID,
+                    restrictedSenderEmail: activeContext.restrictedSenderEmail,
                     scope: scope
                 )
                 extractedCommitments = items
@@ -976,7 +980,12 @@ public final class MailboxAgentRunner {
             case "scan_invoices_and_receipts":
                 readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
-                let scan = try await toolRuntime.scanInvoicesAndReceipts(accountID: accountID, scope: scope)
+                let scan = try await toolRuntime.scanInvoicesAndReceipts(
+                    accountID: accountID,
+                    restrictedFolderID: activeContext.restrictedFolderID,
+                    restrictedSenderEmail: activeContext.restrictedSenderEmail,
+                    scope: scope
+                )
                 if let filing = scan.filingProposal {
                     stagedReceiptFiling = (filing, accountID)
                 }

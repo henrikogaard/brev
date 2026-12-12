@@ -73,22 +73,34 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
             styleFacts = []
         }
 
-        let targetEmails = Set(recipientEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        let targetEmails = Set(
+            recipientEmails
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
         let targetDomains = Set(targetEmails.compactMap { email -> String? in
             guard let atIndex = email.lastIndex(of: "@") else { return nil }
             let domain = String(email[email.index(after: atIndex)...])
             return domain.isEmpty ? nil : domain
         })
 
+        // Never attach unrelated recent Sent mail when no recipient/domain match exists (Hard Rule 5).
+        guard !targetEmails.isEmpty || !targetDomains.isEmpty else {
+            return ComposeVoiceStyleContext(styleFacts: styleFacts, recentSentSamples: [])
+        }
+
         let rankedSent = cachedSentHeaders
             .compactMap { header -> (rank: Int, header: MessageHeader)? in
-                let recipients = (header.to + header.cc).map { $0.email.lowercased() }
+                let recipients = (header.to + header.cc).map {
+                    $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                }
                 let exactMatch = !targetEmails.isEmpty && recipients.contains(where: { targetEmails.contains($0) })
                 let domainMatch = !targetDomains.isEmpty && recipients.contains(where: { addr in
                     guard let atIdx = addr.lastIndex(of: "@") else { return false }
                     return targetDomains.contains(String(addr[addr.index(after: atIdx)...]))
                 })
                 let rank = exactMatch ? 2 : (domainMatch ? 1 : 0)
+                guard rank > 0 else { return nil }
                 let snippet = MailboxToolRuntime.redactSignInCodes(header.snippet)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !snippet.isEmpty, !snippet.hasPrefix("[Redacted:") else { return nil }

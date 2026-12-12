@@ -611,9 +611,12 @@ struct MailboxAgentReceiptFilingReviewCard: View {
                 .foregroundStyle(theme.textPrimary.color)
             }
 
-            Text("Reversible via Undo.", bundle: .module)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
+            Text(
+                "Moves receipts to Archive. Undo is available after confirmation when supported by your provider.",
+                bundle: .module
+            )
+            .brevFont(.caption)
+            .foregroundStyle(theme.textSecondary.color)
 
             HStack(spacing: BrevSpacing.sm) {
                 Button(String(localized: "Cancel", bundle: .module), action: onCancel)

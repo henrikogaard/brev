@@ -200,12 +200,54 @@ struct AIWriterSection: View {
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textSecondary.color)
 
+            SettingsToggleRow(
+                symbolName: "text.quote",
+                title: String(localized: "Match my writing voice in Compose", bundle: .module),
+                subtitle: String(
+                    localized: "Includes local style preferences and up to 3 redacted Sent snippets matched strictly to the draft's recipients or domains when invoking Compose AI. Off by default.",
+                    bundle: .module
+                ),
+                isOn: composeVoiceMatchingBinding,
+                isEnabled: settings.isAvailable
+            )
+
+            SettingsToggleRow(
+                symbolName: "calendar.badge.clock",
+                title: String(localized: "Include thread-relevant calendar context in summaries", bundle: .module),
+                subtitle: String(
+                    localized: "Includes thread-relevant cached upcoming meetings and anonymized overlap warnings (never unrelated event titles) when summarizing a thread. Off by default.",
+                    bundle: .module
+                ),
+                isOn: threadSummaryCalendarBinding,
+                isEnabled: settings.isAvailable
+            )
+
             SettingsButton(String(localized: "Reset AI consent", bundle: .module), style: .secondary) {
                 settings.resetConsent()
                 settingsStore.save(settings)
             }
             .disabled(!settings.consentGiven)
         }
+    }
+
+    private var composeVoiceMatchingBinding: Binding<Bool> {
+        Binding(
+            get: { settings.composeVoiceMatchingEnabled },
+            set: { newValue in
+                settings.composeVoiceMatchingEnabled = newValue
+                settingsStore.save(settings)
+            }
+        )
+    }
+
+    private var threadSummaryCalendarBinding: Binding<Bool> {
+        Binding(
+            get: { settings.threadSummaryCalendarContextEnabled },
+            set: { newValue in
+                settings.threadSummaryCalendarContextEnabled = newValue
+                settingsStore.save(settings)
+            }
+        )
     }
 
     /// A loose status sentence inside a group; on macOS it starts on the row text edge.
