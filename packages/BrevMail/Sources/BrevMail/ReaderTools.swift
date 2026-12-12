@@ -209,6 +209,7 @@ struct ReaderTools: ViewModifier {
                         Image(systemName: "magnifyingglass").accessibilityHidden(true)
                         TextField(String(localized: "Find in Message", bundle: .module), text: $query)
                             .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
                             .focused($searching)
                             .onAppear { searching = true }
                             .onSubmit {
@@ -240,6 +241,8 @@ struct ReaderTools: ViewModifier {
                                 Text(verbatim: position)
                                     .brevFont(.caption).monospacedDigit()
                                     .fixedSize()
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel(Text(verbatim: position))
                                 Button {
                                     cursor = matches.offset(cursor - 1)
                                 } label: {

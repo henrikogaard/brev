@@ -83,12 +83,16 @@ struct ReaderMeasureSnapshotTests {
                                              renderingMode: .dark, bodyInsetPoints: 0)
         let text = "Your order is on its way.\n\nDelivery is scheduled for Monday.\n\n"
             + String(repeating: "> An earlier reply in the conversation.\n", count: 8)
-        let view = PlainReaderBody(text: text, revision: 1, style: style)
-            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(ReaderTools(navigation: navigation, initialQuery: "earlier"))
-            .frame(width: 460, height: 400)
-            .background(BrevTheme.brevMonoDark.bgPrimary.color)
-            .brevTheme(.brevMonoDark).environment(\.colorScheme, .dark)
+        var reported: [ReaderMatchGroup] = []
+        let view = ScrollView {
+            PlainReaderBody(text: text, revision: 1, style: style)
+                .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onPreferenceChange(ReaderMatchPreference.self) { reported = $0 }
+        .modifier(ReaderTools(navigation: navigation, initialQuery: "earlier"))
+        .frame(width: 460, height: 400)
+        .background(BrevTheme.brevMonoDark.bgPrimary.color)
+        .brevTheme(.brevMonoDark).environment(\.colorScheme, .dark)
         let host = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
@@ -111,11 +115,16 @@ struct ReaderMeasureSnapshotTests {
         }
         let field = try #require(findField(in: host.view))
         #expect(field.stringValue == "earlier")
-        // First focus can stall AppKit for several seconds on headless runners.
-        // Allow for that only while waiting for the first asynchronous result.
-        let count = try await MailHostedControl.element(in: window, containing: "1 of 8", timeout: .seconds(25))
+        // Let the reader finish unfolding and matching before walking the
+        // accessibility tree. Check the body and the toolbar independently.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ReaderMatchList(query: "earlier", groups: reported) == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try #require(reported.map(\.count) == [0, 8])
         let next = try await MailHostedControl.element(in: window, containing: "Next match", role: .button)
         let previous = try await MailHostedControl.element(in: window, containing: "Previous match", role: .button)
+        let count = try await MailHostedControl.element(in: window, containing: "1 of 8")
         #expect(count.frame.maxX <= previous.frame.minX)
         #expect(previous.frame.maxX <= next.frame.minX)
         #expect(next.press())
