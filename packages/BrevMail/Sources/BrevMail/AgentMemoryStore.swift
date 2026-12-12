@@ -241,12 +241,18 @@ public actor AgentMemoryStore {
     }
 
     /// Lists stored memory entries, optionally filtered by `category` and expiry.
+    /// Returns an empty list while memory is paused unless `includeWhenPaused` is `true`
+    /// (reserved for Settings inspection so paused memory is never injected into prompts or tools).
     public func entries(
         category: AgentMemoryCategory? = nil,
         includeExpired: Bool = false,
+        includeWhenPaused: Bool = false,
         now: Date = Date()
     ) throws -> [AgentMemoryEntry] {
         let state = try loadState()
+        if state.isPaused, !includeWhenPaused {
+            return []
+        }
         return state.entries
             .filter { entry in
                 if let category, entry.category != category { return false }
@@ -254,6 +260,15 @@ public actor AgentMemoryStore {
                 return true
             }
             .sorted(by: Self.sortEntries)
+    }
+
+    /// Lists stored memory entries for Settings inspection even while Agent Memory is paused.
+    public func inspectableEntries(
+        category: AgentMemoryCategory? = nil,
+        includeExpired: Bool = false,
+        now: Date = Date()
+    ) throws -> [AgentMemoryEntry] {
+        try entries(category: category, includeExpired: includeExpired, includeWhenPaused: true, now: now)
     }
 
     /// Stores or updates a persistent memory fact after enforcing pause, prompt-injection, and secret checks.
@@ -452,7 +467,7 @@ public actor AgentMemoryStore {
         now: Date = Date()
     ) throws -> String {
         guard maxBytes > 0 else { return "" }
-        let active = try entries(includeExpired: false, now: now)
+        let active = try entries(includeExpired: false, includeWhenPaused: false, now: now)
         guard !active.isEmpty else { return "" }
 
         var lines: [String] = []

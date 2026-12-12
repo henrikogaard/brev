@@ -262,18 +262,41 @@ struct MailboxToolRuntimeTests {
         let spamMessages = try await backend.messages(in: spamFolder, pageToken: nil).headers
         #expect(Set(spamMessages.map(\.id)) == ["msg-promo-1", "msg-promo-2"])
 
-        // Permanent delete still enforces typed confirmation phrase.
+        // Permanent delete is restricted strictly to messages already in Trash so backends never
+        // silently move Inbox mail to Trash while claiming permanent deletion.
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.planCleanup(
+                accountID: "acct-main",
+                senderEmail: "ingrid@partner.example",
+                folderID: "inbox",
+                mode: .deletePermanently,
+                scope: builtInScope
+            )
+        }
         let deletePlan = try await runtime.planCleanup(
             accountID: "acct-main",
             senderEmail: "ingrid@partner.example",
             mode: .deletePermanently,
             scope: builtInScope
         )
+        #expect(deletePlan.messageIDs == ["msg-trash"])
         #expect(deletePlan.requiresTypedConfirmation)
         #expect(deletePlan.requiredConfirmationPhrase == "DELETE 1")
         await #expect(throws: MailboxToolError.confirmationRequired(expectedPhrase: "DELETE 1")) {
             _ = try await runtime.executeCleanup(deletePlan, confirmationPhrase: "wrong", scope: builtInScope)
         }
+        let deleteOutcome = try await runtime.executeCleanup(
+            deletePlan,
+            confirmationPhrase: "DELETE 1",
+            scope: builtInScope
+        )
+        #expect(deleteOutcome.affectedCount == 1)
+        let trashFolder = try #require(try await backend.folders().first { $0.role == .trash })
+        let remainingTrash = try await backend.messages(in: trashFolder, pageToken: nil).headers
+        #expect(remainingTrash.isEmpty)
+        let inboxFolder = try #require(try await backend.folders().first { $0.role == .inbox })
+        let remainingInbox = try await backend.messages(in: inboxFolder, pageToken: nil).headers
+        #expect(remainingInbox.contains { $0.id == "msg-thread-1" })
 
         // External MCP/ACP scope cannot call built-in cleanup tools.
         let enabledExternal = MailboxToolCallerScope.externalAgent(
@@ -527,17 +550,79 @@ struct MailboxToolRuntimeTests {
         #expect(try await isolatedSession.agentMemoryStore.entries().isEmpty)
     }
     #endif
+
+    @MainActor
+    @Test("cleanup never promises Undo when provider omits move receipt on queued batches")
+    func cleanupWithoutMoveReceiptWarnsAndOmitsUndo() async throws {
+        let account = BrevAccount(id: "acct-queued", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let archive = Folder(id: "archive", name: "Archive", role: .archive)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+        let msgInbox = MessageHeader(
+            id: "msg-promo-1",
+            threadID: "t-p1",
+            folderID: "inbox",
+            from: Correspondent(name: "Promo", email: "offers@shady.example"),
+            subject: "Offer 1",
+            snippet: "Deal",
+            date: baseDate
+        )
+        let msgArchive = MessageHeader(
+            id: "msg-promo-2",
+            threadID: "t-p2",
+            folderID: "archive",
+            from: Correspondent(name: "Promo", email: "offers@shady.example"),
+            subject: "Offer 2",
+            snippet: "Deal 2",
+            date: baseDate
+        )
+        let baseBackend = MockBackend(
+            account: account,
+            folders: [inbox, archive, spam],
+            messagesByFolder: ["inbox": [msgInbox], "archive": [msgArchive]]
+        )
+        let backend = PartialFailureCleanupBackend(
+            wrapped: baseBackend,
+            failingMessageIDs: [],
+            failBlockSender: false,
+            nilUndoMessageIDs: ["msg-promo-2"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let plan = try await runtime.planCleanup(
+            accountID: account.id,
+            senderEmail: "offers@shady.example",
+            mode: .moveToSpam,
+            alsoBlockSender: false,
+            scope: .builtInAssistant()
+        )
+        let undoQueue = UndoQueue()
+        let outcome = try await runtime.executeCleanup(plan, undoQueue: undoQueue, scope: .builtInAssistant())
+        #expect(outcome.affectedCount == 2)
+        #expect(outcome.undoDescription == nil)
+        #expect(undoQueue.current == nil)
+        #expect(outcome.warnings.contains { $0.contains("Undo is unavailable") })
+    }
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {
     private let wrapped: MockBackend
     private let failingMessageIDs: Set<String>
     private let failBlockSender: Bool
+    private let nilUndoMessageIDs: Set<String>
 
-    init(wrapped: MockBackend, failingMessageIDs: Set<String>, failBlockSender: Bool) {
+    init(
+        wrapped: MockBackend,
+        failingMessageIDs: Set<String>,
+        failBlockSender: Bool,
+        nilUndoMessageIDs: Set<String> = []
+    ) {
         self.wrapped = wrapped
         self.failingMessageIDs = failingMessageIDs
         self.failBlockSender = failBlockSender
+        self.nilUndoMessageIDs = nilUndoMessageIDs
     }
 
     var account: BrevAccount { wrapped.account }
@@ -575,6 +660,9 @@ private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendab
             throw MailBackendError.network(underlying: "Simulated folder move failure")
         }
         try await wrapped.move(messageIDs: messageIDs, to: destination)
+        if !nilUndoMessageIDs.isDisjoint(with: messageIDs) {
+            return nil
+        }
         return MailMoveUndo(
             sourceID: sourceID,
             originalFolder: source,
