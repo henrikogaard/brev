@@ -755,10 +755,40 @@ struct MailboxAgentRunnerTests {
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("If you remember that, tell me"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Please do not save my preference"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Note that? What did I say?"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I prefer tea, but don't add this to memory."))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I prefer tea, but do not store it"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I prefer tea — this should never be saved."))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I prefer tea, only for this chat."))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Husk at jeg liker te, men ikke legg det til i minnet."))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Husk at jeg liker te — dette skal ikke lagres."))
         #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I prefer morning meetings"))
+        #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I don't drink coffee"))
         #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Please remember: I prefer concise replies"))
         #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Save to memory: I prefer concise replies"))
         #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Husk at jeg foretrekker korte svar"))
+
+        // End-to-end check: contradictory instruction must pause for approval rather than persist silently.
+        let (_, contradictoryRuntime, contradictoryMemoryStore) = makeFixture()
+        let contradictoryRunner = MailboxAgentRunner(toolRuntime: contradictoryRuntime, memoryStore: contradictoryMemoryStore)
+        let contradictoryAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-contradict",
+                    name: "remember_fact",
+                    argumentsJSON: #"{"fact":"Prefers tea","category":"identityAndStyle"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        let contradictoryOutcome = try await contradictoryRunner.runTurn(
+            userText: "Remember that I prefer tea, but don't add this to memory.",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-1", sourceID: nil),
+            aiBackend: contradictoryAI
+        )
+        #expect(contradictoryOutcome.pendingMemoryProposal != nil)
+        #expect(contradictoryOutcome.savedMemoryEntries.isEmpty)
+        #expect(try await contradictoryMemoryStore.entries().isEmpty)
 
         let (_, runtime, memoryStore) = makeFixture()
         let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
