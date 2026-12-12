@@ -1395,6 +1395,46 @@ public final class MailboxToolRuntime {
         ).entry
     }
 
+    /// Saves a plain-text draft for manual review in Brev (built-in assistant only; never sends mail).
+    public func saveDraft(
+        accountID: String,
+        to: [String],
+        cc: [String] = [],
+        bcc: [String] = [],
+        subject: String,
+        bodyText: String,
+        inReplyToMessageID: String? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> Draft {
+        try requireBuiltInScope(scope, toolName: "create_draft")
+        let trimmedTo = to.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !trimmedTo.isEmpty else {
+            throw MailboxToolError.invalidArgument("Provide at least one recipient.")
+        }
+        guard bodyText.utf8.count <= 64 * 1024 else {
+            throw MailboxToolError.invalidArgument("Draft body exceeds 64 KiB limit.")
+        }
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let escapedBody = bodyText
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\n", with: "<br>")
+        let draft = Draft(
+            id: UUID().uuidString,
+            inReplyToMessageID: inReplyToMessageID,
+            to: trimmedTo.map { Correspondent(email: $0) },
+            cc: cc.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                .map { Correspondent(email: $0) },
+            bcc: bcc.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                .map { Correspondent(email: $0) },
+            subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
+            htmlBody: "<div>\(escapedBody)</div>"
+        )
+        return try await backend.save(draft: draft)
+    }
+
     /// Removes memory entries matching an `id` or text `query` (built-in assistant only).
     @discardableResult
     public func forgetFact(

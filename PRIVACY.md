@@ -815,16 +815,18 @@ Intelligence via `FoundationModels`).
   bounded in-memory LRU cache that clears immediately when AI or proactive
   triage is turned off.
 
-Mailbox chat Q&A uses the same consent and provider routing. When you
-explicitly send a question from the AI Sidebar, Brev first runs a
-cache-only sender-scoped local search, then sends only your typed question
-plus a bounded set of cached matching message headers/snippets to the
-configured AI provider. The first version caps this at 12 messages / 48 KiB
-of cached context, treats received email content as untrusted prompt input,
-and shows the destination label on each assistant answer. Brev does not run
-mailbox chat in the background, widen the search to the server implicitly,
-persist chat answers as mailbox metadata, or send transcripts to a Brev
-service.
+Mailbox chat Q&A and Brev's built-in assistant harness use the same consent and
+provider routing. When you explicitly send a question from the Assistant or AI
+Sidebar, Brev runs cache-only local searches and tool calls (bounded message
+headers/snippets, message/thread text, optional cached calendar/task
+summaries, and your bounded local Agent Memory summary up to 2 KiB), strips
+sign-in codes and verification links, wraps received email text in
+`<<<UNTRUSTED_EMAIL_CONTENT>>>` untrusted-input boundaries, streams the answer
+with the active destination label, and pauses before any mailbox cleanup,
+draft creation, or post-email memory update with an inline confirmation card.
+Brev does not run cloud mailbox chat in the background, widen searches to the
+mail server implicitly, persist chat answers as mailbox metadata, send mail
+automatically, or send transcripts to a Brev service.
 
 **AI provider choice**
 
@@ -864,18 +866,23 @@ downloaded weights at any time in **Settings → Writing → AI Writer**.
 off. You can also decline the first-use consent prompt in compose or
 mailbox chat.
 
-**BYOK / custom endpoints (OpenAI-compatible and Ollama/local)**
+**BYOK / custom endpoints (OpenAI-compatible, OpenAI Responses, Anthropic Messages, Gemini, and Ollama/local)**
 
-When BYOK is enabled and configured, AI requests go to your configured
-endpoint only when you explicitly invoke an AI action. Saving, enabling, or
-assigning a provider only updates local settings and Keychain state; it does
-not test or contact the endpoint in the background.
+When BYOK is enabled and configured, AI requests go directly to your configured
+endpoint (including native OpenAI Responses `/v1/responses`, Anthropic Messages
+`/v1/messages`, Google Gemini `:streamGenerateContent`, OpenAI-compatible
+`/v1/chat/completions`, or local Ollama/LM Studio endpoints) only when you
+explicitly invoke an AI action. Saving, enabling, or assigning a provider only
+updates local settings and Keychain state; it does not test or contact the
+endpoint in the background.
 
-- Network location can be a hosted provider such as OpenAI, or a local
-  endpoint (for example `http://localhost:11434/v1` for Ollama).
-- API keys (for hosted providers) are never sent to Brev; they are stored
-  locally in the system Keychain and sent only to the endpoint you configure
-  as an authorization header when needed.
+- Network location can be a hosted provider such as OpenAI, Anthropic, or
+  Google Gemini, or a local endpoint (for example `http://localhost:11434/v1`
+  for Ollama).
+- API keys (for hosted providers) are never sent to Brev and never placed in
+  URL query strings; they are stored locally in the system Keychain and sent
+  only to the endpoint you configure in an HTTP header (`Authorization: Bearer`,
+  `x-api-key`, or `x-goog-api-key`).
 - A ChatGPT subscription, browser session, and local developer-CLI credentials
   are never imported or reused as an AI-provider credential. Future provider
   OAuth or local CLI bridges require their own explicit, provider-supported

@@ -123,6 +123,10 @@ struct AssistantDestinationView: View {
     let actionSourceScope: MailboxActionAgentSourceScope
     let supportsAllMailArchive: Bool
     let executeAction: MailboxChatActionExecute?
+    let toolRuntime: MailboxToolRuntime?
+    let memoryStore: AgentMemoryStore?
+    let activeContext: MailboxAgentActiveContext?
+    let undoQueue: UndoQueue?
     let search: MailboxChatSearch
     let onOpenCard: (AssistantConversationCard) -> Void
     let onReplyCard: (AssistantConversationCard) -> Void
@@ -145,6 +149,10 @@ struct AssistantDestinationView: View {
         actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox,
         supportsAllMailArchive: Bool = false,
         executeAction: MailboxChatActionExecute? = nil,
+        toolRuntime: MailboxToolRuntime? = nil,
+        memoryStore: AgentMemoryStore? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        undoQueue: UndoQueue? = nil,
         search: @escaping MailboxChatSearch,
         onOpenCard: @escaping (AssistantConversationCard) -> Void,
         onReplyCard: @escaping (AssistantConversationCard) -> Void,
@@ -162,6 +170,10 @@ struct AssistantDestinationView: View {
         self.actionSourceScope = actionSourceScope
         self.supportsAllMailArchive = supportsAllMailArchive
         self.executeAction = executeAction
+        self.toolRuntime = toolRuntime
+        self.memoryStore = memoryStore
+        self.activeContext = activeContext
+        self.undoQueue = undoQueue
         self.search = search
         self.onOpenCard = onOpenCard
         self.onReplyCard = onReplyCard
@@ -178,6 +190,10 @@ struct AssistantDestinationView: View {
             actionSourceScope: actionSourceScope,
             supportsAllMailArchive: supportsAllMailArchive,
             executeAction: executeAction,
+            toolRuntime: toolRuntime,
+            memoryStore: memoryStore,
+            activeContext: activeContext,
+            undoQueue: undoQueue,
             turns: preloadedTurns,
             search: search
         ))
@@ -273,6 +289,10 @@ struct AssistantDestinationView: View {
             actionSourceScope: actionSourceScope,
             supportsAllMailArchive: supportsAllMailArchive,
             executeAction: executeAction,
+            toolRuntime: toolRuntime,
+            memoryStore: memoryStore,
+            activeContext: activeContext,
+            undoQueue: undoQueue,
             search: search
         )
     }
@@ -421,6 +441,12 @@ struct AssistantDestinationView: View {
                             .fill(theme.bgTertiary.color)
                     )
             }
+        case .streaming(let text, let status, let providerLabel):
+            MailboxAgentStreamingTurnView(
+                text: text,
+                status: status,
+                providerLabel: providerLabel
+            )
         case .answer(let text, let citations, let providerLabel):
             answerTurnView(text: text, citations: citations, providerLabel: providerLabel)
         case .clarification(let text, let providerLabel):
@@ -429,6 +455,52 @@ struct AssistantDestinationView: View {
             calloutTurn(text: text, providerLabel: providerLabel, tone: .danger)
         case .actionReview(let plan, let providerLabel):
             actionReviewCard(plan: plan, providerLabel: providerLabel)
+        case .cleanupReview(let plan, let providerLabel):
+            MailboxAgentCleanupReviewCard(
+                plan: plan,
+                providerLabel: providerLabel,
+                isConfirming: controller.confirmingPlanID == plan.id,
+                isDisabled: controller.isSending,
+                onConfirm: { alsoBlock, phrase in
+                    Task {
+                        await controller.confirmCleanup(
+                            plan: plan,
+                            alsoBlockSender: alsoBlock,
+                            confirmationPhrase: phrase
+                        )
+                    }
+                },
+                onCancel: {
+                    controller.cancelCleanup(id: plan.id)
+                }
+            )
+        case .memoryReview(let proposal, let providerLabel):
+            MailboxAgentMemoryReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onApprove: {
+                    Task { await controller.approveMemory(proposal) }
+                },
+                onDismiss: {
+                    controller.dismissMemoryProposal(id: proposal.id)
+                }
+            )
+        case .memorySaved(let entry, _):
+            MailboxAgentMemorySavedPill(entry: entry) {
+                Task { await controller.undoSavedMemory(id: entry.id) }
+            }
+        case .draftReview(let proposal, let providerLabel):
+            MailboxAgentDraftReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                isSaving: controller.confirmingPlanID == proposal.id,
+                onSave: {
+                    Task { await controller.saveDraftProposal(proposal) }
+                },
+                onCancel: {
+                    controller.cancelDraftProposal(id: proposal.id)
+                }
+            )
         }
     }
 

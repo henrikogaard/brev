@@ -186,7 +186,8 @@ struct BrevApp: App {
                         spotlightIndexer: session.spotlightIndexer,
                         agentMemoryStore: session.agentMemoryStore,
                         calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
-                        proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator
+                        proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
+                        mailboxToolRuntime: session.mailboxToolRuntime
                     )
                     .frame(minWidth: 960, minHeight: 600)
                     .environment(\.openURL, browserOpenURLAction)
