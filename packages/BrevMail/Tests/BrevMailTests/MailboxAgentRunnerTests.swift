@@ -747,10 +747,15 @@ struct MailboxAgentRunnerTests {
     func explicitMemoryInstructionAndPersistentPartitionTaint() async throws {
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Do you remember my preference?"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Don't remember that I prefer tea"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Don\u{2019}t remember that I prefer tea"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("I prefer tea"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("If you remember that, tell me"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Please do not save my preference"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Note that? What did I say?"))
         #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I prefer morning meetings"))
+        #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Please remember: I prefer concise replies"))
         #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Save to memory: I prefer concise replies"))
+        #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Husk at jeg foretrekker korte svar"))
 
         let (_, runtime, memoryStore) = makeFixture()
         let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
@@ -855,15 +860,38 @@ struct MailboxAgentRunnerTests {
         }).first {
             await controller.approveMemory(reviewCard)
         }
-        let savedMemoryPill = try #require(controller.turns.compactMap { turn -> AgentMemoryEntry? in
-            if case .memorySaved(let entry, _) = turn { return entry }
+        let savedMemoryPill = try #require(controller.turns.compactMap { turn -> (entry: AgentMemoryEntry, receiptID: UUID?)? in
+            if case .memorySaved(let entry, let receiptID, _) = turn { return (entry, receiptID) }
             return nil
         }.first)
-        #expect(savedMemoryPill.category == .triageAndRules)
-        await controller.undoSavedMemory(id: savedMemoryPill.id)
+        #expect(savedMemoryPill.entry.category == .triageAndRules)
+        #expect(savedMemoryPill.receiptID != nil)
+        await controller.undoSavedMemory(receiptID: savedMemoryPill.receiptID)
         let afterUndo = try await memoryStore.entries()
         #expect(afterUndo.count == 1)
         #expect(afterUndo.first?.category == .identityAndStyle)
+
+        // Calling undoSavedMemory with a missing or already-consumed receipt must NOT delete pre-existing facts.
+        await controller.undoSavedMemory(receiptID: nil)
+        await controller.undoSavedMemory(receiptID: savedMemoryPill.receiptID)
+        #expect(try await memoryStore.entries().count == 1)
+
+        // R4-L1: MailboxChatCitation.presentationID distinguishes identical message IDs across accounts.
+        let citeA = MailboxChatCitation(
+            id: "dup-1",
+            folderID: "inbox",
+            sourceID: MailSourceID(accountID: "acct-a", mailboxID: "acct-a"),
+            subject: "A",
+            date: Date()
+        )
+        let citeB = MailboxChatCitation(
+            id: "dup-1",
+            folderID: "inbox",
+            sourceID: MailSourceID(accountID: "acct-b", mailboxID: "acct-b"),
+            subject: "B",
+            date: Date()
+        )
+        #expect(citeA.presentationID != citeB.presentationID)
 
         // Cancelling chat while a draft save is in-flight must neither unlock duplicate saves nor leave the card behind.
         let slowDraftBackend = SlowDraftSaveBackend(account: BrevAccount(

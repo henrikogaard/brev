@@ -148,11 +148,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
         pendingCleanupPlan: MailboxToolCleanupPlan?,
         pendingMemoryProposal: MailboxAgentMemoryProposal?,
         savedMemoryEntries: [AgentMemoryEntry],
-        savedMemoryReceipts: [AgentMemoryMutationReceipt] = [],
+        savedMemoryReceipts: [AgentMemoryMutationReceipt],
         pendingDraftProposal: MailboxAgentDraftProposal?,
         pendingApprovalToolCall: AIToolCall? = nil,
         updatedHistory: [AIAgentMessage],
-        didReadUntrustedContent: Bool = false,
+        didReadUntrustedContent: Bool,
         reachedToolRoundLimit: Bool
     ) {
         self.assistantText = assistantText
@@ -300,6 +300,7 @@ public final class MailboxAgentRunner {
                     pendingCleanupPlan: plan,
                     pendingMemoryProposal: nil,
                     savedMemoryEntries: [],
+                    savedMemoryReceipts: [],
                     pendingDraftProposal: nil,
                     updatedHistory: updatedHistory,
                     didReadUntrustedContent: untrustedContentSeenInConversation || Self.historyContainsUntrustedContent(history),
@@ -660,11 +661,13 @@ public final class MailboxAgentRunner {
                     requested: args["sender_domain"] as? String,
                     activeContext: activeContext
                 )
+                let olderThanDays = try Self.parseOptionalOlderThanDays(args["older_than_days"])
                 let preview = try await toolRuntime.findSenderMessages(
                     accountID: accountID,
                     senderEmail: email,
                     senderDomain: domain,
                     folderID: effectiveFolderID,
+                    olderThanDays: olderThanDays,
                     scope: scope
                 )
                 for summary in preview.sampleMessages {
@@ -786,12 +789,13 @@ public final class MailboxAgentRunner {
                 default: mode = .deletePermanently
                 }
                 let alsoBlock = (args["also_block_sender"] as? Bool) ?? (mode == .moveToSpam)
+                let olderThanDays = try Self.parseOptionalOlderThanDays(args["older_than_days"])
                 let plan = try await toolRuntime.planCleanup(
                     accountID: accountID,
                     senderEmail: email,
                     senderDomain: domain,
                     folderID: effectiveFolderID,
-                    olderThanDays: args["older_than_days"] as? Int,
+                    olderThanDays: olderThanDays,
                     mode: mode,
                     alsoBlockSender: alsoBlock,
                     scope: scope
@@ -968,37 +972,65 @@ public final class MailboxAgentRunner {
         return false
     }
 
-    /// Returns `true` only when the user's message is an unambiguous affirmative request to remember
-    /// or save a preference/fact, rejecting questions and explicit negations/refusals.
+    private static func parseOptionalOlderThanDays(_ raw: Any?) throws -> Int? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        guard let days = raw as? Int, !(raw is Bool) else {
+            throw MailboxToolError.invalidArgument("older_than_days must be a positive integer.")
+        }
+        guard days >= 1, days <= 36500 else {
+            throw MailboxToolError.invalidArgument("older_than_days must be between 1 and 36500.")
+        }
+        return days
+    }
+
+    /// Returns `true` only when the user's message is an explicit, anchored affirmative directive
+    /// to remember or save a fact, rejecting questions, typographic/ASCII negations, and casual preference statements.
     static func isExplicitUserMemoryInstruction(_ userText: String) -> Bool {
-        let lower = userText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !lower.isEmpty else { return false }
-        if lower.contains("?") { return false }
-        let questionPrefixes = [
-            "do you ", "did you ", "did i ", "can you ", "could you ", "would you ",
-            "will you ", "what ", "why ", "how ", "when ", "where ", "who ", "is ", "are ", "should ",
-            "husker du ", "kan du ", "hva ", "hvorfor ", "hvordan "
-        ]
-        if questionPrefixes.contains(where: { lower.hasPrefix($0) }) { return false }
+        let normalized = userText
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2032}", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !normalized.isEmpty else { return false }
+        let collapsed = normalized
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !collapsed.isEmpty, !collapsed.contains("?") else { return false }
 
         let negationMarkers = [
             "don't remember", "do not remember", "never remember", "not remember",
             "don't save", "do not save", "never save", "not save",
             "don't store", "do not store", "never store", "don't keep", "do not keep",
             "stop remembering", "forget ", "do not note", "don't note",
-            "not my preference", "i don't prefer", "i do not prefer",
-            "ikke husk", "ikke lagre", "glem "
+            "ikke husk", "ikke lagre", "aldri husk", "glem "
         ]
-        if negationMarkers.contains(where: { lower.contains($0) }) { return false }
+        if negationMarkers.contains(where: { collapsed.contains($0) }) { return false }
 
-        let affirmativeMarkers = [
-            "remember that ", "remember: ", "please remember ", "remember my ", "remember i ",
-            "save to memory", "save this to memory", "save that ", "store in memory", "memorize ",
-            "keep in mind that ", "keep in mind: ", "please note that ", "note that i ",
-            "my preference is ", "i prefer to ", "i prefer ",
-            "husk at ", "husk: ", "lagre i minne", "jeg foretrekker "
+        var body = collapsed
+        let leadIns = [
+            "please ", "brev, ", "brev ", "hey brev, ", "hey brev ",
+            "ok, ", "ok ", "okay, ", "okay ", "vennligst ", "vær så snill "
         ]
-        return affirmativeMarkers.contains { lower.contains($0) }
+        var stripped = true
+        while stripped {
+            stripped = false
+            for prefix in leadIns where body.hasPrefix(prefix) {
+                body = String(body.dropFirst(prefix.count))
+                stripped = true
+                break
+            }
+        }
+
+        let anchoredDirectives = [
+            "remember that ", "remember: ", "remember:", "remember my ", "remember i ",
+            "save to memory", "save this to memory", "save that ", "store in memory",
+            "memorize ", "keep in mind that ", "keep in mind: ", "keep in mind:",
+            "note that ", "make a note that ",
+            "husk at ", "husk: ", "husk:", "lagre i minne", "noter at "
+        ]
+        return anchoredDirectives.contains { body.hasPrefix($0) }
     }
 
     private static func collectToolCallIDs(in history: [AIAgentMessage]) -> Set<String> {

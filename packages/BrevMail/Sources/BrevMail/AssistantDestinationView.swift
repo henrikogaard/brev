@@ -498,9 +498,9 @@ struct AssistantDestinationView: View {
                     controller.dismissMemoryProposal(id: proposal.id)
                 }
             )
-        case .memorySaved(let entry, _):
+        case .memorySaved(let entry, let receiptID, _):
             MailboxAgentMemorySavedPill(entry: entry) {
-                Task { await controller.undoSavedMemory(id: entry.id) }
+                Task { await controller.undoSavedMemory(receiptID: receiptID) }
             }
         case .draftReview(let proposal, let providerLabel):
             MailboxAgentDraftReviewCard(
