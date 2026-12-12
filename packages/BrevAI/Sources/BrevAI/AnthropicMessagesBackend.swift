@@ -201,10 +201,12 @@ public actor AnthropicMessagesBackend: AIBackend {
             }
 
             var activeToolBlocks: [Int: (id: String, name: String, json: String)] = [:]
+            var completedToolCalls: [AIToolCall] = []
             var inputTokens = 0
             var cachedTokens = 0
             var outputTokens = 0
             var sawMessageStop = false
+            var stopReason: String?
 
             try await AIShortcutPromptText.readSSEFrames(from: bytes) { frame in
                 guard let data = frame.data.data(using: .utf8),
@@ -255,13 +257,18 @@ public actor AnthropicMessagesBackend: AIBackend {
                         guard AIShortcutPromptText.isValidJSONObjectString(args) else {
                             throw AIBackendError.networkError("Anthropic stream emitted truncated tool call arguments.")
                         }
-                        continuation.yield(.toolCallRequested(AIToolCall(
+                        completedToolCalls.append(AIToolCall(
                             id: finished.id,
                             name: finished.name,
                             argumentsJSON: args
-                        )))
+                        ))
                     }
                 case "message_delta":
+                    if let delta = json["delta"] as? [String: Any],
+                       let reason = delta["stop_reason"] as? String,
+                       !reason.isEmpty {
+                        stopReason = reason
+                    }
                     if let usageObj = json["usage"] as? [String: Any] {
                         outputTokens = usageObj["output_tokens"] as? Int ?? outputTokens
                     }
@@ -274,6 +281,17 @@ public actor AnthropicMessagesBackend: AIBackend {
 
             guard sawMessageStop, activeToolBlocks.isEmpty else {
                 throw AIBackendError.networkError("Anthropic stream ended unexpectedly before message_stop.")
+            }
+            if let stopReason {
+                if stopReason == "refusal" {
+                    throw AIBackendError.contentFiltered
+                }
+                guard ["end_turn", "tool_use", "stop_sequence"].contains(stopReason) else {
+                    throw AIBackendError.networkError("Anthropic stream ended with unsuccessful stop_reason: \(stopReason).")
+                }
+            }
+            for call in completedToolCalls {
+                continuation.yield(.toolCallRequested(call))
             }
             let usage = (inputTokens > 0 || outputTokens > 0 || cachedTokens > 0)
                 ? AITokenUsage(inputTokens: inputTokens, outputTokens: outputTokens, cachedInputTokens: cachedTokens)

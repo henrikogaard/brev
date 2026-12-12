@@ -63,7 +63,10 @@ final class MailboxChatController: ObservableObject {
     private var activeContext: MailboxAgentActiveContext
     private var undoQueue: UndoQueue?
     private var agentHistory: [AIAgentMessage] = []
-    private var pendingApprovalToolCall: AIToolCall?
+    private var pendingToolCallsByCardID: [UUID: AIToolCall] = [:]
+    private var pendingToolCallOrder: [UUID] = []
+    private var sessionPartitionKey: String
+    private var activeRequestGeneration: UInt64 = 0
     private let maxMessages: Int
     private let maxBytes: Int
     private var inFlightTask: Task<MailboxChatTurnKind?, Never>?
@@ -98,12 +101,19 @@ final class MailboxChatController: ObservableObject {
         self.executeAction = executeAction
         self.toolRuntime = toolRuntime
         self.memoryStore = memoryStore
-        self.activeContext = activeContext ?? Self.defaultActiveContext(
+        self.activeContext = Self.resolvedActiveContext(
+            explicit: activeContext,
             scope: scope,
             sourceID: sourceID,
             focusedFolder: focusedFolder
         )
         self.undoQueue = undoQueue
+        sessionPartitionKey = Self.partitionKey(
+            scope: scope,
+            sourceID: sourceID,
+            aiBackend: aiBackend,
+            focusedFolder: focusedFolder
+        )
         self.maxMessages = maxMessages
         self.maxBytes = maxBytes
         self.turns = turns
@@ -126,6 +136,20 @@ final class MailboxChatController: ObservableObject {
         undoQueue: UndoQueue? = nil,
         search: @escaping Search
     ) {
+        let nextKey = Self.partitionKey(
+            scope: scope,
+            sourceID: sourceID,
+            aiBackend: aiBackend,
+            focusedFolder: focusedFolder
+        )
+        if nextKey != sessionPartitionKey {
+            cancel()
+            turns = []
+            agentHistory = []
+            pendingToolCallsByCardID = [:]
+            pendingToolCallOrder = []
+            sessionPartitionKey = nextKey
+        }
         self.scope = scope
         self.sourceID = sourceID
         self.aiBackend = aiBackend
@@ -137,7 +161,8 @@ final class MailboxChatController: ObservableObject {
         self.executeAction = executeAction
         self.toolRuntime = toolRuntime
         self.memoryStore = memoryStore
-        self.activeContext = activeContext ?? Self.defaultActiveContext(
+        self.activeContext = Self.resolvedActiveContext(
+            explicit: activeContext,
             scope: scope,
             sourceID: sourceID,
             focusedFolder: focusedFolder
@@ -162,7 +187,14 @@ final class MailboxChatController: ObservableObject {
            aiBackend.capabilities.contains(.toolCalling)
            || aiBackend.capabilities.contains(.streaming)
            || MailboxAgentCleanupIntentParser.parse(userText: message, activeContext: activeContext) != nil {
-            resolvePendingApprovalToolCallIfNeeded(
+            guard isScopeReadyForAnswers else {
+                turns.append(.clarification(
+                    text: scopeUnavailableMessage,
+                    providerLabel: MailboxChatProviderLabelPolicy.localClarification()
+                ))
+                return
+            }
+            resolveAllPendingApprovalToolCalls(
                 resultText: "User moved on without approving the pending action.",
                 isError: false
             )
@@ -197,6 +229,7 @@ final class MailboxChatController: ObservableObject {
         }
 
         cancel()
+        let generation = activeRequestGeneration
         isSending = true
 
         let search = search
@@ -305,9 +338,8 @@ final class MailboxChatController: ObservableObject {
 
         inFlightTask = task
         let nextTurn = await task.value
-        if inFlightTask?.isCancelled == false {
-            inFlightTask = nil
-        }
+        guard activeRequestGeneration == generation else { return }
+        inFlightTask = nil
         isSending = false
 
         if let nextTurn {
@@ -332,6 +364,7 @@ final class MailboxChatController: ObservableObject {
         }
 
         cancel()
+        let generation = activeRequestGeneration
         confirmingPlanID = planID
         isSending = true
 
@@ -357,9 +390,8 @@ final class MailboxChatController: ObservableObject {
 
         inFlightTask = task
         let nextTurn = await task.value
-        if inFlightTask?.isCancelled == false {
-            inFlightTask = nil
-        }
+        guard activeRequestGeneration == generation else { return }
+        inFlightTask = nil
         if confirmingPlanID == planID {
             confirmingPlanID = nil
         }
@@ -374,10 +406,12 @@ final class MailboxChatController: ObservableObject {
     }
 
     func cancel() {
+        activeRequestGeneration &+= 1
         inFlightTask?.cancel()
         inFlightTask = nil
         confirmingPlanID = nil
         isSending = false
+        removeStreamingPlaceholders()
     }
 
     /// Stages a deterministic reviewed archive plan targeting strictly the exact
@@ -425,6 +459,7 @@ final class MailboxChatController: ObservableObject {
         }
 
         cancel()
+        let generation = activeRequestGeneration
         isSending = true
 
         let search = search
@@ -470,9 +505,8 @@ final class MailboxChatController: ObservableObject {
 
         inFlightTask = task
         let nextTurn = await task.value
-        if inFlightTask?.isCancelled == false {
-            inFlightTask = nil
-        }
+        guard activeRequestGeneration == generation else { return }
+        inFlightTask = nil
         isSending = false
 
         if let nextTurn {
@@ -500,23 +534,65 @@ final class MailboxChatController: ObservableObject {
 
     // MARK: - Built-In Streaming Agent Runner & Approval Actions
 
-    private static func defaultActiveContext(
+    private static func partitionKey(
+        scope: MailboxChatScope,
+        sourceID: MailSourceID?,
+        aiBackend: (any AIBackend)?,
+        focusedFolder: Folder?
+    ) -> String {
+        let scopePart = switch scope {
+        case .account:
+            "account"
+        case .folder:
+            "folder:\(focusedFolder?.id ?? "")"
+        case .sender(let email):
+            "sender:\(email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+        }
+        let sourcePart = sourceID.map { "\($0.accountID)/\($0.mailboxID)" } ?? ""
+        let providerPart = aiBackend?.identifier ?? ""
+        return "\(scopePart)|\(sourcePart)|\(providerPart)"
+    }
+
+    private var builtInToolScope: MailboxToolCallerScope {
+        if let accountID = activeContext.accountID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !accountID.isEmpty {
+            return .builtInAssistant(allowedAccountIDs: [accountID])
+        }
+        return .builtInAssistant()
+    }
+
+    private static func resolvedActiveContext(
+        explicit: MailboxAgentActiveContext?,
         scope: MailboxChatScope,
         sourceID: MailSourceID?,
         focusedFolder: Folder?
     ) -> MailboxAgentActiveContext {
-        let senderEmail: String?
-        if case .sender(let email) = scope {
-            senderEmail = email
-        } else {
-            senderEmail = nil
+        let restrictedFolderID: String? = switch scope {
+        case .folder:
+            focusedFolder?.id ?? explicit?.selectedFolderID
+        case .account, .sender:
+            nil
         }
+        let restrictedSenderEmail: String?
+        if case .sender(let email) = scope {
+            let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            restrictedSenderEmail = trimmed.isEmpty ? nil : trimmed
+        } else {
+            restrictedSenderEmail = nil
+        }
+        let effectiveAccountID = sourceID?.accountID ?? explicit?.accountID
+        let effectiveSourceID = sourceID ?? explicit?.sourceID
         return MailboxAgentActiveContext(
-            accountID: sourceID?.accountID,
-            sourceID: sourceID,
-            selectedSenderEmail: senderEmail,
-            selectedFolderID: focusedFolder?.id,
-            selectedFolderName: focusedFolder?.name
+            accountID: effectiveAccountID,
+            sourceID: effectiveSourceID,
+            selectedMessageID: explicit?.selectedMessageID,
+            selectedThreadID: explicit?.selectedThreadID,
+            selectedSenderName: explicit?.selectedSenderName,
+            selectedSenderEmail: restrictedSenderEmail ?? explicit?.selectedSenderEmail,
+            selectedFolderID: restrictedFolderID ?? explicit?.selectedFolderID ?? focusedFolder?.id,
+            selectedFolderName: explicit?.selectedFolderName ?? focusedFolder?.name,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail
         )
     }
 
@@ -526,6 +602,7 @@ final class MailboxChatController: ObservableObject {
         toolRuntime: MailboxToolRuntime
     ) async {
         cancel()
+        let generation = activeRequestGeneration
         isSending = true
 
         let providerLabel = aiBackend.transparencyLabel
@@ -548,7 +625,7 @@ final class MailboxChatController: ObservableObject {
                     activeContext: context,
                     aiBackend: aiBackend,
                     onProgress: { [weak self] event in
-                        guard let self else { return }
+                        guard let self, activeRequestGeneration == generation else { return }
                         switch event {
                         case .textDelta(let delta):
                             streamedText += delta
@@ -562,13 +639,16 @@ final class MailboxChatController: ObservableObject {
                         )
                     }
                 )
+                guard activeRequestGeneration == generation else { return nil }
                 removeStreamingPlaceholders()
                 agentHistory = outcome.updatedHistory
-                pendingApprovalToolCall = outcome.pendingApprovalToolCall
                 for saved in outcome.savedMemoryEntries {
                     turns.append(.memorySaved(saved, providerLabel: providerLabel))
                 }
                 if let plan = outcome.pendingCleanupPlan {
+                    if let pendingCall = outcome.pendingApprovalToolCall {
+                        recordPendingApprovalToolCall(pendingCall, forCardID: plan.id)
+                    }
                     if !outcome.assistantText.isEmpty {
                         turns.append(.answer(
                             text: outcome.assistantText,
@@ -579,6 +659,9 @@ final class MailboxChatController: ObservableObject {
                     return .cleanupReview(plan, providerLabel: providerLabel)
                 }
                 if let proposal = outcome.pendingMemoryProposal {
+                    if let pendingCall = outcome.pendingApprovalToolCall {
+                        recordPendingApprovalToolCall(pendingCall, forCardID: proposal.id)
+                    }
                     if !outcome.assistantText.isEmpty {
                         turns.append(.answer(
                             text: outcome.assistantText,
@@ -589,6 +672,9 @@ final class MailboxChatController: ObservableObject {
                     return .memoryReview(proposal, providerLabel: providerLabel)
                 }
                 if let draft = outcome.pendingDraftProposal {
+                    if let pendingCall = outcome.pendingApprovalToolCall {
+                        recordPendingApprovalToolCall(pendingCall, forCardID: draft.id)
+                    }
                     if !outcome.assistantText.isEmpty {
                         turns.append(.answer(
                             text: outcome.assistantText,
@@ -610,9 +696,12 @@ final class MailboxChatController: ObservableObject {
                     providerLabel: MailboxChatProviderLabelPolicy.localClarification()
                 )
             } catch is CancellationError {
-                removeStreamingPlaceholders()
+                if activeRequestGeneration == generation {
+                    removeStreamingPlaceholders()
+                }
                 return nil
             } catch {
+                guard activeRequestGeneration == generation else { return nil }
                 removeStreamingPlaceholders()
                 let errText = error.localizedDescription.isEmpty
                     ? String(localized: "Mailbox chat couldn't answer right now.", bundle: .module)
@@ -626,9 +715,8 @@ final class MailboxChatController: ObservableObject {
 
         inFlightTask = task
         let nextTurn = await task.value
-        if inFlightTask?.isCancelled == false {
-            inFlightTask = nil
-        }
+        guard activeRequestGeneration == generation else { return }
+        inFlightTask = nil
         isSending = false
         if let nextTurn {
             turns.append(nextTurn)
@@ -659,11 +747,14 @@ final class MailboxChatController: ObservableObject {
     ) async {
         guard let toolRuntime else { return }
         guard confirmingPlanID != plan.id else { return }
+        let generation = activeRequestGeneration
         confirmingPlanID = plan.id
         isSending = true
         defer {
-            if confirmingPlanID == plan.id { confirmingPlanID = nil }
-            isSending = false
+            if activeRequestGeneration == generation {
+                if confirmingPlanID == plan.id { confirmingPlanID = nil }
+                isSending = false
+            }
         }
         do {
             let outcome = try await toolRuntime.executeCleanup(
@@ -671,8 +762,9 @@ final class MailboxChatController: ObservableObject {
                 confirmationPhrase: confirmationPhrase,
                 alsoBlockSender: alsoBlockSender,
                 undoQueue: undoQueue,
-                scope: .builtInAssistant()
+                scope: builtInToolScope
             )
+            guard activeRequestGeneration == generation else { return }
             turns.removeAll { turn in
                 if case .cleanupReview(let candidate, _) = turn { return candidate.id == plan.id }
                 return false
@@ -684,13 +776,16 @@ final class MailboxChatController: ObservableObject {
             if !outcome.warnings.isEmpty {
                 summary += " " + outcome.warnings.joined(separator: " ")
             }
-            resolvePendingApprovalToolCallIfNeeded(
+            resolvePendingApprovalToolCall(
+                forCardID: plan.id,
                 resultText: "User approved cleanup. \(summary)",
                 isError: outcome.failedCount > 0
             )
             turns.append(.clarification(text: summary, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
         } catch {
-            resolvePendingApprovalToolCallIfNeeded(
+            guard activeRequestGeneration == generation else { return }
+            resolvePendingApprovalToolCall(
+                forCardID: plan.id,
                 resultText: "Cleanup failed: \(error.localizedDescription)",
                 isError: true
             )
@@ -707,7 +802,8 @@ final class MailboxChatController: ObservableObject {
             if case .cleanupReview(let plan, _) = turn { return plan.id == id }
             return false
         }
-        resolvePendingApprovalToolCallIfNeeded(
+        resolvePendingApprovalToolCall(
+            forCardID: id,
             resultText: "User declined the proposed cleanup action.",
             isError: false
         )
@@ -716,25 +812,30 @@ final class MailboxChatController: ObservableObject {
     /// Explicitly approves and persists a memory update proposed after untrusted content was read.
     func approveMemory(_ proposal: MailboxAgentMemoryProposal) async {
         guard let toolRuntime else { return }
+        let generation = activeRequestGeneration
         do {
             let entry = try await toolRuntime.rememberFact(
                 proposal.fact,
                 category: proposal.category,
                 readUntrustedContentInTurn: true,
                 userExplicitlyApproved: true,
-                scope: .builtInAssistant()
+                scope: builtInToolScope
             )
+            guard activeRequestGeneration == generation else { return }
             turns.removeAll { turn in
                 if case .memoryReview(let candidate, _) = turn { return candidate.id == proposal.id }
                 return false
             }
-            resolvePendingApprovalToolCallIfNeeded(
+            resolvePendingApprovalToolCall(
+                forCardID: proposal.id,
                 resultText: "User approved and saved memory fact: \(entry.fact)",
                 isError: false
             )
             turns.append(.memorySaved(entry, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
         } catch {
-            resolvePendingApprovalToolCallIfNeeded(
+            guard activeRequestGeneration == generation else { return }
+            resolvePendingApprovalToolCall(
+                forCardID: proposal.id,
                 resultText: "Saving memory failed: \(error.localizedDescription)",
                 isError: true
             )
@@ -748,7 +849,8 @@ final class MailboxChatController: ObservableObject {
             if case .memoryReview(let candidate, _) = turn { return candidate.id == id }
             return false
         }
-        resolvePendingApprovalToolCallIfNeeded(
+        resolvePendingApprovalToolCall(
+            forCardID: id,
             resultText: "User declined saving the proposed memory fact.",
             isError: false
         )
@@ -757,7 +859,7 @@ final class MailboxChatController: ObservableObject {
     /// Undoes a previously saved memory pill.
     func undoSavedMemory(id: UUID) async {
         if let toolRuntime {
-            _ = try? await toolRuntime.forgetFact(id: id, scope: .builtInAssistant())
+            _ = try? await toolRuntime.forgetFact(id: id, scope: builtInToolScope)
         } else if let memoryStore {
             _ = try? await memoryStore.forget(id: id)
         }
@@ -771,11 +873,14 @@ final class MailboxChatController: ObservableObject {
     func saveDraftProposal(_ proposal: MailboxAgentDraftProposal) async {
         guard let toolRuntime else { return }
         guard confirmingPlanID != proposal.id else { return }
+        let generation = activeRequestGeneration
         confirmingPlanID = proposal.id
         isSending = true
         defer {
-            if confirmingPlanID == proposal.id { confirmingPlanID = nil }
-            isSending = false
+            if activeRequestGeneration == generation {
+                if confirmingPlanID == proposal.id { confirmingPlanID = nil }
+                isSending = false
+            }
         }
         do {
             _ = try await toolRuntime.saveDraft(
@@ -786,13 +891,15 @@ final class MailboxChatController: ObservableObject {
                 subject: proposal.subject,
                 bodyText: proposal.bodyText,
                 inReplyToMessageID: proposal.inReplyToMessageID,
-                scope: .builtInAssistant()
+                scope: builtInToolScope
             )
+            guard activeRequestGeneration == generation else { return }
             turns.removeAll { turn in
                 if case .draftReview(let candidate, _) = turn { return candidate.id == proposal.id }
                 return false
             }
-            resolvePendingApprovalToolCallIfNeeded(
+            resolvePendingApprovalToolCall(
+                forCardID: proposal.id,
                 resultText: "User approved and saved draft '\(proposal.subject)' to Drafts.",
                 isError: false
             )
@@ -801,7 +908,9 @@ final class MailboxChatController: ObservableObject {
                 providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
             ))
         } catch {
-            resolvePendingApprovalToolCallIfNeeded(
+            guard activeRequestGeneration == generation else { return }
+            resolvePendingApprovalToolCall(
+                forCardID: proposal.id,
                 resultText: "Saving draft failed: \(error.localizedDescription)",
                 isError: true
             )
@@ -815,15 +924,22 @@ final class MailboxChatController: ObservableObject {
             if case .draftReview(let candidate, _) = turn { return candidate.id == id }
             return false
         }
-        resolvePendingApprovalToolCallIfNeeded(
+        resolvePendingApprovalToolCall(
+            forCardID: id,
             resultText: "User declined saving the proposed draft.",
             isError: false
         )
     }
 
-    private func resolvePendingApprovalToolCallIfNeeded(resultText: String, isError: Bool) {
-        guard let pending = pendingApprovalToolCall else { return }
-        pendingApprovalToolCall = nil
+    private func recordPendingApprovalToolCall(_ call: AIToolCall, forCardID cardID: UUID) {
+        pendingToolCallsByCardID[cardID] = call
+        pendingToolCallOrder.removeAll { $0 == cardID }
+        pendingToolCallOrder.append(cardID)
+    }
+
+    private func resolvePendingApprovalToolCall(forCardID cardID: UUID, resultText: String, isError: Bool) {
+        guard let pending = pendingToolCallsByCardID.removeValue(forKey: cardID) else { return }
+        pendingToolCallOrder.removeAll { $0 == cardID }
         agentHistory = MailboxAgentRunner.resolvingPendingToolCall(
             pending,
             in: agentHistory,
@@ -832,10 +948,25 @@ final class MailboxChatController: ObservableObject {
         )
     }
 
+    private func resolveAllPendingApprovalToolCalls(resultText: String, isError: Bool) {
+        guard !pendingToolCallOrder.isEmpty else { return }
+        let orderedIDs = pendingToolCallOrder
+        pendingToolCallOrder.removeAll()
+        for cardID in orderedIDs {
+            guard let pending = pendingToolCallsByCardID.removeValue(forKey: cardID) else { continue }
+            agentHistory = MailboxAgentRunner.resolvingPendingToolCall(
+                pending,
+                in: agentHistory,
+                resultText: resultText,
+                isError: isError
+            )
+        }
+    }
+
     private var isScopeReadyForAnswers: Bool {
         switch scope {
-        case .sender:
-            return true
+        case .sender(let email):
+            return !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .folder:
             return focusedFolder != nil
         case .account:

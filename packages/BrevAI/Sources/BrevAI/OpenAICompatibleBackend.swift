@@ -316,17 +316,28 @@ public actor OpenAICompatibleBackend: AIBackend {
             guard sawDone || finishReason != nil else {
                 throw AIBackendError.networkError("AI stream ended unexpectedly before completion.")
             }
+            if let finishReason, !["stop", "tool_calls", "function_call"].contains(finishReason) {
+                if finishReason == "content_filter" {
+                    throw AIBackendError.contentFiltered
+                }
+                throw AIBackendError.networkError("AI stream ended with an incomplete finish_reason: \(finishReason).")
+            }
+            let callPrefix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)
             if !partialToolCalls.isEmpty {
                 let validToolFinish = finishReason == "tool_calls"
                     || finishReason == "function_call"
                     || finishReason == "stop"
-                    || sawDone
+                    || (finishReason == nil && sawDone)
                 guard validToolFinish else {
                     throw AIBackendError.networkError("AI stream ended with an incomplete tool call.")
                 }
                 for index in partialToolCalls.keys.sorted() {
-                    guard let built = partialToolCalls[index], !built.name.isEmpty else { continue }
-                    let resolvedID = built.id.isEmpty ? "call_\(index)" : built.id
+                    guard let built = partialToolCalls[index] else { continue }
+                    let trimmedName = built.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmedName.isEmpty else {
+                        throw AIBackendError.networkError("AI stream produced a tool call without a function name.")
+                    }
+                    let resolvedID = built.id.isEmpty ? "call_\(callPrefix)_\(index)" : built.id
                     let args = built.arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? "{}"
                         : built.arguments
@@ -335,7 +346,7 @@ public actor OpenAICompatibleBackend: AIBackend {
                     }
                     continuation.yield(.toolCallRequested(AIToolCall(
                         id: resolvedID,
-                        name: built.name,
+                        name: trimmedName,
                         argumentsJSON: args
                     )))
                 }

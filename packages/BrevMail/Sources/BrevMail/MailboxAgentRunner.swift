@@ -25,6 +25,10 @@ public struct MailboxAgentActiveContext: Equatable, Sendable {
     public let selectedSenderEmail: String?
     public let selectedFolderID: String?
     public let selectedFolderName: String?
+    /// Hard folder restriction enforced across all mail tools when the chat is scoped to a single folder.
+    public let restrictedFolderID: String?
+    /// Hard sender restriction enforced across all mail tools when the chat is scoped to a single sender.
+    public let restrictedSenderEmail: String?
 
     /// Creates an active mailbox selection anchor for an agent turn.
     public init(
@@ -35,7 +39,9 @@ public struct MailboxAgentActiveContext: Equatable, Sendable {
         selectedSenderName: String? = nil,
         selectedSenderEmail: String? = nil,
         selectedFolderID: String? = nil,
-        selectedFolderName: String? = nil
+        selectedFolderName: String? = nil,
+        restrictedFolderID: String? = nil,
+        restrictedSenderEmail: String? = nil
     ) {
         self.accountID = accountID
         self.sourceID = sourceID
@@ -45,6 +51,10 @@ public struct MailboxAgentActiveContext: Equatable, Sendable {
         self.selectedSenderEmail = selectedSenderEmail?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.selectedFolderID = selectedFolderID
         self.selectedFolderName = selectedFolderName
+        let trimmedRestrictedFolder = restrictedFolderID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.restrictedFolderID = (trimmedRestrictedFolder?.isEmpty == false) ? trimmedRestrictedFolder : nil
+        let trimmedRestrictedSender = restrictedSenderEmail?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.restrictedSenderEmail = (trimmedRestrictedSender?.isEmpty == false) ? trimmedRestrictedSender : nil
     }
 
     /// Lowercased domain portion of `selectedSenderEmail`, when present.
@@ -250,31 +260,42 @@ public final class MailboxAgentRunner {
         onProgress: (@MainActor (MailboxAgentProgressEvent) -> Void)? = nil
     ) async throws -> MailboxAgentTurnOutcome {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scope = MailboxToolCallerScope.builtInAssistant()
+        let boundAccountID = activeContext.accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope: MailboxToolCallerScope = if let boundAccountID, !boundAccountID.isEmpty {
+            .builtInAssistant(allowedAccountIDs: [boundAccountID])
+        } else {
+            .builtInAssistant()
+        }
 
         // Non-tool-calling fallback: check deterministic cleanup intent ("remove all mails from this sender since it is spam")
         // so small/on-device models still produce a safe 1-click approval card without silently mutating anything.
         if !aiBackend.capabilities.contains(.toolCalling),
            let parsed = MailboxAgentCleanupIntentParser.parse(userText: trimmed, activeContext: activeContext),
            let accountID = resolveAccountID(explicit: nil, activeContext: activeContext, scope: scope) {
-            let plan = try await toolRuntime.planCleanup(
-                accountID: accountID,
-                senderEmail: parsed.senderEmail,
-                mode: parsed.mode,
-                alsoBlockSender: parsed.alsoBlockSender,
-                scope: scope
-            )
-            let updatedHistory = Self.compactHistory(history + [.user(trimmed)])
-            return MailboxAgentTurnOutcome(
-                assistantText: "",
-                citations: [],
-                pendingCleanupPlan: plan,
-                pendingMemoryProposal: nil,
-                savedMemoryEntries: [],
-                pendingDraftProposal: nil,
-                updatedHistory: updatedHistory,
-                reachedToolRoundLimit: false
-            )
+            if let restrictedSender = activeContext.restrictedSenderEmail,
+               parsed.senderEmail.lowercased() != restrictedSender {
+                // Respect hard sender scope; fall through to normal response instead of escaping scope.
+            } else {
+                let plan = try await toolRuntime.planCleanup(
+                    accountID: accountID,
+                    senderEmail: parsed.senderEmail,
+                    folderID: activeContext.restrictedFolderID,
+                    mode: parsed.mode,
+                    alsoBlockSender: parsed.alsoBlockSender,
+                    scope: scope
+                )
+                let updatedHistory = Self.compactHistory(history + [.user(trimmed)])
+                return MailboxAgentTurnOutcome(
+                    assistantText: "",
+                    citations: [],
+                    pendingCleanupPlan: plan,
+                    pendingMemoryProposal: nil,
+                    savedMemoryEntries: [],
+                    pendingDraftProposal: nil,
+                    updatedHistory: updatedHistory,
+                    reachedToolRoundLimit: false
+                )
+            }
         }
 
         let memorySummary = await (try? memoryStore.promptSummary(maxBytes: 2048, now: now())) ?? ""
@@ -285,10 +306,15 @@ public final class MailboxAgentRunner {
         )
 
         var workingMessages: [AIAgentMessage] = [.system(systemPrompt)]
-        workingMessages.append(contentsOf: Self.compactHistory(history))
+        let compactedHistory = Self.compactHistory(history)
+        workingMessages.append(contentsOf: compactedHistory)
 
         let tools = aiBackend.capabilities.contains(.toolCalling) ? Self.builtInToolDefinitions() : []
-        var readUntrustedContentInTurn = false
+        // Carry untrusted-content provenance across prior turns in history so a delayed injection
+        // from an earlier email/calendar tool result can never trigger a silent memory write.
+        var readUntrustedContentInSession = Self.historyContainsUntrustedContent(compactedHistory)
+        var usedToolCallIDs = Self.collectToolCallIDs(in: compactedHistory)
+        let explicitUserMemoryInstruction = Self.isExplicitUserMemoryInstruction(trimmed)
         var verifiedCitationsByID: [String: MailboxChatCitation] = [:]
         var citationOrder: [String] = []
         var savedMemoryEntries: [AgentMemoryEntry] = []
@@ -305,7 +331,7 @@ public final class MailboxAgentRunner {
                verifiedCitationsByID: &verifiedCitationsByID,
                citationOrder: &citationOrder
            ) {
-            readUntrustedContentInTurn = true
+            readUntrustedContentInSession = true
             workingMessages.append(.user("\(trimmed)\n\n\(prefetched)"))
         } else {
             workingMessages.append(.user(trimmed))
@@ -315,7 +341,7 @@ public final class MailboxAgentRunner {
             try Task.checkCancellation()
 
             var roundText = ""
-            var requestedCalls: [AIToolCall] = []
+            var rawRequestedCalls: [AIToolCall] = []
             let turnRequest = AIAgentTurnRequest(
                 messages: workingMessages,
                 tools: tools,
@@ -331,12 +357,20 @@ public final class MailboxAgentRunner {
                 case .thinkingDelta:
                     break
                 case .toolCallRequested(let call):
-                    requestedCalls.append(call)
+                    rawRequestedCalls.append(call)
                 case .toolCallProgress(_, let summary):
                     onProgress?(.toolStatus(summary))
                 case .completed:
                     break
                 }
+            }
+
+            // Guarantee tool call IDs are unique across the entire conversation history even if a
+            // provider adapter restarts call counters on each request.
+            let requestedCalls: [AIToolCall] = rawRequestedCalls.map { call in
+                let uniqueID = Self.uniquifyToolCallID(call.id, used: &usedToolCallIDs)
+                if uniqueID == call.id { return call }
+                return AIToolCall(id: uniqueID, name: call.name, argumentsJSON: call.argumentsJSON)
             }
 
             if !roundText.isEmpty {
@@ -366,7 +400,8 @@ public final class MailboxAgentRunner {
                     call,
                     activeContext: activeContext,
                     scope: scope,
-                    readUntrustedContentInTurn: &readUntrustedContentInTurn,
+                    explicitUserMemoryInstruction: explicitUserMemoryInstruction,
+                    readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
                     savedMemoryEntries: &savedMemoryEntries
@@ -472,7 +507,8 @@ public final class MailboxAgentRunner {
         _ call: AIToolCall,
         activeContext: MailboxAgentActiveContext,
         scope: MailboxToolCallerScope,
-        readUntrustedContentInTurn: inout Bool,
+        explicitUserMemoryInstruction: Bool,
+        readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
         savedMemoryEntries: inout [AgentMemoryEntry]
@@ -493,26 +529,44 @@ public final class MailboxAgentRunner {
             case "list_folders":
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let folders = try await toolRuntime.listFolders(accountID: accountID, scope: scope)
-                let lines = folders.map { "\($0.id) (\($0.role.rawValue)): \($0.name) — unread: \($0.unreadCount)" }
+                let visibleFolders = if let restrictedFolder = activeContext.restrictedFolderID {
+                    folders.filter { $0.id == restrictedFolder }
+                } else {
+                    folders
+                }
+                let lines = visibleFolders.map { "\($0.id) (\($0.role.rawValue)): \($0.name) — unread: \($0.unreadCount)" }
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: lines.joined(separator: "\n")))
 
             case "get_cache_coverage":
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let coverage = try await toolRuntime.getCacheCoverage(accountID: accountID, scope: scope)
-                let lines = coverage.folders.map { folder in
+                let visibleFolders = if let restrictedFolder = activeContext.restrictedFolderID {
+                    coverage.folders.filter { $0.id == restrictedFolder }
+                } else {
+                    coverage.folders
+                }
+                let lines = visibleFolders.map { folder in
                     "\(folder.name): \(folder.isIncomplete ? "incomplete" : "complete")"
                 }
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: lines.joined(separator: "\n")))
 
             case "search_messages":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let effectiveFolderID = try Self.enforcedFolderID(
+                    requested: args["folder_id"] as? String,
+                    activeContext: activeContext
+                )
+                let effectiveFrom = try Self.enforcedSenderEmail(
+                    requested: args["from"] as? String,
+                    activeContext: activeContext
+                )
                 let filter = MailboxToolSearchFilter(
                     query: args["query"] as? String ?? "",
-                    from: args["from"] as? String,
+                    from: effectiveFrom,
                     to: args["to"] as? String,
                     subject: args["subject"] as? String,
-                    folderID: args["folder_id"] as? String,
+                    folderID: effectiveFolderID,
                     isUnread: args["is_unread"] as? Bool,
                     isFlagged: args["is_flagged"] as? Bool,
                     hasAttachments: args["has_attachments"] as? Bool,
@@ -537,10 +591,11 @@ public final class MailboxAgentRunner {
                 ))
 
             case "read_message":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let messageID = (args["message_id"] as? String) ?? activeContext.selectedMessageID ?? ""
                 let detail = try await toolRuntime.readMessage(accountID: accountID, messageID: messageID, scope: scope)
+                try Self.validateMessageDetailScope(detail, activeContext: activeContext)
                 let payload = """
                 Message ID: \(detail.id)
                 From: \(detail.from)
@@ -552,24 +607,37 @@ public final class MailboxAgentRunner {
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(payload)))
 
             case "read_thread":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let messageID = (args["message_id"] as? String) ?? activeContext.selectedMessageID ?? ""
                 let thread = try await toolRuntime.readThread(accountID: accountID, messageID: messageID, scope: scope)
-                let payload = thread.messages.map { msg in
+                let scopedMessages = thread.messages.filter { Self.messageDetailMatchesScope($0, activeContext: activeContext) }
+                guard !scopedMessages.isEmpty else {
+                    throw MailboxToolError.scopeNotPermitted("Requested thread is outside the active chat scope.")
+                }
+                let payload = scopedMessages.map { msg in
                     "[\(msg.id)] \(msg.from) (\(Self.isoString(msg.date)))\nSubject: \(msg.subject)\n\(msg.bodyText)"
                 }.joined(separator: "\n---\n")
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(payload)))
 
             case "find_sender_messages":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
-                let email = (args["sender_email"] as? String) ?? activeContext.selectedSenderEmail
-                let domain = args["sender_domain"] as? String
+                let effectiveFolderID = try Self.enforcedFolderID(
+                    requested: args["folder_id"] as? String,
+                    activeContext: activeContext
+                )
+                let requestedEmail = (args["sender_email"] as? String) ?? activeContext.selectedSenderEmail
+                let email = try Self.enforcedSenderEmail(requested: requestedEmail, activeContext: activeContext)
+                let domain = try Self.enforcedSenderDomain(
+                    requested: args["sender_domain"] as? String,
+                    activeContext: activeContext
+                )
                 let preview = try await toolRuntime.findSenderMessages(
                     accountID: accountID,
                     senderEmail: email,
                     senderDomain: domain,
+                    folderID: effectiveFolderID,
                     scope: scope
                 )
                 for summary in preview.sampleMessages {
@@ -586,7 +654,7 @@ public final class MailboxAgentRunner {
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(text)))
 
             case "list_calendar_events", "find_scheduling_conflicts", "find_free_slots":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let start = Self.parseISO8601(args["start"] as? String) ?? Calendar.current.startOfDay(for: now())
                 let end = Self.parseISO8601(args["end"] as? String) ?? start.addingTimeInterval(86400)
                 if call.name == "list_calendar_events" {
@@ -629,7 +697,7 @@ public final class MailboxAgentRunner {
                 }
 
             case "list_tasks":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let includeCompleted = args["include_completed"] as? Bool ?? false
                 let tasks = try await toolRuntime.listTasks(includeCompleted: includeCompleted, scope: scope)
                 let text = tasks.map { "\($0.title) [\($0.listName ?? "")]" }.joined(separator: "\n")
@@ -651,8 +719,9 @@ public final class MailboxAgentRunner {
                 let fact = (args["fact"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let rawCat = args["category"] as? String ?? AgentMemoryCategory.activeProjects.rawValue
                 let category = AgentMemoryCategory(rawValue: rawCat) ?? .activeProjects
-                if readUntrustedContentInTurn {
-                    // Prompt-injection guard: never save silently once untrusted email/calendar content was read.
+                if readUntrustedContentInSession || !explicitUserMemoryInstruction {
+                    // Prompt-injection guard: never save silently once untrusted email/calendar content
+                    // has entered the session or when the user did not explicitly ask to save a memory.
                     return .pauseForMemoryApproval(MailboxAgentMemoryProposal(fact: fact, category: category))
                 }
                 let entry = try await toolRuntime.rememberFact(
@@ -671,8 +740,16 @@ public final class MailboxAgentRunner {
 
             case "mark_spam_and_clean", "move_to_trash", "archive_messages", "delete_permanently":
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
-                let email = (args["sender_email"] as? String) ?? activeContext.selectedSenderEmail
-                let domain = args["sender_domain"] as? String
+                let effectiveFolderID = try Self.enforcedFolderID(
+                    requested: args["folder_id"] as? String,
+                    activeContext: activeContext
+                )
+                let requestedEmail = (args["sender_email"] as? String) ?? activeContext.selectedSenderEmail
+                let email = try Self.enforcedSenderEmail(requested: requestedEmail, activeContext: activeContext)
+                let domain = try Self.enforcedSenderDomain(
+                    requested: args["sender_domain"] as? String,
+                    activeContext: activeContext
+                )
                 let mode: MailboxToolCleanupMode
                 switch call.name {
                 case "mark_spam_and_clean": mode = .moveToSpam
@@ -685,7 +762,7 @@ public final class MailboxAgentRunner {
                     accountID: accountID,
                     senderEmail: email,
                     senderDomain: domain,
-                    folderID: args["folder_id"] as? String,
+                    folderID: effectiveFolderID,
                     olderThanDays: args["older_than_days"] as? Int,
                     mode: mode,
                     alsoBlockSender: alsoBlock,
@@ -748,13 +825,160 @@ public final class MailboxAgentRunner {
         activeContext: MailboxAgentActiveContext,
         scope: MailboxToolCallerScope
     ) -> String? {
+        let allowedAccountIDs: Set<String>? = switch scope {
+        case .builtInAssistant(let allowed): allowed
+        case .externalAgent(let settings): settings.enabledAccountIDs
+        }
         if let explicit = explicit?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            if let allowedAccountIDs, !allowedAccountIDs.contains(explicit) {
+                return nil
+            }
             return explicit
         }
         if let active = activeContext.accountID?.trimmingCharacters(in: .whitespacesAndNewlines), !active.isEmpty {
+            if let allowedAccountIDs, !allowedAccountIDs.contains(active) {
+                return nil
+            }
             return active
         }
         return (try? toolRuntime.listAccounts(scope: scope))?.first?.id
+    }
+
+    private static func enforcedFolderID(
+        requested: String?,
+        activeContext: MailboxAgentActiveContext
+    ) throws -> String? {
+        let trimmed = requested?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedRequested = (trimmed?.isEmpty == false) ? trimmed : nil
+        guard let restricted = activeContext.restrictedFolderID else {
+            return normalizedRequested
+        }
+        if let normalizedRequested, normalizedRequested != restricted {
+            throw MailboxToolError.scopeNotPermitted("Requested folder is outside the active chat folder scope.")
+        }
+        return restricted
+    }
+
+    private static func enforcedSenderEmail(
+        requested: String?,
+        activeContext: MailboxAgentActiveContext
+    ) throws -> String? {
+        let trimmed = requested?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedRequested = (trimmed?.isEmpty == false) ? trimmed : nil
+        guard let restricted = activeContext.restrictedSenderEmail else {
+            return normalizedRequested
+        }
+        if let normalizedRequested, normalizedRequested != restricted {
+            throw MailboxToolError.scopeNotPermitted("Requested sender is outside the active chat sender scope.")
+        }
+        return restricted
+    }
+
+    private static func enforcedSenderDomain(
+        requested: String?,
+        activeContext: MailboxAgentActiveContext
+    ) throws -> String? {
+        let trimmed = requested?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedRequested = (trimmed?.isEmpty == false) ? trimmed : nil
+        if activeContext.restrictedSenderEmail != nil, normalizedRequested != nil {
+            throw MailboxToolError.scopeNotPermitted("Domain-wide queries are outside the active single-sender scope.")
+        }
+        return normalizedRequested
+    }
+
+    private static func messageDetailMatchesScope(
+        _ detail: MailboxToolMessageDetail,
+        activeContext: MailboxAgentActiveContext
+    ) -> Bool {
+        if let restrictedFolder = activeContext.restrictedFolderID, detail.folderID != restrictedFolder {
+            return false
+        }
+        if let restrictedSender = activeContext.restrictedSenderEmail {
+            let participants = ([detail.from] + detail.to + detail.cc).map { $0.lowercased() }
+            if !participants.contains(where: { $0.contains(restrictedSender) }) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func validateMessageDetailScope(
+        _ detail: MailboxToolMessageDetail,
+        activeContext: MailboxAgentActiveContext
+    ) throws {
+        guard messageDetailMatchesScope(detail, activeContext: activeContext) else {
+            throw MailboxToolError.scopeNotPermitted("Requested message is outside the active chat scope.")
+        }
+    }
+
+    private static let safeMetadataOnlyTools: Set<String> = [
+        "list_accounts",
+        "list_folders",
+        "get_cache_coverage",
+        "read_user_memory",
+        "remember_fact"
+    ]
+
+    /// Returns `true` when prior conversation history already contains untrusted email, calendar, task,
+    /// attachment, or prefetched mailbox content so follow-up turns cannot bypass memory approval.
+    private static func historyContainsUntrustedContent(_ history: [AIAgentMessage]) -> Bool {
+        for message in history {
+            switch message {
+            case .user(let text):
+                if text.contains("<<<UNTRUSTED_EMAIL_CONTENT>>>") {
+                    return true
+                }
+            case .toolResult(let result):
+                if result.content.contains("<<<UNTRUSTED_EMAIL_CONTENT>>>")
+                    || !safeMetadataOnlyTools.contains(result.name) {
+                    return true
+                }
+            case .system, .assistant:
+                break
+            }
+        }
+        return false
+    }
+
+    /// Returns `true` only when the user's message clearly asks Brev to remember or save a preference/fact.
+    private static func isExplicitUserMemoryInstruction(_ userText: String) -> Bool {
+        let lower = userText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        let markers = [
+            "remember", "don't forget", "do not forget", "keep in mind", "note that",
+            "save to memory", "save that", "memorize", "my preference", "i prefer",
+            "husk", "ikke glem", "lagre i minne", "jeg foretrekker"
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
+    private static func collectToolCallIDs(in history: [AIAgentMessage]) -> Set<String> {
+        var ids: Set<String> = []
+        for message in history {
+            switch message {
+            case .assistant(_, let calls):
+                for call in calls {
+                    ids.insert(call.id)
+                }
+            case .toolResult(let result):
+                ids.insert(result.toolCallID)
+            case .system, .user:
+                break
+            }
+        }
+        return ids
+    }
+
+    private static func uniquifyToolCallID(_ rawID: String, used: inout Set<String>) -> String {
+        let base = rawID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "tool_call" : rawID
+        if used.insert(base).inserted {
+            return base
+        }
+        var candidate = "\(base)_\(UUID().uuidString.prefix(8))"
+        while !used.insert(candidate).inserted {
+            candidate = "\(base)_\(UUID().uuidString.prefix(8))"
+        }
+        return candidate
     }
 
     private func requireAccountID(
@@ -836,8 +1060,8 @@ public final class MailboxAgentRunner {
         return lines.joined(separator: "\n")
     }
 
-    /// Appends the matching `.toolResult` for a previously paused approval tool call so
-    /// subsequent provider turns always receive balanced `(assistant toolCalls, toolResults)` pairs.
+    /// Inserts the matching `.toolResult` into the originating assistant batch for a previously paused
+    /// approval tool call so subsequent provider turns always receive balanced `(assistant toolCalls, toolResults)` pairs.
     public static func resolvingPendingToolCall(
         _ call: AIToolCall,
         in history: [AIAgentMessage],
@@ -845,19 +1069,35 @@ public final class MailboxAgentRunner {
         isError: Bool = false
     ) -> [AIAgentMessage] {
         var updated = history
-        let alreadyResolved = updated.contains { msg in
-            if case .toolResult(let existing) = msg {
-                return existing.toolCallID == call.id
+        // Locate the originating assistant tool-call batch matching `call.id` (newest match first).
+        if let assistantIndex = updated.lastIndex(where: { msg in
+            if case .assistant(_, let calls) = msg {
+                return calls.contains { $0.id == call.id }
             }
             return false
+        }) {
+            var scan = assistantIndex + 1
+            while scan < updated.count {
+                if case .toolResult(let existing) = updated[scan] {
+                    if existing.toolCallID == call.id {
+                        return compactHistory(updated)
+                    }
+                    scan += 1
+                } else {
+                    break
+                }
+            }
+            updated.insert(
+                .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: resultText,
+                    isError: isError
+                )),
+                at: scan
+            )
+            return compactHistory(updated)
         }
-        guard !alreadyResolved else { return compactHistory(updated) }
-        updated.append(.toolResult(AIToolResult(
-            toolCallID: call.id,
-            name: call.name,
-            content: resultText,
-            isError: isError
-        )))
         return compactHistory(updated)
     }
 
@@ -875,7 +1115,12 @@ public final class MailboxAgentRunner {
             var matchedMessages: [MailboxToolMessageSummary] = []
             if let direct = try? await toolRuntime.searchMessages(
                 accountID: accountID,
-                filter: MailboxToolSearchFilter(query: query, limit: 6),
+                filter: MailboxToolSearchFilter(
+                    query: query,
+                    from: activeContext.restrictedSenderEmail,
+                    folderID: activeContext.restrictedFolderID,
+                    limit: 6
+                ),
                 scope: scope
             ), !direct.messages.isEmpty {
                 matchedMessages = direct.messages
@@ -888,7 +1133,12 @@ public final class MailboxAgentRunner {
                 for keyword in keywords.prefix(3) {
                     if let hit = try? await toolRuntime.searchMessages(
                         accountID: accountID,
-                        filter: MailboxToolSearchFilter(query: keyword, limit: 6),
+                        filter: MailboxToolSearchFilter(
+                            query: keyword,
+                            from: activeContext.restrictedSenderEmail,
+                            folderID: activeContext.restrictedFolderID,
+                            limit: 6
+                        ),
                         scope: scope
                     ), !hit.messages.isEmpty {
                         matchedMessages = hit.messages
@@ -898,7 +1148,12 @@ public final class MailboxAgentRunner {
                 if matchedMessages.isEmpty,
                    let recent = try? await toolRuntime.searchMessages(
                        accountID: accountID,
-                       filter: MailboxToolSearchFilter(query: "", limit: 6),
+                       filter: MailboxToolSearchFilter(
+                           query: "",
+                           from: activeContext.restrictedSenderEmail,
+                           folderID: activeContext.restrictedFolderID,
+                           limit: 6
+                       ),
                        scope: scope
                    ) {
                     matchedMessages = recent.messages
@@ -993,17 +1248,48 @@ public final class MailboxAgentRunner {
         return flattened.map { message in
             switch message {
             case .toolResult(let result) where result.content.utf8.count > compactedToolResultBytes:
-                let preview = Self.truncateUTF8Bytes(result.content, maxBytes: compactedToolResultBytes)
+                let compacted = Self.compactToolResultContent(
+                    result.content,
+                    toolName: result.name,
+                    maxBytes: compactedToolResultBytes
+                )
                 return .toolResult(AIToolResult(
                     toolCallID: result.toolCallID,
                     name: result.name,
-                    content: "[Compacted earlier \(result.name) output: \(preview)…]",
+                    content: compacted,
                     isError: result.isError
                 ))
             default:
                 return message
             }
         }
+    }
+
+    /// Compacts a prior tool output strictly within `maxBytes` UTF-8 bytes (including wrapper bytes)
+    /// and remains idempotent across repeated compaction passes without nesting wrappers.
+    private static func compactToolResultContent(
+        _ content: String,
+        toolName: String,
+        maxBytes: Int
+    ) -> String {
+        guard maxBytes > 0 else { return "" }
+        guard content.utf8.count > maxBytes else { return content }
+        let prefix = "[Compacted earlier \(toolName) output: "
+        let suffix = "…]"
+        let rawBody: String
+        if content.hasPrefix(prefix), content.hasSuffix(suffix) {
+            let start = content.index(content.startIndex, offsetBy: prefix.count)
+            let end = content.index(content.endIndex, offsetBy: -suffix.count)
+            rawBody = start <= end ? String(content[start ..< end]) : ""
+        } else {
+            rawBody = content
+        }
+        let overhead = prefix.utf8.count + suffix.utf8.count
+        guard maxBytes > overhead else {
+            return truncateUTF8Bytes(rawBody, maxBytes: maxBytes)
+        }
+        let preview = truncateUTF8Bytes(rawBody, maxBytes: maxBytes - overhead)
+        return "\(prefix)\(preview)\(suffix)"
     }
 
     private static func stripSystemAndCompact(

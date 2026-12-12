@@ -198,7 +198,9 @@ public actor GeminiGenerateContentBackend: AIBackend {
 
             var usage: AITokenUsage?
             var callCounter = 0
-            var sawFinishReason = false
+            let callPrefix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)
+            var terminalFinishReason: String?
+            var bufferedToolCalls: [AIToolCall] = []
 
             try await AIShortcutPromptText.readSSEFrames(from: bytes) { frame in
                 let raw = frame.data.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,9 +231,14 @@ public actor GeminiGenerateContentBackend: AIBackend {
                 else { return }
 
                 if let finishReason = firstCandidate["finishReason"] as? String, !finishReason.isEmpty {
-                    sawFinishReason = true
-                    if ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST"].contains(finishReason) {
+                    terminalFinishReason = finishReason
+                    if ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"].contains(finishReason) {
                         throw AIBackendError.contentFiltered
+                    }
+                    if finishReason != "STOP" {
+                        throw AIBackendError.networkError(
+                            "Gemini stream ended with unsuccessful finishReason: \(finishReason)."
+                        )
                     }
                 }
 
@@ -243,28 +250,39 @@ public actor GeminiGenerateContentBackend: AIBackend {
                     if let text = part["text"] as? String, !text.isEmpty {
                         continuation.yield(.textDelta(text))
                     }
-                    if let fn = part["functionCall"] as? [String: Any],
-                       let name = fn["name"] as? String {
+                    if let fn = part["functionCall"] as? [String: Any] {
+                        guard let name = fn["name"] as? String,
+                              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            throw AIBackendError.networkError("Gemini stream emitted a functionCall without a valid name.")
+                        }
                         callCounter += 1
-                        let argsDict = fn["args"] as? [String: Any] ?? [:]
                         let argsJSON: String
-                        if let encoded = try? JSONSerialization.data(withJSONObject: argsDict, options: [.sortedKeys]),
-                           let str = String(data: encoded, encoding: .utf8) {
+                        if let rawArgs = fn["args"], !(rawArgs is NSNull) {
+                            guard let argsDict = rawArgs as? [String: Any],
+                                  JSONSerialization.isValidJSONObject(argsDict),
+                                  let encoded = try? JSONSerialization.data(withJSONObject: argsDict, options: [.sortedKeys]),
+                                  let str = String(data: encoded, encoding: .utf8)
+                            else {
+                                throw AIBackendError.networkError("Gemini stream emitted malformed functionCall arguments.")
+                            }
                             argsJSON = str
                         } else {
                             argsJSON = "{}"
                         }
-                        continuation.yield(.toolCallRequested(AIToolCall(
-                            id: "gemini_call_\(callCounter)",
+                        bufferedToolCalls.append(AIToolCall(
+                            id: "gemini_call_\(callPrefix)_\(callCounter)",
                             name: name,
                             argumentsJSON: argsJSON
-                        )))
+                        ))
                     }
                 }
             }
 
-            guard sawFinishReason else {
-                throw AIBackendError.networkError("Gemini stream ended unexpectedly before finishReason.")
+            guard terminalFinishReason == "STOP" else {
+                throw AIBackendError.networkError("Gemini stream ended unexpectedly before a successful STOP finishReason.")
+            }
+            for call in bufferedToolCalls {
+                continuation.yield(.toolCallRequested(call))
             }
             continuation.yield(.completed(usage: usage))
         } catch is CancellationError {
