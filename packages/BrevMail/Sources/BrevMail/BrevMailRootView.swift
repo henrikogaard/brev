@@ -3528,7 +3528,7 @@ public struct BrevMailRootView: View {
             unreadCount: selectedMessageDestinationUnreadCount,
             inToolbar: true
         )
-        .brevTheme(theme)
+        .environment(\.brevTheme, theme)
         .help(selectedMessageDestinationSubtitle ?? selectedMessageDestinationTitle)
     }
     #endif

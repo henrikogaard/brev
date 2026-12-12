@@ -10067,3 +10067,8 @@ buttons, and package-aware localization.
 - Reproduced the undersized field, font change and early collapse before fixing them. On macOS 27.2.1 with Xcode 27.2, 148 focused tests passed, including light and dark snapshots, command routing and row gestures. Strict lint, format and diff checks passed.
 - Checked the Norwegian isolated demo with All Inboxes. Searching returned two matches, clearing restored the list, and clicking the first thread opened that thread. No live mail, full VoiceOver pass or iOS run for this Mac-only edit. The macOS 26 renderer needs CI.
 - The active search controls and nested message menus follow separately. No change to providers, data, permissions or window materials.
+
+## 2026-12-12 — Agent — PR #446 inherited appearance
+
+- Rebased on #436 at 0ad66272. The sheet appearance check caught two more window color scheme overrides, in the mailbox toolbar title and the shared Calendar, Contacts and Tasks empty state. Pass the theme through the environment, keeping the button accent and the user's appearance setting.
+- On macOS 27.2.1 with Xcode 27.2, all 29 focused tests passed, including both empty-state renders, all four toolbar renders, search, Find and transparency. Strict lint, format and diff checks passed. Only macOS views changed, so no live account or iOS run was needed. No change to design tokens, privacy or provider behavior.

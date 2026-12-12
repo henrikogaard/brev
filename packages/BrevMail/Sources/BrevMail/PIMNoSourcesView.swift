@@ -46,7 +46,7 @@ struct PIMNoSourcesView: View {
                 BrevButton(verbatim: copy.actionTitle) {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
                 }
-                .brevTheme(theme.withAccent(theme.semanticAccent))
+                .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
             }
         }
         .multilineTextAlignment(.center)
