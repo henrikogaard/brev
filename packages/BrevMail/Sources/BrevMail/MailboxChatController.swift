@@ -918,7 +918,9 @@ final class MailboxChatController: ObservableObject {
                 }
                 resolvePendingApprovalToolCall(
                     forCardID: plan.id,
-                    resultText: "User approved cleanup. \(summary)",
+                    resultText: outcome.failedCount > 0
+                        ? "User approved cleanup, and it completed with partial failures."
+                        : "User approved and completed the proposed cleanup action.",
                     isError: outcome.failedCount > 0
                 )
                 turns.append(.clarification(text: summary, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
@@ -986,7 +988,7 @@ final class MailboxChatController: ObservableObject {
                 memoryUndoReceiptsByMutationID[receipt.id] = receipt
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "User approved and saved memory fact: \(receipt.entry.fact)",
+                    resultText: "User approved and saved the proposed memory entry.",
                     isError: false
                 )
                 turns.append(.memorySaved(
@@ -1141,7 +1143,7 @@ final class MailboxChatController: ObservableObject {
             }
             resolvePendingApprovalToolCall(
                 forCardKey: "rule:\(proposal.id)",
-                resultText: "User approved and saved local mail rule '\(proposal.rule.name)'.",
+                resultText: "User approved and saved the proposed local mail rule.",
                 isError: false
             )
             turns.append(.clarification(
@@ -1181,7 +1183,7 @@ final class MailboxChatController: ObservableObject {
         }
         resolvePendingApprovalToolCall(
             forCardKey: "smart:\(proposal.id)",
-            resultText: "User approved and created Smart View '\(proposal.mailbox.name)'.",
+            resultText: "User approved and created the proposed Smart View.",
             isError: false
         )
         turns.append(.clarification(

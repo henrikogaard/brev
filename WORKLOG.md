@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-12 — Agent — Address all 4 Astra 6.3 v8 review findings across PR stack #438–#445
+
+- Goal: Fix all 4 remaining Round-8 findings in PRs `#440`, `#441`, and `#445`, cascade-rebase cleanly, verify all static gates and 7-package unit tests, push updated branches atomically, and launch Round-9 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#440` (`feat/streaming-agentic-harness`): simplified `MailboxAgentRunner.isExplicitUserMemoryInstruction` so ANY negation word, refusal verb, or English `n't` contraction anywhere in the prompt (plus contradictions/ephemeral terms) fails closed to the inline memory approval card regardless of companion vocabulary (`Remember that I prefer tea, don't retain this.`, `Husk at jeg liker te, ikke permanent.`).
+  - PR `#441` (`feat/provider-presets-oauth-memory-ui`): switched `AIProviderSettingsDraft.normalizedEndpointIdentity(url:)` to `URLComponents.percentEncodedPath` alongside `percentEncodedQuery` so `/v1%3Ftenant=A` and `/v1?tenant=A` never collide.
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`): unified `attachmentTargetRegexFragment`, `attachmentReadingVerbRegexFragment`, and `attachmentNegationTokenFragment` symmetrically across refusal and affirmative checks in `MailboxAgentRunner.isExplicitAttachmentQuestion`, added post-target negation checking outside conditional clauses and file-metadata attribute rejection (`attachment size`, `PDF filename`, `størrelsen på vedlegget`); made all 5 `MailboxChatController` approval receipts (`confirmCleanup`, `confirmMemoryProposal`, `confirmDraftProposal`, `confirmRuleProposal`, `confirmSmartMailboxProposal`) 100% content-free in `agentHistory` so even >16-message compaction before approval cannot reintroduce attachment-derived titles/facts.
+- Verification:
+  - Full-stack verification executed on PR `#445` tip: `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `git diff --check origin/main`, zero-telemetry grep check, and 7-package unit test sweep (`BrevAI`, `BrevSyncEngine`, `BrevBackend`, `BrevGmail`, `BrevSettings`, `BrevCalendar`, `BrevMail`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; runs in CI/reviewer environment) and Xcode/Tuist macOS pixel snapshots (run on CI macOS 26 runner).
+- Next: Push updated stack branches (`#440`–`#445`) atomically with `--force-with-lease`, link PRs, and launch Round-9 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Address all 5 Astra 6.3 v7 review findings across PR stack #438–#445
 
 - Goal: Fix all 5 remaining Round-7 findings in PRs `#440`, `#441`, and `#445`, cascade-rebase cleanly, verify all static checks and 7-package test suites, push updated branches atomically, and launch Round-8 review (`gpt-6.3-astra`).

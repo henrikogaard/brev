@@ -2470,26 +2470,64 @@ public final class MailboxAgentRunner {
         try MailboxToolRuntime.parseOptionalStrictISO8601Timestamp(raw, field: field)
     }
 
+    /// Single shared target fragment used symmetrically by both refusal and affirmative attachment checks.
     private static let attachmentTargetRegexFragment =
-        #"(?:attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|brochure|manual|slides|deck)|attachments?|attached|pdfs?|documents?|contracts?|spreadsheets?|brochure|manual|slides|deck|vedlegg(?:et|ene)?|vedlagt[e]?|dokument(?:et|er)?|kontrakt(?:en)?|regneark(?:et)?|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))"#
+        #"(?:attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|brochure|manual|slides|deck)|attachments?|attached|pdfs?|documents?|contracts?|spreadsheets?|brochures?|manuals?|slides?|decks?|vedlegg(?:et|ene)?|vedlagt[e]?|dokument(?:et|er)?|kontrakt(?:en)?|regneark(?:et)?|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))"#
+
+    /// Single shared reading-verb fragment used symmetrically by both refusal and affirmative attachment checks.
+    private static let attachmentReadingVerbRegexFragment =
+        #"(?:read|reading|check|checking|inspect|inspecting|open|opening|summarize|summarizing|summarise|summarising|compare|comparing|quote|quoting|extract|extracting|explain|explaining|review|reviewing|analyze|analyzing|analyse|analysing|search|searching|scan|scanning|parse|parsing|load|loading|include|including|use|using|access|accessing|touch|touching|les|lese|leses|sjekk|sjekke|sjekkes|åpne|apne|åpnes|apnes|oppsummer|oppsummere|oppsummeres|sammenlign|sammenligne|sammenlignes|siter|forklar|gjennomgå|analyser|undersøk|undersøke|undersøkes|inkluder|inkludere|inkluderes|bruk|bruke|brukes|søk|søke)"#
+
+    /// Single shared negation token fragment so any refusal verb/target combination is symmetrically vetoed.
+    private static let attachmentNegationTokenFragment =
+        #"(?:not|never|no|none|nothing|without|skip|skipping|ignore|ignoring|avoid|avoiding|exclude|excluding|stop|stopping|refuse|forbid|prohibit|cannot|ikke|aldri|uten|ingen|ingenting|dropp|hopp\s+over|ignorer|ekskluder|unngå|unnga|[a-z]+n't)"#
+
+    /// File-metadata attributes (size, filename, type, count, etc.) that do NOT authorize reading attachment content.
+    private static let attachmentMetadataAttributeFragment =
+        #"(?:size|sizes|filesize|bytes|length|name|names|filename|filenames|title|titles|type|types|mime|mimetype|format|formats|extension|extensions|ext|count|counts|number|list|metadata|presence|status|date|timestamp|størrelse|storrelse|størrelsen|storrelsen|navn|navnet|filnavn|filnavnet|filtype|antall|liste)"#
 
     private static let attachmentNegationPatterns: [String] = [
-        #"\b(?:do\s+not|don't|dont|never|not|shouldn't|mustn't|can't|cant|cannot|won't|avoid|stop|skip|ignore|exclude|without)\s+(?:read(?:ing)?|open(?:ing)?|check(?:ing)?|inspect(?:ing)?|search(?:ing)?|scan(?:ning)?|parse|parsing|load(?:ing)?|extract(?:ing)?|quot(?:e|ing)|summariz(?:e|ing)|summaris(?:e|ing)|includ(?:e|ing)|us(?:e|ing)|review(?:ing)?|analy[sz](?:e|ing)|look(?:ing)?\s+(?:at|in|into|inside)|touch(?:ing)?|access(?:ing)?)\b[^.?!;\n]{0,48}\b(?:attachment|attachments|attached|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
-        #"\b(?:no|without|skip|skipping|ignore|ignoring|avoid|avoiding|exclude|excluding|never|not|don't\s+want|do\s+not\s+want)\s+(?:the\s+|any\s+|my\s+|its\s+|their\s+|this\s+|these\s+|those\s+)?(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts)|pdf|pdfs|document|documents|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter)\b"#,
-        #"\b(?:ikke|aldri|uten\s+å|uten\s+a|dropp\s+å|dropp\s+a|hopp\s+over\s+å|unngå\s+å)\s+(?:les|lese|åpne|apne|sjekk|sjekke|undersøk|undersøke|oppsummer|oppsummere|inkluder|inkludere|bruk|bruke|søk|søke|se\s+(?:på|i))\b[^.?!;\n]{0,48}\b(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|kontrakt|kontrakten|attachment|attachments|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
-        #"\b(?:ingen|uten|dropp|hopp\s+over|ignorer|ekskluder|ikke)\s+(?:noen\s+|alle\s+)?(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|attachment|attachments)\b"#,
-        // English passive/modal refusals ("Attachments should never be opened", "PDF must not be read").
-        #"\b(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts)|pdf|pdfs|document|documents|contract|contracts|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:should\s+(?:not|never)|must\s+(?:not|never)|shall\s+(?:not|never)|will\s+(?:not|never)|can\s+(?:not|never)|cannot|can't|cant|shouldn't|mustn't|won't|don't|do\s+not|never)\b[^.?!;\n]{0,24}\b(?:be\s+)?(?:read|opened|checked|inspected|included|used|parsed|searched|extracted|summarized|summarised|accessed|touched|sent|shared)\b"#,
-        // Norwegian passive/modal refusals ("Vedleggene skal ikke leses", "Vedlegget må aldri åpnes").
-        #"\b(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:(?:skal|må|ma|bør|bor|kan|vil)\s+(?:ikke|aldri)|(?:ikke|aldri)\s+(?:skal|må|ma|bør|bor|kan|vil)|ikke|aldri)\b[^.?!;\n]{0,24}\b(?:leses|åpnes|apnes|sjekkes|undersøkes|inkluderes|brukes|sendes|deles|oppsummeres)\b"#,
-        // Hands-off / leave-alone / body-only exclusions (EN & NB).
-        #"\b(?:leave|keep)\s+(?:the\s+|any\s+|all\s+|my\s+|its\s+|their\s+|this\s+|these\s+|those\s+)?(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents)|pdf|pdfs|document|documents|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\s+(?:alone|out|untouched|unopened|unread|off)\b"#,
-        #"\b(?:la)\s+(?:alle\s+|eventuelle\s+)?(?:vedlegg|vedlegget|vedleggene|vedlagt[e]?|pdf(?:-en|en|-er|er)?|dokument(?:et|er)?|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\s+(?:være|vaere|ligge|stå|sta)\b"#,
-        #"\b(?:hands\s+off|stay\s+out\s+of|keep\s+out\s+of|ikke\s+rør|ikke\s+ror)\b[^;\n]{0,40}\b(?:attachment|attachments|attached|pdf|pdfs|document|documents|vedlegg|vedlegget|vedleggene|dokument)\b"#,
+        // 1. Symmetric prefix negation: ANY negation token before ANY reading verb or ANY attachment target.
+        #"\b"# + attachmentNegationTokenFragment + #"\b[^;\n]*\b(?:"# +
+            attachmentReadingVerbRegexFragment + #"|"# + attachmentTargetRegexFragment + #")\b"#,
+        // 2. Hands-off / leave-alone / body-only exclusions (EN & NB) using the shared target fragment.
+        #"\b(?:leave|keep)\s+(?:the\s+|any\s+|all\s+|my\s+|its\s+|their\s+|this\s+|these\s+|those\s+)?"# +
+            attachmentTargetRegexFragment + #"\s+(?:alone|out|untouched|unopened|unread|off)\b"#,
+        #"\b(?:la)\s+(?:alle\s+|eventuelle\s+)?"# +
+            attachmentTargetRegexFragment + #"\s+(?:være|vaere|ligge|stå|sta)\b"#,
+        #"\b(?:hands\s+off|stay\s+out\s+of|keep\s+out\s+of|ikke\s+rør|ikke\s+ror)\b[^;\n]{0,40}\b"# +
+            attachmentTargetRegexFragment + #"\b"#,
         #"\b(?:only|just)\s+(?:read|check|summarize|summarise|inspect|look\s+at|use)\s+(?:the\s+|this\s+)?(?:email|message|mail|thread|text|body)\b"#,
         #"\b(?:read|check|summarize|summarise|inspect)\s+only\s+(?:the\s+|this\s+)?(?:email|message|mail|thread|text|body)\b"#,
         #"\b(?:bare|kun)\s+(?:les|lese|sjekk|sjekke|oppsummer|oppsummere)\s+(?:e-posten|meldingen|tråden|teksten|brødteksten)\b"#,
     ]
+
+    /// Rejects passive/post-target refusals ("Attachments should never be opened", "Vedleggene skal ikke leses")
+    /// within the non-conditional segment containing an attachment target, while still allowing conditional
+    /// content questions such as "What does the attached PDF say if we do not renew?".
+    private static func clauseContainsPostTargetNegation(_ clause: String) -> Bool {
+        let conditionalSplitter = try? NSRegularExpression(pattern: #"\b(?:if|whether|when|unless|hvis|om|når|nar)\b"#)
+        let segments: [String]
+        if let splitter = conditionalSplitter {
+            let nsRange = NSRange(clause.startIndex ..< clause.endIndex, in: clause)
+            var parts: [String] = []
+            var cursor = clause.startIndex
+            for match in splitter.matches(in: clause, range: nsRange) {
+                guard let range = Range(match.range, in: clause) else { continue }
+                parts.append(String(clause[cursor ..< range.lowerBound]))
+                cursor = range.upperBound
+            }
+            parts.append(String(clause[cursor...]))
+            segments = parts
+        } else {
+            segments = [clause]
+        }
+        let postTargetNegationPattern =
+            #"\b"# + attachmentTargetRegexFragment + #"\b[^;\n]*\b"# + attachmentNegationTokenFragment + #"\b"#
+        return segments.contains { segment in
+            segment.range(of: postTargetNegationPattern, options: .regularExpression) != nil
+        }
+    }
 
     private static let metadataOrExistenceClausePatterns: [String] = [
         #"\b(?:how\s+many|count\s+(?:the\s+|of\s+)?|number\s+of|hvor\s+mange|antall)\b"#,
@@ -2499,12 +2537,19 @@ public final class MailboxAgentRunner {
         #"\b(?:does|do|is|are|did)\s+[^?]{0,60}\b(?:have|has|any|there)\s+(?:an?\s+|any\s+)?(?:attachments?|pdfs?)\b"#,
         #"\b(?:hvilke|vis|finn|list)\s+(?:e-poster|meldinger|tråder)\s+(?:har|med)\s+(?:vedlegg|pdf)\b"#,
         #"\b(?:har|er\s+det|finnes\s+det)\s+[^?]{0,60}\b(?:vedlegg|pdf)\b"#,
+        // Metadata attributes of an attachment ("Check the attachment size", "PDF filename", "size of Secret.pdf").
+        #"\b"# + attachmentTargetRegexFragment + #"\s+"# + attachmentMetadataAttributeFragment + #"\b"#,
+        #"\b"# + attachmentMetadataAttributeFragment +
+            #"\s+(?:of|for|på|pa|til)\s+(?:(?:the|this|that|its|their|my|an?|det|den|de|dette)\s+){0,2}"# +
+            attachmentTargetRegexFragment + #"\b"#,
     ]
 
     private static let affirmativeAttachmentClausePatterns: [String] = [
-        // 1. Transitive reading/inspection verb directly governing an attachment/document/filename target.
-        #"\b(?:read|reading|check|checking|inspect|inspecting|open|opening|summarize|summarizing|summarise|summarising|compare|comparing|quote|quoting|extract|extracting|explain|review|reviewing|analyze|analyse|les|lese|sjekk|sjekke|åpne|apne|oppsummer|oppsummere|sammenlign|sammenligne|siter|forklar|gjennomgå|analyser)\s+(?:(?:the|this|that|its|their|my|both|all|any|an?|det|den|de|dette|begge|alle|et|en)\s+){0,3}"# +
-            attachmentTargetRegexFragment + #"\b"#,
+        // 1. Transitive reading/inspection verb directly governing an attachment/document/filename target
+        //    (and not followed by a file-metadata attribute noun like "size" or "filename").
+        #"\b"# + attachmentReadingVerbRegexFragment +
+            #"\s+(?:(?:the|this|that|its|their|my|both|all|any|an?|det|den|de|dette|begge|alle|et|en)\s+){0,3}"# +
+            attachmentTargetRegexFragment + #"(?!\s+"# + attachmentMetadataAttributeFragment + #"\b)\b"#,
         // 2. Explicit content-preposition phrase directly targeting an attachment/document/filename.
         #"\b(?:in|inside|from|within|contents?\s+of|summary\s+of|details?\s+of|clauses?\s+of|terms\s+of)\s+(?:(?:the|this|that|its|their|my|both|all|an?)\s+){0,2}"# +
             attachmentTargetRegexFragment + #"\b"#,
@@ -2542,8 +2587,8 @@ public final class MailboxAgentRunner {
 
     /// Returns `true` only when the user affirmatively asks to read, inspect, or answer from an
     /// attachment, attachment filename, or document's contents within a single grammatically bound
-    /// clause — vetoing any refusal/leave-alone/body-only clause across the prompt and rejecting
-    /// existence/count/metadata-only questions.
+    /// clause — symmetrically vetoing any refusal/leave-alone/body-only clause across the prompt
+    /// and rejecting existence, count, or file-metadata queries.
     static func isExplicitAttachmentQuestion(_ userText: String) -> Bool {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -2557,16 +2602,16 @@ public final class MailboxAgentRunner {
         let clauses = splitAttachmentClauses(normalized)
         guard !clauses.isEmpty else { return false }
 
-        // Step A: any refusal, exclusion, leave-alone, or body-only clause vetoes the entire prompt.
+        // Step A: any refusal, exclusion, post-target negation, leave-alone, or body-only clause vetoes the prompt.
         for clause in clauses {
             if attachmentNegationPatterns.contains(where: {
                 clause.range(of: $0, options: .regularExpression) != nil
-            }) {
+            }) || clauseContainsPostTargetNegation(clause) {
                 return false
             }
         }
 
-        // Step B: require at least one non-existence, non-count clause with grammatically bound
+        // Step B: require at least one non-metadata, non-existence clause with grammatically bound
         // affirmative attachment-reading intent.
         for clause in clauses {
             if metadataOrExistenceClausePatterns.contains(where: {

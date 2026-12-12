@@ -692,6 +692,14 @@ struct AttachmentQAAndHybridSearchTests {
         // Part 1: predicate strictly rejects negation, metadata-only listings, and ambiguous standalone words.
         let shouldReject = [
             "Do not read attachments",
+            "Do not compare the attachments.",
+            "Ikke sammenlign vedleggene.",
+            "Don't read the slides.",
+            "The slides must not be summarized.",
+            "Check the attachment size.",
+            "Check the size of Secret.pdf.",
+            "Check the PDF filename.",
+            "Sjekk størrelsen på vedlegget.",
             "Don't read the attached PDF",
             "Don\u{2019}t inspect attached PDFs",
             "Never open Secret.pdf",
@@ -927,6 +935,87 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(!postApprovalPayload.contains("950000"))
         #expect(!postApprovalPayload.contains("Compensation.pdf"))
         #expect(postApprovalPayload.contains("Prior tool result in attachment-reading turn omitted"))
+
+        // Even when >16 messages of subsequent tool batches drop the attachment marker before a rule
+        // or Smart View approval card is confirmed, content-free controller approval receipts ensure
+        // rule/smart-view names derived from an attachment never re-enter LLM history.
+        let ruleDefaultsSuite = "AttachmentRuleReceipt-\(UUID().uuidString)"
+        let ruleDefaults = try #require(UserDefaults(suiteName: ruleDefaultsSuite))
+        defer { ruleDefaults.removePersistentDomain(forName: ruleDefaultsSuite) }
+
+        let controllerAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-long-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-scrub","message_id":"msg-comp-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "b1-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b1-2", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b1-3", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "b2-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b2-2", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b2-3", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "b3-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b3-2", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b3-3", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "b4-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "b4-2", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "rule-after-compaction",
+                    name: "propose_mail_rule",
+                    argumentsJSON: #"{"name":"Salary 950000","sender_contains":"maya@northwind.example","action":"archive"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [.textDelta("Ordinary answer."), .completed(usage: nil)],
+        ])
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acc-att-scrub", mailboxID: "acc-att-scrub"),
+            aiBackend: controllerAI,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
+            search: { _, _ in [] }
+        )
+        await controller.send(userText: "Check the attached PDF from Maya")
+        let ruleCard = try #require(controller.turns.compactMap { turn -> MailboxRuleProposal? in
+            if case .ruleReview(let proposal, _) = turn { return proposal }
+            return nil
+        }.first)
+        #expect(ruleCard.rule.name == "Salary 950000")
+        controller.confirmRuleProposal(ruleCard, defaults: ruleDefaults)
+
+        await controller.send(userText: "Summarize what Maya wrote me today")
+        let followUpRequests = await controllerAI.recordedRequests
+        let finalRequest = try #require(followUpRequests.last)
+        let finalPayload = finalRequest.messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!finalPayload.contains("Salary 950000"))
+        #expect(!finalPayload.contains("950000"))
+        #expect(!finalPayload.contains("Compensation.pdf"))
     }
 
     @Test("R4-M9: concurrent account removal or mid-flight consent revocation prevents stale semantic index repopulation")
