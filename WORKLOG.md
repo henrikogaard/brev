@@ -1,5 +1,18 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-19 floating all-day event and date-only task timezone findings on PR #439 (Astra 6.3 v19)
+
+- Goal: Fix both remaining Round-19 Medium findings on PR `#439` (floating `VALUE=DATE` all-day events and floating date-only tasks from `DUE;VALUE=DATE:...` / Google Tasks compared against local `dayInterval` / `now` in non-UTC time zones), cascade-rebase `#440`–`#445`, run full verification gates and suites, push atomically, and launch Round-20 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `BrevCalendar` (`ICSParser.swift`, `PIMTask.swift`, `PIMDAVTaskSync.swift`, `GoogleTaskSync.swift`, `PIMTaskWriteService.swift`, `PIMTaskICSWriter.swift`): added `dueIsDateOnly: Bool = false` to `ICSParser.ParsedTask` and `PIMTask` (with backwards-compatible `Codable` decoding defaulting to `false` and `PIMTask.isDueDateOnly` fallback inspecting `rawPayload` for legacy cached VTODO `DUE;VALUE=DATE:...` or Google Tasks midnight-UTC JSON), propagated it across sync/write/draft paths, and emitted `DUE;VALUE=DATE:yyyyMMdd` in `PIMTaskICSWriter`; added round-trip and legacy-cache regressions in `PIMTaskSyncTests.swift`.
+    - `BrevMail` (`ProactiveAssistantEngine.swift`, `TaskDraft.swift`, `TodayPageView.swift`): derived the floating UTC day interval (`utcDayInterval`) from the user's local Gregorian calendar date `(year, month, day)` of `now`, projected and filtered all-day events strictly against `utcDayInterval` (never comparing floating all-day `end` against local `now`), evaluated floating date-only tasks (`task.isDueDateOnly`) against `utcDayStart`/`utcDayEnd` while preserving exact instant semantics for timed tasks, added `dueIsDateOnly: Bool = false` to `ProactiveTaskItem` and UTC date-only formatting in `TodayPageView.taskDueText`, and added Los Angeles (UTC-8) and Oslo (UTC+1) regression tests in `ProactiveAssistantEngineTests.swift`.
+  - PR `#440`–`#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep check, full `BrevCalendar` test suite (327/327), and `BrevMail` targeted 10-suite sweep (`MailboxToolRuntimeTests`, `AgentMemoryStoreTests`, `ProactiveAssistantEngineTests`, `AttachmentQAAndHybridSearchTests`, `MailboxAgentRunnerTests`, `SmartMailboxWorkflowsTests`, `MailboxChatPanelIdentityTests`, `MailboxChatControllerTests`, `MailboxChatActionFlowTests`, `AssistantDestinationSnapshotTests`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push updated branches `#439`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-20 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Fix Round-18 findings on PR #438 and PR #439 (Astra 6.3 v18)
 
 - Goal: Fix all 3 remaining Round-18 findings (`#438` reject non-string/empty MCP `read_user_memory` `category` with `-32602`; `#439` restrict Today incoming invite collisions to `dayInterval`, badge `hasConflict` by occurrence ID `occ.id`, and use half-open `due < dayEnd` for Today's due tasks), cascade-rebase `#440`–`#445`, verify all gates/tests, push atomically, and launch Round-19 review (`gpt-6.3-astra`).
