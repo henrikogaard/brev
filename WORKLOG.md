@@ -9947,3 +9947,11 @@ buttons, and package-aware localization.
 - On macOS 26 run 48957468167 still observed only a pending group in a visible window. All 27 recording assertions were accepted. Window placement alone did not resolve the failure.
 - Compute the first result with the body for plain messages up to 512 UTF-8 bytes and queries up to 128 bytes. Retain one result per reader to keep navigation stable. Longer searches and rich text retain cancellable background matching.
 - The short-query test observed pending results for both queries before the fix. Both short and larger query replacement cases passed afterward along with all 72 focused tests in seven suites on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI must verify macOS 26. No changes to snapshots, workflows, privacy or architecture.
+
+## 2026-12-12 — Agent — Inbox disclosure, deletion and reading
+
+- Capture the confirmed single-message target in both inboxes before SwiftUI clears the dialog binding. Keep the existing Trash, permanent-delete, Undo and rollback paths.
+- Show thread and date arrows continuously on Mac. Add Collapse All and Expand All to the first of multiple sections. Reuse thread buckets for counts and skip sorting and grouping on folder disclosure changes. Preserve hidden metadata and update selection targets.
+- Show failed image alternatives as text and restore an outline to styled links in dark HTML messages. No changes to remote-content consent or network calls.
+- Before the changes, the new projection reuse and broken-image cases failed. On the Mac mini running macOS 27 with Xcode 27.2, 134 tests in 18 suites passed, including hosted confirmation, row hit routing, snapshots, WebKit and rollback. Reviewed the changed heading and row layouts and refreshed 18 affected images. The generic iOS Simulator package build passed for arm64 and x86_64. Repository lint, formatting, privacy audit, iOS baseline inventory and whitespace checks passed.
+- macOS 26 has separate compact and narrow row images. Review its CI artifacts before updating those references. No real messages were deleted. Provider behavior, live mailbox latency and physical devices remain unverified.

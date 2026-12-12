@@ -165,6 +165,8 @@ struct HTMLBodyDocumentTests {
         let longLine = String(repeating: "0123456789", count: 24)
         let html = """
         <p id="intro">Order confirmation</p>
+        <img src="data:image/png;base64,AAAA" alt="Shop logo" width="80" height="80">
+        <a id="action" href="https://example.org" style="display:inline-block;padding:12px;background:#224466">Review order</a>
         <table style="width:100%"><tr><th id="itemHeading">Item</th><th id="priceHeading" align="right">Total</th></tr>
         <tr><td>Notebook</td><td id="total" align="right">42.00</td></tr></table>
         <table id="wide" style="width:1400px;min-width:1400px"><tr><th>Item</th><th>Sum</th></tr>
@@ -187,7 +189,10 @@ struct HTMLBodyDocumentTests {
         (() => {
           const log = document.getElementById('log');
           if (!log || !log.clientWidth) return null;
-          return [document.getElementById('intro').clientWidth < document.body.clientWidth,
+          if (document.querySelector('img:not([hidden])')) return null;
+          return [document.body.innerText.includes('Shop logo'),
+                  getComputedStyle(document.getElementById('action')).borderTopStyle === 'solid',
+                  document.getElementById('intro').clientWidth < document.body.clientWidth,
                   log.scrollWidth > log.clientWidth && getComputedStyle(log).overflowX === 'auto',
                   document.documentElement.scrollWidth <= document.documentElement.clientWidth,
                   getComputedStyle(document.getElementById('total')).textAlign.endsWith('right'),
@@ -199,7 +204,7 @@ struct HTMLBodyDocumentTests {
         """
         for _ in 0 ..< 200 {
             if let checks = try? await store.webView.evaluateJavaScript(check) as? [Bool] {
-                #expect(checks == [true, true, true, true, true, true, true, true])
+                #expect(checks == Array(repeating: true, count: 10))
                 return
             }
             try await Task.sleep(for: .milliseconds(50))

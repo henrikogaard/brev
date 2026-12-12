@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On Mac, use the arrow beside a conversation to show or hide replies. Date headings stay visible when collapsed, and the first heading offers Collapse All or Expand All when there are multiple sections.
+- Folder lists reuse the existing conversation counts and sorted rows when you open or close date groups.
+- Confirming Delete keeps the selected message through dialog dismissal in both individual and unified inboxes.
+- HTML messages show alternative text for broken images when available. Styled action links keep a visible outline in dark mode.
+
 - Find in Message on Mac shows counts immediately for short plain-text searches, searches the message and quoted replies together, leaves search terms uncorrected and makes the match count available to VoiceOver. Return and Shift-Return move between matches and reveal hits in quoted replies. Escape exits Focus Reading when Find is closed.
 - Long messages prepare in the background. HTML can appear while remote images are still loading. If the formatted view fails twice, Brev shows plain text and a Retry button.
 - Compose avoids repainting unchanged formatting and keeps inline images through Undo and Redo after autosave. On iOS, rich text picks up missing theme colors while keeping custom colors. File and photo pickers prepare smaller previews asynchronously and explain import failures.

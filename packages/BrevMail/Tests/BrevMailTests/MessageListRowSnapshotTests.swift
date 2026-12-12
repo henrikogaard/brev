@@ -24,6 +24,44 @@ import Testing
 @Suite("Message list row snapshots")
 @MainActor
 struct MessageListRowSnapshotTests {
+    @Test("The Delete button delivers the presented message after dismissal")
+    func confirmDelete() async throws {
+        let state = MessageListDialogState()
+        let header = MessageHeader(id: "target", threadID: "conversation", folderID: "inbox",
+                                   from: Correspondent(email: "sender@example.org"), subject: "Report",
+                                   snippet: "", date: .distantPast)
+        var confirmed: [MessageHeader.ID] = []
+        let view = MessageListDialogsHost(
+            dialogState: state, allFolders: [], workflowSourceID: nil,
+            resolveHeader: { $0 == header.id ? header : nil }, isPermanentDelete: { _ in false },
+            bulkSelectionCount: { 0 }, onConfirmDelete: { message in
+                Task { @MainActor in
+                    await Task.yield()
+                    confirmed.append(message.id)
+                }
+            }, onConfirmBulkPermanentDelete: {}, onConfirmBlockSender: {}, onConfirmSnooze: { _ in },
+            swipeMoreActions: { _ in EmptyView() }
+        ).frame(width: 400, height: 300)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        state.pendingDeleteHeaderID = header.id
+        for _ in 0 ..< 100 where window.attachedSheet == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let sheet = try #require(window.attachedSheet)
+        let button = try await MailHostedControl.element(in: sheet, containing: "Delete", role: .button)
+        // AppKit can return false as the alert closes. Verify delivery and dismissal directly.
+        _ = button.press()
+        for _ in 0 ..< 100 where window.attachedSheet != nil || confirmed.isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(window.attachedSheet == nil)
+        #expect(state.pendingDeleteHeaderID == nil)
+        #expect(confirmed == [header.id])
+    }
+
     @Test("category tabs use plain labels and a pill selection", arguments: [false, true])
     func categoryTabs(dark: Bool) {
         let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight

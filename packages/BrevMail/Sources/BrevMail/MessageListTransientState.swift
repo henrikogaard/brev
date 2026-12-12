@@ -81,7 +81,6 @@ final class MessageListDialogState {
 /// background work never trigger `@State` invalidations on `MessageListView`.
 final class MessageListWorkStateBox {
     var refreshArrivalClearTask: Task<Void, Never>?
-    var threadCountsRebuildTask: Task<Void, Never>?
     var workflowSnoozeLookupTask: Task<Void, Never>?
     var workflowSnoozeRequestGeneration = 0
     var nextMutationRequestID = 0
@@ -90,7 +89,6 @@ final class MessageListWorkStateBox {
 
     deinit {
         refreshArrivalClearTask?.cancel()
-        threadCountsRebuildTask?.cancel()
         workflowSnoozeLookupTask?.cancel()
     }
 }
@@ -127,7 +125,7 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
     let resolveHeader: (MessageHeader.ID) -> MessageHeader?
     let isPermanentDelete: (MessageHeader) -> Bool
     let bulkSelectionCount: () -> Int
-    let onConfirmDelete: () -> Void
+    let onConfirmDelete: (MessageHeader) -> Void
     let onConfirmBulkPermanentDelete: () -> Void
     let onConfirmBlockSender: () -> Void
     let onConfirmSnooze: (Date) -> Void
@@ -143,22 +141,19 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
             ) { header in
                 swipeMoreActions(header)
             }
-            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteMessageAlertPresented) {
+            .alert(String(localized: "Delete Message?", bundle: .module), isPresented: isDeleteMessageAlertPresented,
+                   presenting: dialogState.pendingDeleteHeaderID.flatMap(resolveHeader)) { header in
                 Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    onConfirmDelete()
+                    onConfirmDelete(header)
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     dialogState.clearPendingDelete()
                 }
-            } message: {
-                if let id = dialogState.pendingDeleteHeaderID, let header = resolveHeader(id) {
-                    if isPermanentDelete(header) {
-                        Text(MailUndoableDelete.permanentDeleteMessage(count: 1, folders: allFolders))
-                    } else {
-                        Text("Delete \"\(header.subject)\"?", bundle: .module)
-                    }
+            } message: { header in
+                if isPermanentDelete(header) {
+                    Text(MailUndoableDelete.permanentDeleteMessage(count: 1, folders: allFolders))
                 } else {
-                    Text("Delete this message?", bundle: .module)
+                    Text("Delete \"\(header.subject)\"?", bundle: .module)
                 }
             }
             .alert(

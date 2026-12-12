@@ -10,6 +10,7 @@
 - Threads group related messages into a stacked conversation in the reading pane (`ThreadConversationView`), auto-expanding unread/newest messages and collapsing read history with clear count indicators.
 - Collapsed conversations in the message list preserve logical selection when an older child message is selected and restore child highlight cleanly on re-expansion.
 - HTML bodies render through the shared sandboxed `WKWebView` pipeline with consistent typography, centered reading measure, attachment cards, and inline reply dock.
+- On Mac, conversation chevrons toggle inline replies independently of date sections. The first of multiple date headings toggles all sections. Collapsing a date section removes hidden rows from bulk selection. Folder rows read counts from the same thread buckets used for expansion. Changing only date disclosure reuses those buckets and the sorted headers, then updates visible selection targets.
 - The folder list can reuse ordering, grouping and date sections when only snippets change. A changed sort or filter, an active category, ambiguous message IDs or other header changes require a fresh projection. A failed refresh keeps the loaded rows and selection for the same mailbox.
 - Today reads the cached Inbox and Sent folders together for each account. An account contributes only after both reads finish, so a missing Sent result cannot make a conversation appear unanswered. The digest marks incomplete results and offers a retry after loading.
 
