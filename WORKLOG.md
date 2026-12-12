@@ -1,5 +1,25 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 2 (proactive Today & Assistant briefing, cleaner People filtering, Quick Sweep)
+
+- Goal: Power Brev's Today (`I dag`) overview and Assistant welcome screen with zero-network proactive local intelligence (Slice 2 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #438 `feat/expand-agent-harness`).
+- Changed:
+  - `BrevMail`:
+    - Added `ProactiveAssistantEngine`, `TodayProactiveBriefing`, `ProactiveScheduleBriefing`, `ProactiveAlertItem`, `QuickSweepSummary`, and `ProactiveDailyBriefGenerator` (strictly cache-only; projects today's meetings and due/overdue tasks, detects hard overlaps and cross-calendar duplicate bookings via `CalendarConflictAnalyzer`, surfaces unresolved payment/ops/security alerts while folding `Warning` + newer `Resolved` pairs out of **Needs attention**, builds Quick Sweep buckets for expired >15 min unflagged sign-in emails, resolved alert pairs, and unread promos, boosts VIPs and `AgentMemoryStore` `.keyPeople` in `Waiting on you`, highlights pinned active-project/scheduling memory pills, and gates optional 1–2 sentence Daily Briefs strictly on `proactiveOnDeviceTriageEnabled && aiBackend.isOnDeviceZeroNetwork`).
+    - Improved `InboxClassificationPolicy` and `PeopleUpdatesClassifier` so multilingual automated notices (Norwegian `faktura`/`kvittering`/`nye annonser`, `no_reply`, App Store Connect, TestFlight, sign-in codes) stay out of **Waiting on you** while preserving direct human replies (`Re:`/`Sv:`) and manual overrides.
+    - Updated `TodayDigest` / `TodayDigestLoader` to carry `TodayProactiveBriefing` and accept VIP + memory + calendar snapshot inputs.
+    - Updated `TodayPageView` to render active memory pills, **Today's schedule** with overlap/duplicate banners and due tasks, **Needs attention** alert rows, optional zero-network on-device Daily Brief card, and a quiet **Quick sweep** banner + reversible review sheet (**Archive N** / **Move N to Trash** via `UndoQueue`).
+    - Updated `AssistantDestinationView` to render a compact **Today's radar** strip on the empty hero when proactive signals exist.
+    - Wired `AppSession.cachedCalendarSnapshot()`, `AppSession.proactiveDailyBriefGenerator`, `BrevMailRootView` Quick Sweep execution, and `apps/macOS/Sources/BrevApp.swift` + `apps/iOS/Sources/BrevApp.swift` (including macOS `onOpenCalendar`).
+    - Added Norwegian Bokmål (`nb`) translations for all new user-visible strings in `packages/BrevMail/Sources/BrevMail/Resources/Localizable.xcstrings`.
+  - Tests & Snapshots: added `ProactiveAssistantEngineTests`, `TodayPageSnapshotTests.todayPageWithProactiveBriefing` (light/dark), and `AssistantDestinationSnapshotTests.assistantWithProactiveRadar` (light/dark); visually inspected all 4 new PNG baselines.
+  - Docs: updated `docs/design/ai-and-agents.md` and `CHANGELOG.md` (no new external network calls; `PRIVACY.md` and `docs/design/privacy-and-security.md` unchanged).
+- Verification:
+  - `swift test --package-path packages/BrevMail --filter "ProactiveAssistantEngineTests|TodayDigestTests|TodayPageSnapshotTests|AssistantDestinationSnapshotTests|InboxClassificationPolicyTests|PeopleUpdatesClassifierTests"` (52 tests in 6 suites passed).
+  - `mise exec -- swiftformat --lint` (0/13 files require formatting), `mise exec -- swiftlint lint --strict` (0 violations in 13 files), and `scripts/test-swiftlint-coverage.sh` (OK).
+  - Manual privacy & literal-color `grep -rnE` checks passed (`rg` not installed locally; CI runs full `scripts/privacy-audit.sh` + `tuist build BrevMacOS` / `tuist build BrevIOS`).
+- Next: open PR 2 targeting `feat/expand-agent-harness`, then branch Slice 3 (`feat/streaming-agentic-harness`) off `feat/proactive-today-and-assistant-briefing`.
+
 ## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 1 (shared tool runtime, calendar conflict analyzer, encrypted Agent Memory, MCP opt-in scopes)
 
 - Goal: Land Slice 1 of the approved 8-slice mailbox agent harness & ACP design (`docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`) on `feat/expand-agent-harness` targeting `main`: shared local tool runtime across built-in assistant and `LocalMCPBroker`, calendar overlap/duplicate/invite-collision analysis, encrypted sandbox-contained `AgentMemoryStore`, separate opt-in read-only MCP scopes for Calendar/Tasks and Memory, and OTP/link redaction in `MailboxChatController`.

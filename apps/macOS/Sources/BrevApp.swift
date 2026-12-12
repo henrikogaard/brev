@@ -182,7 +182,10 @@ struct BrevApp: App {
                             writeService: session.pimEventWriteService
                         ),
                         driveFeature: session.googleDriveFeature,
-                        spotlightIndexer: session.spotlightIndexer
+                        spotlightIndexer: session.spotlightIndexer,
+                        agentMemoryStore: session.agentMemoryStore,
+                        calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
+                        proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator
                     )
                     .frame(minWidth: 960, minHeight: 600)
                     .environment(\.openURL, browserOpenURLAction)

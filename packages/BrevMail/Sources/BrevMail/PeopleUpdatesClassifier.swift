@@ -256,6 +256,7 @@ enum PeopleUpdatesClassifier {
     private static let automatedLocalPartSubstrings = [
         "noreply",
         "no-reply",
+        "no_reply",
         "donotreply",
         "do-not-reply",
         "mailer-daemon",
@@ -318,6 +319,17 @@ enum PeopleUpdatesClassifier {
         "pipeline succeeded",
         "pipeline failed",
         "workflow run",
+        "faktura",
+        "kvittering",
+        "nye annonser",
+        "has completed processing",
+        "is now available to test",
+        "app store connect",
+        "testflight",
+        "confirm signing",
+        "sign-in noticed",
+        "bekreftelseskode",
+        "engangskode",
     ]
 
     private static func isAutomatedSenderEmail(_ senderEmail: String) -> Bool {
