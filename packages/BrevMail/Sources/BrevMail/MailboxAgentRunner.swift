@@ -2220,6 +2220,16 @@ public final class MailboxAgentRunner {
                         content: Self.omittedHistoricalAttachmentExcerptPlaceholder,
                         isError: result.isError
                     )))
+                case .toolResult(let result) where turnReadAttachmentText:
+                    // Scrub any subsequent tool/approval receipt within the same attachment-reading turn
+                    // (e.g. a saved draft/memory/rule receipt) so attachment-derived subjects or facts
+                    // cannot re-enter history on the next turn.
+                    scrubbedUnit.append(.toolResult(AIToolResult(
+                        toolCallID: result.toolCallID,
+                        name: result.name,
+                        content: Self.omittedHistoricalAttachmentTurnToolResultPlaceholder,
+                        isError: result.isError
+                    )))
                 case .toolResult(let result) where result.content.utf8.count > compactedToolResultBytes:
                     let compacted = Self.compactToolResultContent(
                         result.content,
@@ -2257,6 +2267,9 @@ public final class MailboxAgentRunner {
 
     static let omittedHistoricalAttachmentAnswerPlaceholder =
         "[Prior attachment-based answer omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
+
+    static let omittedHistoricalAttachmentTurnToolResultPlaceholder =
+        "[Prior tool result in attachment-reading turn omitted — ask explicitly about the attachment again to re-read locally indexed text under current consent.]"
 
     /// Compacts a prior tool output strictly within `maxBytes` UTF-8 bytes (including wrapper bytes),
     /// preserves opening and closing untrusted-content markers, compacts structured `list_tasks` JSON
@@ -2457,33 +2470,8 @@ public final class MailboxAgentRunner {
         try MailboxToolRuntime.parseOptionalStrictISO8601Timestamp(raw, field: field)
     }
 
-    private static let directAttachmentTerms: Set<String> = [
-        "attachment", "attachments", "attached", "pdf", "pdfs",
-        "vedlegg", "vedlegget", "vedleggene", "vedlagt", "vedlagte",
-    ]
-
-    private static let documentAttachmentNouns: Set<String> = [
-        "document", "documents", "contract", "contracts", "spreadsheet", "spreadsheets",
-        "brochure", "manual", "slides", "deck",
-        "dokument", "dokumentet", "dokumenter", "kontrakt", "kontrakten", "regneark", "regnearket",
-    ]
-
-    private static let documentReadingIntentTerms: Set<String> = [
-        "read", "reading", "check", "checking", "inspect", "inspecting", "open", "opening",
-        "summarize", "summarizing", "summarise", "compare", "comparing", "quote", "quoting",
-        "extract", "extracting", "explain", "review", "reviewing", "analyze", "analyse",
-        "inside", "contents", "content", "clause", "clauses", "terms", "details",
-        "section", "page", "pages", "say", "says", "state", "states", "mention", "mentions",
-        "les", "lese", "sjekk", "sjekke", "åpne", "apne", "oppsummer", "oppsummere",
-        "sammenlign", "sammenligne", "siter", "forklar", "gjennomgå", "analyser",
-        "innhold", "innholdet", "klausul", "vilkår", "vilkar", "detaljer",
-        "side", "sider", "står", "star", "sier",
-    ]
-
-    private static let attachmentContentPrepositionPatterns: [String] = [
-        #"\b(?:in|inside|from|within|on)\s+(?:the\s+|this\s+|that\s+|its\s+|their\s+|my\s+|both\s+)?(?:attached\b|attachments?\b|pdfs?\b|documents?\b|contracts?\b|spreadsheets?\b|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b)"#,
-        #"\b(?:i|fra|inni)\s+(?:det\s+|den\s+|de\s+|dette\s+)?(?:vedlagt[e]?\b|vedlegg(?:et|ene)?\b|pdf(?:-en|en)?\b|dokument(?:et|er)?\b|kontrakt(?:en)?\b|regneark(?:et)?\b|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b)"#,
-    ]
+    private static let attachmentTargetRegexFragment =
+        #"(?:attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|brochure|manual|slides|deck)|attachments?|attached|pdfs?|documents?|contracts?|spreadsheets?|brochure|manual|slides|deck|vedlegg(?:et|ene)?|vedlagt[e]?|dokument(?:et|er)?|kontrakt(?:en)?|regneark(?:et)?|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))"#
 
     private static let attachmentNegationPatterns: [String] = [
         #"\b(?:do\s+not|don't|dont|never|not|shouldn't|mustn't|can't|cant|cannot|won't|avoid|stop|skip|ignore|exclude|without)\s+(?:read(?:ing)?|open(?:ing)?|check(?:ing)?|inspect(?:ing)?|search(?:ing)?|scan(?:ning)?|parse|parsing|load(?:ing)?|extract(?:ing)?|quot(?:e|ing)|summariz(?:e|ing)|summaris(?:e|ing)|includ(?:e|ing)|us(?:e|ing)|review(?:ing)?|analy[sz](?:e|ing)|look(?:ing)?\s+(?:at|in|into|inside)|touch(?:ing)?|access(?:ing)?)\b[^.?!;\n]{0,48}\b(?:attachment|attachments|attached|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b"#,
@@ -2494,20 +2482,68 @@ public final class MailboxAgentRunner {
         #"\b(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts)|pdf|pdfs|document|documents|contract|contracts|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:should\s+(?:not|never)|must\s+(?:not|never)|shall\s+(?:not|never)|will\s+(?:not|never)|can\s+(?:not|never)|cannot|can't|cant|shouldn't|mustn't|won't|don't|do\s+not|never)\b[^.?!;\n]{0,24}\b(?:be\s+)?(?:read|opened|checked|inspected|included|used|parsed|searched|extracted|summarized|summarised|accessed|touched|sent|shared)\b"#,
         // Norwegian passive/modal refusals ("Vedleggene skal ikke leses", "Vedlegget må aldri åpnes").
         #"\b(?:vedlegg|vedlegget|vedleggene|vedlagt|vedlagte|pdf|pdfs|dokument|dokumentet|dokumenter|kontrakt|kontrakten|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\b[^.?!;\n]{0,40}\b(?:(?:skal|må|ma|bør|bor|kan|vil)\s+(?:ikke|aldri)|(?:ikke|aldri)\s+(?:skal|må|ma|bør|bor|kan|vil)|ikke|aldri)\b[^.?!;\n]{0,24}\b(?:leses|åpnes|apnes|sjekkes|undersøkes|inkluderes|brukes|sendes|deles|oppsummeres)\b"#,
+        // Hands-off / leave-alone / body-only exclusions (EN & NB).
+        #"\b(?:leave|keep)\s+(?:the\s+|any\s+|all\s+|my\s+|its\s+|their\s+|this\s+|these\s+|those\s+)?(?:attachment|attachments|attached\s+(?:file|files|pdf|pdfs|document|documents)|pdf|pdfs|document|documents|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\s+(?:alone|out|untouched|unopened|unread|off)\b"#,
+        #"\b(?:la)\s+(?:alle\s+|eventuelle\s+)?(?:vedlegg|vedlegget|vedleggene|vedlagt[e]?|pdf(?:-en|en|-er|er)?|dokument(?:et|er)?|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))\s+(?:være|vaere|ligge|stå|sta)\b"#,
+        #"\b(?:hands\s+off|stay\s+out\s+of|keep\s+out\s+of|ikke\s+rør|ikke\s+ror)\b[^;\n]{0,40}\b(?:attachment|attachments|attached|pdf|pdfs|document|documents|vedlegg|vedlegget|vedleggene|dokument)\b"#,
+        #"\b(?:only|just)\s+(?:read|check|summarize|summarise|inspect|look\s+at|use)\s+(?:the\s+|this\s+)?(?:email|message|mail|thread|text|body)\b"#,
+        #"\b(?:read|check|summarize|summarise|inspect)\s+only\s+(?:the\s+|this\s+)?(?:email|message|mail|thread|text|body)\b"#,
+        #"\b(?:bare|kun)\s+(?:les|lese|sjekk|sjekke|oppsummer|oppsummere)\s+(?:e-posten|meldingen|tråden|teksten|brødteksten)\b"#,
     ]
 
-    private static let metadataOnlyAttachmentPatterns: [String] = [
-        #"\b(?:how\s+many|count\s+(?:the\s+|of\s+)?|number\s+of)\s+(?:attached\s+)?(?:attachments?|pdfs?|documents?|files?)\b"#,
-        #"\b(?:hvor\s+mange|antall)\s+(?:vedlagt[e]?\s+)?(?:vedlegg|pdf(?:-er|er)?|dokumenter|filer)\b"#,
-        #"^\s*(?:which|what|list|show|find)\s+(?:emails?|messages?|mails?|threads?)\s+(?:have|with)\s+(?:any\s+|an?\s+)?(?:attachments?|pdfs?)\b[^?]*\??\s*$"#,
-        #"^\s*(?:does|do|is|are)\s+[^?]{0,60}\b(?:have|has|any|there)\s+(?:an?\s+|any\s+)?(?:attachments?|pdfs?)\b[^?]*\??\s*$"#,
-        #"^\s*(?:hvilke|vis|finn|list)\s+(?:e-poster|meldinger|tråder)\s+(?:har|med)\s+(?:vedlegg|pdf)\b[^?]*\??\s*$"#,
-        #"^\s*(?:har|er\s+det)\s+[^?]{0,60}\b(?:vedlegg|pdf)\b[^?]*\??\s*$"#,
+    private static let metadataOrExistenceClausePatterns: [String] = [
+        #"\b(?:how\s+many|count\s+(?:the\s+|of\s+)?|number\s+of|hvor\s+mange|antall)\b"#,
+        #"\b(?:check|see|tell\s+me|find\s+out|verify|confirm|know)\s+(?:if|whether)\b"#,
+        #"\b(?:sjekk|se|si\s+meg|finn\s+ut|bekreft)\s+om\b"#,
+        #"\b(?:which|what|list|show|find)\s+(?:emails?|messages?|mails?|threads?)\s+(?:have|with)\s+(?:any\s+|an?\s+)?(?:attachments?|pdfs?)\b"#,
+        #"\b(?:does|do|is|are|did)\s+[^?]{0,60}\b(?:have|has|any|there)\s+(?:an?\s+|any\s+)?(?:attachments?|pdfs?)\b"#,
+        #"\b(?:hvilke|vis|finn|list)\s+(?:e-poster|meldinger|tråder)\s+(?:har|med)\s+(?:vedlegg|pdf)\b"#,
+        #"\b(?:har|er\s+det|finnes\s+det)\s+[^?]{0,60}\b(?:vedlegg|pdf)\b"#,
     ]
+
+    private static let affirmativeAttachmentClausePatterns: [String] = [
+        // 1. Transitive reading/inspection verb directly governing an attachment/document/filename target.
+        #"\b(?:read|reading|check|checking|inspect|inspecting|open|opening|summarize|summarizing|summarise|summarising|compare|comparing|quote|quoting|extract|extracting|explain|review|reviewing|analyze|analyse|les|lese|sjekk|sjekke|åpne|apne|oppsummer|oppsummere|sammenlign|sammenligne|siter|forklar|gjennomgå|analyser)\s+(?:(?:the|this|that|its|their|my|both|all|any|an?|det|den|de|dette|begge|alle|et|en)\s+){0,3}"# +
+            attachmentTargetRegexFragment + #"\b"#,
+        // 2. Explicit content-preposition phrase directly targeting an attachment/document/filename.
+        #"\b(?:in|inside|from|within|contents?\s+of|summary\s+of|details?\s+of|clauses?\s+of|terms\s+of)\s+(?:(?:the|this|that|its|their|my|both|all|an?)\s+){0,2}"# +
+            attachmentTargetRegexFragment + #"\b"#,
+        #"\b(?:i|fra|inni|innholdet\s+(?:i|av))\s+(?:(?:det|den|de|dette|begge|alle|et|en)\s+){0,2}"# +
+            attachmentTargetRegexFragment + #"\b"#,
+        // 3. Attachment/document/filename acting as subject of a content-saying verb.
+        #"\b"# + attachmentTargetRegexFragment +
+            #"\s+(?:say|says|state|states|mention|mentions|contain|contains|include|includes|list|lists|show|shows|specify|specifies|require|requires|mean|means|sier|står|star|inneholder|nevner|viser|oppgir|krever)\b"#,
+    ]
+
+    /// Splits normalized user text into sentence/clause segments without splitting inside filenames
+    /// such as `Secret.pdf`.
+    private static func splitAttachmentClauses(_ normalized: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: #"(?:[.?!](?=\s|$)|[;\n])+"#) else {
+            return [normalized]
+        }
+        let range = NSRange(normalized.startIndex ..< normalized.endIndex, in: normalized)
+        var clauses: [String] = []
+        var cursor = normalized.startIndex
+        for match in regex.matches(in: normalized, range: range) {
+            guard let swiftRange = Range(match.range, in: normalized) else { continue }
+            let segment = String(normalized[cursor ..< swiftRange.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !segment.isEmpty {
+                clauses.append(segment)
+            }
+            cursor = swiftRange.upperBound
+        }
+        let tail = String(normalized[cursor...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty {
+            clauses.append(tail)
+        }
+        return clauses
+    }
 
     /// Returns `true` only when the user affirmatively asks to read, inspect, or answer from an
-    /// attachment, attachment filename, or document's contents — rejecting active/passive negations,
-    /// count/existence/metadata-only queries, and ambiguous standalone words.
+    /// attachment, attachment filename, or document's contents within a single grammatically bound
+    /// clause — vetoing any refusal/leave-alone/body-only clause across the prompt and rejecting
+    /// existence/count/metadata-only questions.
     static func isExplicitAttachmentQuestion(_ userText: String) -> Bool {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -2516,34 +2552,35 @@ public final class MailboxAgentRunner {
             .replacingOccurrences(of: "\u{2018}", with: "'")
             .replacingOccurrences(of: "\u{2032}", with: "'")
             .lowercased()
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
 
-        for pattern in attachmentNegationPatterns {
-            if normalized.range(of: pattern, options: .regularExpression) != nil {
+        let clauses = splitAttachmentClauses(normalized)
+        guard !clauses.isEmpty else { return false }
+
+        // Step A: any refusal, exclusion, leave-alone, or body-only clause vetoes the entire prompt.
+        for clause in clauses {
+            if attachmentNegationPatterns.contains(where: {
+                clause.range(of: $0, options: .regularExpression) != nil
+            }) {
                 return false
             }
         }
-        for pattern in metadataOnlyAttachmentPatterns {
-            if normalized.range(of: pattern, options: .regularExpression) != nil {
-                return false
+
+        // Step B: require at least one non-existence, non-count clause with grammatically bound
+        // affirmative attachment-reading intent.
+        for clause in clauses {
+            if metadataOrExistenceClausePatterns.contains(where: {
+                clause.range(of: $0, options: .regularExpression) != nil
+            }) {
+                continue
+            }
+            if affirmativeAttachmentClausePatterns.contains(where: {
+                clause.range(of: $0, options: .regularExpression) != nil
+            }) {
+                return true
             }
         }
-        let hasFilename = normalized.range(
-            of: #"\b[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv)\b"#,
-            options: .regularExpression
-        ) != nil
-        let tokens = Set(normalized.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
-        let hasAttachmentTarget = hasFilename
-            || !tokens.isDisjoint(with: directAttachmentTerms)
-            || !tokens.isDisjoint(with: documentAttachmentNouns)
-        guard hasAttachmentTarget else { return false }
-
-        if !tokens.isDisjoint(with: documentReadingIntentTerms) {
-            return true
-        }
-        return attachmentContentPrepositionPatterns.contains {
-            normalized.range(of: $0, options: .regularExpression) != nil
-        }
+        return false
     }
 
     private static func builtInToolDefinitions(includeAttachmentReading: Bool) -> [AIToolDefinition] {

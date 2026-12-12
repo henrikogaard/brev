@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-12 — Agent — Address all 5 Astra 6.3 v7 review findings across PR stack #438–#445
+
+- Goal: Fix all 5 remaining Round-7 findings in PRs `#440`, `#441`, and `#445`, cascade-rebase cleanly, verify all static checks and 7-package test suites, push updated branches atomically, and launch Round-8 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#440` (`feat/streaming-agentic-harness`): tightened `MailboxAgentRunner.isExplicitUserMemoryInstruction` to require single-sentence prompts (rejecting multi-sentence, semicolon, dash, or newline inputs), disqualifying contradictions, ephemeral/chat-only qualifiers (`for this chat only`, `temporarily`, `kun for denne samtalen`), and any negated persistence term including contractions (`shouldn't be saved`).
+  - PR `#441` (`feat/provider-presets-oauth-memory-ui`): preserved `URLComponents.percentEncodedQuery` inside `AIProviderSettingsDraft.normalizedEndpointIdentity(url:)` so query-only endpoint edits (`?tenant=A` vs `?tenant=B`) produce distinct `ModelDiscoveryBinding`s.
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`): replaced bag-of-words attachment intent check with sentence/clause-level refusal veto (including leave-alone / body-only directives), existence/count rejection (`Check if the email has an attachment.`, `Sjekk om e-posten har vedlegg.`), and grammatically bound affirmative attachment-reading patterns in `MailboxAgentRunner.isExplicitAttachmentQuestion`; scrubbed all subsequent `.toolResult` approval receipts within attachment-reading turns in `MailboxAgentRunner.compactHistory` and made draft approval history receipts content-free in `MailboxChatController.confirmDraftProposal`; removed the unmatched-query fallback in `MailboxToolRuntime.readAttachmentText` so explicit queries with zero matches return zero excerpts.
+- Verification:
+  - Full-stack verification executed on PR `#445` tip: `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `git diff --check origin/main`, static zero-telemetry grep check, and 7-package unit tests (`BrevAI`, `BrevSyncEngine`, `BrevBackend`, `BrevGmail`, `BrevSettings`, `BrevCalendar`, `BrevMail`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; runs in CI/reviewer environment) and Xcode/Tuist macOS pixel snapshots (run on CI macOS 26 runner).
+- Next: Push updated stack branches (`#440`–`#445`) atomically with `--force-with-lease`, link PRs, and launch Round-8 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Address all 6 Astra 6.3 v6 review findings & rebase 8-PR stack onto origin/main
 
 - Goal: Rebase the 8-PR linear stack (`#438`–`#445`) onto latest `origin/main` (`9b6753c7`), fix all 6 remaining Round-6 findings (`R4-H3` contradictory memory instructions, stale model discovery binding, `R4-H6` multi-account self-email calendar matching, `R4-H5` Part 1 affirmative attachment-reading intent & passive EN/NB negation, `R4-H5` Part 2 scrubbing assistant answers & tool args of prior attachment turns, and MCP mid-flight account-removal response denial), verify full-stack checks & unit tests, push all 8 branches atomically, and request Round-7 review (`gpt-6.3-astra`).

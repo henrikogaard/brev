@@ -870,10 +870,9 @@ public final class MailboxToolRuntime {
                 throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
             }
             if let filterQuery = trimmedQuery?.lowercased() {
-                let matched = rows.filter {
+                rawRows = rows.filter {
                     $0.filename.lowercased().contains(filterQuery) || $0.text.lowercased().contains(filterQuery)
                 }
-                rawRows = matched.isEmpty ? rows : matched
             } else {
                 rawRows = rows
             }

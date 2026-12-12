@@ -1094,7 +1094,7 @@ final class MailboxChatController: ObservableObject {
                 removeDraftCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "User approved and saved draft '\(proposal.subject)' to Drafts.",
+                    resultText: "User approved and saved the proposed draft to Drafts.",
                     isError: false
                 )
                 turns.append(.clarification(

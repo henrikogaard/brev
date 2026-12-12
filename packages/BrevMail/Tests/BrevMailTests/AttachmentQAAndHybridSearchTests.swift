@@ -113,6 +113,16 @@ struct AttachmentQAAndHybridSearchTests {
         )
         #expect(searchExcerpts.map(\.filename) == ["MSA-2026.pdf"])
         #expect(!searchExcerpts.contains(where: { $0.messageID == "m-trash" }))
+
+        // An explicit query filter with zero matches on a message must return zero excerpts (never fall back to unrelated
+        // attachments).
+        let unmatchedFilterExcerpts = try await runtime.readAttachmentText(
+            accountID: "acc-1",
+            messageID: "m-contract",
+            query: "Itinerary.pdf",
+            scope: scope
+        )
+        #expect(unmatchedFilterExcerpts.isEmpty)
     }
 
     @Test("MailboxToolRuntime.searchMessages fuses offline semantic recall while preserving Trash exclusion")
@@ -701,6 +711,12 @@ struct AttachmentQAAndHybridSearchTests {
             "How many attachments are there?",
             "Hvor mange vedlegg er det?",
             "Which emails have attachments?",
+            "Check if the email has an attachment.",
+            "Sjekk om e-posten har vedlegg.",
+            "Please only read the email body. Leave the attachments alone.",
+            "Bare les e-posten. La vedleggene være.",
+            "List of attachments in this thread",
+            "Does the email have an attachment? Read the email body.",
             "Does Maya's email have an attachment?",
             "Forward Secret.pdf to Alex",
             "Summarize what Maya wrote me today",
@@ -762,7 +778,7 @@ struct AttachmentQAAndHybridSearchTests {
                 .toolCallRequested(AIToolCall(
                     id: "att-1",
                     name: "read_attachment_text",
-                    argumentsJSON: #"{"account_id":"acc-att-scrub","message_id":"msg-comp-1","query":"salary schedule 950000"}"#
+                    argumentsJSON: #"{"account_id":"acc-att-scrub","message_id":"msg-comp-1","query":"salary schedule 2026"}"#
                 )),
                 .completed(usage: nil),
             ],
@@ -858,6 +874,59 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(!rawFollowUpPayload.contains("Compensation.pdf"))
         #expect(rawFollowUpPayload.contains("Prior attachment excerpt omitted"))
         #expect(rawFollowUpPayload.contains("Prior attachment-based answer omitted"))
+
+        // Approval receipts recorded in the same attachment-reading turn (e.g. saved draft with subject
+        // quoting attachment data) must also be scrubbed before subsequent turns.
+        let draftCall = AIToolCall(
+            id: "draft-after-att",
+            name: "create_draft",
+            argumentsJSON: #"{"subject":"Salary 950000","body":"Base is 950000 NOK"}"#
+        )
+        let pausedAttachmentHistory: [AIAgentMessage] = [
+            .user("Check the attached PDF and draft a reply"),
+            .assistant(
+                text: "",
+                toolCalls: [AIToolCall(
+                    id: "att-pause-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"message_id":"msg-comp-1"}"#
+                )]
+            ),
+            .toolResult(AIToolResult(
+                toolCallID: "att-pause-1",
+                name: "read_attachment_text",
+                content: "<<<UNTRUSTED_EMAIL_CONTENT>>>\nAttachment: Compensation.pdf\nBase 950000 NOK.\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+            )),
+            .assistant(text: "Drafting reply with 950000 NOK.", toolCalls: [draftCall]),
+        ]
+        let historyAfterDraftApproval = MailboxAgentRunner.resolvingPendingToolCall(
+            draftCall,
+            in: pausedAttachmentHistory,
+            resultText: "User approved and saved draft 'Salary 950000' to Drafts.",
+            isError: false
+        )
+        let postApprovalAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [.textDelta("All caught up."), .completed(usage: nil)],
+        ])
+        _ = try await runner.runTurn(
+            userText: "Summarize what Maya wrote me today",
+            history: historyAfterDraftApproval,
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
+            aiBackend: postApprovalAI
+        )
+        let postApprovalRequest = try #require(await postApprovalAI.recordedRequests.first)
+        let postApprovalPayload = postApprovalRequest.messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!postApprovalPayload.contains("Salary 950000"))
+        #expect(!postApprovalPayload.contains("950000"))
+        #expect(!postApprovalPayload.contains("Compensation.pdf"))
+        #expect(postApprovalPayload.contains("Prior tool result in attachment-reading turn omitted"))
     }
 
     @Test("R4-M9: concurrent account removal or mid-flight consent revocation prevents stale semantic index repopulation")
