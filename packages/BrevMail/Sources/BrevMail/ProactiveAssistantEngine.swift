@@ -520,13 +520,14 @@ public enum ProactiveAssistantEngine {
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86400)
         let dayInterval = DateInterval(start: dayStart, end: dayEnd)
 
-        let conflictWindowEnd = calendar.date(byAdding: .day, value: 2, to: dayStart) ?? dayStart.addingTimeInterval(172_800)
         let report = CalendarConflictAnalyzer.analyze(
             events: calendarSnapshot.events,
-            in: DateInterval(start: dayStart, end: conflictWindowEnd),
+            in: dayInterval,
             userEmails: calendarSnapshot.userEmails
         )
-        let conflicts = report.allConflicts
+        let conflicts = report.allConflicts.filter {
+            $0.overlapInterval.start < dayInterval.end && $0.overlapInterval.end > dayInterval.start
+        }
         var inviteCollisions: [ProactiveInviteCollisionItem] = []
         for invite in incomingInvites {
             guard let inviteEnd = invite.parsedEvent.end, inviteEnd > now else { continue }

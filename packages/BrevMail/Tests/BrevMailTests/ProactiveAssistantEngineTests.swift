@@ -210,6 +210,82 @@ struct ProactiveAssistantEngineTests {
         #expect(briefing.schedule.dueTasks.first?.isOverdue == true)
     }
 
+    @Test("excludes tomorrow's calendar overlaps and duplicates from Today's schedule conflicts")
+    func excludesTomorrowsConflictsFromToday() {
+        let dayStart = Self.utcCalendar.startOfDay(for: Self.now)
+        let tomorrow10 = dayStart.addingTimeInterval(86400 + 10 * 3600)
+        let tomorrow1030 = dayStart.addingTimeInterval(86400 + 10.5 * 3600)
+        let tomorrow11 = dayStart.addingTimeInterval(86400 + 11 * 3600)
+        let tomorrow1130 = dayStart.addingTimeInterval(86400 + 11.5 * 3600)
+
+        let tomorrowEvents = [
+            PIMEvent(
+                id: "tom-ov1",
+                sourceID: "s1",
+                collectionID: "work",
+                providerItemKey: "tom-ov1",
+                summary: "Tomorrow Sync A",
+                start: tomorrow10,
+                end: tomorrow11
+            ),
+            PIMEvent(
+                id: "tom-ov2",
+                sourceID: "s1",
+                collectionID: "work",
+                providerItemKey: "tom-ov2",
+                summary: "Tomorrow Sync B",
+                start: tomorrow1030,
+                end: tomorrow1130
+            ),
+            PIMEvent(
+                id: "tom-dup1",
+                sourceID: "s1",
+                collectionID: "work",
+                providerItemKey: "tom-dup1",
+                uid: "tom-dup-uid",
+                summary: "Tomorrow Review",
+                start: tomorrow11,
+                end: tomorrow1130
+            ),
+            PIMEvent(
+                id: "tom-dup2",
+                sourceID: "s2",
+                collectionID: "personal",
+                providerItemKey: "tom-dup2",
+                uid: "tom-dup-uid",
+                summary: "Tomorrow Review",
+                start: tomorrow11,
+                end: tomorrow1130
+            ),
+        ]
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: tomorrowEvents,
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work", "personal": "Personal"],
+            taskListNamesByCollectionID: [:],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        let briefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [],
+            calendarSnapshot: snapshot,
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: Self.now,
+            calendar: Self.utcCalendar,
+            classify: { _, _ in .primary }
+        )
+
+        #expect(briefing.schedule.todayEvents.isEmpty)
+        #expect(briefing.schedule.conflicts.isEmpty)
+        #expect(briefing.schedule.overlapCount == 0)
+        #expect(briefing.schedule.duplicateBookingCount == 0)
+        let summary = briefing.deterministicFactSummary(waitingOnYouCount: 0, youreWaitingOnCount: 0)
+        #expect(!summary.contains("Calendar overlaps today"))
+        #expect(!summary.contains("Duplicate calendar bookings today"))
+    }
+
     @Test("prioritizes VIPs and AgentMemoryStore key people ahead of ordinary senders and surfaces active memory highlights")
     func vipAndMemoryPrioritization() {
         let ordinary = TodayDigest.Row(
