@@ -2769,10 +2769,13 @@ public struct BrevMailRootView: View {
         let groupedBySource = Dictionary(grouping: action.items, by: \.sourceID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
         var receipts: [MailMoveUndo] = []
+        var missingUndoCount = 0
         var movedCount = 0
-        var failedCount = 0
+        var missingDestinationCount = 0
+        var providerFailureCount = 0
+        var firstProviderError: String?
         defer {
-            if !receipts.isEmpty {
+            if !receipts.isEmpty, missingUndoCount == 0 {
                 let description = action.disposition == .archive
                     ? String(localized: "Quick sweep archived", bundle: .module)
                     : String(localized: "Quick sweep moved to Trash", bundle: .module)
@@ -2792,7 +2795,7 @@ public struct BrevMailRootView: View {
                 destination = folders.first { $0.role == .trash }
             }
             guard let destination else {
-                failedCount += items.count
+                missingDestinationCount += items.count
                 continue
             }
 
@@ -2809,10 +2812,15 @@ public struct BrevMailRootView: View {
                         sourceID: sourceID
                     ) {
                         receipts.append(receipt)
+                    } else {
+                        missingUndoCount += ids.count
                     }
                     movedCount += ids.count
                 } catch {
-                    failedCount += ids.count
+                    providerFailureCount += ids.count
+                    if firstProviderError == nil {
+                        firstProviderError = error.localizedDescription
+                    }
                 }
             }
         }
@@ -2820,6 +2828,7 @@ public struct BrevMailRootView: View {
         if movedCount > 0 {
             todayQuickSweepRevision &+= 1
         }
+        let failedCount = missingDestinationCount + providerFailureCount
         if failedCount > 0 {
             let message: String
             if movedCount > 0 {
@@ -2831,10 +2840,27 @@ public struct BrevMailRootView: View {
                     movedCount,
                     failedCount
                 )
-            } else {
+            } else if providerFailureCount > 0, missingDestinationCount == 0 {
+                message = String(
+                    format: String(
+                        localized: "Quick sweep failed while moving %d messages: %@",
+                        bundle: .module
+                    ),
+                    providerFailureCount,
+                    firstProviderError ?? String(localized: "Unknown error", bundle: .module)
+                )
+            } else if missingDestinationCount > 0, providerFailureCount == 0 {
                 message = String(
                     localized: "Quick sweep could not move the selected messages because the destination folder was unavailable.",
                     bundle: .module
+                )
+            } else {
+                message = String(
+                    format: String(
+                        localized: "Quick sweep could not move %d messages because of unavailable folders and provider errors.",
+                        bundle: .module
+                    ),
+                    failedCount
                 )
             }
             presentEphemeralToast(MailRootEphemeralToast(
