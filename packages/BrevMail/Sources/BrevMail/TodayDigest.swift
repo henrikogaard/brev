@@ -79,6 +79,7 @@ enum TodayDigestBuilder {
         vipSenders: Set<String> = [],
         memoryEntries: [AgentMemoryEntry] = [],
         calendarSnapshot: MailboxToolCalendarSnapshot = .empty,
+        incomingInvites: [ProactiveIncomingInvite] = [],
         calendar: Calendar = .current,
         classify: (MessageHeader, MailSourceID) -> InboxCategory
     ) -> TodayDigest {
@@ -202,6 +203,7 @@ enum TodayDigestBuilder {
             myAddresses: myAddresses,
             now: now,
             calendar: calendar,
+            incomingInvites: incomingInvites,
             classify: classify
         )
         return digest
@@ -233,6 +235,7 @@ enum TodayDigestLoader {
         vipSenders: Set<String> = [],
         memoryEntries: [AgentMemoryEntry] = [],
         calendarSnapshot: MailboxToolCalendarSnapshot = .empty,
+        incomingInvites: [ProactiveIncomingInvite] = [],
         read: @escaping @Sendable (MailSourceID) async -> Mail?,
         publish: @MainActor @Sendable (TodayDigest) -> Void
     ) async -> TodayDigest? {
@@ -257,6 +260,7 @@ enum TodayDigestLoader {
                     vipSenders: vipSenders,
                     memoryEntries: memoryEntries,
                     calendarSnapshot: calendarSnapshot,
+                    incomingInvites: incomingInvites,
                     classify: { header, id in
                         InboxClassificationPolicy.classification(for: header, sourceID: id, overrideStore: overrides).category
                     }
