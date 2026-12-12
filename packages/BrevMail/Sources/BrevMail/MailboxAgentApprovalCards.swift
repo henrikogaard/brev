@@ -430,3 +430,205 @@ struct MailboxAgentDraftReviewCard: View {
         .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
     }
 }
+
+/// Inline approval card for a proposed non-destructive local mail rule.
+struct MailboxAgentRuleReviewCard: View {
+    @Environment(\.brevTheme) private var theme
+
+    let proposal: MailboxRuleProposal
+    let providerLabel: String
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            Text(verbatim: providerLabel)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textTertiary.color)
+
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .foregroundStyle(theme.accent.color)
+                    .accessibilityHidden(true)
+                Text("Create local mail rule?", bundle: .module)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+
+            Text(verbatim: proposal.rule.name)
+                .brevFont(.callout)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textPrimary.color)
+
+            Text(verbatim: proposal.humanSummary)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: BrevSpacing.sm) {
+                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+                    .buttonStyle(.bordered)
+                Spacer()
+                Button(String(localized: "Save Rule", bundle: .module), action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent.color)
+            }
+        }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
+        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
+    }
+}
+
+/// Inline approval card for a proposed Smart Mailbox saved view.
+struct MailboxAgentSmartMailboxReviewCard: View {
+    @Environment(\.brevTheme) private var theme
+
+    let proposal: MailboxSmartMailboxProposal
+    let providerLabel: String
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            Text(verbatim: providerLabel)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textTertiary.color)
+
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "tray.full")
+                    .foregroundStyle(theme.accent.color)
+                    .accessibilityHidden(true)
+                Text("Create Smart View?", bundle: .module)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+
+            Text(verbatim: proposal.mailbox.name)
+                .brevFont(.callout)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textPrimary.color)
+
+            Text(verbatim: proposal.humanSummary)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: BrevSpacing.sm) {
+                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+                    .buttonStyle(.bordered)
+                Spacer()
+                Button(String(localized: "Create View", bundle: .module), action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent.color)
+            }
+        }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
+        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
+    }
+}
+
+/// Inline card turning extracted commitments into 1-click local follow-up reminders.
+struct MailboxAgentCommitmentRemindersCard: View {
+    @Environment(\.brevTheme) private var theme
+
+    let commitments: [ExtractedCommitment]
+    let providerLabel: String
+    let onRemind: (ExtractedCommitment) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            HStack {
+                Text("Suggested follow-up reminders", bundle: .module)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                Spacer()
+                Button(String(localized: "Dismiss", bundle: .module), action: onDismiss)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+
+            ForEach(commitments) { item in
+                HStack(alignment: .top, spacing: BrevSpacing.sm) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: item.summary)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textPrimary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !item.counterpartName.isEmpty {
+                            Text(verbatim: item.counterpartName)
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textSecondary.color)
+                        }
+                    }
+                    Spacer(minLength: BrevSpacing.xs)
+                    Button(String(localized: "Remind me", bundle: .module)) {
+                        onRemind(item)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
+        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
+    }
+}
+
+/// Inline approval card for reversibly filing detected receipts into a target folder.
+struct MailboxAgentReceiptFilingReviewCard: View {
+    @Environment(\.brevTheme) private var theme
+
+    let proposal: ReceiptFilingProposal
+    let providerLabel: String
+    let isExecuting: Bool
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            Text(verbatim: providerLabel)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textTertiary.color)
+
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .foregroundStyle(theme.accent.color)
+                    .accessibilityHidden(true)
+                Text(
+                    String(
+                        format: String(localized: "File %lld receipts to %@?", bundle: .module),
+                        Int64(proposal.items.count),
+                        proposal.targetFolder.name
+                    )
+                )
+                .brevFont(.headline)
+                .foregroundStyle(theme.textPrimary.color)
+            }
+
+            Text("Reversible via Undo.", bundle: .module)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+
+            HStack(spacing: BrevSpacing.sm) {
+                Button(String(localized: "Cancel", bundle: .module), action: onCancel)
+                    .buttonStyle(.bordered)
+                    .disabled(isExecuting)
+                Spacer()
+                Button(String(localized: "File Receipts", bundle: .module), action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent.color)
+                    .disabled(isExecuting)
+            }
+        }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.bgSecondary.color))
+        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color, lineWidth: 0.5))
+    }
+}

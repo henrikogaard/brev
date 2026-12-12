@@ -324,4 +324,283 @@ struct SmartMailboxWorkflowsTests {
         #expect(summaryContext.messages.first?.content.contains("Q4 Roadmap Sync") == true)
         #expect(summaryContext.messages.first?.content.contains("Overlaps with Product Standup") == true)
     }
+
+    @Test("smart workflow runtime methods strictly enforce SearchExecution.cacheOnly and exclude multi-label Trash/Spam")
+    @MainActor
+    func smartWorkflowRuntimeStrictlyCacheOnly() async throws {
+        let account = BrevAccount(id: "acct-strict", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let sent = Folder(id: "sent", name: "Sent", role: .sent)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+        let receipts = Folder(id: "receipts", name: "Kvitteringer", role: .custom)
+
+        let goodHeader = MessageHeader(
+            id: "msg-ok",
+            threadID: "t-ok",
+            folderID: "inbox",
+            from: Correspondent(name: "Apple", email: "billing@apple.com"),
+            subject: "Your receipt from Apple for $19.99",
+            snippet: "Thank you for your payment of $19.99.",
+            date: Date()
+        )
+        let multiLabelSpam = MessageHeader(
+            id: "msg-multi-spam",
+            threadID: "t-spam",
+            folderID: "inbox",
+            from: Correspondent(name: "Fake", email: "fake@bad.example"),
+            subject: "Invoice due $999.00",
+            snippet: "Payment failed immediately",
+            date: Date()
+        )
+        let sentPromise = MessageHeader(
+            id: "msg-sent",
+            threadID: "t-promise",
+            folderID: "sent",
+            from: Correspondent(name: "Henrik", email: "henrik@ogard.no"),
+            to: [Correspondent(name: "Maya", email: "maya@northwind.example")],
+            subject: "Re: Proposal",
+            snippet: "I will send the updated pricing sheet tomorrow.",
+            date: Date()
+        )
+
+        let multiLabelSpamInSpamFolder = MessageHeader(
+            id: "msg-multi-spam",
+            threadID: "t-spam",
+            folderID: "spam",
+            from: Correspondent(name: "Fake", email: "fake@bad.example"),
+            subject: "Invoice due $999.00",
+            snippet: "Payment failed immediately",
+            date: Date()
+        )
+        let recordingBackend = RecordingCacheOnlyBackend(
+            account: account,
+            folders: [inbox, sent, spam, receipts],
+            messagesByFolder: [
+                "inbox": [goodHeader, multiLabelSpam],
+                "sent": [sentPromise],
+                "spam": [multiLabelSpamInSpamFolder],
+                "receipts": [],
+            ]
+        )
+
+        let now = Date()
+        let event = PIMEvent(
+            id: "ev-1",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "ev-1",
+            summary: "Sync with Maya",
+            start: now.addingTimeInterval(3600),
+            end: now.addingTimeInterval(5400),
+            attendees: [PIMEventPerson(name: "Maya", email: "maya@northwind.example")]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [recordingBackend] },
+            calendarProvider: { MailboxToolCalendarSnapshot(events: [event], tasks: [], userEmails: ["henrik@ogard.no"]) },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            now: { now }
+        )
+
+        _ = try await runtime.prepareMeetingBriefs(
+            accountID: "acct-strict",
+            start: now,
+            end: now.addingTimeInterval(86400),
+            scope: .builtInAssistant()
+        )
+        let commitments = try await runtime.extractCommitments(
+            accountID: "acct-strict",
+            limit: 10,
+            scope: .builtInAssistant()
+        )
+        let invoiceScan = try await runtime.scanInvoicesAndReceipts(
+            accountID: "acct-strict",
+            scope: .builtInAssistant()
+        )
+
+        let queries = recordingBackend.recordedQueries
+        #expect(!queries.isEmpty)
+        #expect(queries.allSatisfy { $0.execution == .cacheOnly })
+        #expect(commitments.count == 1)
+        let scannedIDs = invoiceScan.items.map(\.header.id)
+        #expect(scannedIDs == ["msg-ok"])
+        #expect(!scannedIDs.contains("msg-multi-spam"))
+        #expect(invoiceScan.filingProposal?.targetFolder.id == "receipts")
+    }
+
+    @Test("MailboxChatController surfaces and confirms rule, smart mailbox, commitment reminder, and receipt filing cards")
+    @MainActor
+    func chatControllerSurfacesAndExecutesAutomationProposals() async throws {
+        let suite = "ChatAutomationCards-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let account = BrevAccount(id: "acct-auto", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let receipts = Folder(id: "receipts", name: "Kvitteringer", role: .custom)
+        let receiptMsg = MessageHeader(
+            id: "r-1",
+            threadID: "tr-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Apple", email: "billing@apple.com"),
+            subject: "Receipt for $9.99",
+            snippet: "Thank you for your payment.",
+            date: Date()
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, receipts],
+            messagesByFolder: ["inbox": [receiptMsg], "receipts": []]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let undoQueue = UndoQueue()
+
+        let scriptedAI = ScriptedAutomationAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "rule-call",
+                    name: "propose_mail_rule",
+                    argumentsJSON: #"{"name":"Archive newsletters","sender_contains":"news@acme.example","action":"archive"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "inv-call",
+                    name: "scan_invoices_and_receipts",
+                    argumentsJSON: #"{"account_id":"acct-auto"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Found 1 receipt from Apple."),
+                .completed(usage: nil),
+            ],
+        ])
+
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acct-auto", mailboxID: "default"),
+            aiBackend: scriptedAI,
+            toolRuntime: runtime,
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            activeContext: MailboxAgentActiveContext(accountID: "acct-auto", sourceID: nil),
+            undoQueue: undoQueue,
+            search: { _, _ in [] }
+        )
+
+        // 1. Rule proposal card -> confirm persists to LocalRulesSettings.
+        await controller.send(userText: "Create a rule to archive newsletters")
+        let ruleProposal = try #require(controller.turns.compactMap { turn -> MailboxRuleProposal? in
+            if case .ruleReview(let proposal, _) = turn { return proposal }
+            return nil
+        }.first)
+        controller.confirmRuleProposal(ruleProposal, defaults: defaults)
+        #expect(LocalRulesSettings.load(from: defaults).rules.map(\.name) == ["Archive newsletters"])
+
+        // 2. Invoice radar surfaces reversible receipt filing card -> confirm moves to Kvitteringer + registers Undo!
+        await controller.send(userText: "Scan my receipts")
+        let filing = try #require(controller.turns.compactMap { turn -> (ReceiptFilingProposal, String)? in
+            if case .receiptFilingReview(let proposal, let acct, _) = turn { return (proposal, acct) }
+            return nil
+        }.first)
+        await controller.confirmReceiptFiling(filing.0, accountID: filing.1)
+        let filedMessages = try await backend.messages(in: receipts, pageToken: nil).headers
+        #expect(filedMessages.map(\.id) == ["r-1"])
+        #expect(undoQueue.current != nil)
+    }
+}
+
+private final class RecordingCacheOnlyBackend: MailBackend, @unchecked Sendable {
+    let inner: MockBackend
+    private let lock = NSLock()
+    private var queries: [SearchQuery] = []
+
+    var recordedQueries: [SearchQuery] {
+        lock.withLock { queries }
+    }
+
+    init(account: BrevAccount, folders: [Folder], messagesByFolder: [Folder.ID: [MessageHeader]]) {
+        inner = MockBackend(account: account, folders: folders, messagesByFolder: messagesByFolder)
+    }
+
+    var account: BrevAccount { inner.account }
+    var capabilities: BackendCapabilities { inner.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { inner.extendedCapabilities }
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? { inner.extensionService(serviceType) }
+    func connect() async throws { try await inner.connect() }
+    func disconnect() async { await inner.disconnect() }
+    func folders() async throws -> [Folder] { try await inner.folders() }
+    func refresh(folder: Folder) async throws { try await inner.refresh(folder: folder) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await inner.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { try await inner.body(for: messageID) }
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {
+        try await inner.setRead(isRead, for: messageIDs)
+    }
+
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
+        try await inner.setFlagged(isFlagged, for: messageIDs)
+    }
+
+    func move(messageIDs: [String], to folder: Folder) async throws {
+        try await inner.move(messageIDs: messageIDs, to: folder)
+    }
+
+    func delete(messageIDs: [String]) async throws { try await inner.delete(messageIDs: messageIDs) }
+    func save(draft: Draft) async throws -> Draft { try await inner.save(draft: draft) }
+    func discard(draftID: String) async throws { try await inner.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await inner.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] {
+        lock.withLock { queries.append(query) }
+        return try await inner.search(query)
+    }
+
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await inner.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await inner.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { inner.subscribeToChanges() }
+}
+
+private actor ScriptedAutomationAIBackend: AIBackend {
+    nonisolated let identifier = "scripted-automation"
+    nonisolated let displayName = "Scripted Automation AI"
+    nonisolated let transparencyLabel = "Sent to: Scripted Automation AI"
+    nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling]
+
+    private let rounds: [[AIStreamEvent]]
+    private var idx = 0
+
+    init(rounds: [[AIStreamEvent]]) {
+        self.rounds = rounds
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse { AIResponse(text: "") }
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse { AIResponse(text: text) }
+    nonisolated func streamTurn(_: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                for event in await self.nextEvents() {
+                    continuation.yield(event)
+                }
+                continuation.finish()
+            }
+        }
+    }
+
+    private func nextEvents() -> [AIStreamEvent] {
+        guard idx < rounds.count else { return [.completed(usage: nil)] }
+        let out = rounds[idx]
+        idx += 1
+        return out
+    }
 }

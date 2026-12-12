@@ -66,10 +66,12 @@ final class MailboxChatController: ObservableObject {
     private var undoQueue: UndoQueue?
     private var agentHistory: [AIAgentMessage] = []
     private var hasReadUntrustedContentInPartition = false
-    private var pendingToolCallsByCardID: [UUID: AIToolCall] = [:]
-    private var pendingToolCallOrder: [UUID] = []
+    private var pendingToolCallsByCardID: [String: AIToolCall] = [:]
+    private var pendingToolCallOrder: [String] = []
     private var inFlightConfirmationCardIDs: Set<UUID> = []
     private var activeConfirmationTasks: [UUID: Task<Void, Never>] = [:]
+    private var inFlightReceiptConfirmationKeys: Set<String> = []
+    private var activeReceiptConfirmationTasks: [String: Task<Void, Never>] = [:]
     private var memoryUndoReceiptsByMutationID: [UUID: AgentMemoryMutationReceipt] = [:]
     private let controllerInstanceID = UUID()
     private var sessionPartitionKey: String
@@ -751,12 +753,60 @@ final class MailboxChatController: ObservableObject {
                     }
                     return .draftReview(draft, providerLabel: providerLabel)
                 }
+                if let ruleProposal = outcome.pendingRuleProposal {
+                    if let pendingCall = outcome.pendingApprovalToolCall {
+                        recordPendingApprovalToolCall(pendingCall, forCardKey: "rule:\(ruleProposal.id)")
+                    }
+                    if !outcome.assistantText.isEmpty {
+                        turns.append(.answer(
+                            text: outcome.assistantText,
+                            citations: outcome.citations,
+                            providerLabel: providerLabel
+                        ))
+                    }
+                    return .ruleReview(ruleProposal, providerLabel: providerLabel)
+                }
+                if let smartMailboxProposal = outcome.pendingSmartMailboxProposal {
+                    if let pendingCall = outcome.pendingApprovalToolCall {
+                        recordPendingApprovalToolCall(pendingCall, forCardKey: "smart:\(smartMailboxProposal.id)")
+                    }
+                    if !outcome.assistantText.isEmpty {
+                        turns.append(.answer(
+                            text: outcome.assistantText,
+                            citations: outcome.citations,
+                            providerLabel: providerLabel
+                        ))
+                    }
+                    return .smartMailboxReview(smartMailboxProposal, providerLabel: providerLabel)
+                }
                 if !outcome.assistantText.isEmpty {
-                    return .answer(
+                    turns.append(.answer(
                         text: outcome.assistantText,
                         citations: outcome.citations,
                         providerLabel: providerLabel
-                    )
+                    ))
+                    if !outcome.pendingCommitmentReminders.isEmpty {
+                        turns.append(.commitmentReminders(
+                            outcome.pendingCommitmentReminders,
+                            providerLabel: providerLabel
+                        ))
+                    }
+                    if let receiptFiling = outcome.pendingReceiptFiling,
+                       let accountID = outcome.pendingReceiptFilingAccountID {
+                        turns.append(.receiptFilingReview(
+                            receiptFiling,
+                            accountID: accountID,
+                            providerLabel: providerLabel
+                        ))
+                    }
+                    return nil
+                }
+                if !outcome.pendingCommitmentReminders.isEmpty {
+                    return .commitmentReminders(outcome.pendingCommitmentReminders, providerLabel: providerLabel)
+                }
+                if let receiptFiling = outcome.pendingReceiptFiling,
+                   let accountID = outcome.pendingReceiptFilingAccountID {
+                    return .receiptFilingReview(receiptFiling, accountID: accountID, providerLabel: providerLabel)
                 }
                 return .clarification(
                     text: String(localized: "I couldn't find enough local context to answer that yet.", bundle: .module),
@@ -1072,6 +1122,180 @@ final class MailboxChatController: ObservableObject {
         )
     }
 
+    /// Saves a user-confirmed local mail rule proposal into `LocalRulesSettings`.
+    func confirmRuleProposal(_ proposal: MailboxRuleProposal, defaults: UserDefaults = .standard) {
+        guard hasPendingRuleCard(id: proposal.id) else { return }
+        do {
+            try MailboxAutomationProposalBuilder.saveConfirmedRule(proposal, defaults: defaults)
+            turns.removeAll { turn in
+                if case .ruleReview(let candidate, _) = turn { return candidate.id == proposal.id }
+                return false
+            }
+            resolvePendingApprovalToolCall(
+                forCardKey: "rule:\(proposal.id)",
+                resultText: "User approved and saved local mail rule '\(proposal.rule.name)'.",
+                isError: false
+            )
+            turns.append(.clarification(
+                text: String(localized: "Saved local rule “\(proposal.rule.name)”.", bundle: .module),
+                providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
+            ))
+        } catch {
+            resolvePendingApprovalToolCall(
+                forCardKey: "rule:\(proposal.id)",
+                resultText: "Saving rule failed: \(error.localizedDescription)",
+                isError: true
+            )
+            turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
+        }
+    }
+
+    /// Dismisses a pending mail rule proposal without saving.
+    func cancelRuleProposal(id: String) {
+        turns.removeAll { turn in
+            if case .ruleReview(let candidate, _) = turn { return candidate.id == id }
+            return false
+        }
+        resolvePendingApprovalToolCall(
+            forCardKey: "rule:\(id)",
+            resultText: "User declined saving the proposed local mail rule.",
+            isError: false
+        )
+    }
+
+    /// Saves a user-confirmed Smart Mailbox proposal into `SmartMailboxSettings`.
+    func confirmSmartMailboxProposal(_ proposal: MailboxSmartMailboxProposal, defaults: UserDefaults = .standard) {
+        guard hasPendingSmartMailboxCard(id: proposal.id) else { return }
+        MailboxAutomationProposalBuilder.saveConfirmedSmartMailbox(proposal, defaults: defaults)
+        turns.removeAll { turn in
+            if case .smartMailboxReview(let candidate, _) = turn { return candidate.id == proposal.id }
+            return false
+        }
+        resolvePendingApprovalToolCall(
+            forCardKey: "smart:\(proposal.id)",
+            resultText: "User approved and created Smart View '\(proposal.mailbox.name)'.",
+            isError: false
+        )
+        turns.append(.clarification(
+            text: String(localized: "Created Smart View “\(proposal.mailbox.name)”.", bundle: .module),
+            providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
+        ))
+    }
+
+    /// Dismisses a pending Smart Mailbox proposal without saving.
+    func cancelSmartMailboxProposal(id: String) {
+        turns.removeAll { turn in
+            if case .smartMailboxReview(let candidate, _) = turn { return candidate.id == id }
+            return false
+        }
+        resolvePendingApprovalToolCall(
+            forCardKey: "smart:\(id)",
+            resultText: "User declined creating the proposed Smart View.",
+            isError: false
+        )
+    }
+
+    /// Creates a local follow-up reminder from an extracted commitment item.
+    func saveCommitmentReminder(_ commitment: ExtractedCommitment, defaults: UserDefaults = .standard) {
+        let reminder = commitment.toFollowUpReminder()
+        var settings = FollowUpSettings.load(from: defaults)
+        settings.reminders.removeAll { $0.messageID == reminder.messageID && !$0.isAutomaticNoReply }
+        settings.reminders.append(reminder)
+        settings.save(to: defaults)
+        turns = turns.compactMap { turn in
+            guard case .commitmentReminders(let items, let label) = turn else { return turn }
+            let remaining = items.filter { $0.id != commitment.id }
+            return remaining.isEmpty ? nil : .commitmentReminders(remaining, providerLabel: label)
+        }
+        turns.append(.clarification(
+            text: String(localized: "Saved follow-up reminder for “\(commitment.summary)”.", bundle: .module),
+            providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
+        ))
+    }
+
+    /// Dismisses surfaced commitment reminder suggestions without saving.
+    func dismissCommitmentReminders() {
+        turns.removeAll { turn in
+            if case .commitmentReminders = turn { return true }
+            return false
+        }
+    }
+
+    /// Executes a user-confirmed reversible receipt-filing proposal via `UndoQueue`.
+    func confirmReceiptFiling(_ proposal: ReceiptFilingProposal, accountID: String) async {
+        guard let toolRuntime else { return }
+        let cardKey = Self.receiptConfirmationKey(proposal: proposal, accountID: accountID)
+        guard hasPendingReceiptFilingCard(proposal: proposal, accountID: accountID),
+              !inFlightReceiptConfirmationKeys.contains(cardKey)
+        else { return }
+
+        let generation = activeRequestGeneration
+        inFlightReceiptConfirmationKeys.insert(cardKey)
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                inFlightReceiptConfirmationKeys.remove(cardKey)
+                activeReceiptConfirmationTasks.removeValue(forKey: cardKey)
+            }
+            do {
+                let result = try await toolRuntime.executeReceiptFiling(
+                    accountID: accountID,
+                    proposal: proposal,
+                    undoQueue: undoQueue,
+                    scope: builtInToolScope
+                )
+                removeReceiptFilingCard(proposal: proposal, accountID: accountID)
+                guard activeRequestGeneration == generation else { return }
+                if result.failedCount > 0, result.movedCount > 0 {
+                    turns.append(.clarification(
+                        text: String(
+                            localized: "Filed \(result.movedCount) receipts to \(proposal.targetFolder.name); \(result.failedCount) could not be moved.",
+                            bundle: .module
+                        ),
+                        providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
+                    ))
+                } else if result.movedCount > 0 {
+                    let undoSuffix = result.undoRegistered
+                        ? " " + String(localized: "Undo is available.", bundle: .module)
+                        : ""
+                    turns.append(.clarification(
+                        text: String(
+                            localized: "Filed \(result.movedCount) receipts to \(proposal.targetFolder.name).",
+                            bundle: .module
+                        ) + undoSuffix,
+                        providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
+                    ))
+                } else {
+                    turns.append(.error(
+                        text: String(localized: "Could not move receipts right now.", bundle: .module),
+                        providerLabel: MailboxChatProviderLabelPolicy.localError()
+                    ))
+                }
+            } catch {
+                guard activeRequestGeneration == generation else { return }
+                turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
+            }
+        }
+        activeReceiptConfirmationTasks[cardKey] = task
+        await task.value
+    }
+
+    /// Dismisses a pending receipt-filing card without moving mail.
+    func cancelReceiptFiling(_ proposal: ReceiptFilingProposal) {
+        turns.removeAll { turn in
+            if case .receiptFilingReview(let candidate, let accountID, _) = turn, candidate == proposal {
+                let cardKey = Self.receiptConfirmationKey(proposal: candidate, accountID: accountID)
+                return !inFlightReceiptConfirmationKeys.contains(cardKey)
+            }
+            return false
+        }
+    }
+
+    private static func receiptConfirmationKey(proposal: ReceiptFilingProposal, accountID: String) -> String {
+        let messageKey = proposal.messageIDs.sorted().joined(separator: ",")
+        return "receipt:\(accountID):\(proposal.targetFolder.id):\(messageKey)"
+    }
+
     private func hasPendingCleanupCard(id: UUID) -> Bool {
         turns.contains {
             if case .cleanupReview(let plan, _) = $0 { return plan.id == id }
@@ -1089,6 +1313,29 @@ final class MailboxChatController: ObservableObject {
     private func hasPendingDraftCard(id: UUID) -> Bool {
         turns.contains {
             if case .draftReview(let proposal, _) = $0 { return proposal.id == id }
+            return false
+        }
+    }
+
+    private func hasPendingRuleCard(id: String) -> Bool {
+        turns.contains {
+            if case .ruleReview(let proposal, _) = $0 { return proposal.id == id }
+            return false
+        }
+    }
+
+    private func hasPendingSmartMailboxCard(id: String) -> Bool {
+        turns.contains {
+            if case .smartMailboxReview(let proposal, _) = $0 { return proposal.id == id }
+            return false
+        }
+    }
+
+    private func hasPendingReceiptFilingCard(proposal: ReceiptFilingProposal, accountID: String) -> Bool {
+        turns.contains {
+            if case .receiptFilingReview(let candidate, let candidateAccountID, _) = $0 {
+                return candidate == proposal && candidateAccountID == accountID
+            }
             return false
         }
     }
@@ -1114,6 +1361,21 @@ final class MailboxChatController: ObservableObject {
         }
     }
 
+    private func removeReceiptFilingCard(proposal: ReceiptFilingProposal, accountID: String) {
+        turns.removeAll { turn in
+            if case .receiptFilingReview(let candidate, let candidateAccountID, _) = turn {
+                return candidate == proposal && candidateAccountID == accountID
+            }
+            return false
+        }
+    }
+
+    private func isCardKeyInFlight(_ key: String) -> Bool {
+        if inFlightReceiptConfirmationKeys.contains(key) { return true }
+        if let uuid = UUID(uuidString: key), inFlightConfirmationCardIDs.contains(uuid) { return true }
+        return false
+    }
+
     private func retireSupersededApprovalCards() {
         turns.removeAll { turn in
             switch turn {
@@ -1125,6 +1387,12 @@ final class MailboxChatController: ObservableObject {
                 !inFlightConfirmationCardIDs.contains(proposal.id)
             case .draftReview(let proposal, _):
                 !inFlightConfirmationCardIDs.contains(proposal.id)
+            case .ruleReview, .smartMailboxReview:
+                true
+            case .receiptFilingReview(let proposal, let accountID, _):
+                !inFlightReceiptConfirmationKeys.contains(
+                    Self.receiptConfirmationKey(proposal: proposal, accountID: accountID)
+                )
             default:
                 false
             }
@@ -1132,14 +1400,22 @@ final class MailboxChatController: ObservableObject {
     }
 
     private func recordPendingApprovalToolCall(_ call: AIToolCall, forCardID cardID: UUID) {
-        pendingToolCallsByCardID[cardID] = call
-        pendingToolCallOrder.removeAll { $0 == cardID }
-        pendingToolCallOrder.append(cardID)
+        recordPendingApprovalToolCall(call, forCardKey: cardID.uuidString)
+    }
+
+    private func recordPendingApprovalToolCall(_ call: AIToolCall, forCardKey cardKey: String) {
+        pendingToolCallsByCardID[cardKey] = call
+        pendingToolCallOrder.removeAll { $0 == cardKey }
+        pendingToolCallOrder.append(cardKey)
     }
 
     private func resolvePendingApprovalToolCall(forCardID cardID: UUID, resultText: String, isError: Bool) {
-        guard let pending = pendingToolCallsByCardID.removeValue(forKey: cardID) else { return }
-        pendingToolCallOrder.removeAll { $0 == cardID }
+        resolvePendingApprovalToolCall(forCardKey: cardID.uuidString, resultText: resultText, isError: isError)
+    }
+
+    private func resolvePendingApprovalToolCall(forCardKey cardKey: String, resultText: String, isError: Bool) {
+        guard let pending = pendingToolCallsByCardID.removeValue(forKey: cardKey) else { return }
+        pendingToolCallOrder.removeAll { $0 == cardKey }
         agentHistory = MailboxAgentRunner.resolvingPendingToolCall(
             pending,
             in: agentHistory,
@@ -1151,14 +1427,14 @@ final class MailboxChatController: ObservableObject {
     private func resolveAllPendingApprovalToolCalls(resultText: String, isError: Bool) {
         retireSupersededApprovalCards()
         guard !pendingToolCallOrder.isEmpty else { return }
-        let orderedIDs = pendingToolCallOrder
-        var remainingOrder: [UUID] = []
-        for cardID in orderedIDs {
-            if inFlightConfirmationCardIDs.contains(cardID) {
-                remainingOrder.append(cardID)
+        let orderedKeys = pendingToolCallOrder
+        var remainingOrder: [String] = []
+        for cardKey in orderedKeys {
+            if isCardKeyInFlight(cardKey) {
+                remainingOrder.append(cardKey)
                 continue
             }
-            guard let pending = pendingToolCallsByCardID.removeValue(forKey: cardID) else { continue }
+            guard let pending = pendingToolCallsByCardID.removeValue(forKey: cardKey) else { continue }
             agentHistory = MailboxAgentRunner.resolvingPendingToolCall(
                 pending,
                 in: agentHistory,

@@ -541,6 +541,51 @@ struct AssistantDestinationView: View {
                     controller.cancelDraftProposal(id: proposal.id)
                 }
             )
+        case .ruleReview(let proposal, let providerLabel):
+            MailboxAgentRuleReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onConfirm: {
+                    controller.confirmRuleProposal(proposal)
+                },
+                onCancel: {
+                    controller.cancelRuleProposal(id: proposal.id)
+                }
+            )
+        case .smartMailboxReview(let proposal, let providerLabel):
+            MailboxAgentSmartMailboxReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onConfirm: {
+                    controller.confirmSmartMailboxProposal(proposal)
+                },
+                onCancel: {
+                    controller.cancelSmartMailboxProposal(id: proposal.id)
+                }
+            )
+        case .commitmentReminders(let items, let providerLabel):
+            MailboxAgentCommitmentRemindersCard(
+                commitments: items,
+                providerLabel: providerLabel,
+                onRemind: { item in
+                    controller.saveCommitmentReminder(item)
+                },
+                onDismiss: {
+                    controller.dismissCommitmentReminders()
+                }
+            )
+        case .receiptFilingReview(let proposal, let accountID, let providerLabel):
+            MailboxAgentReceiptFilingReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                isExecuting: controller.isSending,
+                onConfirm: {
+                    Task { await controller.confirmReceiptFiling(proposal, accountID: accountID) }
+                },
+                onCancel: {
+                    controller.cancelReceiptFiling(proposal)
+                }
+            )
         }
     }
 
