@@ -1054,23 +1054,32 @@ struct MailboxChatPanel: View {
         selectedThreadID: String? = nil,
         selectedSenderEmail: String? = nil
     ) -> String {
-        return [
+        let accountPart: String = sourceID?.accountID ?? "no-account"
+        let mailboxPart: String = sourceID?.mailboxID ?? "no-mailbox"
+        let backendPart: String = aiBackendIdentifier ?? "no-ai"
+        let messagePart: String = selectedMessageID ?? "no-msg"
+        let threadPart: String = selectedThreadID ?? "no-thread"
+        let senderPart: String = selectedSenderEmail ?? "no-sender"
+        let folderSignature: String = actionFolders
+            .map { "\($0.id):\($0.name):\(String(describing: $0.role))" }
+            .joined(separator: ",")
+        let focusedFolderSignature: String = focusedFolder
+            .map { "\($0.id):\($0.name):\(String(describing: $0.role))" } ?? "no-focused-folder"
+        let parts: [String] = [
             selectedChipKind.rawValue,
             scopeTitle,
-            sourceID?.accountID ?? "no-account",
-            sourceID?.mailboxID ?? "no-mailbox",
-            aiBackendIdentifier ?? "no-ai",
+            accountPart,
+            mailboxPart,
+            backendPart,
             String(aiRouteRevision),
-            selectedMessageID ?? "no-msg",
-            selectedThreadID ?? "no-thread",
-            selectedSenderEmail ?? "no-sender",
-            actionFolders
-                .map { "\($0.id):\($0.name):\(String(describing: $0.role))" }
-                .joined(separator: ","),
-            focusedFolder.map { "\($0.id):\($0.name):\(String(describing: $0.role))" } ?? "no-focused-folder",
-            sourceScopeIdentity(actionSourceScope)
+            messagePart,
+            threadPart,
+            senderPart,
+            folderSignature,
+            focusedFolderSignature,
+            sourceScopeIdentity(actionSourceScope),
         ]
-        .joined(separator: "|")
+        return parts.joined(separator: "|")
     }
 
     private static func sourceScopeIdentity(_ scope: MailboxActionAgentSourceScope) -> String {
