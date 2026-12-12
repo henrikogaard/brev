@@ -165,6 +165,20 @@ public protocol MailLocalSearchIndex: Sendable {
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String]
+
+    /// Locally indexed attachment texts for one cached message (cache-only; zero network).
+    func indexedAttachmentTexts(
+        accountID: String,
+        messageID: MessageHeader.ID
+    ) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs` (cache-only; zero network).
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
 }
 
 public extension MailLocalSearchIndex {
@@ -225,4 +239,26 @@ public extension MailLocalSearchIndex {
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String] { [:] }
+
+    func indexedAttachmentTexts(
+        accountID: String,
+        messageID: MessageHeader.ID
+    ) async -> [LocalIndexedAttachmentText] {
+        _ = accountID
+        _ = messageID
+        return []
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        _ = accountID
+        _ = query
+        _ = excludedFolderIDs
+        _ = limit
+        return []
+    }
 }

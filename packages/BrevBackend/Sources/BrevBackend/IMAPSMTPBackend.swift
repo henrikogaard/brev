@@ -6667,6 +6667,23 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
     public func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] {
         await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
     }
+
+    public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await localSearchIndex?.searchIndexedAttachments(
+            accountID: account.id,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            limit: limit
+        ) ?? []
+    }
 }
 
 extension IMAPSMTPBackend: BackgroundBodyIndexing {

@@ -1,0 +1,107 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+@testable import BrevAI
+import Foundation
+import Testing
+
+@Suite("Offline local semantic search & hybrid RRF ranker (Slice 8)")
+struct LocalSemanticSearchIndexTests {
+    @Test("Conceptual English & Norwegian queries match semantically related cached mail offline")
+    func conceptualRecallEnglishAndNorwegian() async {
+        let index = LocalSemanticSearchIndex(enableNativeEmbeddings: true)
+        await index.upsert([
+            LocalSemanticSearchDocument(
+                id: "m-flight",
+                accountID: "acc-1",
+                folderID: "inbox",
+                text: "SAS Boarding Pass SK402 Oslo to London Seat 12A PNR X9K2L"
+            ),
+            LocalSemanticSearchDocument(
+                id: "m-tax",
+                accountID: "acc-1",
+                folderID: "inbox",
+                text: "Skatteetaten faktura og betaling 2026 MVA regnskap"
+            ),
+            LocalSemanticSearchDocument(
+                id: "m-unrelated",
+                accountID: "acc-1",
+                folderID: "inbox",
+                text: "Weekly gardening newsletter: pruning apple trees in spring"
+            ),
+            LocalSemanticSearchDocument(
+                id: "m-trash-flight",
+                accountID: "acc-1",
+                folderID: "trash",
+                text: "SAS Flight confirmation deleted booking"
+            ),
+        ])
+
+        let flightHits = await index.search(
+            query: "flight confirmation",
+            accountID: "acc-1",
+            excludedFolderIDs: ["trash", "spam"],
+            limit: 5
+        )
+        #expect(flightHits.first?.id == "m-flight")
+        #expect(!flightHits.contains(where: { $0.id == "m-trash-flight" }))
+
+        let taxHits = await index.search(
+            query: "skatt kvittering",
+            accountID: "acc-1",
+            excludedFolderIDs: ["trash", "spam"],
+            limit: 5
+        )
+        #expect(taxHits.first?.id == "m-tax")
+    }
+
+    @Test("Snapshot export/import preserves indexed vectors across restarts")
+    func snapshotRoundTrip() async throws {
+        let index = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        await index.upsert([
+            LocalSemanticSearchDocument(
+                id: "doc-1",
+                accountID: "acc-1",
+                folderID: "inbox",
+                text: "NDA contract renewal terms awaiting signature"
+            ),
+        ])
+        let data = try await index.exportSnapshotData()
+
+        let restored = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        try await restored.importSnapshotData(data)
+        #expect(await restored.documentCount(accountID: "acc-1") == 1)
+
+        let hits = await restored.search(query: "legal agreement", accountID: "acc-1", limit: 5)
+        #expect(hits.first?.id == "doc-1")
+    }
+
+    @Test("LocalHybridSearchRanker reciprocalRankFusion boosts documents present in both lexical and semantic lists")
+    func reciprocalRankFusionOrdering() {
+        let lexical = ["lex-only-1", "shared-both", "lex-only-3"]
+        let semantic = [
+            LocalSemanticSearchHit(id: "sem-only-1", score: 0.92),
+            LocalSemanticSearchHit(id: "shared-both", score: 0.85),
+            LocalSemanticSearchHit(id: "sem-only-3", score: 0.60),
+        ]
+
+        let fused = LocalHybridSearchRanker.reciprocalRankFusion(
+            lexicalIDs: lexical,
+            semanticHits: semantic,
+            limit: 4
+        )
+        #expect(fused.first == "shared-both")
+        #expect(fused.count == 4)
+        #expect(Set(fused).contains("lex-only-1"))
+        #expect(Set(fused).contains("sem-only-1"))
+    }
+}

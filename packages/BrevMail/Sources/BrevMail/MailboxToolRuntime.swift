@@ -142,6 +142,8 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
     public var isFlagged: Bool?
     public var hasAttachments: Bool?
     public var limit: Int
+    /// When `true` (default), fuses lexical cache search with offline on-device semantic similarity via RRF.
+    public var enableSemanticRerank: Bool
 
     /// Creates a structured cache-only message search filter.
     public init(
@@ -156,7 +158,8 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
         isUnread: Bool? = nil,
         isFlagged: Bool? = nil,
         hasAttachments: Bool? = nil,
-        limit: Int = 20
+        limit: Int = 20,
+        enableSemanticRerank: Bool = true
     ) {
         self.query = query
         self.from = from
@@ -170,6 +173,32 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
         self.isFlagged = isFlagged
         self.hasAttachments = hasAttachments
         self.limit = limit
+        self.enableSemanticRerank = enableSemanticRerank
+    }
+}
+
+/// One redacted, size-bounded attachment text excerpt returned by `readAttachmentText`.
+public struct MailboxToolAttachmentTextExcerpt: Identifiable, Equatable, Hashable, Sendable, Codable {
+    public var id: String { "\(messageID)|\(attachmentID)" }
+    public let messageID: String
+    public let attachmentID: String
+    public let filename: String
+    public let excerpt: String
+    public let truncated: Bool
+
+    /// Creates a filename-cited attachment text excerpt.
+    public init(
+        messageID: String,
+        attachmentID: String,
+        filename: String,
+        excerpt: String,
+        truncated: Bool
+    ) {
+        self.messageID = messageID
+        self.attachmentID = attachmentID
+        self.filename = filename
+        self.excerpt = excerpt
+        self.truncated = truncated
     }
 }
 
@@ -493,10 +522,13 @@ public final class MailboxToolRuntime {
     public static let maxCleanupBatchSize = 250
     /// Maximum messages mutated in a single mark-read/flag batch.
     public static let maxMarkBatchSize = 250
+    /// Maximum UTF-8 bytes returned per indexed attachment excerpt in Attachment Q&A.
+    public static let maxAttachmentExcerptBytes = 16384
 
     private let backendsProvider: @MainActor () -> [any MailBackend]
     private let calendarProvider: @Sendable () async -> MailboxToolCalendarSnapshot
     private let memoryStore: AgentMemoryStore
+    private let semanticSearchIndex: LocalSemanticSearchIndex
     private let now: @Sendable () -> Date
 
     /// Creates a shared mailbox, calendar, task, cleanup, and memory tool runtime.
@@ -504,11 +536,13 @@ public final class MailboxToolRuntime {
         backendsProvider: @escaping @MainActor () -> [any MailBackend],
         calendarProvider: @escaping @Sendable () async -> MailboxToolCalendarSnapshot = { .empty },
         memoryStore: AgentMemoryStore = .shared,
+        semanticSearchIndex: LocalSemanticSearchIndex = LocalSemanticSearchIndex(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.backendsProvider = backendsProvider
         self.calendarProvider = calendarProvider
         self.memoryStore = memoryStore
+        self.semanticSearchIndex = semanticSearchIndex
         self.now = now
     }
 
@@ -627,11 +661,180 @@ public final class MailboxToolRuntime {
                 && Self.matchesPostFilters(header, filter: filter, dateRange: dateRange)
         }
         let limit = min(max(1, filter.limit), Self.maxSearchResults)
-        let summaries = filtered.prefix(limit).map(Self.makeSummary(from:))
+
+        var orderedHeaders = filtered
+        if filter.enableSemanticRerank, query.text.count >= 2 {
+            orderedHeaders = await hybridRankCachedHeaders(
+                queryText: query.text,
+                lexicalMatches: filtered,
+                backend: backend,
+                folders: folders,
+                targetFolderID: targetFolderID,
+                excludedFolderIDs: excludedFolderIDs,
+                excludedMessageIDs: excludedMessageIDs,
+                filter: filter,
+                dateRange: dateRange,
+                limit: limit
+            )
+        }
+
+        let summaries = orderedHeaders.prefix(limit).map(Self.makeSummary(from:))
         return MailboxToolSearchResult(
             messages: summaries,
-            truncated: filtered.count > limit
+            truncated: orderedHeaders.count > limit
         )
+    }
+
+    /// Reads locally indexed attachment text for a message or search query without hitting the network.
+    /// Trash/Spam messages are permanently excluded, sign-in codes/links are redacted, and each
+    /// excerpt is capped at `maxAttachmentExcerptBytes` UTF-8 bytes with filename attribution.
+    public func readAttachmentText(
+        accountID: String,
+        messageID: String? = nil,
+        query: String? = nil,
+        limit: Int = 5,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MailboxToolAttachmentTextExcerpt] {
+        let trimmedMessageID = Self.nonEmptyTrimmed(messageID)
+        let trimmedQuery = Self.nonEmptyTrimmed(query)
+        guard trimmedMessageID != nil || trimmedQuery != nil else {
+            throw MailboxToolError.invalidArgument("Provide either 'message_id' or 'query' to read attachment text.")
+        }
+
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+
+        if let targetID = trimmedMessageID, excludedIDs.contains(targetID) {
+            throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
+        }
+
+        guard let attachmentIndex = backend.extensionService(LocalAttachmentTextIndexing.self) else {
+            return []
+        }
+
+        let boundedLimit = min(max(1, limit), 10)
+        let rawRows: [LocalIndexedAttachmentText]
+        if let targetID = trimmedMessageID {
+            let rows = await attachmentIndex.indexedAttachmentTexts(for: targetID)
+            if rows.contains(where: { excludedFolderIDs.contains($0.folderID) }) {
+                throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
+            }
+            if let filterQuery = trimmedQuery?.lowercased() {
+                let matched = rows.filter {
+                    $0.filename.lowercased().contains(filterQuery) || $0.text.lowercased().contains(filterQuery)
+                }
+                rawRows = matched.isEmpty ? rows : matched
+            } else {
+                rawRows = rows
+            }
+        } else if let searchQuery = trimmedQuery {
+            rawRows = await attachmentIndex.searchIndexedAttachments(
+                query: searchQuery,
+                excludedFolderIDs: excludedFolderIDs,
+                limit: boundedLimit
+            )
+        } else {
+            rawRows = []
+        }
+
+        return rawRows
+            .filter { !excludedFolderIDs.contains($0.folderID) && !excludedIDs.contains($0.messageID) }
+            .prefix(boundedLimit)
+            .map { row in
+                let redacted = Self.redactSignInCodes(row.text)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let (bounded, truncated) = Self.truncateUTF8(redacted, maxBytes: Self.maxAttachmentExcerptBytes)
+                return MailboxToolAttachmentTextExcerpt(
+                    messageID: row.messageID,
+                    attachmentID: row.attachmentID,
+                    filename: row.filename,
+                    excerpt: bounded,
+                    truncated: truncated
+                )
+            }
+    }
+
+    private func hybridRankCachedHeaders(
+        queryText: String,
+        lexicalMatches: [MessageHeader],
+        backend: any MailBackend,
+        folders: [Folder],
+        targetFolderID: Folder.ID?,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        filter: MailboxToolSearchFilter,
+        dateRange: ClosedRange<Date>?,
+        limit: Int
+    ) async -> [MessageHeader] {
+        var headersByID: [MessageHeader.ID: MessageHeader] = [:]
+        for header in lexicalMatches {
+            headersByID[header.id] = header
+        }
+
+        // Gather a bounded cache-only pool of eligible cached headers so conceptual queries
+        // can recall relevant messages even when exact words differ from FTS tokens.
+        let candidateFolders: [Folder]
+        if let targetFolderID {
+            candidateFolders = folders.filter { $0.id == targetFolderID && !excludedFolderIDs.contains($0.id) }
+        } else {
+            candidateFolders = folders.filter { !excludedFolderIDs.contains($0.id) }
+        }
+
+        var extraCandidates: [MessageHeader] = []
+        extraCandidates.reserveCapacity(128)
+        for folder in candidateFolders {
+            guard extraCandidates.count < 250 else { break }
+            let cachedPage = await (try? backend.search(SearchQuery(
+                text: "",
+                folderID: folder.id,
+                execution: .cacheOnly
+            ))) ?? []
+            for header in cachedPage {
+                guard !excludedFolderIDs.contains(header.folderID),
+                      !excludedMessageIDs.contains(header.id),
+                      Self.matchesPostFilters(header, filter: filter, dateRange: dateRange),
+                      headersByID[header.id] == nil
+                else { continue }
+                headersByID[header.id] = header
+                extraCandidates.append(header)
+                if extraCandidates.count >= 250 { break }
+            }
+        }
+
+        guard !headersByID.isEmpty else { return lexicalMatches }
+
+        let documents: [LocalSemanticSearchDocument] = headersByID.values.map { header in
+            let safeSnippet = Self.redactSignInCodes(header.snippet)
+            let safeSubject = Self.redactSignInCodes(header.subject)
+            let sender = [header.from.name, header.from.email].compactMap { $0 }.joined(separator: " ")
+            return LocalSemanticSearchDocument(
+                id: header.id,
+                accountID: backend.account.id,
+                folderID: header.folderID,
+                text: "\(safeSubject) \(sender) \(safeSnippet)"
+            )
+        }
+        await semanticSearchIndex.upsert(documents)
+
+        let semanticMinimumScore = lexicalMatches.isEmpty ? 0.22 : 0.32
+        let semanticHits = await semanticSearchIndex.search(
+            query: queryText,
+            accountID: backend.account.id,
+            excludedFolderIDs: excludedFolderIDs,
+            limit: max(limit * 2, 20),
+            minimumScore: semanticMinimumScore
+        ).filter { headersByID[$0.id] != nil }
+
+        guard !semanticHits.isEmpty else { return lexicalMatches }
+
+        let fusedIDs = LocalHybridSearchRanker.reciprocalRankFusion(
+            lexicalIDs: lexicalMatches.map(\.id),
+            semanticHits: semanticHits,
+            limit: max(limit + 1, lexicalMatches.count + semanticHits.count)
+        )
+        return fusedIDs.compactMap { headersByID[$0] }
     }
 
     /// Reads one cached message body as sanitized, OTP-redacted plain text without hitting the network.

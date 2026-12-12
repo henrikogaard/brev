@@ -742,6 +742,35 @@ public final class MailboxAgentRunner {
                 }.joined(separator: "\n---\n")
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(payload)))
 
+            case "read_attachment_text":
+                readUntrustedContentInTurn = true
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let explicitMessageID = args["message_id"] as? String
+                let query = args["query"] as? String
+                let messageID = (explicitMessageID?.isEmpty == false ? explicitMessageID : nil)
+                    ?? (query == nil ? activeContext.selectedMessageID : nil)
+                let limit = min(max(1, args["limit"] as? Int ?? 5), 10)
+                let excerpts = try await toolRuntime.readAttachmentText(
+                    accountID: accountID,
+                    messageID: messageID,
+                    query: query,
+                    limit: limit,
+                    scope: scope
+                )
+                let formatted = excerpts.map { item in
+                    let truncationNote = item.truncated ? " [truncated]" : ""
+                    return "[\(item.messageID)] Attachment: \(item.filename)\(truncationNote)\n\(item.excerpt)"
+                }.joined(separator: "\n---\n")
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrusted(
+                        formatted.isEmpty
+                            ? "No locally indexed attachment text matched (attachments are never downloaded automatically)."
+                            : formatted
+                    )
+                ))
+
             case "find_sender_messages":
                 readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
@@ -1660,6 +1689,7 @@ public final class MailboxAgentRunner {
         switch name {
         case "search_messages": String(localized: "Searching local mail…", bundle: .module)
         case "read_message", "read_thread": String(localized: "Reading cached conversation…", bundle: .module)
+        case "read_attachment_text": String(localized: "Reading cached attachment text…", bundle: .module)
         case "find_sender_messages": String(localized: "Checking messages from sender…", bundle: .module)
         case "list_calendar_events", "find_scheduling_conflicts", "find_free_slots":
             String(localized: "Checking calendar…", bundle: .module)
@@ -1696,6 +1726,11 @@ public final class MailboxAgentRunner {
                 name: "read_thread",
                 description: "Read chronological cached messages in a conversation thread.",
                 parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"message_id":{"type":"string"}},"required":["message_id"]}"#
+            ),
+            AIToolDefinition(
+                name: "read_attachment_text",
+                description: "Read locally indexed PDF/document attachment text for a message or search query (cache-only; Trash/Spam excluded; cites filename).",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"message_id":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"}}}"#
             ),
             AIToolDefinition(
                 name: "find_sender_messages",

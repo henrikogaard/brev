@@ -1940,6 +1940,106 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         }
     }
 
+    func indexedAttachmentTexts(
+        accountID: String,
+        messageID: MessageHeader.ID
+    ) -> [LocalIndexedAttachmentText] {
+        lock.withLock {
+            var stmt: OpaquePointer?
+            let sql = """
+                SELECT message_id, folder_id, attachment_id, name, content
+                FROM attachment_search
+                WHERE account_id = ?
+                  AND message_id = ?
+                ORDER BY name COLLATE NOCASE, attachment_id;
+            """
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
+            sqlite3_bind_text(stmt, 2, messageID, -1, Self.transient)
+
+            var results: [LocalIndexedAttachmentText] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let msgPtr = sqlite3_column_text(stmt, 0),
+                      let folderPtr = sqlite3_column_text(stmt, 1),
+                      let attPtr = sqlite3_column_text(stmt, 2),
+                      let namePtr = sqlite3_column_text(stmt, 3),
+                      let contentPtr = sqlite3_column_text(stmt, 4)
+                else { continue }
+                results.append(
+                    LocalIndexedAttachmentText(
+                        messageID: String(cString: msgPtr),
+                        folderID: String(cString: folderPtr),
+                        attachmentID: String(cString: attPtr),
+                        filename: String(cString: namePtr),
+                        text: String(cString: contentPtr)
+                    )
+                )
+            }
+            return results
+        }
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) -> [LocalIndexedAttachmentText] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ftsQueries = Self.ftsQueries(for: trimmed)
+        let boundedLimit = min(max(1, limit), 25)
+        guard !ftsQueries.isEmpty else { return [] }
+
+        return lock.withLock {
+            var results: [LocalIndexedAttachmentText] = []
+            var seenKeys = Set<String>()
+            for ftsQuery in ftsQueries {
+                var stmt: OpaquePointer?
+                let sql = """
+                    SELECT message_id, folder_id, attachment_id, name, content
+                    FROM attachment_search
+                    WHERE attachment_search MATCH ?
+                      AND account_id = ?
+                    ORDER BY name COLLATE NOCASE, message_id, attachment_id
+                    LIMIT ?;
+                """
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+                defer { sqlite3_finalize(stmt) }
+                sqlite3_bind_text(stmt, 1, ftsQuery, -1, Self.transient)
+                sqlite3_bind_text(stmt, 2, accountID, -1, Self.transient)
+                sqlite3_bind_int64(stmt, 3, Int64(boundedLimit * 3))
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    guard let msgPtr = sqlite3_column_text(stmt, 0),
+                          let folderPtr = sqlite3_column_text(stmt, 1),
+                          let attPtr = sqlite3_column_text(stmt, 2),
+                          let namePtr = sqlite3_column_text(stmt, 3),
+                          let contentPtr = sqlite3_column_text(stmt, 4)
+                    else { continue }
+                    let folderID = String(cString: folderPtr)
+                    guard !excludedFolderIDs.contains(folderID) else { continue }
+                    let messageID = String(cString: msgPtr)
+                    let attachmentID = String(cString: attPtr)
+                    let dedupeKey = "\(messageID)|\(attachmentID)"
+                    guard seenKeys.insert(dedupeKey).inserted else { continue }
+                    results.append(
+                        LocalIndexedAttachmentText(
+                            messageID: messageID,
+                            folderID: folderID,
+                            attachmentID: attachmentID,
+                            filename: String(cString: namePtr),
+                            text: String(cString: contentPtr)
+                        )
+                    )
+                    if results.count >= boundedLimit {
+                        return results
+                    }
+                }
+            }
+            return results
+        }
+    }
+
     // MARK: Private helpers
 
     /// Reads `PRAGMA user_version` and brings the schema up to date:

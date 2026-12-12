@@ -668,6 +668,8 @@ public final class LocalMCPBroker {
             return await handleReadMessage(id: id, arguments: arguments, settings: settings, client: client)
         case "read_thread":
             return await handleReadThread(id: id, arguments: arguments, settings: settings, client: client)
+        case "read_attachment_text":
+            return await handleReadAttachmentText(id: id, arguments: arguments, settings: settings, client: client)
         case "list_calendar_events":
             return await handleListCalendarEvents(id: id, arguments: arguments, settings: settings, client: client)
         case "find_scheduling_conflicts":
@@ -1071,6 +1073,110 @@ public final class LocalMCPBroker {
                 outcome: .denied
             )
             return errorResponse(id: id, code: -32004, message: "Thread not found in local cache.")
+        }
+    }
+
+    private func handleReadAttachmentText(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard let accountID = arguments["account_id"] as? String, !accountID.isEmpty else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: "none",
+                parameterSummary: "missing_account_id",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32602, message: "Missing required argument 'account_id'.")
+        }
+        let messageID = arguments["message_id"] as? String
+        let query = arguments["query"] as? String
+        let limit = min(max(1, arguments["limit"] as? Int ?? 5), 10)
+        guard (messageID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            || (query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "missing_message_id_and_query",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32602, message: "Provide either 'message_id' or 'query'.")
+        }
+        guard resolveOptedInBackend(accountID: accountID, settings: settings) != nil else {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: "none",
+                parameterSummary: "account_unavailable",
+                outcome: .blockedAccount
+            )
+            return errorResponse(id: id, code: -32002, message: "Account not found.")
+        }
+        do {
+            let excerpts = try await toolRuntime.readAttachmentText(
+                accountID: accountID,
+                messageID: messageID,
+                query: query,
+                limit: limit,
+                scope: .externalAgent(settings: settings)
+            )
+            guard settingsProvider().isAccountEnabled(accountID) else {
+                recordAudit(
+                    client: client,
+                    toolName: "read_attachment_text",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
+            let serialized: [[String: Any]] = excerpts.map { item in
+                [
+                    "message_id": item.messageID,
+                    "attachment_id": item.attachmentID,
+                    "filename": item.filename,
+                    "excerpt": item.excerpt,
+                    "truncated": item.truncated
+                ]
+            }
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "count=\(serialized.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: [
+                "account_id": accountID,
+                "attachments": serialized
+            ])
+        } catch MailboxToolError.excludedFolder {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "blocked_trash_or_spam",
+                outcome: .denied
+            )
+            return errorResponse(
+                id: id,
+                code: -32602,
+                message: "Reading attachments in Trash or Spam is permanently excluded from MCP."
+            )
+        } catch {
+            recordAudit(
+                client: client,
+                toolName: "read_attachment_text",
+                accountID: accountID,
+                parameterSummary: "attachment_read_error",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32004, message: error.localizedDescription)
         }
     }
 
@@ -2416,6 +2522,21 @@ public final class LocalMCPBroker {
                         "message_id": ["type": "string"]
                     ],
                     "required": ["account_id", "message_id"],
+                    "additionalProperties": false
+                ]
+            ],
+            [
+                "name": "read_attachment_text",
+                "description": "Read locally indexed attachment text for a message or search query (cache-only, OTP-redacted, Trash/Spam excluded).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "account_id": ["type": "string"],
+                        "message_id": ["type": "string"],
+                        "query": ["type": "string"],
+                        "limit": ["type": "integer", "minimum": 1, "maximum": 10]
+                    ],
+                    "required": ["account_id"],
                     "additionalProperties": false
                 ]
             ]

@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Added cache-only Attachment Q&A and offline hybrid on-device semantic search (Slice 8 of the expanded mailbox agent harness):
+  - Extended `LocalAttachmentTextIndexing` (`BrevBackend`), `SQLiteSyncStore` / `InMemorySyncStore` (`BrevSyncEngine`), `IMAPSMTPBackend`, and `GmailAPIBackend` with cache-only attachment text read and search queries (`indexedAttachmentTexts`, `searchIndexedAttachments`), keeping Trash and Spam permanently excluded and never downloading unindexed attachments.
+  - Added `read_attachment_text` across `MailboxToolRuntime`, `MailboxAgentRunner` (wrapped in `<<<UNTRUSTED_EMAIL_CONTENT>>>` with filename citations), and macOS `LocalMCPBroker` (with audit logging, mid-flight consent checks, OTP/link redaction, and a 16 KiB per-attachment cap).
+  - Added offline, zero-network `LocalSemanticSearchIndex` and `LocalHybridSearchRanker` (Reciprocal Rank Fusion, `k = 60`) in `BrevAI` combining locally available Apple `NaturalLanguage` sentence embeddings with deterministic bilingual English/Norwegian concept vectors, wired into `MailboxToolRuntime.searchMessages` while preserving every metadata filter and Trash/Spam exclusion.
+
 - Added smart mailbox and calendar workflows powered by encrypted local memory and cache-only intelligence (Slice 7 of the expanded mailbox agent harness):
   - Added voice-matched Compose/Reply cues (`ComposeVoiceStyleContext`) injecting local `.identityAndStyle` memory facts plus up to 3 OTP-redacted recent Sent samples to the recipient/domain with zero network calls.
   - Added `MeetingPrepBriefBuilder` (linking upcoming meetings to attendee threads, open tasks, and conflicts), multilingual English/Norwegian `CommitmentExtractor` (resolving relative deadlines into 1-click `FollowUpReminder`s), `InvoiceRadar` (ranking payment failures, unpaid invoices, and receipts with extracted amounts and non-destructive filing proposals), and calendar-aware thread "Catch Me Up + Next Step" summary context (`ThreadCalendarSummaryContext`).
