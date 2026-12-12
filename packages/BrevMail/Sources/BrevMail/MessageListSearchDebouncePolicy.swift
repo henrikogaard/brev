@@ -38,17 +38,17 @@ enum MessageListSearchFieldPolicy {
         !isAllAttachments && savedSearchKind != .attachmentSearch
     }
 
-    /// Search placeholder copy for each platform.
-    ///
-    /// Compact iPhone widths truncate the longer desktop example phrase inside
-    /// the floating Liquid Glass search capsule, so iOS uses a concise prompt
-    /// while macOS keeps the wider natural-language hint.
-    static func searchPrompt(platform: MessageListSearchFieldPlatform) -> String {
+    /// Only name the inbox when the query is actually limited to inboxes.
+    static func searchPrompt(platform: MessageListSearchFieldPlatform, searchesInbox: Bool = false) -> String {
         switch platform {
         case .iOS:
             String(localized: "Search mail or ask…", bundle: .module)
         case .macOS:
-            String(localized: "Search, like “from Maya last week”", bundle: .module)
+            if searchesInbox {
+                String(localized: "Search inbox", bundle: .module)
+            } else {
+                String(localized: "Search Mail", bundle: .module)
+            }
         }
     }
 
@@ -66,14 +66,14 @@ enum MessageListSearchFieldPolicy {
         case .macOS:
             // An in-pane `NSSearchField` pinned at the top of the message list
             // column (revealed from the list toolbar's magnifying-glass button
-            // or ⌘F), not `.searchable`. Keeping the field inside the list
+            // or ⌥⌘F). Keeping the field inside the list
             // column places input, scope controls, and results together without
             // crowding the reader toolbar or collapsing when the AI Sidebar opens.
             MessageListSearchFieldConfiguration(
                 placement: .inPaneField,
                 disablesAutocorrection: false,
                 hidesInputAssistant: false,
-                chromeHeight: 32
+                chromeHeight: 40
             )
         }
     }

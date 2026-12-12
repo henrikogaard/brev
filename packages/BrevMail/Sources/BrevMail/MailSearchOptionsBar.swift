@@ -23,6 +23,7 @@ struct MailSearchOptionsBar: View {
     let availableExecutions: [SearchExecution]
     var folderScope: Binding<Bool>?
     var fieldScope: Binding<SearchScope>?
+    var isUnifiedInbox = false
 
     var body: some View {
         controls
@@ -95,7 +96,9 @@ struct MailSearchOptionsBar: View {
             .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
             #endif
         } else {
-            Label(String(localized: "All mailboxes", bundle: .module), systemImage: "tray.2")
+            Label(isUnifiedInbox
+                ? String(localized: "All Inboxes", bundle: .module)
+                : String(localized: "All mailboxes", bundle: .module), systemImage: "tray.2")
                 .searchOptionsTouchTarget()
         }
     }

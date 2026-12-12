@@ -3819,12 +3819,13 @@ public struct BrevMailRootView: View {
             : String(localized: "Search Mail", bundle: .module))
     }
 
-    /// Full-width recessed search field pinned directly at the top of the mail list.
+    /// Full-width search field pinned directly at the top of the mail list.
     /// Hosted in a dedicated leaf view so `$navigation.searchText` keystrokes do not
     /// invalidate `BrevMailRootView`'s three-pane split layout or toolbars.
     private var macListSearchBar: some View {
         MacListSearchBarLeaf(
             navigation: navigation,
+            isInbox: selectedFolder?.role == .inbox,
             isSearchFieldToggledOpen: $isSearchFieldToggledOpen,
             lastEmptySearchAutoCollapseAt: $lastEmptySearchAutoCollapseAt
         )
@@ -10425,8 +10426,8 @@ enum MailRootInlineReplyLayout {
 /// Leaf view hosting the collapsible macOS list search field so keystroke
 /// mutations to `navigation.searchText` stay isolated from `BrevMailRootView`.
 private struct MacListSearchBarLeaf: View {
-    @Environment(\.brevTheme) private var theme
     @Bindable var navigation: MailNavigationState
+    let isInbox: Bool
     @Binding var isSearchFieldToggledOpen: Bool
     @Binding var lastEmptySearchAutoCollapseAt: Date?
     @State private var hasEditedSearch = false
@@ -10435,7 +10436,10 @@ private struct MacListSearchBarLeaf: View {
         let hasActiveQuery = navigation.hasActiveSearch
         MessageListSearchField(
             text: $navigation.searchText,
-            prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS),
+            prompt: MessageListSearchFieldPolicy.searchPrompt(
+                platform: .macOS,
+                searchesInbox: navigation.isUnifiedInboxSelected || (isInbox && !navigation.searchAllMailboxes)
+            ),
             // Programmatic queries (e.g. "Show all from sender") reveal the bar
             // without stealing keyboard focus from the result list unless the
             // user explicitly opened or focused search.
@@ -10460,16 +10464,7 @@ private struct MacListSearchBarLeaf: View {
         )
         .padding(.horizontal, BrevSpacing.md)
         .padding(.top, BrevSpacing.xs)
-        .padding(.bottom, hasActiveQuery ? BrevSpacing.xxs : BrevSpacing.xs)
-        .overlay(alignment: .bottom) {
-            // When a query is active, MailSearchOptionsBar immediately below
-            // draws the shared bottom hairline so input and scope read as one header.
-            if !hasActiveQuery {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
-            }
-        }
+        .padding(.bottom, hasActiveQuery ? BrevSpacing.xxs : BrevSpacing.sm)
     }
 }
 #endif

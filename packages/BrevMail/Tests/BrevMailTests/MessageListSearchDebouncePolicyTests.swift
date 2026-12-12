@@ -102,10 +102,7 @@ struct MessageListSearchDebouncePolicyTests {
     @Test("iOS search uses a concise localized prompt with English and Norwegian nb entries")
     func iOSSearchUsesConciseLocalizedPrompt() throws {
         let iosPrompt = MessageListSearchFieldPolicy.searchPrompt(platform: .iOS)
-        let macPrompt = MessageListSearchFieldPolicy.searchPrompt(platform: .macOS)
         #expect(iosPrompt == "Search mail or ask…")
-        #expect(iosPrompt.count < macPrompt.count)
-        #expect(macPrompt == "Search, like “from Maya last week”")
 
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
         let entry = try #require(strings["Search mail or ask…"] as? [String: Any])
@@ -122,6 +119,17 @@ struct MessageListSearchDebouncePolicyTests {
         #expect(InboxCategoryBarPresentation.height(platform: .macOS) == 34)
     }
 
+    @Test("Inbox search uses a short localized placeholder")
+    func inboxSearchPrompt() throws {
+        let prompt = MessageListSearchFieldPolicy.searchPrompt(platform: .macOS, searchesInbox: true)
+        #expect(prompt == "Search inbox")
+        let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
+        let entry = try #require(strings[prompt] as? [String: Any])
+        let localizations = try #require(entry["localizations"] as? [String: Any])
+        let nb = try #require(localizations["nb"] as? [String: Any])
+        #expect((nb["stringUnit"] as? [String: Any])?["value"] as? String == "Søk i innboks")
+    }
+
     /// The macOS field is a plain item in the message list column's toolbar
     /// section, never `.searchable`, whose window-level `NSSearchToolbarItem`
     /// re-lays out and collapses to a magnifying glass on its own when the AI
@@ -133,11 +141,12 @@ struct MessageListSearchDebouncePolicyTests {
         #expect(configuration.placement == .inPaneField)
         #expect(!configuration.disablesAutocorrection)
         #expect(!configuration.hidesInputAssistant)
-        #expect(configuration.chromeHeight == 32)
+        #expect(configuration.chromeHeight == 40)
+        #expect(MessageListSearchFieldPolicy.searchPrompt(platform: .macOS) == "Search Mail")
     }
 
     /// The macOS search bar sits inside the message list column and opens from
-    /// the list toolbar's magnifying-glass button or ⌘F. It stays open while a
+    /// the list toolbar's magnifying-glass button or ⌥⌘F. It stays open while a
     /// query is active (so clicking a result keeps the field editable above the
     /// results) and collapses on end-editing only when empty.
     @Test("in-pane list search stays open with an active query and collapses when empty")

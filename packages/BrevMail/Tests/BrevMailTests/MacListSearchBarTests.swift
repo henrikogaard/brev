@@ -32,10 +32,10 @@ struct MacListSearchBarTests {
             prompt: "Search",
             onCancel: { cancelCount += 1 }
         )
-        .frame(width: 280, height: 28)
+        .frame(width: 280, height: 40)
 
         let host = NSHostingView(rootView: view)
-        host.frame = NSRect(x: 0, y: 0, width: 280, height: 28)
+        host.frame = NSRect(x: 0, y: 0, width: 280, height: 40)
         let window = NSWindow(
             contentRect: host.frame,
             styleMask: [.titled],
@@ -72,6 +72,38 @@ struct MacListSearchBarTests {
         #expect(cancelCount == 1)
     }
 
+    @Test("Clearing search keeps rows in place until the outside click has been delivered")
+    func outsideClickFinishesBeforeCollapse() async throws {
+        var ended = false
+        let host = NSHostingView(rootView: VStack(spacing: 0) {
+            MessageListSearchField(text: .constant(""), prompt: "Search", onEndEditing: { ended = true })
+            Color.clear.frame(height: 100)
+        }.frame(width: 300))
+        let window = NSWindow(
+            contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 140),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let field = try #require(Self.firstView(of: NSSearchField.self, in: host))
+        let point = CGPoint(x: 120, y: field.convert(field.bounds, to: nil).minY - 40)
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            NSApp.sendEvent(event)
+            if type == .leftMouseDown {
+                #expect(!ended)
+            }
+        }
+        await Self.waitUntil(in: window) { ended }
+        #expect(ended)
+    }
+
     @Test("in-pane search starts visible, collapses on Escape and reopens inside the mail list column")
     func inPaneSearchBarMountsOverMailListColumn() async throws {
         let suiteName = "MacListSearchBar-\(UUID().uuidString)"
@@ -106,6 +138,19 @@ struct MacListSearchBarTests {
 
         let initialField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
         #expect(initialField.stringValue.isEmpty)
+        #expect(initialField.bounds.height == 40)
+        #expect(initialField.toolTip == String(localized: "Search, like “from Maya last week”", bundle: .module))
+        navigation.selectUnifiedInbox()
+        let inbox = String(localized: "Search inbox", bundle: .module)
+        await Self.waitUntil(in: window) {
+            initialField.placeholderAttributedString?.string == inbox
+        }
+        let placeholder = try #require(initialField.placeholderAttributedString)
+        #expect(placeholder.string == inbox)
+        #expect(placeholder.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == initialField.font)
+        let cell = try #require(initialField.cell as? NSSearchFieldCell)
+        let magnifier = try #require(cell.searchButtonCell?.image)
+        #expect(magnifier.size.height >= 18)
         let handled = initialField.delegate?.control?(
             initialField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))
         )

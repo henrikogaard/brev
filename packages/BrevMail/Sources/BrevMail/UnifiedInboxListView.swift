@@ -1582,7 +1582,8 @@ struct UnifiedInboxListView: View {
                 execution: unifiedSearchExecutionSelection,
                 availableExecutions: availableSearchExecutions,
                 folderScope: isCrossAccountFolderSearch ? crossAccountFolderScopeSelection : nil,
-                fieldScope: isCrossAccountFolderSearch ? $navigation.searchFieldScope : nil
+                fieldScope: isCrossAccountFolderSearch ? $navigation.searchFieldScope : nil,
+                isUnifiedInbox: navigation.isUnifiedInboxSelected
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {

@@ -10039,3 +10039,10 @@ buttons, and package-aware localization.
 - Offline setup now skips the disabled password field after discovery and when selecting the Google fallback. The display name field finishes input in a preview and still advances to an editable password in live setup.
 - Xcode 27.2 on iPhone 18 Pro Simulator reproduced the incorrect Next key only in preview. Both keyboard tests passed after the fix, including both capability cases. Passed 89 focused Mail tests on macOS 27.2.1, strict lint, format, iOS snapshot metadata and diff checks.
 - The macOS 26 comparison requires its CI runner. No live sign-in or delivery was needed. No provider, storage, theme or profile-switching changes.
+
+## 2026-12-12 — Agent — PR #446 Mac inbox search
+
+- Matched the inbox field to the approved 40 pt shape, preserved native editing and moved the example query into localized help. Kept the scope and type size consistent across inbox changes. Delay click-away collapse until the row receives the click.
+- Reproduced the undersized field, font change and early collapse before fixing them. On macOS 27.2.1 with Xcode 27.2, 148 focused tests passed, including light and dark snapshots, command routing and row gestures. Strict lint, format and diff checks passed.
+- Checked the Norwegian isolated demo with All Inboxes. Searching returned two matches, clearing restored the list, and clicking the first thread opened that thread. No live mail, full VoiceOver pass or iOS run for this Mac-only edit. The macOS 26 renderer needs CI.
+- The active search controls and nested message menus follow separately. No change to providers, data, permissions or window materials.
