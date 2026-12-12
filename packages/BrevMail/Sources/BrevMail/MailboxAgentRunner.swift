@@ -266,6 +266,7 @@ public final class MailboxAgentRunner {
         activeContext: MailboxAgentActiveContext,
         aiBackend: any AIBackend,
         untrustedContentSeenInConversation: Bool = false,
+        onMemorySaved: (@MainActor (AgentMemoryMutationReceipt) -> Void)? = nil,
         onProgress: (@MainActor (MailboxAgentProgressEvent) -> Void)? = nil
     ) async throws -> MailboxAgentTurnOutcome {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -420,7 +421,8 @@ public final class MailboxAgentRunner {
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
                     savedMemoryEntries: &savedMemoryEntries,
-                    savedMemoryReceipts: &savedMemoryReceipts
+                    savedMemoryReceipts: &savedMemoryReceipts,
+                    onMemorySaved: onMemorySaved
                 )
 
                 func appendDeferredSiblingResults() {
@@ -538,7 +540,8 @@ public final class MailboxAgentRunner {
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
         savedMemoryEntries: inout [AgentMemoryEntry],
-        savedMemoryReceipts: inout [AgentMemoryMutationReceipt]
+        savedMemoryReceipts: inout [AgentMemoryMutationReceipt],
+        onMemorySaved: (@MainActor (AgentMemoryMutationReceipt) -> Void)?
     ) async -> ToolExecutionDisposition {
         let args = call.decodedArguments()
         do {
@@ -763,6 +766,7 @@ public final class MailboxAgentRunner {
                 )
                 savedMemoryEntries.append(receipt.entry)
                 savedMemoryReceipts.append(receipt)
+                onMemorySaved?(receipt)
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,
                     name: call.name,
@@ -974,7 +978,22 @@ public final class MailboxAgentRunner {
 
     private static func parseOptionalOlderThanDays(_ raw: Any?) throws -> Int? {
         guard let raw, !(raw is NSNull) else { return nil }
-        guard let days = raw as? Int, !(raw is Bool) else {
+        if let number = raw as? NSNumber {
+            // Foundation bridges NSNumber(1)/NSNumber(0) to Bool via `as? Bool`;
+            // inspect CoreFoundation type ID so JSON integer `1` succeeds while JSON `true`/`false` fail.
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                throw MailboxToolError.invalidArgument("older_than_days must be a positive integer.")
+            }
+            let value = number.doubleValue
+            guard value.isFinite, floor(value) == value else {
+                throw MailboxToolError.invalidArgument("older_than_days must be a positive integer.")
+            }
+            guard value >= 1, value <= 36500 else {
+                throw MailboxToolError.invalidArgument("older_than_days must be between 1 and 36500.")
+            }
+            return Int(value)
+        }
+        guard let days = raw as? Int else {
             throw MailboxToolError.invalidArgument("older_than_days must be a positive integer.")
         }
         guard days >= 1, days <= 36500 else {
@@ -983,8 +1002,9 @@ public final class MailboxAgentRunner {
         return days
     }
 
-    /// Returns `true` only when the user's message is an explicit, anchored affirmative directive
-    /// to remember or save a fact, rejecting questions, typographic/ASCII negations, and casual preference statements.
+    /// Returns `true` only when the user's message is an explicit, unambiguous, anchored affirmative
+    /// directive to store a memory, rejecting questions, typographic/ASCII negations, casual preference
+    /// statements, and unrelated directives such as "Save that email as a draft".
     static func isExplicitUserMemoryInstruction(_ userText: String) -> Bool {
         let normalized = userText
             .replacingOccurrences(of: "\u{2019}", with: "'")
@@ -1025,10 +1045,14 @@ public final class MailboxAgentRunner {
 
         let anchoredDirectives = [
             "remember that ", "remember: ", "remember:", "remember my ", "remember i ",
-            "save to memory", "save this to memory", "save that ", "store in memory",
+            "remember this preference", "remember this fact", "remember to always ",
+            "save to memory", "save this to memory", "save to my memory", "save in memory",
+            "add to memory", "add this to memory", "add to my memory",
+            "store in memory", "store this in memory", "keep in memory",
+            "update memory", "update my memory",
             "memorize ", "keep in mind that ", "keep in mind: ", "keep in mind:",
-            "note that ", "make a note that ",
-            "husk at ", "husk: ", "husk:", "lagre i minne", "noter at "
+            "husk at ", "husk: ", "husk:", "lagre i minne", "lagre i minnet",
+            "legg til i minne", "legg til i minnet"
         ]
         return anchoredDirectives.contains { body.hasPrefix($0) }
     }
@@ -1443,7 +1467,7 @@ public final class MailboxAgentRunner {
             AIToolDefinition(
                 name: "find_sender_messages",
                 description: "Count and preview all cached messages from a sender email or domain across non-Trash/non-Spam folders.",
-                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"}}}"#
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"},"older_than_days":{"type":"integer","minimum":1,"maximum":36500}}}"#
             ),
             AIToolDefinition(
                 name: "list_calendar_events",
@@ -1468,17 +1492,17 @@ public final class MailboxAgentRunner {
             AIToolDefinition(
                 name: "mark_spam_and_clean",
                 description: "Stage an approval card to move all matched mail from a spam sender to Spam and optionally block the sender.",
-                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"},"also_block_sender":{"type":"boolean"}}}"#
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"},"also_block_sender":{"type":"boolean"},"older_than_days":{"type":"integer","minimum":1,"maximum":36500}}}"#
             ),
             AIToolDefinition(
                 name: "move_to_trash",
                 description: "Stage an approval card to move all matched mail from a sender to Trash (reversible).",
-                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"}}}"#
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"},"older_than_days":{"type":"integer","minimum":1,"maximum":36500}}}"#
             ),
             AIToolDefinition(
                 name: "archive_messages",
                 description: "Stage an approval card to archive all matched mail from a sender (reversible).",
-                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"}}}"#
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"},"older_than_days":{"type":"integer","minimum":1,"maximum":36500}}}"#
             ),
             AIToolDefinition(
                 name: "create_draft",
