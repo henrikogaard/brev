@@ -2786,7 +2786,16 @@ public struct BrevMailRootView: View {
 
         for (sourceID, items) in groupedBySource {
             let owner = backend(for: sourceID)
-            let folders = await (try? owner.folders()) ?? []
+            let folders: [Folder]
+            do {
+                folders = try await owner.folders()
+            } catch {
+                providerFailureCount += items.count
+                if firstProviderError == nil {
+                    firstProviderError = error.localizedDescription
+                }
+                continue
+            }
             let destination: Folder?
             switch action.disposition {
             case .archive:
