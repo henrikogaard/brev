@@ -96,6 +96,7 @@ struct AgentAccessSection: View {
                 masterAccessGroup
                     .id(String(localized: "Local MCP server", bundle: .module))
                 accountScopeGroup
+                optionalReadScopesGroup
                 exposedToolsGroup
                     .id(String(localized: "Exposed tools", bundle: .module))
                 clientSnippetGroup
@@ -168,6 +169,40 @@ struct AgentAccessSection: View {
         }
     }
 
+    private var optionalReadScopesGroup: some View {
+        SettingsGroup(
+            title: String(localized: "Optional read-only scopes", bundle: .module),
+            subtitle: String(
+                localized: "Off by default on this Mac. Brev's built-in Assistant always has local access; enable these only if you want external MCP or ACP agents to read them.",
+                bundle: .module
+            ),
+            symbolName: "slider.horizontal.3"
+        ) {
+            SettingsRowStack(spacing: BrevSpacing.sm) {
+                SettingsToggleRow(
+                    symbolName: "calendar",
+                    title: String(localized: "Allow Calendar & Tasks read access", bundle: .module),
+                    subtitle: String(
+                        localized: "Exposes read-only calendar events, conflict/duplicate checks, free slots, and cached tasks.",
+                        bundle: .module
+                    ),
+                    isOn: calendarAndTasksBinding,
+                    isEnabled: settings.isEnabled
+                )
+                SettingsToggleRow(
+                    symbolName: "brain",
+                    title: String(localized: "Allow Agent Memory read access", bundle: .module),
+                    subtitle: String(
+                        localized: "Exposes read-only user preferences from encrypted Agent Memory. External agents cannot modify memory.",
+                        bundle: .module
+                    ),
+                    isOn: agentMemoryBinding,
+                    isEnabled: settings.isEnabled
+                )
+            }
+        }
+    }
+
     private var exposedToolsGroup: some View {
         SettingsGroup(
             title: String(localized: "Exposed tools", bundle: .module),
@@ -178,7 +213,7 @@ struct AgentAccessSection: View {
             symbolName: "wrench.and.screwdriver"
         ) {
             SettingsRowStack(spacing: BrevSpacing.sm) {
-                ForEach(AgentAccessToolSpec.exposedTools) { tool in
+                ForEach(AgentAccessToolSpec.exposedTools(for: settings)) { tool in
                     HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
                         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                             Text(tool.name)
@@ -386,6 +421,28 @@ struct AgentAccessSection: View {
             get: { settings.enabledAccountIDs.contains(accountID) },
             set: { newValue in
                 settings.setAccount(accountID, enabled: newValue)
+                settings.save(to: settingsStore.defaults)
+                onSettingsChanged(settings)
+            }
+        )
+    }
+
+    private var calendarAndTasksBinding: Binding<Bool> {
+        Binding(
+            get: { settings.allowCalendarAndTasksRead },
+            set: { newValue in
+                settings.allowCalendarAndTasksRead = newValue
+                settings.save(to: settingsStore.defaults)
+                onSettingsChanged(settings)
+            }
+        )
+    }
+
+    private var agentMemoryBinding: Binding<Bool> {
+        Binding(
+            get: { settings.allowAgentMemoryRead },
+            set: { newValue in
+                settings.allowAgentMemoryRead = newValue
                 settings.save(to: settingsStore.defaults)
                 onSettingsChanged(settings)
             }

@@ -12,6 +12,7 @@
 
 import BrevAI
 import BrevBackend
+import BrevSettings
 import Foundation
 #if os(macOS)
 import Darwin
@@ -399,6 +400,29 @@ public actor AgentMemoryStore {
         ).entry
     }
 
+    /// Updates an existing memory entry by `id`, preserving its existing `expiresAt` timestamp.
+    @discardableResult
+    public func updatePreservingExpiry(
+        id: UUID,
+        fact rawFact: String,
+        category: AgentMemoryCategory,
+        isPinned: Bool,
+        now: Date = Date()
+    ) throws -> AgentMemoryEntry {
+        let state = try loadState()
+        guard let existing = state.entries.first(where: { $0.id == id }) else {
+            throw AgentMemoryWriteError.entryNotFound
+        }
+        return try update(
+            id: id,
+            fact: rawFact,
+            category: category,
+            isPinned: isPinned,
+            expiresAt: existing.expiresAt,
+            now: now
+        )
+    }
+
     /// Updates an existing memory entry by `id`.
     @discardableResult
     public func update(
@@ -633,5 +657,82 @@ public actor AgentMemoryStore {
         guard entries.count > maxEntryCount else { return }
         let sorted = entries.sorted(by: sortEntries)
         entries = Array(sorted.prefix(maxEntryCount))
+    }
+
+    /// Creates a decoupled `AgentMemorySettingsController` bridging this encrypted store into Settings UI.
+    public nonisolated func settingsController() -> AgentMemorySettingsController {
+        AgentMemorySettingsController(
+            load: { [self] in
+                await settingsSnapshot()
+            },
+            addFact: { [self] fact, category in
+                _ = try await remember(
+                    fact,
+                    category: Self.memoryCategory(from: category),
+                    provenance: .userExplicit,
+                    readUntrustedContentInTurn: false,
+                    userExplicitlyApproved: true
+                )
+                return await settingsSnapshot()
+            },
+            updateFact: { [self] id, fact, category, pinned in
+                _ = try await updatePreservingExpiry(
+                    id: id,
+                    fact: fact,
+                    category: Self.memoryCategory(from: category),
+                    isPinned: pinned
+                )
+                return await settingsSnapshot()
+            },
+            deleteFact: { [self] id in
+                _ = try await forget(id: id)
+                return await settingsSnapshot()
+            },
+            setPaused: { [self] paused in
+                try await setPaused(paused)
+                return await settingsSnapshot()
+            },
+            clearAll: { [self] in
+                try await clearAll()
+                return await settingsSnapshot()
+            }
+        )
+    }
+
+    private func settingsSnapshot() -> AgentMemorySettingsSnapshot {
+        let paused = (try? isPaused()) ?? false
+        let items = (try? inspectableEntries(includeExpired: false)) ?? []
+        return AgentMemorySettingsSnapshot(
+            isPaused: paused,
+            entries: items.map { entry in
+                AgentMemorySettingsEntry(
+                    id: entry.id,
+                    fact: entry.fact,
+                    category: Self.settingsCategory(from: entry.category),
+                    pinned: entry.isPinned,
+                    updatedAt: entry.updatedAt
+                )
+            }
+        )
+    }
+
+    private static func settingsCategory(from category: AgentMemoryCategory) -> AgentMemorySettingsCategory {
+        switch category {
+        case .identityAndStyle: return .identityAndStyle
+        case .keyPeople: return .keyPeople
+        case .schedulingPreferences: return .schedulingPreferences
+        case .triageAndRules: return .triageAndRules
+        case .activeProjects: return .activeProjects
+        }
+    }
+
+    private static func memoryCategory(from category: AgentMemorySettingsCategory) -> AgentMemoryCategory {
+        switch category {
+        case .identityAndStyle: return .identityAndStyle
+        case .keyPeople: return .keyPeople
+        case .schedulingPreferences: return .schedulingPreferences
+        case .triageAndRules: return .triageAndRules
+        case .activeProjects: return .activeProjects
+        }
     }
 }

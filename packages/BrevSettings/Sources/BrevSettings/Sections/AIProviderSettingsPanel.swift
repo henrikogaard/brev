@@ -18,14 +18,20 @@ import SwiftUI
 
 struct AIProviderSettingsPanel: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.openURL) private var openURL
     @State private var draft = AIProviderSettingsDraft.new(kind: .openAICompatible)
     @State private var baselineDraft: AIProviderSettingsDraft?
     @State private var configurations: [AIProviderConfiguration] = []
     @State private var selectedProviderID: AIProviderID?
     @State private var installedLocalModelIDs: Set<String> = []
     @State private var hasLoaded = false
+    @State private var isChoosingProviderPreset = false
     @State private var isEditingProvider = false
     @State private var isWorking = false
+    @State private var isLoadingModels = false
+    @State private var discoveredModels: [AIProviderDiscoveredModel] = []
+    @State private var modelDiscoveryGeneration: UInt64 = 0
+    @State private var activeDiscoveryBinding: AIProviderSettingsDraft.ModelDiscoveryBinding?
     @State private var statusMessage: ProviderStatusMessage?
     #if os(macOS)
     @State private var isProviderOptionsExpanded = false
@@ -157,12 +163,78 @@ struct AIProviderSettingsPanel: View {
 
     @ViewBuilder
     private var providerContent: some View {
-        if configurations.isEmpty && !isEditingProvider {
+        if isChoosingProviderPreset {
+            providerCategoryChooser
+        } else if configurations.isEmpty && !isEditingProvider {
             providerSetup
         } else if isEditingProvider {
             providerEditor
         } else {
             configuredProviderOverview
+        }
+    }
+
+    private var providerCategoryChooser: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            HStack {
+                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    Text("Choose how to connect AI", bundle: .module)
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                    Text(
+                        "Pick a preset to pre-fill its endpoint and model, or connect with one-click OAuth sign-in.",
+                        bundle: .module
+                    )
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+                }
+                Spacer(minLength: BrevSpacing.sm)
+                SettingsButton(String(localized: "Back", bundle: .module), style: .secondary) {
+                    isChoosingProviderPreset = false
+                }
+            }
+
+            ForEach(AIProviderSetupCategory.allCases) { category in
+                let kinds = category.providerKinds.filter { $0 != .appleIntelligence }
+                if !kinds.isEmpty {
+                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                        Text(category.settingsTitle)
+                            .brevFont(.subheadline)
+                            .foregroundStyle(theme.textPrimary.color)
+                        Text(category.settingsSubtitle)
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.textSecondary.color)
+
+                        VStack(spacing: BrevSpacing.xs) {
+                            ForEach(kinds, id: \.self) { kind in
+                                Button {
+                                    beginEditingNewPreset(kind)
+                                } label: {
+                                    HStack(alignment: .center, spacing: BrevSpacing.sm) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(kind.settingsTitle)
+                                                .brevFont(.body)
+                                                .foregroundStyle(theme.textPrimary.color)
+                                            Text(kind.settingsSubtitle)
+                                                .brevFont(.caption)
+                                                .foregroundStyle(theme.textSecondary.color)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        Spacer(minLength: BrevSpacing.sm)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundStyle(theme.textSecondary.color)
+                                    }
+                                    .padding(BrevSpacing.sm)
+                                    .background(theme.bgSecondary.color)
+                                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -286,7 +358,7 @@ struct AIProviderSettingsPanel: View {
             if !draft.kind.isOnDevice {
                 providerTextField(
                     title: String(localized: "Endpoint URL", bundle: .module),
-                    text: $draft.endpointURLString,
+                    text: endpointURLBinding,
                     prompt: draft.kind.defaultEndpointString
                 )
                 #if os(iOS)
@@ -294,14 +366,43 @@ struct AIProviderSettingsPanel: View {
                 .keyboardType(.URL)
                 #endif
 
-                providerTextField(
-                    title: String(localized: "Model ID", bundle: .module),
-                    text: $draft.modelID,
-                    prompt: draft.kind.defaultModelID.isEmpty ? "model-name" : draft.kind.defaultModelID
-                )
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    providerTextField(
+                        title: String(localized: "Model ID", bundle: .module),
+                        text: $draft.modelID,
+                        prompt: draft.kind.defaultModelID.isEmpty ? "model-name" : draft.kind.defaultModelID
+                    )
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+
+                    if draft.kind.supportsModelDiscovery {
+                        HStack(spacing: BrevSpacing.sm) {
+                            SettingsButton(
+                                isLoadingModels
+                                    ? String(localized: "Loading models…", bundle: .module)
+                                    : String(localized: "Load models", bundle: .module),
+                                style: .secondary
+                            ) {
+                                Task { await loadAvailableModels() }
+                            }
+                            .disabled(isWorking || isLoadingModels)
+
+                            if !discoveredModels.isEmpty {
+                                Picker(
+                                    String(localized: "Available models", bundle: .module),
+                                    selection: $draft.modelID
+                                ) {
+                                    ForEach(discoveredModels) { model in
+                                        Text(model.displayName).tag(model.id)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                            }
+                        }
+                    }
+                }
             } else if draft.kind == .onDeviceDownloadedModel {
                 SettingsPickerRow(
                     symbolName: "arrow.down.circle",
@@ -331,14 +432,24 @@ struct AIProviderSettingsPanel: View {
                 )
             }
 
-            if draft.requiresAPIKey {
+            if draft.kind.supportsOAuthSignIn {
+                oauthSignInSection
+            }
+
+            if draft.requiresAPIKey, draft.kind != .chatGPTOAuth {
                 apiKeyField
-            } else {
+            } else if !draft.requiresAPIKey {
                 SettingsInfoCallout(
                     symbolName: "key.slash",
                     message: draft.apiKeyStatusText,
                     tone: .success
                 )
+            }
+
+            if let consoleURL = draft.kind.consoleURL {
+                SettingsButton(String(localized: "Open provider console…", bundle: .module), style: .secondary) {
+                    openURL(consoleURL)
+                }
             }
 
             SettingsInfoCallout(
@@ -456,8 +567,56 @@ struct AIProviderSettingsPanel: View {
             return [.appleIntelligence]
         case .onDeviceDownloadedModel:
             return [.onDeviceDownloadedModel]
-        case .openAICompatible, .ollamaLocal, .customOpenAICompatible:
+        case .openRouter, .openCode, .chatGPTOAuth, .anthropic, .openAIResponses,
+             .openAICompatible, .mistral, .gemini, .ollamaLocal, .lmStudio,
+             .openCodeLocalServer, .customOpenAICompatible:
             return AIProviderKind.allCases.filter { !$0.isOnDevice }
+        }
+    }
+
+    @ViewBuilder
+    private var oauthSignInSection: some View {
+        switch draft.kind {
+        case .openRouter:
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                SettingsButton(
+                    String(localized: "Sign in with OpenRouter", bundle: .module),
+                    style: .primary
+                ) {
+                    Task { await signInWithOpenRouter() }
+                }
+                .disabled(isWorking)
+                Text(
+                    "Opens OpenRouter in a secure sign-in sheet and saves a user-scoped key directly into Keychain.",
+                    bundle: .module
+                )
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+            }
+        case .chatGPTOAuth:
+            let oauthConfig = ChatGPTOAuthConfiguration.fromBundle()
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                SettingsButton(
+                    String(localized: "Sign in with ChatGPT", bundle: .module),
+                    style: .primary
+                ) {
+                    Task { await signInWithChatGPT() }
+                }
+                .disabled(isWorking || !oauthConfig.isConfigured)
+                Text(draft.apiKeyStatusText)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                if !oauthConfig.isConfigured,
+                   let message = ChatGPTOAuthFlowError.missingClientID.errorDescription {
+                    SettingsInfoCallout(
+                        symbolName: "info.circle",
+                        message: message,
+                        tone: .info
+                    )
+                }
+            }
+        default:
+            EmptyView()
         }
     }
 
@@ -466,7 +625,30 @@ struct AIProviderSettingsPanel: View {
             get: { draft.kind },
             set: { newValue in
                 draft.applyPreset(newValue)
+                invalidateDiscoveredModels()
                 statusMessage = nil
+            }
+        )
+    }
+
+    private var endpointURLBinding: Binding<String> {
+        Binding(
+            get: { draft.endpointURLString },
+            set: { newValue in
+                let previousBinding = draft.modelDiscoveryBinding()
+                draft.updateEndpointURLString(newValue)
+                if draft.modelDiscoveryBinding() != previousBinding {
+                    invalidateDiscoveredModels()
+                }
+            }
+        )
+    }
+
+    private var pendingAPIKeyBinding: Binding<String> {
+        Binding(
+            get: { draft.pendingAPIKey },
+            set: { newValue in
+                draft.setPendingAPIKey(newValue)
             }
         )
     }
@@ -476,7 +658,7 @@ struct AIProviderSettingsPanel: View {
             Text("API key", bundle: .module)
                 .brevFont(.subheadline)
                 .foregroundStyle(theme.textPrimary.color)
-            SecureField(draft.redactedKeyPresentation, text: $draft.pendingAPIKey)
+            SecureField(draft.redactedKeyPresentation, text: pendingAPIKeyBinding)
                 .textFieldStyle(.roundedBorder)
             Text(draft.apiKeyStatusText)
                 .brevFont(.caption)
@@ -628,13 +810,214 @@ struct AIProviderSettingsPanel: View {
         hasLoaded = true
     }
 
+    private func invalidateDiscoveredModels() {
+        modelDiscoveryGeneration &+= 1
+        discoveredModels = []
+        activeDiscoveryBinding = nil
+        isLoadingModels = false
+    }
+
     private func beginAddingProvider() {
         selectedProviderID = nil
-        let newDraft = AIProviderSettingsDraft.new(kind: .openAICompatible)
+        invalidateDiscoveredModels()
+        statusMessage = nil
+        isChoosingProviderPreset = true
+        isEditingProvider = false
+    }
+
+    private func beginEditingNewPreset(_ kind: AIProviderKind) {
+        selectedProviderID = nil
+        invalidateDiscoveredModels()
+        let newDraft = AIProviderSettingsDraft.new(kind: kind)
         draft = newDraft
         baselineDraft = newDraft
         statusMessage = nil
+        isChoosingProviderPreset = false
         isEditingProvider = true
+    }
+
+    @MainActor
+    private func signInWithOpenRouter() async {
+        guard isEditingProvider,
+              let binding = draft.oauthInitiationBinding(for: .openRouter)
+        else {
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    localized: "OpenRouter sign-in requires the official OpenRouter endpoint (https://openrouter.ai).",
+                    bundle: .module
+                ),
+                tone: .warning
+            )
+            return
+        }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let flow = OpenRouterOAuthFlow()
+            let apiKey = try await flow.signIn()
+            guard isEditingProvider, draft.applyOAuthCredential(apiKey, matching: binding) else {
+                statusMessage = ProviderStatusMessage(
+                    message: String(
+                        localized: "Provider settings changed while signing in. The returned OpenRouter key was discarded — retry sign-in for this provider.",
+                        bundle: .module
+                    ),
+                    tone: .warning
+                )
+                return
+            }
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    localized: "Signed in with OpenRouter. Click Save provider to store the key in Keychain and enable it.",
+                    bundle: .module
+                ),
+                tone: .success
+            )
+        } catch OpenRouterOAuthFlowError.userCancelled {
+            statusMessage = nil
+        } catch {
+            statusMessage = ProviderStatusMessage(
+                message: safeErrorMessage(error),
+                tone: .warning
+            )
+        }
+    }
+
+    @MainActor
+    private func signInWithChatGPT() async {
+        guard isEditingProvider,
+              let binding = draft.oauthInitiationBinding(for: .chatGPTOAuth)
+        else {
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    localized: "ChatGPT sign-in requires the official OpenAI endpoint (https://api.openai.com).",
+                    bundle: .module
+                ),
+                tone: .warning
+            )
+            return
+        }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let flow = ChatGPTOAuthFlow()
+            let bundle = try await flow.signIn()
+            let encoded = try bundle.encodeStoredSecret()
+            guard isEditingProvider, draft.applyOAuthCredential(encoded, matching: binding) else {
+                statusMessage = ProviderStatusMessage(
+                    message: String(
+                        localized: "Provider settings changed while signing in. The returned ChatGPT session was discarded — retry sign-in for this provider.",
+                        bundle: .module
+                    ),
+                    tone: .warning
+                )
+                return
+            }
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    localized: "Signed in with ChatGPT. Click Save provider to store the session in Keychain on this device.",
+                    bundle: .module
+                ),
+                tone: .success
+            )
+        } catch ChatGPTOAuthFlowError.userCancelled {
+            statusMessage = nil
+        } catch {
+            statusMessage = ProviderStatusMessage(
+                message: safeErrorMessage(error),
+                tone: .warning
+            )
+        }
+    }
+
+    @MainActor
+    private func loadAvailableModels() async {
+        guard isEditingProvider,
+              let discoveryBinding = draft.modelDiscoveryBinding(),
+              let endpointURL = URL(string: draft.endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines))
+        else {
+            statusMessage = ProviderStatusMessage(
+                message: AIProviderModelDiscoveryError.invalidEndpoint.errorDescription ?? "",
+                tone: .warning
+            )
+            return
+        }
+        let initiatingKind = draft.kind
+        let initiatingProviderID = draft.id
+        let pending = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usePendingKey = draft.canUsePendingAPIKey
+        let useSavedKey = draft.canUseSavedAPIKey
+
+        modelDiscoveryGeneration &+= 1
+        let requestGeneration = modelDiscoveryGeneration
+        activeDiscoveryBinding = discoveryBinding
+        isLoadingModels = true
+        defer {
+            if modelDiscoveryGeneration == requestGeneration {
+                isLoadingModels = false
+            }
+        }
+        do {
+            let apiKey: String?
+            if usePendingKey {
+                if initiatingKind == .chatGPTOAuth,
+                   let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(pending) {
+                    apiKey = bundle.accessToken
+                } else {
+                    apiKey = pending
+                }
+            } else if useSavedKey {
+                if initiatingKind == .chatGPTOAuth {
+                    apiKey = try await ChatGPTOAuthTokenCoordinator.shared.validAccessToken(
+                        providerID: initiatingProviderID,
+                        secretStore: secretStore
+                    )
+                } else {
+                    apiKey = try? await secretStore.apiKey(for: initiatingProviderID)
+                }
+            } else {
+                apiKey = nil
+            }
+            guard isEditingProvider,
+                  modelDiscoveryGeneration == requestGeneration,
+                  draft.matchesModelDiscoveryBinding(discoveryBinding)
+            else {
+                return
+            }
+            let models = try await AIProviderModelDiscovery.fetchModels(
+                kind: initiatingKind,
+                baseURL: endpointURL,
+                apiKey: apiKey
+            )
+            guard isEditingProvider,
+                  modelDiscoveryGeneration == requestGeneration,
+                  draft.matchesModelDiscoveryBinding(discoveryBinding)
+            else {
+                return
+            }
+            discoveredModels = models
+            if draft.modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let first = models.first {
+                draft.modelID = first.id
+            }
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    format: String(localized: "Loaded %lld models from provider.", bundle: .module),
+                    Int64(models.count)
+                ),
+                tone: .success
+            )
+        } catch {
+            guard isEditingProvider,
+                  modelDiscoveryGeneration == requestGeneration,
+                  draft.matchesModelDiscoveryBinding(discoveryBinding)
+            else {
+                return
+            }
+            statusMessage = ProviderStatusMessage(
+                message: safeErrorMessage(error),
+                tone: .warning
+            )
+        }
     }
 
     @MainActor
@@ -644,7 +1027,9 @@ struct AIProviderSettingsPanel: View {
             configuredProviderIDs: configurations.map(\.id)
         )
         await loadSelectedDraft()
+        invalidateDiscoveredModels()
         statusMessage = nil
+        isChoosingProviderPreset = false
         isEditingProvider = false
     }
 
@@ -652,12 +1037,14 @@ struct AIProviderSettingsPanel: View {
     private func selectProvider(_ providerID: AIProviderID?) async {
         guard hasLoaded, providerID != nil else { return }
         selectedProviderID = providerID
+        invalidateDiscoveredModels()
         await loadSelectedDraft()
         statusMessage = nil
     }
 
     @MainActor
     private func loadSelectedDraft() async {
+        invalidateDiscoveredModels()
         let loaded = await AIProviderSettingsPersistence.loadDraft(
             providerID: selectedProviderID,
             settingsStore: settingsStore,
@@ -691,9 +1078,13 @@ struct AIProviderSettingsPanel: View {
         selectedProviderID = outcome.selectedProviderID
         if outcome.shouldExitEditing {
             isEditingProvider = false
+            invalidateDiscoveredModels()
         }
         if let rebasedDraft = outcome.rebasedDraft {
             draft = rebasedDraft
+            if let activeDiscoveryBinding, !rebasedDraft.matchesModelDiscoveryBinding(activeDiscoveryBinding) {
+                invalidateDiscoveredModels()
+            }
         }
         if let updatedBaselineDraft = outcome.updatedBaselineDraft {
             baselineDraft = updatedBaselineDraft
@@ -771,7 +1162,7 @@ struct AIProviderSettingsPanel: View {
                 secretStore: secretStore
             )
             let hasSavedKey = saved.requiresAPIKey
-                && (draft.hasSavedAPIKey || !draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                && (draft.canUseSavedAPIKey || !draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             let savedDraft = AIProviderSettingsDraft(
                 configuration: saved,
                 hasSavedAPIKey: hasSavedKey
@@ -948,21 +1339,32 @@ enum AIProviderEditorPresentation {
         latest: AIProviderSettingsDraft
     ) -> AIProviderSettingsDraft {
         guard let baseline else { return current }
+        let mergedKind = current.kind != baseline.kind ? current.kind : latest.kind
+        let mergedEndpoint = current.endpointURLString != baseline.endpointURLString
+            ? current.endpointURLString
+            : latest.endpointURLString
+        let mergedOrigin = AIProviderSettingsDraft.normalizedOrigin(from: mergedEndpoint)
+        let pendingStillMatches = !current.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && current.pendingCredentialKind == mergedKind
+            && current.pendingCredentialOrigin != nil
+            && current.pendingCredentialOrigin == mergedOrigin
         return AIProviderSettingsDraft(
             id: latest.id,
-            kind: current.kind != baseline.kind ? current.kind : latest.kind,
+            kind: mergedKind,
             displayName: current.displayName != baseline.displayName ? current.displayName : latest.displayName,
-            endpointURLString: current.endpointURLString != baseline.endpointURLString
-                ? current.endpointURLString
-                : latest.endpointURLString,
+            endpointURLString: mergedEndpoint,
             modelID: current.modelID != baseline.modelID ? current.modelID : latest.modelID,
             isEnabled: current.isEnabled != baseline.isEnabled ? current.isEnabled : latest.isEnabled,
             isDefault: current.isDefault != baseline.isDefault ? current.isDefault : latest.isDefault,
             assignedAccountID: current.assignedAccountID != baseline.assignedAccountID
                 ? current.assignedAccountID
                 : latest.assignedAccountID,
-            pendingAPIKey: current.pendingAPIKey,
-            hasSavedAPIKey: current.hasSavedAPIKey
+            pendingAPIKey: pendingStillMatches ? current.pendingAPIKey : "",
+            pendingCredentialKind: pendingStillMatches ? current.pendingCredentialKind : nil,
+            pendingCredentialOrigin: pendingStillMatches ? current.pendingCredentialOrigin : nil,
+            hasSavedAPIKey: current.hasSavedAPIKey,
+            savedCredentialKind: latest.savedCredentialKind ?? current.savedCredentialKind,
+            savedCredentialOrigin: latest.savedCredentialOrigin ?? current.savedCredentialOrigin
         )
     }
 }

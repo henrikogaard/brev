@@ -25,11 +25,29 @@ public struct AIProviderID: RawRepresentable, Codable, Hashable, Sendable {
     }
 }
 
+/// Goal-oriented setup categories presented in the Settings provider picker.
+public enum AIProviderSetupCategory: String, CaseIterable, Sendable, Identifiable {
+    case onDevice
+    case subscriptionsAndSignIn
+    case apiKeysAndLocalServers
+
+    public var id: String { rawValue }
+}
+
 public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
     case appleIntelligence
     case onDeviceDownloadedModel
+    case openRouter
+    case openCode
+    case chatGPTOAuth
+    case anthropic
+    case openAIResponses
     case openAICompatible
+    case mistral
+    case gemini
     case ollamaLocal
+    case lmStudio
+    case openCodeLocalServer
     case customOpenAICompatible
 
     /// Whether this provider runs strictly on-device with zero network egress during inference (#304).
@@ -37,16 +55,139 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         self == .appleIntelligence || self == .onDeviceDownloadedModel
     }
 
-    var defaultDisplayName: String {
+    /// Whether this provider targets a user-run local HTTP server on loopback by default.
+    public var isLocalServer: Bool {
+        self == .ollamaLocal || self == .lmStudio || self == .openCodeLocalServer
+    }
+
+    /// Whether this provider offers an interactive browser OAuth PKCE sign-in button in Settings.
+    public var supportsOAuthSignIn: Bool {
+        self == .openRouter || self == .chatGPTOAuth
+    }
+
+    /// Whether Brev can query a provider's `/models` endpoint on explicit user button press.
+    public var supportsModelDiscovery: Bool {
+        !isOnDevice
+    }
+
+    /// Setup category used to group providers cleanly in the goal-first Settings picker.
+    public var setupCategory: AIProviderSetupCategory {
+        switch self {
+        case .appleIntelligence, .onDeviceDownloadedModel:
+            return .onDevice
+        case .openRouter, .openCode, .chatGPTOAuth:
+            return .subscriptionsAndSignIn
+        case .anthropic, .openAIResponses, .openAICompatible, .mistral, .gemini,
+             .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+            return .apiKeysAndLocalServers
+        }
+    }
+
+    /// Default HTTPS/HTTP base URL string for this preset (empty for custom endpoints).
+    public var defaultEndpointURLString: String {
+        switch self {
+        case .appleIntelligence:
+            return AIProviderConfiguration.appleIntelligenceEndpointURL.absoluteString
+        case .onDeviceDownloadedModel:
+            return AIProviderConfiguration.onDeviceDownloadedModelEndpointURL.absoluteString
+        case .openRouter:
+            return "https://openrouter.ai/api/v1"
+        case .openCode:
+            return "https://opencode.ai/zen/v1"
+        case .chatGPTOAuth, .openAIResponses, .openAICompatible:
+            return "https://api.openai.com/v1"
+        case .anthropic:
+            return "https://api.anthropic.com/v1"
+        case .mistral:
+            return "https://api.mistral.ai/v1"
+        case .gemini:
+            return "https://generativelanguage.googleapis.com/v1beta"
+        case .ollamaLocal:
+            return "http://localhost:11434/v1"
+        case .lmStudio:
+            return "http://localhost:1234/v1"
+        case .openCodeLocalServer:
+            return "http://127.0.0.1:4096/v1"
+        case .customOpenAICompatible:
+            return ""
+        }
+    }
+
+    /// Suggested default model identifier for this preset.
+    public var defaultModelID: String {
+        switch self {
+        case .appleIntelligence:
+            return "system-default"
+        case .onDeviceDownloadedModel:
+            return LocalModelCatalog.defaultModelID
+        case .openRouter:
+            return "anthropic/claude-sonnet-4.5"
+        case .openCode:
+            return "opencode/big-pickle"
+        case .chatGPTOAuth, .openAIResponses:
+            return "gpt-5-mini"
+        case .openAICompatible:
+            return "gpt-4.1-mini"
+        case .anthropic:
+            return "claude-sonnet-4-5"
+        case .mistral:
+            return "mistral-large-latest"
+        case .gemini:
+            return "gemini-2.5-flash"
+        case .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+            return ""
+        }
+    }
+
+    /// Optional web console URL where the user can manage keys or subscriptions directly with the provider.
+    public var consoleURL: URL? {
+        switch self {
+        case .openCode:
+            return URL(string: "https://opencode.ai/auth")
+        case .openRouter:
+            return URL(string: "https://openrouter.ai/keys")
+        case .anthropic:
+            return URL(string: "https://console.anthropic.com/settings/keys")
+        case .openAIResponses, .openAICompatible:
+            return URL(string: "https://platform.openai.com/api-keys")
+        case .mistral:
+            return URL(string: "https://console.mistral.ai/api-keys")
+        case .gemini:
+            return URL(string: "https://aistudio.google.com/apikey")
+        case .appleIntelligence, .onDeviceDownloadedModel, .chatGPTOAuth,
+             .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+            return nil
+        }
+    }
+
+    public var defaultDisplayName: String {
         switch self {
         case .appleIntelligence:
             return OnDeviceAIPlatformLabel.appleIntelligenceDisplayName
         case .onDeviceDownloadedModel:
             return OnDeviceAIPlatformLabel.downloadedModelDisplayName
+        case .openRouter:
+            return "OpenRouter"
+        case .openCode:
+            return "OpenCode"
+        case .chatGPTOAuth:
+            return "ChatGPT"
+        case .anthropic:
+            return "Anthropic"
+        case .openAIResponses:
+            return "OpenAI (Responses)"
         case .openAICompatible:
             return "OpenAI"
+        case .mistral:
+            return "Mistral"
+        case .gemini:
+            return "Google Gemini"
         case .ollamaLocal:
             return "Ollama"
+        case .lmStudio:
+            return "LM Studio"
+        case .openCodeLocalServer:
+            return "OpenCode Server"
         case .customOpenAICompatible:
             return "Custom endpoint"
         }
@@ -158,7 +299,7 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
     }
 
     public var requiresAPIKey: Bool {
-        kind != .ollamaLocal && !kind.isOnDevice
+        !kind.isLocalServer && !kind.isOnDevice
     }
 
     public var transparencyLabel: String {
@@ -188,12 +329,24 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
         displayName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var isHTTPEndpoint: Bool {
-        guard let scheme = endpointURL.scheme?.lowercased(),
-              ["http", "https"].contains(scheme),
-              endpointURL.host != nil
+    /// Returns `true` when `url` uses HTTPS (for any remote host) or HTTP strictly on loopback
+    /// (`localhost`, `127.0.0.1`, `::1`), enforcing the documented transport policy consistently.
+    public static func isAllowedEndpointURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              !host.isEmpty
         else { return false }
-        return true
+        if scheme == "https" {
+            return true
+        }
+        if scheme == "http" {
+            return host == "localhost" || host == "127.0.0.1" || host == "::1"
+        }
+        return false
+    }
+
+    private var isHTTPEndpoint: Bool {
+        Self.isAllowedEndpointURL(endpointURL)
     }
 }
 

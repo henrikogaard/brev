@@ -187,7 +187,13 @@ struct BrevApp: App {
                         agentMemoryStore: session.agentMemoryStore,
                         calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
                         proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
-                        mailboxToolRuntime: session.mailboxToolRuntime
+                        mailboxToolRuntime: session.mailboxToolRuntime,
+                        availableAIProviders: session.availableAIProviders,
+                        onSelectAIProvider: { providerID, accountID in
+                            Task {
+                                await session.selectActiveAIProvider(providerID, forAccountID: accountID)
+                            }
+                        }
                     )
                     .frame(minWidth: 960, minHeight: 600)
                     .environment(\.openURL, browserOpenURLAction)
@@ -511,6 +517,7 @@ struct BrevApp: App {
                 onAIProviderConfigurationChanged: {
                     await session.reloadConfiguredAIBackends()
                 },
+                agentMemoryController: session.agentMemoryStore.settingsController(),
                 onSignInCodeConsentChanged: { accountID in
                     session.cancelSignInCodeArrival(accountID: accountID)
                 },

@@ -88,6 +88,12 @@ public enum BrevConstants {
         oauthEnvironmentValue("BREV_MICROSOFT_OAUTH_CLIENT_ID") ?? ""
     }
 
+    /// Official OpenAI ("Sign in with ChatGPT") OAuth 2.0 + PKCE client ID (`oaiapp_*`).
+    /// Empty by default until provisioned; when unset, ChatGPT OAuth fails closed.
+    public static var openAIOAuthClientID: String {
+        oauthEnvironmentValue("BREV_OPENAI_OAUTH_CLIENT_ID") ?? ""
+    }
+
     /// Google API (developer) key for the Google Picker (#14). The
     /// picker needs a key from the same Google Cloud project as the
     /// OAuth client; empty keeps Drive actions hidden behind the

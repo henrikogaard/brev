@@ -22,6 +22,7 @@ public actor OpenAIResponsesBackend: AIBackend {
 
     private let baseURL: URL
     private let apiKey: String?
+    private let tokenProvider: (@Sendable () async throws -> String?)?
     private let modelID: String
     private let urlSession: URLSession
 
@@ -31,9 +32,10 @@ public actor OpenAIResponsesBackend: AIBackend {
         transparencyLabel: String? = nil,
         baseURL: URL = URL(string: "https://api.openai.com/v1")!,
         apiKey: String?,
+        tokenProvider: (@Sendable () async throws -> String?)? = nil,
         modelID: String = "gpt-5",
         profileID: String? = nil,
-        urlSession: URLSession = .shared
+        urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "openai-responses-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
@@ -41,6 +43,7 @@ public actor OpenAIResponsesBackend: AIBackend {
         self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
         self.baseURL = baseURL
         self.apiKey = apiKey
+        self.tokenProvider = tokenProvider
         self.modelID = modelID
         self.urlSession = urlSession
     }
@@ -111,8 +114,13 @@ public actor OpenAIResponsesBackend: AIBackend {
         httpRequest.httpMethod = "POST"
         httpRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         httpRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        if let apiKey, !apiKey.isEmpty {
-            httpRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        let resolvedToken: String? = if let tokenProvider {
+            try await tokenProvider()
+        } else {
+            apiKey
+        }
+        if let resolvedToken, !resolvedToken.isEmpty {
+            httpRequest.setValue("Bearer \(resolvedToken)", forHTTPHeaderField: "Authorization")
         }
 
         var instructionsParts = [AISafetyPolicy.untrustedMailSystemInstruction]
@@ -166,6 +174,9 @@ public actor OpenAIResponsesBackend: AIBackend {
             }
         }
 
+        guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
+            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+        }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         do {

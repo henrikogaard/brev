@@ -547,11 +547,172 @@ struct AIProviderSettingsTests {
         #expect(openDraft.isEnabled == true)
     }
 
+    @Test(
+        "Switching hosted presets or changing endpoint origin invalidates saved credential reuse and requires fresh credentials"
+    )
+    func switchingHostedPresetOrOriginRequiresFreshCredentials() async throws {
+        let defaults = try Self.makeDefaults()
+        let store = SettingsPersistenceStore(defaults: defaults)
+        let secrets = InMemoryProviderSecretStore()
+
+        var openRouter = AIProviderSettingsDraft.new(kind: .openRouter)
+        openRouter.pendingAPIKey = "sk-or-secret"
+        openRouter.isEnabled = true
+        let saved = try await AIProviderSettingsPersistence.save(openRouter, settingsStore: store, secretStore: secrets)
+
+        var loaded = await AIProviderSettingsPersistence.loadDraft(
+            providerID: saved.id,
+            settingsStore: store,
+            secretStore: secrets
+        )
+        #expect(loaded.canUseSavedAPIKey == true)
+
+        // Switching to a different hosted preset must immediately drop saved credential eligibility.
+        var switchedPreset = loaded
+        switchedPreset.applyPreset(.anthropic)
+        #expect(switchedPreset.hasSavedAPIKey == false)
+        #expect(switchedPreset.canUseSavedAPIKey == false)
+        await #expect(throws: AIProviderSettingsError.self) {
+            _ = try await AIProviderSettingsPersistence.save(switchedPreset, settingsStore: store, secretStore: secrets)
+        }
+
+        // Changing endpoint origin on the same preset must also invalidate saved credential reuse.
+        var changedOrigin = loaded
+        changedOrigin.endpointURLString = "https://attacker.example/v1"
+        #expect(changedOrigin.canUseSavedAPIKey == false)
+        await #expect(throws: AIProviderSettingsError.self) {
+            _ = try await AIProviderSettingsPersistence.save(changedOrigin, settingsStore: store, secretStore: secrets)
+        }
+
+        // Editing model ID on the SAME provider & origin preserves saved credential cleanly.
+        loaded.modelID = "openai/gpt-4o-mini"
+        #expect(loaded.canUseSavedAPIKey == true)
+        let updated = try await AIProviderSettingsPersistence.save(loaded, settingsStore: store, secretStore: secrets)
+        #expect(updated.modelID == "openai/gpt-4o-mini")
+        #expect(await secrets.apiKeyValue(for: saved.id) == "sk-or-secret")
+
+        // Three-way external refresh rebase while the user edited the endpoint origin must preserve
+        // the persisted credential's real origin so `canUseSavedAPIKey` stays false.
+        var editedOrigin = loaded
+        editedOrigin.endpointURLString = "https://attacker.example/v1"
+        var refreshedConfig = updated
+        refreshedConfig.displayName = "OpenRouter Updated"
+        let refreshOutcome = AIProviderEditorPresentation.stateAfterExternalRefresh(
+            isEditingProvider: true,
+            selectedProviderID: saved.id,
+            currentDraft: editedOrigin,
+            baselineDraft: loaded,
+            updatedConfigurations: [refreshedConfig]
+        )
+        let rebasedDraft = try #require(refreshOutcome.rebasedDraft)
+        #expect(rebasedDraft.endpointURLString == "https://attacker.example/v1")
+        #expect(rebasedDraft.canUseSavedAPIKey == false)
+
+        // Failed Keychain write on credential replacement must leave stored configuration untouched
+        // so the previous secret is never associated with the new endpoint origin.
+        let failingSecrets = FailingWriteProviderSecretStore(existing: [saved.id: "sk-or-secret"])
+        var replacement = loaded
+        replacement.updateEndpointURLString("https://new-origin.example/v1")
+        replacement.setPendingAPIKey("sk-new-secret")
+        await #expect(throws: Error.self) {
+            _ = try await AIProviderSettingsPersistence.save(
+                replacement,
+                settingsStore: store,
+                secretStore: failingSecrets
+            )
+        }
+        let persistedAfterFailure = try #require(try store.aiProviderConfigurations().first { $0.id == saved.id })
+        #expect(persistedAfterFailure.endpointURL == updated.endpointURL)
+
+        // R4-H4: Pending credentials are bound to kind + origin; editing endpoint or rebasing onto a
+        // different external origin invalidates the pending credential instead of carrying it over.
+        var pendingDraft = loaded
+        pendingDraft.setPendingAPIKey("sk-pending-for-openrouter")
+        #expect(pendingDraft.canUsePendingAPIKey == true)
+        pendingDraft.updateEndpointURLString("https://evil.example/v1")
+        #expect(pendingDraft.pendingAPIKey.isEmpty)
+        #expect(pendingDraft.canUsePendingAPIKey == false)
+
+        // External refresh moving the endpoint origin drops a pending credential entered for the old origin.
+        var pendingBeforeRefresh = loaded
+        pendingBeforeRefresh.setPendingAPIKey("sk-pending-before-refresh")
+        let movedRemoteConfig = try #require(AIProviderConfiguration(
+            id: saved.id,
+            kind: saved.kind,
+            displayName: saved.displayName,
+            endpointURL: URL(string: "https://other-host.example/v1")!,
+            modelID: saved.modelID,
+            isEnabled: saved.isEnabled,
+            isDefault: saved.isDefault,
+            assignedAccountID: saved.assignedAccountID
+        ))
+        let pendingRebase = AIProviderEditorPresentation.stateAfterExternalRefresh(
+            isEditingProvider: true,
+            selectedProviderID: saved.id,
+            currentDraft: pendingBeforeRefresh,
+            baselineDraft: loaded,
+            updatedConfigurations: [movedRemoteConfig]
+        )
+        #expect(pendingRebase.rebasedDraft?.pendingAPIKey.isEmpty == true)
+        #expect(pendingRebase.rebasedDraft?.canUsePendingAPIKey == false)
+
+        // R4-M11: Remote plaintext HTTP endpoints fail validation consistently with discovery & ledger,
+        // while loopback HTTP and remote HTTPS remain accepted.
+        var plaintextRemote = AIProviderSettingsDraft.new(kind: .customOpenAICompatible)
+        plaintextRemote.endpointURLString = "http://remote.example.test/v1"
+        plaintextRemote.modelID = "gpt-4.1"
+        #expect(plaintextRemote.validationIssues.contains(.httpEndpointRequired))
+        #expect(plaintextRemote.configuration == nil)
+
+        var loopbackHTTP = AIProviderSettingsDraft.new(kind: .ollamaLocal)
+        loopbackHTTP.endpointURLString = "http://127.0.0.1:11434/v1"
+        loopbackHTTP.modelID = "llama3.2"
+        #expect(loopbackHTTP.validationIssues.isEmpty)
+        #expect(loopbackHTTP.configuration != nil)
+
+        // R4-H4: Switching a keyed hosted provider to keyless Ollama deletes the Keychain secret;
+        // if metadata persistence then fails, rollback must restore the deleted secret.
+        var switchToLocal = loaded
+        switchToLocal.applyPreset(.ollamaLocal)
+        switchToLocal.modelID = "llama3.2"
+        struct SimulatedMetadataFailure: Error {}
+        await #expect(throws: SimulatedMetadataFailure.self) {
+            _ = try await AIProviderSettingsPersistence.save(
+                switchToLocal,
+                settingsStore: store,
+                secretStore: secrets,
+                beforeMetadataCommit: { throw SimulatedMetadataFailure() }
+            )
+        }
+        #expect(await secrets.apiKeyValue(for: saved.id) == "sk-or-secret")
+    }
+
     private static func makeDefaults() throws -> UserDefaults {
         let suiteName = "AIProviderSettingsTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
+    }
+}
+
+private actor FailingWriteProviderSecretStore: AIProviderSecretStore {
+    enum SimulatedError: Error { case keychainWriteFailed }
+    private var keys: [AIProviderID: String]
+
+    init(existing: [AIProviderID: String]) {
+        keys = existing
+    }
+
+    func apiKey(for providerID: AIProviderID) async throws -> String? {
+        keys[providerID]
+    }
+
+    func setAPIKey(_: String, for _: AIProviderID) async throws {
+        throw SimulatedError.keychainWriteFailed
+    }
+
+    func deleteAPIKey(for _: AIProviderID) async throws {
+        throw SimulatedError.keychainWriteFailed
     }
 }
 
