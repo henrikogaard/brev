@@ -325,7 +325,7 @@ struct MailboxAgentDraftReviewCard: View {
     let onCancel: () -> Void
 
     private var needsExpansionToggle: Bool {
-        proposal.bodyText.count > 420 || proposal.bodyText.split(separator: "\n", omittingEmptySubsequences: false).count > 8
+        !proposal.bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {

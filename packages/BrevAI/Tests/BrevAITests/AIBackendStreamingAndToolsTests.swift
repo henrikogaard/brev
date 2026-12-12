@@ -336,6 +336,92 @@ struct AIBackendStreamingAndToolsTests {
         await #expect(throws: AIBackendError.contentFiltered) {
             for try await _ in geminiBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
         }
+
+        // 6. Gemini: malformed non-object functionCall args and MAX_TOKENS finishReason must throw.
+        let malformedArgsGemini = """
+        data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"search_messages","args":"broken-string"}}]},"finishReason":"STOP"}]}
+
+        """
+        let malformedGeminiBackend = GeminiGenerateContentBackend(
+            apiKey: "gem-key",
+            modelID: "gemini-2.5-flash",
+            urlSession: Self.makeMockSession(body: malformedArgsGemini)
+        )
+        await #expect(throws: AIBackendError.self) {
+            for try await _ in malformedGeminiBackend.streamTurn(
+                AIAgentTurnRequest(messages: [.user("Hi")], tools: [Self.sampleTool])
+            ) {}
+        }
+
+        let maxTokensGemini = """
+        data: {"candidates":[{"content":{"parts":[{"text":"partial"}]},"finishReason":"MAX_TOKENS"}]}
+
+        """
+        let maxTokensGeminiBackend = GeminiGenerateContentBackend(
+            apiKey: "gem-key",
+            modelID: "gemini-2.5-flash",
+            urlSession: Self.makeMockSession(body: maxTokensGemini)
+        )
+        await #expect(throws: AIBackendError.self) {
+            for try await _ in maxTokensGeminiBackend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [])) {}
+        }
+
+        // 7. OpenAI-compatible: finish_reason="length" must NOT be overridden by trailing [DONE].
+        let lengthThenDoneOpenAI = """
+        data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"search_messages","arguments":"{\\"query\\":\\"hi\\"}"}}]},"finish_reason":"length"}]}
+
+        data: [DONE]
+
+        """
+        let lengthOpenAIBackend = OpenAICompatibleBackend(
+            providerName: "OpenAI",
+            baseURL: URL(string: "https://api.openai.com/v1")!,
+            apiKey: "sk-len",
+            modelID: "gpt-4o",
+            urlSession: Self.makeMockSession(body: lengthThenDoneOpenAI)
+        )
+        await #expect(throws: AIBackendError.self) {
+            for try await _ in lengthOpenAIBackend.streamTurn(
+                AIAgentTurnRequest(messages: [.user("Hi")], tools: [Self.sampleTool])
+            ) {}
+        }
+
+        // 8. Gemini emits globally unique call IDs across separate turns so history resolution never collides.
+        let toolGemini = """
+        data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"search_messages","args":{"query":"invoice"}}}]},"finishReason":"STOP"}]}
+
+        """
+        let turn1Backend = GeminiGenerateContentBackend(
+            apiKey: "gem-key",
+            modelID: "gemini-2.5-flash",
+            urlSession: Self.makeMockSession(body: toolGemini)
+        )
+        let turn2Backend = GeminiGenerateContentBackend(
+            apiKey: "gem-key",
+            modelID: "gemini-2.5-flash",
+            urlSession: Self.makeMockSession(body: toolGemini)
+        )
+        var turn1IDs: [String] = []
+        var turn2IDs: [String] = []
+        if let stream1 = try? await Self.collectToolCallIDs(backend: turn1Backend) {
+            turn1IDs = stream1
+        }
+        if let stream2 = try? await Self.collectToolCallIDs(backend: turn2Backend) {
+            turn2IDs = stream2
+        }
+        #expect(turn1IDs.count == 1)
+        #expect(turn2IDs.count == 1)
+        #expect(turn1IDs != turn2IDs)
+    }
+
+    private static func collectToolCallIDs(backend: any AIBackend) async throws -> [String] {
+        var ids: [String] = []
+        for try await event in backend.streamTurn(AIAgentTurnRequest(messages: [.user("Hi")], tools: [sampleTool])) {
+            if case .toolCallRequested(let call) = event {
+                ids.append(call.id)
+            }
+        }
+        return ids
     }
 
     @Test("default AIBackend.streamTurn synthesizes textDelta + completed for non-streaming backends")
