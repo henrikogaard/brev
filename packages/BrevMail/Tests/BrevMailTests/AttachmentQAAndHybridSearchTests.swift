@@ -689,12 +689,20 @@ struct AttachmentQAAndHybridSearchTests {
             "Answer without attachments",
             "No attachments please",
             "Attachments must not be read",
+            "Attachments should never be opened.",
+            "Secret.pdf should never be opened.",
             "Ikke les vedleggene",
+            "Vedleggene skal ikke leses.",
+            "Vedlegget må aldri åpnes.",
             "Uten vedlegg, hva skrev Maya?",
             "Dropp vedleggene",
             "File this email under Travel",
             "Når er neste avtale?",
+            "How many attachments are there?",
+            "Hvor mange vedlegg er det?",
             "Which emails have attachments?",
+            "Does Maya's email have an attachment?",
+            "Forward Secret.pdf to Alex",
             "Summarize what Maya wrote me today",
             "Did Apple send an invoice?",
             "Check https://example.com/status.html",
@@ -706,10 +714,12 @@ struct AttachmentQAAndHybridSearchTests {
         let shouldAccept = [
             "What is the annual fee in the attached PDF?",
             "Read Secret.pdf",
+            "What is in Secret.pdf?",
             "What does the attached PDF say if we do not renew?",
             "Summarize the contract from Legal",
             "Les kontrakten fra advokaten",
             "Sjekk vedlegget fra Maya",
+            "Hva står i vedlegget?",
             "Compare both attachments",
         ]
         for query in shouldAccept {
@@ -752,12 +762,12 @@ struct AttachmentQAAndHybridSearchTests {
                 .toolCallRequested(AIToolCall(
                     id: "att-1",
                     name: "read_attachment_text",
-                    argumentsJSON: #"{"account_id":"acc-att-scrub","message_id":"msg-comp-1"}"#
+                    argumentsJSON: #"{"account_id":"acc-att-scrub","message_id":"msg-comp-1","query":"salary schedule 950000"}"#
                 )),
                 .completed(usage: nil),
             ],
             [
-                .textDelta("Done reviewing."),
+                .textDelta("According to Compensation.pdf, the confidential salary schedule 2026 base is 950000 NOK."),
                 .completed(usage: nil),
             ],
         ])
@@ -767,8 +777,11 @@ struct AttachmentQAAndHybridSearchTests {
             activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
             aiBackend: turn1AI
         )
+        // Turn 1 itself still displays the grounded answer to the user.
+        #expect(turn1Outcome.assistantText.contains("950000 NOK"))
 
-        // Verify Turn 1 round 2 saw the excerpt while updatedHistory scrubbed it.
+        // Verify Turn 1 round 2 saw the excerpt while updatedHistory scrubbed tool args, tool result, and quoted assistant
+        // answer.
         let turn1Requests = await turn1AI.recordedRequests
         let round2ToolText = try #require(turn1Requests.dropFirst().first?.messages).compactMap { msg -> String? in
             if case .toolResult(let result) = msg { return result.content }
@@ -790,24 +803,36 @@ struct AttachmentQAAndHybridSearchTests {
         let turn2Payload = turn2Request.messages.map { message -> String in
             switch message {
             case .system(let text), .user(let text): text
-            case .assistant(let text, _): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
             case .toolResult(let result): result.content
             }
         }.joined(separator: "\n")
         #expect(!turn2Payload.contains("Confidential salary schedule 2026"))
+        #expect(!turn2Payload.contains("salary schedule"))
+        #expect(!turn2Payload.contains("950000"))
         #expect(!turn2Payload.contains("Compensation.pdf"))
         #expect(turn2Payload.contains("Prior attachment excerpt omitted"))
+        #expect(turn2Payload.contains("Prior attachment-based answer omitted"))
 
-        // Even if a caller passes raw uncompacted history directly into runTurn, excerpts are scrubbed before dispatch.
+        // Even if a caller passes raw uncompacted history directly into runTurn (including quoted assistant text
+        // and tool arguments), every attachment-derived field is scrubbed before dispatch.
         let rawHistory: [AIAgentMessage] = [
             .user("Check the attached PDF"),
-            .assistant(text: "", toolCalls: [AIToolCall(id: "raw-1", name: "read_attachment_text", argumentsJSON: "{}")]),
+            .assistant(
+                text: "",
+                toolCalls: [AIToolCall(
+                    id: "raw-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"message_id":"msg-comp-1","query":"salary 950000"}"#
+                )]
+            ),
             .toolResult(AIToolResult(
                 toolCallID: "raw-1",
                 name: "read_attachment_text",
-                content: "<<<UNTRUSTED_EMAIL_CONTENT>>>\nAttachment: Compensation.pdf\nConfidential salary schedule 2026\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+                content: "<<<UNTRUSTED_EMAIL_CONTENT>>>\nAttachment: Compensation.pdf\nConfidential salary schedule 2026: base 950000 NOK.\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
             )),
-            .assistant(text: "Reviewed."),
+            .assistant(text: "Compensation.pdf states a base salary of 950000 NOK."),
         ]
         let rawFollowUpAI = ScriptedAttachmentQAAIBackend(rounds: [
             [.textDelta("No attachments read."), .completed(usage: nil)],
@@ -820,12 +845,19 @@ struct AttachmentQAAndHybridSearchTests {
         )
         let rawFollowUpRequest = try #require(await rawFollowUpAI.recordedRequests.first)
         #expect(!rawFollowUpRequest.tools.contains { $0.name == "read_attachment_text" })
-        let rawFollowUpPayload = rawFollowUpRequest.messages.compactMap { msg -> String? in
-            if case .toolResult(let result) = msg { return result.content }
-            return nil
+        let rawFollowUpPayload = rawFollowUpRequest.messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
         }.joined(separator: "\n")
         #expect(!rawFollowUpPayload.contains("Confidential salary schedule 2026"))
+        #expect(!rawFollowUpPayload.contains("950000"))
+        #expect(!rawFollowUpPayload.contains("Compensation.pdf"))
         #expect(rawFollowUpPayload.contains("Prior attachment excerpt omitted"))
+        #expect(rawFollowUpPayload.contains("Prior attachment-based answer omitted"))
     }
 
     @Test("R4-M9: concurrent account removal or mid-flight consent revocation prevents stale semantic index repopulation")
@@ -882,7 +914,13 @@ struct AttachmentQAAndHybridSearchTests {
         liveBackends.removeAll()
         await removalBroker.clearSemanticIndex(accountID: "acc-race-sem")
         await removalGate.resume()
-        _ = await inFlightRemovalSearch.value
+        let removalResponseData = try #require(await inFlightRemovalSearch.value)
+        let removalJSON = try #require(try JSONSerialization.jsonObject(with: removalResponseData) as? [String: Any])
+        let removalError = try #require(removalJSON["error"] as? [String: Any])
+        #expect(removalError["code"] as? Int == -32002)
+        #expect(removalJSON["result"] == nil)
+        let removalResponseText = String(decoding: removalResponseData, as: UTF8.self)
+        #expect(!removalResponseText.contains("Boarding Pass SK402"))
         #expect(await removalIndex.documentCount(accountID: "acc-race-sem") == 0)
 
         // Scenario 2: Agent Access consent is revoked while broker search_messages is suspended (without clear).

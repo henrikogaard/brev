@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-12 — Agent — Address all 6 Astra 6.3 v6 review findings & rebase 8-PR stack onto origin/main
+
+- Goal: Rebase the 8-PR linear stack (`#438`–`#445`) onto latest `origin/main` (`9b6753c7`), fix all 6 remaining Round-6 findings (`R4-H3` contradictory memory instructions, stale model discovery binding, `R4-H6` multi-account self-email calendar matching, `R4-H5` Part 1 affirmative attachment-reading intent & passive EN/NB negation, `R4-H5` Part 2 scrubbing assistant answers & tool args of prior attachment turns, and MCP mid-flight account-removal response denial), verify full-stack checks & unit tests, push all 8 branches atomically, and request Round-7 review (`gpt-6.3-astra`).
+- Changed:
+  - PRs `#438`–`#439`: rebased cleanly onto `origin/main` (`9b6753c7`) preserving PR `#435` `CHANGELOG.md` entries.
+  - PR `#440` (`feat/streaming-agentic-harness`): upgraded `MailboxAgentRunner.isExplicitUserMemoryInstruction` with regex refusal/contradiction/ephemeral-qualifier checks (EN & NB active/passive) so contradictory prompts like `"Remember that I prefer tea, but don't add this to memory."` pause for approval instead of silently persisting (`R4-H3`).
+  - PR `#441` (`feat/provider-presets-oauth-memory-ui`): added `AIProviderSettingsDraft.ModelDiscoveryBinding` and `modelDiscoveryGeneration` / `invalidateDiscoveredModels()` in `AIProviderSettingsPanel` to clear stale model catalogs on preset switches, endpoint edits, draft switches, or external rebases and discard stale discovery completions.
+  - PRs `#442`–`#443`: rebased cleanly onto `#441`.
+  - PR `#444` (`feat/smart-mailbox-workflows`): excluded all normalized `snapshot.userEmails` (in addition to `userEmail`) from both `participantEmails` and `externalAttendees` in `ThreadCalendarSummaryContext.build` so multi-account self-addresses never match unrelated private calendar events (`R4-H6`).
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`): removed unconditional direct-term attachment matching so all attachment/document/filename targets require affirmative reading/content intent, fixed EN & NB passive/modal negations (`Vedleggene skal ikke leses.`, `Attachments should never be opened.`), and blocked count/existence queries (`How many attachments are there?`) (`R4-H5` Part 1); updated `MailboxAgentRunner.compactHistory` to scrub `read_attachment_text` tool arguments, tool results, AND subsequent assistant text/follow-up tool args in attachment-reading turns before slicing `maxMessages` (`R4-H5` Part 2); re-verified live account presence and authorization before returning `MailboxToolRuntime.searchMessages` and added unified `postAwaitAccountError` checks across all 6 account-scoped `LocalMCPBroker` read handlers with denial assertions in concurrent account-removal tests.
+- Verification:
+  - Full-stack verification executed on PR `#445` tip: `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `git diff --check origin/main`, static zero-telemetry & privacy checks, and full 7-package unit test sweep (`BrevAI`, `BrevSyncEngine`, `BrevBackend`, `BrevGmail`, `BrevSettings`, `BrevCalendar`, `BrevMail`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; static checks verified via `grep -E` and full script runs in CI/reviewer environment) and Xcode/Tuist macOS pixel snapshots (run on CI macOS 26 runner).
+- Next: Push all 8 rebased stack branches atomically with `--force-with-lease`, link PRs, and launch Round-7 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Address all 11 remaining Astra 6.3 v5 review findings across PR stack #438–#445
 
 - Goal: Fix all 12 defects across the 11 remaining Round-5 findings (`R4-H2`, `R4-H3`, `R4-H4`, `R4-H5` [both parts], `R4-H6`, `R4-M1`, `R4-M6`, `R4-M9`, `R4-M10`, `R4-M11`, `R4-L4`) in their exact originating PRs (`#440`–`#445`), cascade-rebase downstream stack layers cleanly, verify full-stack checks & unit tests, force-push updated stack branches, and launch Round-6 review (`gpt-6.3-astra`).
