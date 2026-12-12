@@ -10046,3 +10046,11 @@ buttons, and package-aware localization.
 - Reproduced the undersized field, font change and early collapse before fixing them. On macOS 27.2.1 with Xcode 27.2, 148 focused tests passed, including light and dark snapshots, command routing and row gestures. Strict lint, format and diff checks passed.
 - Checked the Norwegian isolated demo with All Inboxes. Searching returned two matches, clearing restored the list, and clicking the first thread opened that thread. No live mail, full VoiceOver pass or iOS run for this Mac-only edit. The macOS 26 renderer needs CI.
 - The active search controls and nested message menus follow separately. No change to providers, data, permissions or window materials.
+
+## 2026-12-12 — Agent — Mail list interactions after PR #446
+
+- Branched from 1b6e0c64 after the previous layer reached about 1,500 implementation lines. Reused the folder and unified menus for individual replies, including their source and message identity. Nested Mac rows support double-click and accessible selection. Drafts use the existing composer route.
+- Grouped Mac search scope, progress, count and Filters. Compact lists use a scope menu when the segmented control does not fit. Kept search execution options and existing iOS search controls. Corrected the Norwegian Schedule action and the day label for the next 8 PM after the current evening has passed.
+- Reproduced the absent menu in the parent demo. In the Norwegian isolated build, right-click opened the exact child in All Inboxes and in a regular folder. Verified a reply recipient, double-click, one accessible Filters menu, the one-result layout and the scheduling labels. No message sent or scheduled.
+- macOS 27.2.1 and Xcode 27.2 passed 221 focused tests in 19 suites, including five reviewed search references. Strict lint, format, diff and iOS snapshot metadata passed. On iPhone 18 Pro with iOS 27.2, 18 focused tests passed, including expanded rows at two text sizes and phone search.
+- Two additional Schedule Send snapshots differed from the published iOS references. An independent build of 1b6e0c64 on the same simulator produced byte-identical images for both. Kept the references. No local iOS 27.0 or macOS 26 renderer, physical device, live provider, full theme matrix or VoiceOver walkthrough. No changes to provider, storage, privacy or release workflows.
