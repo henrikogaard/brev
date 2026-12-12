@@ -1019,14 +1019,27 @@ public final class MailboxAgentRunner {
             .joined(separator: " ")
         guard !collapsed.isEmpty, !collapsed.contains("?") else { return false }
 
-        let negationMarkers = [
-            "don't remember", "do not remember", "never remember", "not remember",
-            "don't save", "do not save", "never save", "not save",
-            "don't store", "do not store", "never store", "don't keep", "do not keep",
-            "stop remembering", "forget ", "do not note", "don't note",
-            "ikke husk", "ikke lagre", "aldri husk", "glem "
+        let negationAndContradictionPatterns = [
+            // Active English refusals targeting memory or persistence verbs anywhere in the prompt.
+            #"\b(?:do\s+not|don't|dont|never|not|stop|avoid|skip|without|refuse|forbid|no)\s+(?:remember(?:ing)?|memoriz(?:e|ing)|save|saving|store|storing|keep|keeping|add|adding|put|putting|write|writing|record|recording|persist|persisting|update|updating|log|logging|note|noting)\b"#,
+            // Passive English refusals ("should never be stored", "must not be added to memory").
+            #"\b(?:should\s+(?:not|never)|must\s+(?:not|never)|can(?:not|'t)|don't|do\s+not|never)\s+be\s+(?:remembered|memorized|saved|stored|kept|added|written|recorded|persisted|updated)\b"#,
+            // Explicit memory exclusions ("not to memory", "keep out of memory", "no agent memory").
+            #"\b(?:no|not\s+in|not\s+to|never\s+in|never\s+to|without|skip|keep\s+out\s+of|leave\s+out\s+of|off)\s+(?:my\s+|the\s+|your\s+)?(?:agent\s+)?memory\b"#,
+            // Contradictory clauses ("Remember X, but don't...", "Husk X, men ikke...").
+            #"\b(?:but|however|though|although|except|yet)\s+(?:please\s+)?(?:do\s+not|don't|dont|never)\b"#,
+            #"\b(?:men|dog|unntatt)\s+(?:ikke|aldri|ingen)\b"#,
+            // Ephemeral-only disclaimers ("only for this chat", "bare for denne samtalen").
+            #"\b(?:only|just)\s+(?:for|in)\s+this\s+(?:chat|turn|message|conversation|session)\b"#,
+            #"\b(?:bare|kun)\s+(?:for|i)\s+denne\s+(?:chatten|samtalen|meldingen)\b"#,
+            // Norwegian active and passive refusals ("ikke legg til", "skal ikke lagres").
+            #"\b(?:ikke|aldri|uten\s+å|uten\s+a|dropp\s+å|unngå\s+å)\s+(?:husk|huske|huskes|lagre|lagres|legg|legge|legges|skriv|skrive|skrives|ta\s+vare|oppdater|oppdatere|noter|notere)\b"#,
+            #"\b(?:skal|må|ma|bør|bor|kan|vil)\s+(?:ikke|aldri)\s+(?:huskes|lagres|legges\s+til|skrives|oppdateres)\b"#,
+            #"\b(?:forget|glem)\b"#,
         ]
-        if negationMarkers.contains(where: { collapsed.contains($0) }) { return false }
+        if negationAndContradictionPatterns.contains(where: { collapsed.range(of: $0, options: .regularExpression) != nil }) {
+            return false
+        }
 
         var body = collapsed
         let leadIns = [
