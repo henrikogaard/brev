@@ -772,6 +772,7 @@ struct ACPClientAndBridgeTests {
             }
         }
         let events = EventLog()
+        let readerStarted = DispatchSemaphore(value: 0)
         let enteredShutdown = DispatchSemaphore(value: 0)
         let allowShutdownFinish = DispatchSemaphore(value: 0)
         let readerFinished = DispatchSemaphore(value: 0)
@@ -793,16 +794,19 @@ struct ACPClientAndBridgeTests {
             }
         )
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        // Use dedicated OS threads so parallel Swift Testing tasks can never starve the global queue.
+        Thread.detachNewThread {
+            readerStarted.signal()
             connection.runReadLoop(
                 yield: { _ in },
                 finish: { readerFinished.signal() }
             )
         }
+        #expect(readerStarted.wait(timeout: .now() + 2) == .success)
 
-        // Start shutdown on a background thread; it pauses right after Darwin.shutdown.
+        // Start shutdown on a dedicated thread; it pauses right after Darwin.shutdown.
         let shutdownDone = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        Thread.detachNewThread {
             connection.shutdownAndCloseWhenIdle()
             shutdownDone.signal()
         }
