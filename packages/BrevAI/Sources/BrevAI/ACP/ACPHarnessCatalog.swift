@@ -243,14 +243,23 @@ public struct ACPLocalServerDetection: Identifiable, Equatable, Sendable {
     public let baseURL: URL
     public let isReachable: Bool
     public let modelCount: Int
+    public let modelIDs: [String]
 
     /// Creates a loopback local-server probe result.
-    public init(id: String, displayName: String, baseURL: URL, isReachable: Bool, modelCount: Int) {
+    public init(
+        id: String,
+        displayName: String,
+        baseURL: URL,
+        isReachable: Bool,
+        modelCount: Int,
+        modelIDs: [String] = []
+    ) {
         self.id = id
         self.displayName = displayName
         self.baseURL = baseURL
         self.isReachable = isReachable
         self.modelCount = modelCount
+        self.modelIDs = modelIDs
     }
 }
 
@@ -323,13 +332,24 @@ public enum ACPLocalServerProbe {
                     modelCount: 0
                 )
             }
-            let models = (try? AIProviderModelDiscovery.parseModels(data: data, kind: .openCodeLocalServer)) ?? []
+            let models = try AIProviderModelDiscovery.parseModels(data: data, kind: .openCodeLocalServer)
+            guard !models.isEmpty else {
+                return ACPLocalServerDetection(
+                    id: id,
+                    displayName: displayName,
+                    baseURL: baseURL,
+                    isReachable: false,
+                    modelCount: 0,
+                    modelIDs: []
+                )
+            }
             return ACPLocalServerDetection(
                 id: id,
                 displayName: displayName,
                 baseURL: baseURL,
                 isReachable: true,
-                modelCount: models.count
+                modelCount: models.count,
+                modelIDs: models.map(\.id)
             )
         } catch {
             return ACPLocalServerDetection(
