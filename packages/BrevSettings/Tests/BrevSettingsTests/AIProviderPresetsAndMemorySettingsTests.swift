@@ -149,6 +149,20 @@ struct AIProviderPresetsAndMemorySettingsTests {
         editedHostDraft.updateEndpointURLString("https://proxy.example/v1")
         #expect(!editedHostDraft.matchesModelDiscoveryBinding(binding))
 
+        // Query-only endpoint edits (e.g. ?tenant=A -> ?tenant=B) produce distinct bindings.
+        var tenantADraft = openAIDraft
+        tenantADraft.updateEndpointURLString("https://example.org/v1?tenant=A")
+        let tenantABinding = try #require(tenantADraft.modelDiscoveryBinding())
+        var tenantATrailingSlash = tenantADraft
+        tenantATrailingSlash.updateEndpointURLString("https://example.org/v1/?tenant=A")
+        #expect(tenantATrailingSlash.matchesModelDiscoveryBinding(tenantABinding))
+        var tenantBDraft = tenantADraft
+        tenantBDraft.updateEndpointURLString("https://example.org/v1?tenant=B")
+        #expect(!tenantBDraft.matchesModelDiscoveryBinding(tenantABinding))
+        var noQueryDraft = tenantADraft
+        noQueryDraft.updateEndpointURLString("https://example.org/v1")
+        #expect(!noQueryDraft.matchesModelDiscoveryBinding(tenantABinding))
+
         // Switching to a different provider ID invalidates the binding.
         var otherDraft = AIProviderSettingsDraft.new(kind: .openAIResponses)
         otherDraft.id = AIProviderID("different-provider")

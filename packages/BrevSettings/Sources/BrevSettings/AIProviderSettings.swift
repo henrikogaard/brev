@@ -142,11 +142,16 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         modelDiscoveryBinding() == binding
     }
 
-    /// Normalizes a URL to `scheme://host:port[/trimmed-path]` for model-discovery binding.
+    /// Normalizes a URL to `scheme://host:port[/trimmed-path][?query]` for model-discovery binding.
     static func normalizedEndpointIdentity(url: URL) -> String? {
         guard let origin = normalizedOrigin(url: url) else { return nil }
         let trimmedPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return trimmedPath.isEmpty ? origin : "\(origin)/\(trimmedPath)"
+        let base = trimmedPath.isEmpty ? origin : "\(origin)/\(trimmedPath)"
+        if let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery,
+           !query.isEmpty {
+            return "\(base)?\(query)"
+        }
+        return base
     }
 
     /// Returns a validated initiation binding for `expectedKind` only when the draft matches
