@@ -126,7 +126,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         guard kind.supportsModelDiscovery,
               let url = URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)),
               AIProviderConfiguration.isAllowedEndpointURL(url),
-              let endpointIdentity = Self.normalizedEndpointIdentity(url: url)
+              let endpointIdentity = Self.normalizedEndpointIdentity(url: url, kind: kind)
         else {
             return nil
         }
@@ -142,18 +142,31 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         modelDiscoveryBinding() == binding
     }
 
-    /// Normalizes a URL to a collision-free identity using `URLComponents`
-    /// (`scheme://host:port` + `percentEncodedPath` with trailing `/` trimmed + optional `?percentEncodedQuery`)
-    /// so encoded path characters like `/v1%3Ftenant=A` and real queries like `/v1?tenant=A` never collide.
-    static func normalizedEndpointIdentity(url: URL) -> String? {
-        guard let origin = normalizedOrigin(url: url),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    /// Normalizes the exact `/models` request URL built by `AIProviderModelDiscovery.modelsEndpoint`
+    /// (`scheme://[userinfo@]host:port` + verbatim `percentEncodedPath` + optional `?percentEncodedQuery`)
+    /// so every distinct discovery request path (including `/v1`, `//v1`, `/v1//`, `/v1/models/`,
+    /// `/v1?tenant=A`, and `/v1%3Ftenant=A`) produces a distinct binding without slash collapsing.
+    static func normalizedEndpointIdentity(url: URL, kind: AIProviderKind) -> String? {
+        let modelsURL = AIProviderModelDiscovery.modelsEndpoint(baseURL: url, kind: kind)
+        guard let scheme = modelsURL.scheme?.lowercased(),
+              let host = modelsURL.host?.lowercased(),
+              !host.isEmpty,
+              let components = URLComponents(url: modelsURL, resolvingAgainstBaseURL: false)
         else {
             return nil
         }
-        let trimmedEncodedPath = components.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let base = trimmedEncodedPath.isEmpty ? origin : "\(origin)/\(trimmedEncodedPath)"
-        if let encodedQuery = components.percentEncodedQuery, !encodedQuery.isEmpty {
+        let port = modelsURL.port ?? (scheme == "https" ? 443 : (scheme == "http" ? 80 : 0))
+        let userInfo = if let user = components.percentEncodedUser {
+            if let password = components.percentEncodedPassword {
+                "\(user):\(password)@"
+            } else {
+                "\(user)@"
+            }
+        } else {
+            ""
+        }
+        let base = "\(scheme)://\(userInfo)\(host):\(port)\(components.percentEncodedPath)"
+        if let encodedQuery = components.percentEncodedQuery {
             return "\(base)?\(encodedQuery)"
         }
         return base

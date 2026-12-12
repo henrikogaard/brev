@@ -171,6 +171,30 @@ struct AIProviderPresetsAndMemorySettingsTests {
         #expect(!encodedPathDraft.matchesModelDiscoveryBinding(tenantABinding))
         #expect(!tenantADraft.matchesModelDiscoveryBinding(encodedPathBinding))
 
+        // Significant path separators (/v1, //v1, /v1//, /v1/models/) produce distinct `/models` URLs and bindings.
+        var v1Draft = openAIDraft
+        v1Draft.updateEndpointURLString("https://example.org/v1")
+        let v1Binding = try #require(v1Draft.modelDiscoveryBinding())
+        var v1SingleTrailingDraft = openAIDraft
+        v1SingleTrailingDraft.updateEndpointURLString("https://example.org/v1/")
+        #expect(v1SingleTrailingDraft.matchesModelDiscoveryBinding(v1Binding))
+
+        var leadingDoubleSlashDraft = openAIDraft
+        leadingDoubleSlashDraft.updateEndpointURLString("https://example.org//v1")
+        let leadingDoubleSlashBinding = try #require(leadingDoubleSlashDraft.modelDiscoveryBinding())
+        #expect(leadingDoubleSlashBinding != v1Binding)
+
+        var trailingDoubleSlashDraft = openAIDraft
+        trailingDoubleSlashDraft.updateEndpointURLString("https://example.org/v1//")
+        let trailingDoubleSlashBinding = try #require(trailingDoubleSlashDraft.modelDiscoveryBinding())
+        #expect(trailingDoubleSlashBinding != v1Binding)
+        #expect(trailingDoubleSlashBinding != leadingDoubleSlashBinding)
+
+        var modelsTrailingSlashDraft = openAIDraft
+        modelsTrailingSlashDraft.updateEndpointURLString("https://example.org/v1/models/")
+        let modelsTrailingSlashBinding = try #require(modelsTrailingSlashDraft.modelDiscoveryBinding())
+        #expect(modelsTrailingSlashBinding != v1Binding)
+
         // Switching to a different provider ID invalidates the binding.
         var otherDraft = AIProviderSettingsDraft.new(kind: .openAIResponses)
         otherDraft.id = AIProviderID("different-provider")
