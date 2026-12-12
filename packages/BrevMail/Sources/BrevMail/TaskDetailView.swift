@@ -22,6 +22,7 @@ import SwiftUI
 /// when wired. The view never issues provider requests.
 public struct TaskDetailView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.calendar) private var calendar
 
     let task: PIMTask
     let collection: PIMCollection?
@@ -132,9 +133,13 @@ public struct TaskDetailView: View {
         }
         if let due = task.due {
             field(String(localized: "Due", bundle: .module)) {
-                Text(due.formatted(date: .abbreviated, time: .shortened))
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
+                Text(
+                    verbatim: task.isDueDateOnly
+                        ? TaskRowPresentation.dueText(due, isDateOnly: true, calendar: calendar)
+                        : due.formatted(date: .abbreviated, time: .shortened)
+                )
+                .brevFont(.body)
+                .foregroundStyle(theme.textPrimary.color)
             }
         }
         if let completedAt = task.completedAt {

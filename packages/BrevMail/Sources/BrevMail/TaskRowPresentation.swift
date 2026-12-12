@@ -35,8 +35,21 @@ enum TaskRowPresentation {
     }
 
     /// Whether the due date has passed on a task that is still open.
-    static func isOverdue(_ task: PIMTask, now: Date) -> Bool {
+    ///
+    /// Floating date-only tasks (`DUE;VALUE=DATE:...` / Google Tasks) become
+    /// overdue only once their floating UTC calendar day is strictly before the
+    /// user's local Gregorian calendar day for `now`.
+    static func isOverdue(_ task: PIMTask, now: Date, calendar: Calendar = .current) -> Bool {
         guard let due = task.due, !task.isCompleted else { return false }
+        if task.isDueDateOnly {
+            var localGregorian = Calendar(identifier: .gregorian)
+            localGregorian.timeZone = calendar.timeZone
+            let localDayComponents = localGregorian.dateComponents([.year, .month, .day], from: now)
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            let utcTodayStart = utc.date(from: localDayComponents) ?? utc.startOfDay(for: now)
+            return utc.startOfDay(for: due) < utcTodayStart
+        }
         return due < now
     }
 
@@ -51,20 +64,34 @@ enum TaskRowPresentation {
         if let notes = task.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
             parts.append(notes)
         }
-        if let due = task.due {
-            parts.append(String(localized: "Due \(dueText(due, calendar: calendar))", bundle: .module))
+        if let dueText = dueText(for: task, calendar: calendar) {
+            parts.append(String(localized: "Due \(dueText)", bundle: .module))
         }
-        if isOverdue(task, now: now) {
+        if isOverdue(task, now: now, calendar: calendar) {
             parts.append(overdueText())
         }
         return parts.joined(separator: ", ")
     }
 
-    /// The abbreviated due date shown in the row.
-    static func dueText(_ due: Date, calendar: Calendar) -> String {
+    /// The abbreviated due date shown for a task, honoring floating date-only semantics.
+    static func dueText(for task: PIMTask, calendar: Calendar) -> String? {
+        guard let due = task.due else { return nil }
+        return dueText(due, isDateOnly: task.isDueDateOnly, calendar: calendar)
+    }
+
+    /// The abbreviated due date shown in the row. Floating date-only tasks format
+    /// their stored UTC calendar day without shifting into local time.
+    static func dueText(_ due: Date, isDateOnly: Bool = false, calendar: Calendar) -> String {
         var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
-        style.calendar = calendar
-        style.timeZone = calendar.timeZone
+        if isDateOnly {
+            var utcCalendar = Calendar(identifier: .gregorian)
+            utcCalendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            style.calendar = utcCalendar
+            style.timeZone = utcCalendar.timeZone
+        } else {
+            style.calendar = calendar
+            style.timeZone = calendar.timeZone
+        }
         style.locale = calendar.locale ?? .current
         return due.formatted(style)
     }

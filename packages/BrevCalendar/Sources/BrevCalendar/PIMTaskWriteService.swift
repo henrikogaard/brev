@@ -112,6 +112,7 @@ public actor PIMTaskWriteService {
     /// injected by the session so this package stays provider-agnostic.
     private let googleAccessToken: (@Sendable (String) async throws -> String)?
     private let now: () -> Date
+    private let localTimeZone: @Sendable () -> TimeZone
 
     public init(
         coordinator: PIMSourceCoordinator,
@@ -122,7 +123,8 @@ public actor PIMTaskWriteService {
         davWriter: PIMDAVTaskWriter = PIMDAVTaskWriter(),
         offlineQueue: PIMOfflineWriteQueue? = nil,
         googleAccessToken: (@Sendable (String) async throws -> String)? = nil,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        localTimeZone: @escaping @Sendable () -> TimeZone = { .current }
     ) {
         self.coordinator = coordinator
         self.collectionStore = collectionStore
@@ -133,6 +135,7 @@ public actor PIMTaskWriteService {
         self.offlineQueue = offlineQueue
         self.googleAccessToken = googleAccessToken
         self.now = now
+        self.localTimeZone = localTimeZone
     }
 
     // MARK: - Capability
@@ -219,7 +222,7 @@ public actor PIMTaskWriteService {
                 syncedAt: now()
             )
             if source.provider == .google {
-                Self.applyGoogleCanonicalDue(from: nil, to: &optimistic)
+                Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
             }
             try await store(optimistic, in: collection)
             try await offlineQueue.enqueue(
@@ -245,6 +248,7 @@ public actor PIMTaskWriteService {
         var draft = task
         switch source.provider {
         case .google:
+            Self.normalizeGoogleDueForWrite(&draft, localTimeZone: localTimeZone())
             let token = try await googleToken(for: source)
             let result = try await mapGoogleError {
                 try await googleWriter.insert(
@@ -265,7 +269,11 @@ public actor PIMTaskWriteService {
                     draft.rawPayload = raw
                 }
             }
-            Self.applyGoogleCanonicalDue(from: result.item, to: &draft)
+            Self.applyGoogleCanonicalDue(
+                from: result.item,
+                to: &draft,
+                localTimeZone: localTimeZone()
+            )
         case .calDAV:
             if draft.uid == nil {
                 draft.uid = "\(UUID().uuidString)@brev"
@@ -388,7 +396,7 @@ public actor PIMTaskWriteService {
         var optimistic = target
         optimistic.dueIsDateOnly = optimistic.isDueDateOnly
         if source.provider == .google {
-            Self.applyGoogleCanonicalDue(from: nil, to: &optimistic)
+            Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
         }
         optimistic.syncedAt = now()
         let record = reanchored(optimistic, in: collection)
@@ -414,6 +422,7 @@ public actor PIMTaskWriteService {
         var updated = task
         switch source.provider {
         case .google:
+            Self.normalizeGoogleDueForWrite(&updated, localTimeZone: localTimeZone())
             let token = try await googleToken(for: source)
             let result = try await mapGoogleError {
                 try await googleWriter.patch(
@@ -436,7 +445,11 @@ public actor PIMTaskWriteService {
                     updated.rawPayload = raw
                 }
             }
-            Self.applyGoogleCanonicalDue(from: result.item, to: &updated)
+            Self.applyGoogleCanonicalDue(
+                from: result.item,
+                to: &updated,
+                localTimeZone: localTimeZone()
+            )
         case .calDAV:
             updated.dueIsDateOnly = updated.isDueDateOnly
             let credential = try await davCredential(for: source)
@@ -497,26 +510,15 @@ public actor PIMTaskWriteService {
         }
         if let offlineQueue,
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
-            var optimistic = target
-            optimistic.parentKey = parent ?? optimistic.parentKey
-            optimistic.syncedAt = now()
-            let record = reanchored(optimistic, in: collection)
-            try await store(record, in: collection, superseding: task.id)
-            try await offlineQueue.enqueue(
-                PIMOfflineWriteOperation(
-                    sourceID: source.id,
-                    payload: .moveTask(
-                        task: record,
-                        parent: parent,
-                        previous: previous,
-                        collection: collection
-                    ),
-                    localItemID: record.id,
-                    itemTitle: record.title ?? "",
-                    createdAt: now()
-                )
+            return try await enqueueOptimisticMove(
+                target,
+                supersedingID: task.id,
+                in: collection,
+                source: source,
+                parent: parent,
+                previous: previous,
+                queue: offlineQueue
             )
-            return record
         }
         do {
             return try await performMove(
@@ -531,27 +533,51 @@ public actor PIMTaskWriteService {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
             else { throw error }
-            var optimistic = target
-            optimistic.parentKey = parent ?? optimistic.parentKey
-            optimistic.syncedAt = now()
-            let record = reanchored(optimistic, in: collection)
-            try await store(record, in: collection, superseding: task.id)
-            try await offlineQueue.enqueue(
-                PIMOfflineWriteOperation(
-                    sourceID: source.id,
-                    payload: .moveTask(
-                        task: record,
-                        parent: parent,
-                        previous: previous,
-                        collection: collection
-                    ),
-                    localItemID: record.id,
-                    itemTitle: record.title ?? "",
-                    createdAt: now()
-                )
+            return try await enqueueOptimisticMove(
+                target,
+                supersedingID: task.id,
+                in: collection,
+                source: source,
+                parent: parent,
+                previous: previous,
+                queue: offlineQueue
             )
-            return record
         }
+    }
+
+    private func enqueueOptimisticMove(
+        _ target: PIMTask,
+        supersedingID: PIMTask.ID,
+        in collection: PIMCollection,
+        source: PIMSource,
+        parent: String?,
+        previous: String?,
+        queue: PIMOfflineWriteQueue
+    ) async throws -> PIMTask {
+        var optimistic = target
+        optimistic.parentKey = parent ?? optimistic.parentKey
+        optimistic.dueIsDateOnly = optimistic.isDueDateOnly
+        if source.provider == .google {
+            Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
+        }
+        optimistic.syncedAt = now()
+        let record = reanchored(optimistic, in: collection)
+        try await store(record, in: collection, superseding: supersedingID)
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                sourceID: source.id,
+                payload: .moveTask(
+                    task: record,
+                    parent: parent,
+                    previous: previous,
+                    collection: collection
+                ),
+                localItemID: record.id,
+                itemTitle: record.title ?? "",
+                createdAt: now()
+            )
+        )
+        return record
     }
 
     private func performMove(
@@ -579,9 +605,20 @@ public actor PIMTaskWriteService {
             if let item = result.item {
                 updated.position = item.position
                 updated.parentKey = item.parent
+                updated.completedAt = Self.parseRFC3339(item.completed)
+                    ?? updated.completedAt
                 updated.providerUpdatedAt = Self.parseRFC3339(item.updated)
+                if let raw = Self.encodeGoogleRawPayload(item) {
+                    updated.rawPayload = raw
+                }
             }
+            Self.applyGoogleCanonicalDue(
+                from: result.item,
+                to: &updated,
+                localTimeZone: localTimeZone()
+            )
         case .calDAV:
+            updated.dueIsDateOnly = updated.isDueDateOnly
             let credential = try await davCredential(for: source)
             let ics = PIMTaskICSWriter.vcalendar(
                 for: updated,
@@ -596,6 +633,7 @@ public actor PIMTaskWriteService {
                 )
             }
             updated.providerVersion = result.etag
+            updated.rawPayload = ics
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
@@ -687,7 +725,12 @@ public actor PIMTaskWriteService {
         let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
             operationID: operationID
         )
-        var optimistic = PIMTask(
+        var queuedTask = resolvedTask
+        queuedTask.dueIsDateOnly = resolvedTask.isDueDateOnly
+        if source.provider == .google {
+            Self.normalizeGoogleDueForWrite(&queuedTask, localTimeZone: localTimeZone())
+        }
+        let optimistic = PIMTask(
             id: PIMTask.makeID(
                 collectionID: target.id,
                 providerItemKey: pendingKey
@@ -697,22 +740,19 @@ public actor PIMTaskWriteService {
             providerItemKey: pendingKey,
             providerVersion: nil,
             uid: "\(UUID().uuidString)@brev",
-            title: resolvedTask.title,
-            notes: resolvedTask.notes,
-            due: resolvedTask.due,
-            dueIsDateOnly: resolvedTask.isDueDateOnly,
-            completedAt: resolvedTask.completedAt,
-            status: resolvedTask.status,
+            title: queuedTask.title,
+            notes: queuedTask.notes,
+            due: queuedTask.due,
+            dueIsDateOnly: queuedTask.dueIsDateOnly,
+            completedAt: queuedTask.completedAt,
+            status: queuedTask.status,
             position: nil,
             parentKey: nil,
-            links: resolvedTask.links,
+            links: queuedTask.links,
             rawPayload: nil,
-            providerUpdatedAt: resolvedTask.providerUpdatedAt,
+            providerUpdatedAt: queuedTask.providerUpdatedAt,
             syncedAt: now()
         )
-        if source.provider == .google {
-            Self.applyGoogleCanonicalDue(from: nil, to: &optimistic)
-        }
         try await store(optimistic, in: target)
         try await removeFromCache(
             ids: originIDs,
@@ -724,7 +764,7 @@ public actor PIMTaskWriteService {
                 id: operationID,
                 sourceID: source.id,
                 payload: .moveTaskCollection(
-                    task: resolvedTask,
+                    task: queuedTask,
                     to: target,
                     from: collection
                 ),
@@ -1200,26 +1240,50 @@ public actor PIMTaskWriteService {
         )
     }
 
+    /// Normalizes a task's `due` into Google Tasks' floating UTC-midnight representation
+    /// before sending to Google or persisting optimistically offline.
+    ///
+    /// - Already date-only tasks (`task.isDueDateOnly == true`) preserve their floating UTC
+    ///   calendar day untouched so non-UTC zones never shift an existing Google due date.
+    /// - Timed local deadlines (`task.isDueDateOnly == false`) preserve the user's selected
+    ///   Gregorian calendar day in `localTimeZone` before encoding as midnight UTC (e.g.
+    ///   Dec 12 17:00 PST encodes as `2026-12-12T00:00:00.000Z`, not Dec 13).
+    private static func normalizeGoogleDueForWrite(
+        _ task: inout PIMTask,
+        localTimeZone: TimeZone
+    ) {
+        guard let due = task.due else {
+            task.dueIsDateOnly = false
+            return
+        }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        if task.isDueDateOnly {
+            task.due = utc.startOfDay(for: due)
+            task.dueIsDateOnly = true
+            return
+        }
+        var localGregorian = Calendar(identifier: .gregorian)
+        localGregorian.timeZone = localTimeZone
+        let localDayComponents = localGregorian.dateComponents([.year, .month, .day], from: due)
+        task.due = utc.date(from: localDayComponents) ?? utc.startOfDay(for: due)
+        task.dueIsDateOnly = true
+    }
+
     /// Normalizes a Google Tasks cached record to Google's date-only `due` semantics:
     /// prefers the canonical RFC 3339 midnight-UTC date echoed by Google, and falls back
-    /// to UTC start-of-day when a due date is set so the cache never retains a timed instant.
+    /// to preserving the selected local calendar day as midnight UTC when a due date is set.
     private static func applyGoogleCanonicalDue(
         from item: GoogleTaskSync.TaskItem?,
-        to task: inout PIMTask
+        to task: inout PIMTask,
+        localTimeZone: TimeZone
     ) {
         if let item, let canonicalDue = parseRFC3339(item.due) {
             task.due = canonicalDue
             task.dueIsDateOnly = true
             return
         }
-        if let due = task.due {
-            var utc = Calendar(identifier: .gregorian)
-            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
-            task.due = utc.startOfDay(for: due)
-            task.dueIsDateOnly = true
-        } else {
-            task.dueIsDateOnly = false
-        }
+        normalizeGoogleDueForWrite(&task, localTimeZone: localTimeZone)
     }
 
     private static func encodeGoogleRawPayload(_ item: GoogleTaskSync.TaskItem) -> String? {

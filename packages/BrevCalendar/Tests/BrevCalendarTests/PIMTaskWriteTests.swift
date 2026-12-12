@@ -1327,4 +1327,222 @@ struct PIMTaskWriteTests {
         #expect(cleared.dueIsDateOnly == false)
         #expect(cleared.isDueDateOnly == false)
     }
+
+    @Test(
+        "Google writes preserve selected local calendar day in PST across online, offline create/patch/move, and cross-list move"
+    )
+    func serviceGooglePreservesLocalCalendarDayWestOfUTC() async throws {
+        let sourceStore = InMemorySourceStore()
+        let collectionStore = InMemoryCollectionStore()
+        let taskStore = InMemoryTaskStore()
+        let credentials = InMemoryCredentialStore()
+        let source = Self.source(provider: .google)
+        try await sourceStore.save(source)
+        var listA = Self.collection(providerKey: "list-a")
+        listA.kind = .tasks
+        var listB = Self.collection(providerKey: "list-b")
+        listB.kind = .tasks
+        try await collectionStore.saveCollections([listA, listB], for: source.id)
+
+        let laTZ = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = laTZ
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        // Dec 12 17:00 PST == Dec 13 01:00 UTC — must encode as Dec 12, never Dec 13.
+        let dec12At1700PST = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17)))
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        let offlineQueue = PIMOfflineWriteQueue.inMemory(now: { Date(timeIntervalSince1970: 1_800_000_000) })
+        let offlineService = PIMTaskWriteService(
+            coordinator: PIMSourceCoordinator(
+                store: sourceStore,
+                credentials: credentials,
+                localData: InMemoryLocalDataStore(),
+                offlineWriteQueue: offlineQueue
+            ),
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: credentials,
+            googleWriter: GoogleTaskWriter(transport: { _ in throw URLError(.notConnectedToInternet) }),
+            davWriter: PIMDAVTaskWriter(transport: { _ in fatalError("unexpected DAV") }),
+            offlineQueue: offlineQueue,
+            googleAccessToken: { _ in "token" },
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            localTimeZone: { laTZ }
+        )
+
+        // 1. Offline create with Dec 12 17:00 PST -> Dec 12 midnight UTC (not Dec 13).
+        var newTask = Self.task(collectionID: listA.id, title: "PST create")
+        newTask.due = dec12At1700PST
+        newTask.dueIsDateOnly = false
+        let offlineCreated = try await offlineService.create(newTask, in: listA, source: source)
+        #expect(offlineCreated.due == dec12MidnightUTC)
+        #expect(offlineCreated.dueIsDateOnly == true)
+
+        // 2. Offline in-list move on pending key with Dec 12 17:00 PST -> Dec 12 midnight UTC.
+        var pendingMoveInput = offlineCreated
+        pendingMoveInput.due = dec12At1700PST
+        pendingMoveInput.dueIsDateOnly = false
+        let offlinePendingMoved = try await offlineService.move(
+            pendingMoveInput,
+            in: listA,
+            source: source,
+            parent: "g-parent",
+            previous: nil
+        )
+        #expect(offlinePendingMoved.due == dec12MidnightUTC)
+        #expect(offlinePendingMoved.dueIsDateOnly == true)
+
+        // 3. Offline patch & offline in-list move & offline cross-list move on synced task (transport error catch).
+        let syncedTask = PIMTask(
+            id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "g-synced"),
+            sourceID: source.id,
+            collectionID: listA.id,
+            providerItemKey: "g-synced",
+            providerVersion: "\"v1\"",
+            uid: "g-synced",
+            title: "Synced task",
+            due: dec12At1700PST,
+            dueIsDateOnly: false,
+            status: .needsAction
+        )
+        try await taskStore.saveTasks([syncedTask], for: source.id, collectionID: listA.id)
+
+        let offlinePatched = try await offlineService.update(syncedTask, in: listA, source: source)
+        #expect(offlinePatched.due == dec12MidnightUTC)
+        #expect(offlinePatched.dueIsDateOnly == true)
+
+        let offlineCatchMoved = try await offlineService.move(
+            syncedTask,
+            in: listA,
+            source: source,
+            parent: "g-parent-2",
+            previous: nil
+        )
+        #expect(offlineCatchMoved.due == dec12MidnightUTC)
+        #expect(offlineCatchMoved.dueIsDateOnly == true)
+
+        let offlineCrossMoved = try await offlineService.move(
+            syncedTask,
+            to: listB,
+            in: listA,
+            source: source
+        )
+        #expect(offlineCrossMoved.due == dec12MidnightUTC)
+        #expect(offlineCrossMoved.dueIsDateOnly == true)
+
+        let queuedOps = try await offlineQueue.allPendingWrites()
+        #expect(queuedOps.count == 5)
+        for op in queuedOps {
+            switch op.payload {
+            case .createTask(let task, _), .updateTask(let task, _), .moveTask(let task, _, _, _),
+                 .moveTaskCollection(let task, _, _):
+                #expect(task.due == dec12MidnightUTC)
+                #expect(task.dueIsDateOnly == true)
+            default:
+                break
+            }
+        }
+
+        // 4. Online Google insert sends Dec 12 (not Dec 13), and renaming an existing floating Dec 12 task keeps Dec 12 in PST.
+        let onlineTransport = ScriptedTransport(steps: [
+            .response(
+                200,
+                body: #"{"id":"g-online","etag":"\"v1\"","title":"PST online","due":"2026-12-12T00:00:00.000Z"}"#
+            ),
+            .response(
+                200,
+                body: #"{"id":"g-online","etag":"\"v2\"","title":"PST renamed","due":"2026-12-12T00:00:00.000Z"}"#
+            ),
+        ])
+        let onlineService = PIMTaskWriteService(
+            coordinator: PIMSourceCoordinator(
+                store: sourceStore,
+                credentials: credentials,
+                localData: InMemoryLocalDataStore()
+            ),
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: credentials,
+            googleWriter: GoogleTaskWriter(transport: { try await onlineTransport.send($0) }),
+            davWriter: PIMDAVTaskWriter(transport: { _ in fatalError("unexpected DAV") }),
+            googleAccessToken: { _ in "token" },
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            localTimeZone: { laTZ }
+        )
+        let onlineCreated = try await onlineService.create(newTask, in: listA, source: source)
+        let insertBody = onlineTransport.requests.first?.httpBody.flatMap {
+            try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+        }
+        #expect(insertBody?["due"] as? String == "2026-12-12T00:00:00.000Z")
+        #expect(onlineCreated.due == dec12MidnightUTC)
+        #expect(onlineCreated.dueIsDateOnly == true)
+
+        var renameTask = onlineCreated
+        renameTask.title = "PST renamed"
+        let onlineRenamed = try await onlineService.update(renameTask, in: listA, source: source)
+        let patchBody = onlineTransport.requests.last?.httpBody.flatMap {
+            try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+        }
+        #expect(patchBody?["due"] as? String == "2026-12-12T00:00:00.000Z")
+        #expect(onlineRenamed.due == dec12MidnightUTC)
+        #expect(onlineRenamed.dueIsDateOnly == true)
+    }
+
+    @Test("Google in-list move adopts canonical midnight-UTC due, dueIsDateOnly, and fresh rawPayload")
+    func serviceGoogleInListMoveAdoptsCanonicalDueAndPayload() async throws {
+        let sourceStore = InMemorySourceStore()
+        let collectionStore = InMemoryCollectionStore()
+        let taskStore = InMemoryTaskStore()
+        let credentials = InMemoryCredentialStore()
+        let source = Self.source(provider: .google)
+        try await sourceStore.save(source)
+        var collection = Self.collection(providerKey: "list-1")
+        collection.kind = .tasks
+        try await collectionStore.saveCollections([collection], for: source.id)
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12NoonUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)))
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        var task = Self.task(collectionID: collection.id, providerItemKey: "g-move-1", etag: "\"v1\"")
+        task.due = dec12NoonUTC
+        task.dueIsDateOnly = false
+        task.rawPayload = #"{"id":"g-move-1","title":"Stale"}"#
+        try await taskStore.saveTasks([task], for: source.id, collectionID: collection.id)
+
+        let transport = ScriptedTransport(steps: [
+            .response(
+                200,
+                body: #"{"id":"g-move-1","etag":"\"v2\"","title":"Buy milk","due":"2026-12-12T00:00:00.000Z","position":"0002","parent":"g-p"}"#
+            ),
+        ])
+        let service = Self.makeService(
+            sourceStore: sourceStore,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: credentials,
+            googleTransport: transport,
+            davTransport: ScriptedTransport(steps: []),
+            googleAccessToken: { _ in "token" }
+        )
+
+        let moved = try await service.move(
+            task,
+            in: collection,
+            source: source,
+            parent: "g-p",
+            previous: nil
+        )
+        #expect(moved.due == dec12MidnightUTC)
+        #expect(moved.dueIsDateOnly == true)
+        #expect(moved.isDueDateOnly == true)
+        #expect(moved.rawPayload?.contains("2026-12-12T00:00:00.000Z") == true)
+        let cached = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+        #expect(cached.first?.due == dec12MidnightUTC)
+        #expect(cached.first?.dueIsDateOnly == true)
+        #expect(cached.first?.rawPayload?.contains("2026-12-12T00:00:00.000Z") == true)
+    }
 }
