@@ -187,11 +187,16 @@ struct ReaderMatchAnchor: NSViewRepresentable {
 /// Owns transient reader chrome so typing in Find does not redraw the mailbox.
 struct ReaderTools: ViewModifier {
     let navigation: MailNavigationState
-    @State private var query = ""
+    @State private var query: String
     @State private var appliedQuery = ""
     @FocusState private var searching: Bool
     @State private var groups: [ReaderMatchGroup] = []
     @State private var cursor = 0
+
+    init(navigation: MailNavigationState, initialQuery: String = "") {
+        self.navigation = navigation
+        _query = State(initialValue: initialQuery)
+    }
 
     func body(content: Content) -> some View {
         #if os(macOS)
@@ -228,8 +233,13 @@ struct ReaderTools: ViewModifier {
                             if matches.count == 0 {
                                 Text("No matches", bundle: .module).brevFont(.caption)
                             } else {
-                                Text("\(matches.offset(cursor) + 1) of \(matches.count)", bundle: .module)
+                                let position = String(
+                                    localized: "\(matches.offset(cursor) + 1) of \(matches.count)",
+                                    bundle: .module
+                                )
+                                Text(verbatim: position)
                                     .brevFont(.caption).monospacedDigit()
+                                    .fixedSize()
                                 Button {
                                     cursor = matches.offset(cursor - 1)
                                 } label: {

@@ -30,9 +30,14 @@ struct MailHostedControl {
         true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
     )
 
-    static func element(in window: NSWindow, containing text: String, role: NSAccessibility.Role? = nil) async throws -> Self {
+    static func element(
+        in window: NSWindow,
+        containing text: String,
+        role: NSAccessibility.Role? = nil,
+        timeout: Duration = .seconds(5)
+    ) async throws -> Self {
         _ = enableAccessibility
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + timeout
         var match: Self?
         while true {
             window.layoutIfNeeded()

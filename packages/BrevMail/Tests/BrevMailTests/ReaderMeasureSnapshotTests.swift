@@ -85,7 +85,7 @@ struct ReaderMeasureSnapshotTests {
             + String(repeating: "> An earlier reply in the conversation.\n", count: 8)
         let view = PlainReaderBody(text: text, revision: 1, style: style)
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(ReaderTools(navigation: navigation))
+            .modifier(ReaderTools(navigation: navigation, initialQuery: "earlier"))
             .frame(width: 460, height: 400)
             .background(BrevTheme.brevMonoDark.bgPrimary.color)
             .brevTheme(.brevMonoDark).environment(\.colorScheme, .dark)
@@ -103,16 +103,17 @@ struct ReaderMeasureSnapshotTests {
         #expect(find.press())
         let done = try await MailHostedControl.element(in: window, containing: "Done", role: .button)
         #expect(navigation.isFindingInMessage)
-        // Exercise the field and accessible buttons without requiring a key window.
+        // Seed the same state the field edits. An offscreen test window
+        // cannot reliably dispatch field-editor events on macOS 26.
         func findField(in view: NSView) -> NSTextField? {
             if let field = view as? NSTextField, field.isEditable { return field }
             return view.subviews.lazy.compactMap { findField(in: $0) }.first
         }
         let field = try #require(findField(in: host.view))
-        field.stringValue = "earlier"
-        let delegate = try #require(field.delegate)
-        delegate.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
-        let count = try await MailHostedControl.element(in: window, containing: "1 of 8")
+        #expect(field.stringValue == "earlier")
+        // First focus can stall AppKit for several seconds on headless runners.
+        // Allow for that only while waiting for the first asynchronous result.
+        let count = try await MailHostedControl.element(in: window, containing: "1 of 8", timeout: .seconds(25))
         let next = try await MailHostedControl.element(in: window, containing: "Next match", role: .button)
         let previous = try await MailHostedControl.element(in: window, containing: "Previous match", role: .button)
         #expect(count.frame.maxX <= previous.frame.minX)
