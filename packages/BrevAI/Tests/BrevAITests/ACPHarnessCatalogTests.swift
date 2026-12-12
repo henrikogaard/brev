@@ -154,4 +154,53 @@ struct ACPHarnessCatalogTests {
         #expect(validProbe.modelCount == 2)
         #expect(validProbe.modelIDs == ["claude-sonnet-4-5", "gpt-5"])
     }
+
+    @Test(
+        "LocalACPAgentSettings persists per-account participation, decodes legacy payloads, and clears when last account opts out"
+    )
+    func perAccountACPParticipationAndLegacyDecoding() throws {
+        // Legacy payload without participatingAccountIDs decodes as nil (all accounts participate).
+        let legacyJSON = Data(
+            #"{"isBridgeListenerEnabled":true,"activeHarnessID":"opencode","customCommand":"","customArguments":"","mistralVibePreferSubscriptionAuth":true}"#
+                .utf8
+        )
+        var settings = try JSONDecoder().decode(LocalACPAgentSettings.self, from: legacyJSON)
+        #expect(settings.participatingAccountIDs == nil)
+        #expect(settings.includes(accountID: "acct-a"))
+        #expect(settings.includes(accountID: "acct-b"))
+
+        // Opting acct-a out retains acct-b and excludes acct-a.
+        let stillHasParticipants = settings.exclude(accountID: "acct-a", knownAccountIDs: ["acct-a", "acct-b"])
+        #expect(stillHasParticipants)
+        #expect(!settings.includes(accountID: "acct-a"))
+        #expect(settings.includes(accountID: "acct-b"))
+        #expect(settings.participatingAccountIDs == ["acct-b"])
+
+        // Round-trip through UserDefaults preserves the exact participating account set.
+        let suite = "LocalACPParticipation-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        settings.save(to: defaults)
+        var reloaded = LocalACPAgentSettings.load(from: defaults)
+        #expect(reloaded.participatingAccountIDs == ["acct-b"])
+        #expect(!reloaded.includes(accountID: "acct-a"))
+        #expect(reloaded.includes(accountID: "acct-b"))
+
+        // Opting out the final sibling clears activeHarnessID and participatingAccountIDs.
+        let anyLeft = reloaded.exclude(accountID: "acct-b", knownAccountIDs: ["acct-a", "acct-b"])
+        #expect(!anyLeft)
+        #expect(reloaded.activeHarnessID == nil)
+        #expect(reloaded.participatingAccountIDs == nil)
+        #expect(!reloaded.includes(accountID: "acct-b"))
+
+        // Session token argument is appended strictly when provided.
+        let unscoped = ACPMCPServerSpec.brevMCP(helperPath: "/h/brev-mcp", socketPath: "/s/mcp.sock")
+        #expect(unscoped.args == ["--socket", "/s/mcp.sock"])
+        let scoped = ACPMCPServerSpec.brevMCP(
+            helperPath: "/h/brev-mcp",
+            socketPath: "/s/mcp.sock",
+            sessionToken: "tok-acct-b"
+        )
+        #expect(scoped.args == ["--socket", "/s/mcp.sock", "--session-token", "tok-acct-b"])
+    }
 }

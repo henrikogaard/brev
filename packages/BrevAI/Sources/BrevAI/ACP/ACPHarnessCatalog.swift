@@ -196,6 +196,9 @@ public struct LocalACPAgentSettings: Codable, Equatable, Sendable {
     public var customCommand: String
     public var customArguments: String
     public var mistralVibePreferSubscriptionAuth: Bool
+    /// Explicit set of accounts participating in the active ACP harness route (`nil` means all accounts
+    /// until an individual account opts out or explicit scoping is recorded).
+    public var participatingAccountIDs: Set<String>?
 
     /// Default off-by-default device-local ACP settings.
     public static let defaults = LocalACPAgentSettings(
@@ -203,7 +206,8 @@ public struct LocalACPAgentSettings: Codable, Equatable, Sendable {
         activeHarnessID: nil,
         customCommand: "",
         customArguments: "",
-        mistralVibePreferSubscriptionAuth: true
+        mistralVibePreferSubscriptionAuth: true,
+        participatingAccountIDs: nil
     )
 
     /// Creates local ACP agent settings.
@@ -212,13 +216,63 @@ public struct LocalACPAgentSettings: Codable, Equatable, Sendable {
         activeHarnessID: String? = nil,
         customCommand: String = "",
         customArguments: String = "",
-        mistralVibePreferSubscriptionAuth: Bool = true
+        mistralVibePreferSubscriptionAuth: Bool = true,
+        participatingAccountIDs: Set<String>? = nil
     ) {
         self.isBridgeListenerEnabled = isBridgeListenerEnabled
         self.activeHarnessID = activeHarnessID
         self.customCommand = customCommand
         self.customArguments = customArguments
         self.mistralVibePreferSubscriptionAuth = mistralVibePreferSubscriptionAuth
+        self.participatingAccountIDs = participatingAccountIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isBridgeListenerEnabled
+        case activeHarnessID
+        case customCommand
+        case customArguments
+        case mistralVibePreferSubscriptionAuth
+        case participatingAccountIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isBridgeListenerEnabled = try container.decodeIfPresent(Bool.self, forKey: .isBridgeListenerEnabled) ?? false
+        activeHarnessID = try container.decodeIfPresent(String.self, forKey: .activeHarnessID)
+        customCommand = try container.decodeIfPresent(String.self, forKey: .customCommand) ?? ""
+        customArguments = try container.decodeIfPresent(String.self, forKey: .customArguments) ?? ""
+        mistralVibePreferSubscriptionAuth =
+            try container.decodeIfPresent(Bool.self, forKey: .mistralVibePreferSubscriptionAuth) ?? true
+        participatingAccountIDs = try container.decodeIfPresent(Set<String>.self, forKey: .participatingAccountIDs)
+    }
+
+    /// Returns whether `accountID` should be routed to the active ACP harness.
+    public func includes(accountID: String) -> Bool {
+        guard let activeHarnessID, !activeHarnessID.isEmpty else { return false }
+        guard let participatingAccountIDs else { return true }
+        return participatingAccountIDs.contains(accountID)
+    }
+
+    /// Removes `accountID` from ACP route participation, returning `true` if at least one sibling account still participates.
+    @discardableResult
+    public mutating func exclude(
+        accountID: String,
+        knownAccountIDs: some Collection<String>
+    ) -> Bool {
+        guard activeHarnessID != nil else {
+            participatingAccountIDs = nil
+            return false
+        }
+        var remaining = participatingAccountIDs ?? Set(knownAccountIDs)
+        remaining.remove(accountID)
+        if remaining.isEmpty {
+            activeHarnessID = nil
+            participatingAccountIDs = nil
+            return false
+        }
+        participatingAccountIDs = remaining
+        return true
     }
 
     /// Loads local ACP settings from `defaults`.
