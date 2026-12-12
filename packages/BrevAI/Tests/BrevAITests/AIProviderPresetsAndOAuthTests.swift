@@ -489,4 +489,51 @@ struct AIProviderPresetsAndOAuthTests {
             #expect(status == 401)
         }
     }
+
+    @Test("ChatGPTOAuthTokenCoordinator coalesces concurrent expired refreshes into one single-flight HTTP call")
+    func chatGPTOAuthCoordinatorIsSingleFlightUnderConcurrency() async throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_765_530_000)
+        let providerID = AIProviderID("p-chatgpt-sf")
+        let secrets = InMemorySecretStore()
+        let expired = ChatGPTOAuthTokenBundle(
+            accessToken: "expired-tok",
+            refreshToken: "single-use-refresh-tok",
+            expiresAt: fixedNow.addingTimeInterval(-30)
+        )
+        try await secrets.setAPIKey(expired.encodeStoredSecret(), for: providerID)
+
+        let lock = NSLock()
+        var refreshRequests = 0
+        let stubSession = makeStubSession { request in
+            Thread.sleep(forTimeInterval: 0.05)
+            lock.withLock { refreshRequests += 1 }
+            let json = #"{"access_token":"fresh-sf-token","refresh_token":"rotated-sf-refresh","expires_in":3600}"#
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(json.utf8))
+        }
+
+        let coordinator = ChatGPTOAuthTokenCoordinator()
+        let oauthConfig = ChatGPTOAuthConfiguration(clientID: "oaiapp_sf")
+        let tokens = try await withThrowingTaskGroup(of: String.self) { group in
+            for _ in 0 ..< 5 {
+                group.addTask {
+                    try await coordinator.validAccessToken(
+                        providerID: providerID,
+                        secretStore: secrets,
+                        configuration: oauthConfig,
+                        urlSession: stubSession,
+                        now: { fixedNow }
+                    )
+                }
+            }
+            var collected: [String] = []
+            for try await token in group {
+                collected.append(token)
+            }
+            return collected
+        }
+
+        #expect(tokens == Array(repeating: "fresh-sf-token", count: 5))
+        #expect(lock.withLock { refreshRequests } == 1)
+    }
 }
