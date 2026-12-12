@@ -9935,3 +9935,9 @@ buttons, and package-aware localization.
 - Run 48954534244 accepted all 27 recordings on macOS 26. The reader showed the query but reported no search sections where the test expected zero body hits and eight quoted hits.
 - Moved query handling to the reader and publish one ordered result for plain text and quoted sections outside the selectable text. Added a hosted test that changes the query and checks replacement counts across four sections. Kept the accessibility and navigation assertions.
 - All 72 focused tests across seven suites passed on the Mac mini with Xcode 27.2 and macOS 27.0, including the image verification tests. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI covers macOS 26 and iOS. No changes to workflows, baselines or privacy boundaries.
+
+## 2026-12-12 — Agent — PR #434 hosted Find display
+
+- In run 48956116442 the macOS 26 host published a pending group but no completed counts before the deadline. All 27 recording assertions were expected.
+- Give the three hosted Find tests a display pass on screen without requesting keyboard focus. Previously their windows were positioned 4,000 points off screen. Preserve the timeouts, accessibility, ordered result and scrolling assertions.
+- All 72 focused tests passed on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS reference inventory and whitespace checks passed. Only CI has the macOS 26 environment needed to confirm the fix. No app, baseline or workflow changes.

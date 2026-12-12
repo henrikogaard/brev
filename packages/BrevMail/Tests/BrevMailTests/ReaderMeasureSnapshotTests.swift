@@ -96,8 +96,11 @@ struct ReaderMeasureSnapshotTests {
         let host = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
-        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
-        window.orderBack(nil)
+        // Find depends on SwiftUI appearance tasks. Give the host a display
+        // pass on screen without making the test window key.
+        window.center()
+        window.orderFront(nil)
+        window.display()
         defer { window.close() }
         let reveal = try await MailHostedControl.element(in: window, containing: "Show quoted text", role: .button)
         #expect(reveal.press())
@@ -107,7 +110,7 @@ struct ReaderMeasureSnapshotTests {
         #expect(find.press())
         let done = try await MailHostedControl.element(in: window, containing: "Done", role: .button)
         #expect(navigation.isFindingInMessage)
-        // Seed the same state the field edits. An offscreen test window
+        // Seed the same state the field edits. A non-key test window
         // cannot reliably dispatch field-editor events on macOS 26.
         func findField(in view: NSView) -> NSTextField? {
             if let field = view as? NSTextField, field.isEditable { return field }
@@ -120,6 +123,7 @@ struct ReaderMeasureSnapshotTests {
         let deadline = ContinuousClock.now + .seconds(5)
         while ReaderMatchList(query: "earlier", groups: reported) == nil, ContinuousClock.now < deadline {
             window.layoutIfNeeded()
+            window.displayIfNeeded()
             try await Task.sleep(for: .milliseconds(25))
         }
         try #require(reported.map(\.count) == [0, 8])

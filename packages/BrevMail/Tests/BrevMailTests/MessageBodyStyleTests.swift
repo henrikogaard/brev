@@ -108,14 +108,18 @@ struct MessageBodyStyleTests {
         let host = NSHostingController(rootView: content("First"))
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
-        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
-        window.orderBack(nil)
+        // Find depends on SwiftUI appearance tasks. Give the host a display
+        // pass on screen without making the test window key.
+        window.center()
+        window.orderFront(nil)
+        window.display()
         defer { window.close() }
         for (query, counts) in [("First", [1, 0, 1, 0]), ("Second", [0, 1, 0, 2])] {
             if query == "Second" { host.rootView = content(query) }
             let deadline = ContinuousClock.now + .seconds(5)
             while ReaderMatchList(query: query, groups: groups) == nil, ContinuousClock.now < deadline {
                 window.layoutIfNeeded()
+                window.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(25))
             }
             let results = try #require(ReaderMatchList(query: query, groups: groups))
@@ -144,8 +148,11 @@ struct MessageBodyStyleTests {
         let host = NSHostingController(rootView: content(nil))
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
-        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
-        window.orderBack(nil)
+        // Find depends on SwiftUI appearance tasks. Give the host a display
+        // pass on screen without making the test window key.
+        window.center()
+        window.orderFront(nil)
+        window.display()
         defer { window.close() }
         for _ in 0 ..< 100 where group?.count != 2 {
             try await Task.sleep(for: .milliseconds(30))
