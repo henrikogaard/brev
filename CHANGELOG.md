@@ -4,6 +4,13 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Added the shared local mailbox agent tool runtime, calendar conflict analysis, and encrypted sandboxed Agent Memory (Slice 1 of the expanded mailbox agent harness):
+  - Added `CalendarConflictAnalyzer` in `BrevCalendar` to detect overlapping meetings, cross-calendar duplicate bookings, and incoming invite collisions alongside working-hours free-slot suggestions.
+  - Added encrypted, device-local `AgentMemoryStore` (`agent-memory.brv1`, `LocalStoreCipher` AES-256-GCM inside Brev's sandbox, excluded from backups and iCloud sync, disabled in mock/demo mode) with secret/OTP/IBAN/payment-card rejection, prompt-injection write guards after untrusted email reads, pause/forget/clear-all controls, expiry, and bounded prompt summaries.
+  - Added shared `MailboxToolRuntime` unifying cache-only Mail, Calendar/Tasks, Agent Memory, and built-in-only staged sender cleanup (with reversible `UndoQueue` spam/trash/archive moves + sender blocking, and `DELETE N` typed confirmation for permanent deletion) across the built-in assistant and macOS `LocalMCPBroker`.
+  - Extended macOS `LocalMCPBroker` with `get_cache_coverage`, `read_thread`, structured `search_messages` filters, and separate off-by-default device-local opt-in read-only scopes for Calendar & Tasks (`list_calendar_events`, `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and Agent Memory (`read_user_memory`), keeping them hidden from `tools/list` and fail-closed unless opted in.
+  - Redacted sign-in codes and verification links in `MailboxChatController` message headers and snippets before constructing mailbox chat prompts.
+
 - On Mac, use the arrow beside a conversation to show or hide replies. Date headings stay visible when collapsed, and the first heading offers Collapse All or Expand All when there are multiple sections.
 - Folder lists reuse the existing conversation counts and sorted rows when you open or close date groups.
 - Confirming Delete keeps the selected message through dialog dismissal in both individual and unified inboxes.

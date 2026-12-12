@@ -28,13 +28,23 @@ struct AgentAccessSettingsTests {
         #expect(!settings.isEnabled)
         #expect(settings.enabledAccountIDs.isEmpty)
         #expect(!settings.isAccountEnabled("acct-1"))
+        #expect(!settings.allowCalendarAndTasksRead)
+        #expect(!settings.allowAgentMemoryRead)
+        #expect(!settings.canReadCalendarAndTasks)
+        #expect(!settings.canReadAgentMemory)
 
         settings.setAccount("acct-1", enabled: true)
+        settings.allowCalendarAndTasksRead = true
+        settings.allowAgentMemoryRead = true
         #expect(!settings.isAccountEnabled("acct-1")) // Master switch is still off.
+        #expect(!settings.canReadCalendarAndTasks)
+        #expect(!settings.canReadAgentMemory)
 
         settings.isEnabled = true
         #expect(settings.isAccountEnabled("acct-1"))
         #expect(!settings.isAccountEnabled("acct-2"))
+        #expect(settings.canReadCalendarAndTasks)
+        #expect(settings.canReadAgentMemory)
 
         settings.save(to: defaults)
         let reloaded = AgentAccessSettings.load(from: defaults)
@@ -61,6 +71,8 @@ struct AgentAccessSettingsTests {
         let syncAllowlist = PreferenceSyncAllowlist.keys
         #expect(!syncAllowlist.contains(AgentAccessSettings.Key.isEnabled))
         #expect(!syncAllowlist.contains(AgentAccessSettings.Key.enabledAccountIDs))
+        #expect(!syncAllowlist.contains(AgentAccessSettings.Key.allowCalendarAndTasksRead))
+        #expect(!syncAllowlist.contains(AgentAccessSettings.Key.allowAgentMemoryRead))
     }
 
     @Test("audit log ring buffer caps at 1,000 entries, excludes backups, persists, and clears")

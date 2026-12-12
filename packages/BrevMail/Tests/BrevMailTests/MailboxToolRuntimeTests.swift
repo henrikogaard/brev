@@ -1,0 +1,862 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevAI
+import BrevBackend
+import BrevCalendar
+@testable import BrevMail
+import BrevSettings
+import Foundation
+import Testing
+
+@Suite("Shared MailboxToolRuntime, MCP opt-in scopes, and Chat OTP redaction")
+@MainActor
+struct MailboxToolRuntimeTests {
+    private let baseDate = Date(timeIntervalSince1970: 1_781_481_600) // Monday 2026-06-15 00:00:00 UTC
+
+    private func makeMockMailBackend() -> any MailBackend {
+        let account = BrevAccount(id: "acct-main", displayName: "Work", emailAddress: "henrik@example.org")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let archive = Folder(id: "archive", name: "Archive", role: .archive)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+        let trash = Folder(id: "trash", name: "Trash", role: .trash)
+        let drafts = Folder(id: "drafts", name: "Drafts", role: .drafts)
+
+        let msg1 = MessageHeader(
+            id: "msg-thread-1",
+            threadID: "thread-contract",
+            folderID: "inbox",
+            from: Correspondent(name: "Ingrid", email: "ingrid@partner.example"),
+            to: [Correspondent(name: "Henrik", email: "henrik@example.org")],
+            subject: "Contract review",
+            snippet: "Attached PDF for review.",
+            date: baseDate.addingTimeInterval(3600),
+            isRead: false,
+            isFlagged: true,
+            hasAttachments: true
+        )
+        let msg2 = MessageHeader(
+            id: "msg-thread-2",
+            threadID: "thread-contract",
+            folderID: "archive",
+            from: Correspondent(name: "Henrik", email: "henrik@example.org"),
+            to: [Correspondent(name: "Ingrid", email: "ingrid@partner.example")],
+            subject: "Re: Contract review",
+            snippet: "Looks good, sending updates.",
+            date: baseDate.addingTimeInterval(7200),
+            isRead: true,
+            isFlagged: false,
+            hasAttachments: false
+        )
+        let spammy1 = MessageHeader(
+            id: "msg-promo-1",
+            threadID: "t-promo-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Shady Deals", email: "offers@shady.example"),
+            subject: "90% OFF TODAY",
+            snippet: "Act now!",
+            date: baseDate.addingTimeInterval(10800),
+            isRead: false
+        )
+        let spammy2 = MessageHeader(
+            id: "msg-promo-2",
+            threadID: "t-promo-2",
+            folderID: "archive",
+            from: Correspondent(name: "Shady Deals", email: "offers@shady.example"),
+            subject: "Another promo",
+            snippet: "Click here!",
+            date: baseDate.addingTimeInterval(14400),
+            isRead: true
+        )
+        let otpMessage = MessageHeader(
+            id: "msg-otp",
+            threadID: "t-otp",
+            folderID: "inbox",
+            from: Correspondent(name: "Aurora", email: "noreply@aurora.example"),
+            subject: "Your verification code is 739104",
+            snippet: "Use 739104 to sign in or visit https://auth.aurora.example/verify?token=secret123",
+            date: baseDate.addingTimeInterval(18000),
+            isRead: false
+        )
+        let trashMessage = MessageHeader(
+            id: "msg-trash",
+            threadID: "thread-contract",
+            folderID: "trash",
+            from: Correspondent(name: "Ingrid", email: "ingrid@partner.example"),
+            subject: "Contract review",
+            snippet: "Deleted draft notes",
+            date: baseDate.addingTimeInterval(1800)
+        )
+
+        let bodies: [String: MessageBody] = [
+            "msg-thread-1": MessageBody(
+                messageID: "msg-thread-1",
+                plainText: "Please review section 4 of the attached contract."
+            ),
+            "msg-thread-2": MessageBody(
+                messageID: "msg-thread-2",
+                plainText: "Reviewed! Verification code 991204 should be redacted."
+            )
+        ]
+
+        let mock = MockBackend(
+            account: account,
+            folders: [inbox, archive, spam, trash, drafts],
+            messagesByFolder: [
+                "inbox": [msg1, spammy1, otpMessage],
+                "archive": [msg2, spammy2],
+                "spam": [],
+                "trash": [trashMessage],
+                "drafts": []
+            ]
+        )
+        return ToolRuntimeBodyStubBackend(wrapped: mock, bodies: bodies)
+    }
+
+    private func makeCalendarSnapshot() -> MailboxToolCalendarSnapshot {
+        let h10 = baseDate.addingTimeInterval(10 * 3600)
+        let h11 = baseDate.addingTimeInterval(11 * 3600)
+        let h1030 = baseDate.addingTimeInterval(10.5 * 3600)
+        let h1130 = baseDate.addingTimeInterval(11.5 * 3600)
+        let h14 = baseDate.addingTimeInterval(14 * 3600)
+        let h15 = baseDate.addingTimeInterval(15 * 3600)
+
+        let events = [
+            PIMEvent(
+                id: "ev-1",
+                sourceID: "src-work",
+                collectionID: "cal-work",
+                providerItemKey: "ev-1",
+                summary: "Design Review",
+                start: h10,
+                end: h11
+            ),
+            PIMEvent(
+                id: "ev-2",
+                sourceID: "src-work",
+                collectionID: "cal-work",
+                providerItemKey: "ev-2",
+                summary: "Client Sync",
+                start: h1030,
+                end: h1130
+            ),
+            PIMEvent(
+                id: "ev-dup-1",
+                sourceID: "src-work",
+                collectionID: "cal-work",
+                providerItemKey: "ev-dup-1",
+                uid: "same-uid",
+                summary: "Q4 Planning",
+                start: h14,
+                end: h15
+            ),
+            PIMEvent(
+                id: "ev-dup-2",
+                sourceID: "src-personal",
+                collectionID: "cal-personal",
+                providerItemKey: "ev-dup-2",
+                uid: "same-uid",
+                summary: "Q4 Planning",
+                start: h14,
+                end: h15
+            )
+        ]
+        let tasks = [
+            PIMTask(
+                id: "task-1",
+                sourceID: "src-work",
+                collectionID: "list-work",
+                providerItemKey: "task-1",
+                title: "Send updated quote",
+                due: h15,
+                status: .needsAction
+            ),
+            PIMTask(
+                id: "task-2",
+                sourceID: "src-work",
+                collectionID: "list-work",
+                providerItemKey: "task-2",
+                title: "Already done",
+                status: .completed
+            )
+        ]
+        return MailboxToolCalendarSnapshot(
+            events: events,
+            tasks: tasks,
+            calendarNamesByCollectionID: ["cal-work": "Work", "cal-personal": "Personal"],
+            taskListNamesByCollectionID: ["list-work": "Work Tasks"],
+            userEmails: ["henrik@example.org"]
+        )
+    }
+
+    @Test("structured search, readThread, and Trash/Spam exclusion + OTP redaction work end-to-end")
+    func structuredSearchAndReadThread() async throws {
+        let backend = makeMockMailBackend()
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] })
+        let scope: MailboxToolCallerScope = .builtInAssistant()
+
+        let filtered = try await runtime.searchMessages(
+            accountID: "acct-main",
+            filter: MailboxToolSearchFilter(
+                from: "ingrid@partner.example",
+                isUnread: true,
+                isFlagged: true,
+                hasAttachments: true
+            ),
+            scope: scope
+        )
+        #expect(filtered.messages.map(\.id) == ["msg-thread-1"])
+
+        let thread = try await runtime.readThread(
+            accountID: "acct-main",
+            messageID: "msg-thread-1",
+            scope: scope
+        )
+        // Trash copy must stay excluded; both Inbox and Archive copies return chronologically with OTP redacted.
+        #expect(thread.messages.map(\.id) == ["msg-thread-1", "msg-thread-2"])
+        #expect(thread.messages[0].bodyText.contains("section 4"))
+        #expect(!thread.messages[1].bodyText.contains("991204"))
+    }
+
+    @Test("built-in sender spam cleanup moves all matched mail to Spam and blocks sender, while external agents are blocked")
+    func senderSpamCleanupAndScopeBoundary() async throws {
+        let backend = makeMockMailBackend()
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] })
+        let builtInScope: MailboxToolCallerScope = .builtInAssistant()
+
+        let preview = try await runtime.findSenderMessages(
+            accountID: "acct-main",
+            senderEmail: "offers@shady.example",
+            scope: builtInScope
+        )
+        #expect(preview.totalCount == 2)
+        #expect(preview.folderCounts["Inbox"] == 1)
+        #expect(preview.folderCounts["Archive"] == 1)
+        #expect(preview.hasSpamFolder)
+
+        let spamPlan = try await runtime.planCleanup(
+            accountID: "acct-main",
+            senderEmail: "offers@shady.example",
+            mode: .moveToSpam,
+            alsoBlockSender: true,
+            scope: builtInScope
+        )
+        #expect(spamPlan.isReversible)
+        #expect(!spamPlan.requiresTypedConfirmation)
+        #expect(spamPlan.messageCount == 2)
+
+        let outcome = try await runtime.executeCleanup(spamPlan, scope: builtInScope)
+        #expect(outcome.affectedCount == 2)
+        #expect(outcome.mode == .moveToSpam)
+        #expect(outcome.blockedSenderEmail == "offers@shady.example")
+        let spamFolder = try #require(try await backend.folders().first { $0.role == .spam })
+        let spamMessages = try await backend.messages(in: spamFolder, pageToken: nil).headers
+        #expect(Set(spamMessages.map(\.id)) == ["msg-promo-1", "msg-promo-2"])
+
+        // Permanent delete is restricted strictly to messages already in Trash so backends never
+        // silently move Inbox mail to Trash while claiming permanent deletion.
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.planCleanup(
+                accountID: "acct-main",
+                senderEmail: "ingrid@partner.example",
+                folderID: "inbox",
+                mode: .deletePermanently,
+                scope: builtInScope
+            )
+        }
+        let deletePlan = try await runtime.planCleanup(
+            accountID: "acct-main",
+            senderEmail: "ingrid@partner.example",
+            mode: .deletePermanently,
+            scope: builtInScope
+        )
+        #expect(deletePlan.messageIDs == ["msg-trash"])
+        #expect(deletePlan.requiresTypedConfirmation)
+        #expect(deletePlan.requiredConfirmationPhrase == "DELETE 1")
+        await #expect(throws: MailboxToolError.confirmationRequired(expectedPhrase: "DELETE 1")) {
+            _ = try await runtime.executeCleanup(deletePlan, confirmationPhrase: "wrong", scope: builtInScope)
+        }
+        let deleteOutcome = try await runtime.executeCleanup(
+            deletePlan,
+            confirmationPhrase: "DELETE 1",
+            scope: builtInScope
+        )
+        #expect(deleteOutcome.affectedCount == 1)
+        let trashFolder = try #require(try await backend.folders().first { $0.role == .trash })
+        let remainingTrash = try await backend.messages(in: trashFolder, pageToken: nil).headers
+        #expect(remainingTrash.isEmpty)
+        let inboxFolder = try #require(try await backend.folders().first { $0.role == .inbox })
+        let remainingInbox = try await backend.messages(in: inboxFolder, pageToken: nil).headers
+        #expect(remainingInbox.contains { $0.id == "msg-thread-1" })
+
+        // External MCP/ACP scope cannot call built-in cleanup tools.
+        let enabledExternal = MailboxToolCallerScope.externalAgent(
+            settings: AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acct-main"])
+        )
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.findSenderMessages(
+                accountID: "acct-main",
+                senderEmail: "offers@shady.example",
+                scope: enabledExternal
+            )
+        }
+    }
+
+    @Test("MCP broker enforces separate opt-in toggles for Calendar/Tasks and shared Agent Memory")
+    func mcpOptInCalendarAndMemoryScopes() async throws {
+        let backend = makeMockMailBackend()
+        let snapshot = makeCalendarSnapshot()
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        _ = try await memoryStore.remember("No meetings before 10:00", category: .schedulingPreferences)
+
+        var settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: ["acct-main"],
+            allowCalendarAndTasksRead: false,
+            allowAgentMemoryRead: false
+        )
+        let auditStore = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [backend] },
+            settingsProvider: { settings },
+            auditStore: auditStore,
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let client = MCPClientContext(processName: "vibe-acp", pid: 777, clientInfoName: "Mistral Vibe")
+
+        func callTool(_ name: String, arguments: [String: Any] = [:]) async throws -> [String: Any] {
+            let req: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": ["name": name, "arguments": arguments]
+            ]
+            let data = try JSONSerialization.data(withJSONObject: req)
+            let respData = try #require(await broker.handleJSONRPCData(data, client: client))
+            return try #require(try JSONSerialization.jsonObject(with: respData) as? [String: Any])
+        }
+
+        func listedToolNames() async throws -> Set<String> {
+            let req: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
+            let data = try JSONSerialization.data(withJSONObject: req)
+            let respData = try #require(await broker.handleJSONRPCData(data, client: client))
+            let json = try #require(try JSONSerialization.jsonObject(with: respData) as? [String: Any])
+            let tools = try #require((json["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+            return Set(tools.compactMap { $0["name"] as? String })
+        }
+
+        let formatter = ISO8601DateFormatter()
+        let startISO = formatter.string(from: baseDate)
+        let endISO = formatter.string(from: baseDate.addingTimeInterval(86400))
+
+        // Off by default -> hidden from tools/list and fail closed (-32001) + audit log blocked_disabled.
+        let defaultTools = try await listedToolNames()
+        #expect(defaultTools.contains("read_thread"))
+        #expect(defaultTools.contains("get_cache_coverage"))
+        #expect(!defaultTools.contains("find_scheduling_conflicts"))
+        #expect(!defaultTools.contains("read_user_memory"))
+
+        let blockedCal = try await callTool("find_scheduling_conflicts", arguments: ["start": startISO, "end": endISO])
+        #expect((blockedCal["error"] as? [String: Any])?["code"] as? Int == -32001)
+        #expect(auditStore.entries().first?.outcome == .blockedDisabled)
+
+        let blockedMem = try await callTool("read_user_memory")
+        #expect((blockedMem["error"] as? [String: Any])?["code"] as? Int == -32001)
+        #expect(auditStore.entries().first?.outcome == .blockedDisabled)
+
+        // Enable both optional read scopes -> advertised in tools/list and returns conflicts + memory summary.
+        settings.allowCalendarAndTasksRead = true
+        settings.allowAgentMemoryRead = true
+
+        let optedInTools = try await listedToolNames()
+        #expect(optedInTools.contains("find_scheduling_conflicts"))
+        #expect(optedInTools.contains("list_tasks"))
+        #expect(optedInTools.contains("read_user_memory"))
+
+        let conflictsResp = try await callTool("find_scheduling_conflicts", arguments: ["start": startISO, "end": endISO])
+        let conflictsText = try #require(
+            ((conflictsResp["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let conflictsJSON = try #require(
+            try JSONSerialization.jsonObject(with: Data(conflictsText.utf8)) as? [String: Any]
+        )
+        let conflicts = try #require(conflictsJSON["conflicts"] as? [[String: Any]])
+        #expect(conflicts.count == 2)
+        #expect(Set(conflicts.compactMap { $0["kind"] as? String }) == ["overlap", "duplicateBooking"])
+
+        let tasksResp = try await callTool("list_tasks")
+        let tasksText = try #require(
+            ((tasksResp["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        #expect(tasksText.contains("Send updated quote"))
+        #expect(!tasksText.contains("Already done"))
+
+        let memResp = try await callTool("read_user_memory")
+        let memText = try #require(
+            ((memResp["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        #expect(memText.contains("No meetings before 10:00"))
+
+        // Destructive/spam/memory-write tools remain permanently excluded from MCP.
+        for forbidden in ["mark_spam_and_clean", "move_to_trash", "delete_permanently", "remember_fact", "send_message"] {
+            let resp = try await callTool(forbidden)
+            #expect((resp["error"] as? [String: Any])?["code"] as? Int == -32601)
+        }
+    }
+
+    @Test("MailboxChatController redacts sign-in codes and verification links before calling AI backend")
+    func mailboxChatRedactsSignInCodesBeforePrompting() async throws {
+        let capturingAI = CapturingAIBackend()
+        let otpHeader = MessageHeader(
+            id: "msg-otp-chat",
+            threadID: "t-otp-chat",
+            folderID: "inbox",
+            from: Correspondent(name: "Aurora", email: "noreply@aurora.example"),
+            subject: "Your verification code is 849201",
+            snippet: "Sign in using 849201 or https://auth.aurora.example/verify?token=topsecret999",
+            date: baseDate
+        )
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
+            aiBackend: capturingAI,
+            search: { _, _ in [otpHeader] }
+        )
+
+        await controller.send(userText: "What did Aurora send me?")
+
+        let sentPrompt = await capturingAI.capturedUserPrompt ?? ""
+        #expect(!sentPrompt.isEmpty)
+        #expect(!sentPrompt.contains("849201"))
+        #expect(!sentPrompt.contains("topsecret999"))
+    }
+
+    @Test("partial cleanup failure preserves undo receipts for completed batches, counts actual moves, and surfaces warnings")
+    func partialCleanupFailurePreservesUndoAndCounts() async throws {
+        let account = BrevAccount(id: "acct-partial", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let archive = Folder(id: "archive", name: "Archive", role: .archive)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+
+        let msgInbox = MessageHeader(
+            id: "m-inbox",
+            threadID: "t1",
+            folderID: "inbox",
+            from: Correspondent(name: "Spammer", email: "spam@bad.example"),
+            subject: "Offer 1",
+            snippet: "Buy now",
+            date: baseDate
+        )
+        let msgArchive = MessageHeader(
+            id: "m-archive",
+            threadID: "t2",
+            folderID: "archive",
+            from: Correspondent(name: "Spammer", email: "spam@bad.example"),
+            subject: "Offer 2",
+            snippet: "Buy again",
+            date: baseDate
+        )
+        let msgAlreadySpam = MessageHeader(
+            id: "m-spam",
+            threadID: "t3",
+            folderID: "spam",
+            from: Correspondent(name: "Spammer", email: "spam@bad.example"),
+            subject: "Already in spam",
+            snippet: "Old",
+            date: baseDate
+        )
+
+        let backend = PartialFailureCleanupBackend(
+            wrapped: MockBackend(
+                account: account,
+                folders: [inbox, archive, spam],
+                messagesByFolder: [
+                    "inbox": [msgInbox],
+                    "archive": [msgArchive],
+                    "spam": [msgAlreadySpam]
+                ]
+            ),
+            failingMessageIDs: ["m-inbox"],
+            failBlockSender: true
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let plan = MailboxToolCleanupPlan(
+            id: UUID(),
+            accountID: account.id,
+            mode: .moveToSpam,
+            senderEmail: "spam@bad.example",
+            senderDomain: "bad.example",
+            targetFolder: spam,
+            matchedStates: [
+                MailboxToolMatchedMessageState(header: msgArchive),
+                MailboxToolMatchedMessageState(header: msgInbox),
+                MailboxToolMatchedMessageState(header: msgAlreadySpam)
+            ],
+            folderCounts: ["Archive": 1, "Inbox": 1, "Spam": 1],
+            sampleMessages: [],
+            alsoBlockSender: true,
+            canBlockSender: true,
+            requiredConfirmationPhrase: nil
+        )
+        let undoQueue = UndoQueue()
+        let outcome = try await runtime.executeCleanup(
+            plan,
+            alsoBlockSender: true,
+            undoQueue: undoQueue,
+            scope: .builtInAssistant()
+        )
+        // Archive batch succeeded (1 moved), Inbox batch failed (1 failed), Spam item skipped (not counted).
+        #expect(outcome.affectedCount == 1)
+        #expect(outcome.failedCount == 1)
+        #expect(outcome.blockedSenderEmail == nil)
+        #expect(outcome.undoDescription != nil)
+        #expect(outcome.warnings.count == 2)
+        #expect(undoQueue.current != nil)
+    }
+
+    #if DEBUG
+    @Test("AppSessionFactory demo mode and isolated mock use isolated ephemeral AgentMemoryStores")
+    func demoFactoryUsesEphemeralMemoryStore() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-demo-mem-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let demoSession = AppSessionFactory.makeDefault(
+            configuration: AppSessionFactory.Configuration(
+                applicationSupportURL: dir,
+                oauthPresentationAnchor: { fatalError("OAuth anchor unused in test") },
+                isDemoModeRequested: { true }
+            )
+        )
+        #expect(demoSession.agentMemoryStore !== AgentMemoryStore.shared)
+        _ = try await demoSession.agentMemoryStore.remember("Demo preference only", category: .identityAndStyle)
+        #expect(try await demoSession.agentMemoryStore.entries().count == 1)
+
+        let isolatedSession = AppSessionFactory.makeIsolatedMock()
+        #expect(isolatedSession.agentMemoryStore !== AgentMemoryStore.shared)
+        #expect(isolatedSession.agentMemoryStore !== demoSession.agentMemoryStore)
+        #expect(try await isolatedSession.agentMemoryStore.entries().isEmpty)
+    }
+    #endif
+
+    @MainActor
+    @Test("cleanup never promises Undo when provider omits move receipt on queued batches")
+    func cleanupWithoutMoveReceiptWarnsAndOmitsUndo() async throws {
+        let account = BrevAccount(id: "acct-queued", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let archive = Folder(id: "archive", name: "Archive", role: .archive)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+        let msgInbox = MessageHeader(
+            id: "msg-promo-1",
+            threadID: "t-p1",
+            folderID: "inbox",
+            from: Correspondent(name: "Promo", email: "offers@shady.example"),
+            subject: "Offer 1",
+            snippet: "Deal",
+            date: baseDate
+        )
+        let msgArchive = MessageHeader(
+            id: "msg-promo-2",
+            threadID: "t-p2",
+            folderID: "archive",
+            from: Correspondent(name: "Promo", email: "offers@shady.example"),
+            subject: "Offer 2",
+            snippet: "Deal 2",
+            date: baseDate
+        )
+        let baseBackend = MockBackend(
+            account: account,
+            folders: [inbox, archive, spam],
+            messagesByFolder: ["inbox": [msgInbox], "archive": [msgArchive]]
+        )
+        let backend = PartialFailureCleanupBackend(
+            wrapped: baseBackend,
+            failingMessageIDs: [],
+            failBlockSender: false,
+            nilUndoMessageIDs: ["msg-promo-2"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let plan = try await runtime.planCleanup(
+            accountID: account.id,
+            senderEmail: "offers@shady.example",
+            mode: .moveToSpam,
+            alsoBlockSender: false,
+            scope: .builtInAssistant()
+        )
+        let undoQueue = UndoQueue()
+        let outcome = try await runtime.executeCleanup(plan, undoQueue: undoQueue, scope: .builtInAssistant())
+        #expect(outcome.affectedCount == 2)
+        #expect(outcome.undoDescription == nil)
+        #expect(undoQueue.current == nil)
+        #expect(outcome.warnings.contains { $0.contains("Undo is unavailable") })
+    }
+
+    @Test("deletePermanently revalidates live Trash membership and rejects messages restored after planning")
+    func deletePermanentlyRevalidatesLiveTrashMembership() async throws {
+        let account = BrevAccount(id: "acct-trash-reval", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "trash", name: "Trash", role: .trash)
+        let msgTrash = MessageHeader(
+            id: "msg-trash-1",
+            threadID: "t-trash",
+            folderID: "trash",
+            from: Correspondent(name: "Old", email: "old@example.org"),
+            subject: "Old mail",
+            snippet: "In trash",
+            date: baseDate
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, trash],
+            messagesByFolder: ["inbox": [], "trash": [msgTrash]]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let plan = try await runtime.planCleanup(
+            accountID: account.id,
+            senderEmail: "old@example.org",
+            mode: .deletePermanently,
+            alsoBlockSender: false,
+            scope: .builtInAssistant()
+        )
+        #expect(plan.matchedStates.count == 1)
+
+        // Simulate the user restoring the message from Trash back to Inbox before clicking Confirm.
+        try await backend.move(messageIDs: ["msg-trash-1"], to: inbox)
+
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.executeCleanup(plan, undoQueue: nil, scope: .builtInAssistant())
+        }
+        let inboxAfter = try await backend.messages(in: inbox, pageToken: nil).headers
+        #expect(inboxAfter.map(\.id) == ["msg-trash-1"])
+    }
+
+    @Test("R4-M10: olderThanDays validates bounds without trapping on Int.max or non-positive values")
+    func cleanupAgeValidatesBoundsWithoutOverflow() async throws {
+        let account = BrevAccount(id: "acct-age", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+        let backend = MockBackend(account: account, folders: [inbox, spam], messagesByFolder: ["inbox": [], "spam": []])
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.planCleanup(
+                accountID: account.id,
+                senderEmail: "promo@example.org",
+                olderThanDays: Int.max,
+                mode: .moveToSpam,
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.findSenderMessages(
+                accountID: account.id,
+                senderEmail: "promo@example.org",
+                olderThanDays: 0,
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.findSenderMessages(
+                accountID: account.id,
+                senderEmail: "promo@example.org",
+                olderThanDays: -5,
+                scope: .builtInAssistant()
+            )
+        }
+    }
+}
+
+private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {
+    private let wrapped: MockBackend
+    private let failingMessageIDs: Set<String>
+    private let failBlockSender: Bool
+    private let nilUndoMessageIDs: Set<String>
+
+    init(
+        wrapped: MockBackend,
+        failingMessageIDs: Set<String>,
+        failBlockSender: Bool,
+        nilUndoMessageIDs: Set<String> = []
+    ) {
+        self.wrapped = wrapped
+        self.failingMessageIDs = failingMessageIDs
+        self.failBlockSender = failBlockSender
+        self.nilUndoMessageIDs = nilUndoMessageIDs
+    }
+
+    var account: BrevAccount { wrapped.account }
+    var capabilities: BackendCapabilities { wrapped.capabilities.union([.blockSender]) }
+    var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? { wrapped.extensionService(serviceType) }
+    func connect() async throws { try await wrapped.connect() }
+    func disconnect() async { await wrapped.disconnect() }
+    func folders() async throws -> [Folder] { try await wrapped.folders() }
+    func refresh(folder: Folder) async throws { try await wrapped.refresh(folder: folder) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await wrapped.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { try await wrapped.body(for: messageID) }
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws { try await wrapped.setRead(isRead, for: messageIDs) }
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
+        try await wrapped.setFlagged(isFlagged, for: messageIDs)
+    }
+
+    func move(messageIDs: [String], to folder: Folder) async throws {
+        if !failingMessageIDs.isDisjoint(with: messageIDs) {
+            throw MailBackendError.network(underlying: "Simulated folder move failure")
+        }
+        try await wrapped.move(messageIDs: messageIDs, to: folder)
+    }
+
+    func moveWithUndo(
+        messageIDs: [String],
+        from source: Folder,
+        to destination: Folder,
+        sourceID: MailSourceID
+    ) async throws -> MailMoveUndo? {
+        if !failingMessageIDs.isDisjoint(with: messageIDs) {
+            throw MailBackendError.network(underlying: "Simulated folder move failure")
+        }
+        try await wrapped.move(messageIDs: messageIDs, to: destination)
+        if !nilUndoMessageIDs.isDisjoint(with: messageIDs) {
+            return nil
+        }
+        return MailMoveUndo(
+            sourceID: sourceID,
+            originalFolder: source,
+            action: { [wrapped] in
+                try await wrapped.move(messageIDs: messageIDs, to: source)
+                return Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, $0) })
+            }
+        )
+    }
+
+    func delete(messageIDs: [String]) async throws { try await wrapped.delete(messageIDs: messageIDs) }
+    func save(draft: Draft) async throws -> Draft { try await wrapped.save(draft: draft) }
+    func discard(draftID: String) async throws { try await wrapped.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await wrapped.search(query) }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await wrapped.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await wrapped.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func blockSender(email: String) async throws {
+        if failBlockSender {
+            throw MailBackendError.network(underlying: "Simulated blockSender failure")
+        }
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { wrapped.subscribeToChanges() }
+}
+
+private actor CapturingAIBackend: AIBackend {
+    nonisolated let identifier = "test-capture"
+    nonisolated let displayName = "Test AI"
+    nonisolated let transparencyLabel = "Sent to: Test AI"
+
+    private(set) var capturedUserPrompt: String?
+
+    func generateReply(to messages: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        capturedUserPrompt = messages.first(where: { $0.role == .user })?.content
+        return AIResponse(text: "Aurora sent a sign-in email.")
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
+}
+
+private final class ToolRuntimeBodyStubBackend: MailBackend, CachedMessageBodyProviding, @unchecked Sendable {
+    private let wrapped: MockBackend
+    private let bodies: [String: MessageBody]
+
+    init(wrapped: MockBackend, bodies: [String: MessageBody]) {
+        self.wrapped = wrapped
+        self.bodies = bodies
+    }
+
+    var account: BrevAccount { wrapped.account }
+    var capabilities: BackendCapabilities { wrapped.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
+
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
+        if serviceType == CachedMessageBodyProviding.self {
+            return self as? Service
+        }
+        return wrapped.extensionService(serviceType)
+    }
+
+    func cachedBody(for messageID: MessageHeader.ID, sourceID _: MailSourceID?) async -> MessageBody? {
+        bodies[messageID]
+    }
+
+    func connect() async throws { try await wrapped.connect() }
+    func disconnect() async { await wrapped.disconnect() }
+    func folders() async throws -> [Folder] { try await wrapped.folders() }
+    func refresh(folder: Folder) async throws { try await wrapped.refresh(folder: folder) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (
+        headers: [MessageHeader],
+        nextPageToken: String?
+    ) {
+        try await wrapped.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody {
+        if let body = bodies[messageID] { return body }
+        return try await wrapped.body(for: messageID)
+    }
+
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {
+        try await wrapped.setRead(isRead, for: messageIDs)
+    }
+
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
+        try await wrapped.setFlagged(isFlagged, for: messageIDs)
+    }
+
+    func move(messageIDs: [String], to folder: Folder) async throws {
+        try await wrapped.move(messageIDs: messageIDs, to: folder)
+    }
+
+    func delete(messageIDs: [String]) async throws { try await wrapped.delete(messageIDs: messageIDs) }
+    func blockSender(email: String) async throws { try await wrapped.blockSender(email: email) }
+    func save(draft: Draft) async throws -> Draft { try await wrapped.save(draft: draft) }
+    func discard(draftID: String) async throws { try await wrapped.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await wrapped.search(query) }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await wrapped.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await wrapped.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { wrapped.subscribeToChanges() }
+}

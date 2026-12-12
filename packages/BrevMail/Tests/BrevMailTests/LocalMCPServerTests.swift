@@ -487,13 +487,17 @@ struct LocalMCPServerTests {
             }
             guard connected == 0 else { throw POSIXError(.ECONNREFUSED) }
 
-            // Perform one request so the server has definitely accepted and registered the fd.
+            // Perform one request and drain its complete newline-delimited response so
+            // no trailing response bytes remain buffered when testing stop()-induced EOF.
             let ping = Data("{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}\n".utf8)
             ping.withUnsafeBytes { raw in
                 _ = write(fd, raw.baseAddress!, ping.count)
             }
             var buf = [UInt8](repeating: 0, count: 4096)
-            _ = read(fd, &buf, buf.count)
+            while true {
+                let n = read(fd, &buf, buf.count)
+                if n <= 0 || buf[0 ..< n].contains(0x0A) { break }
+            }
 
             server.stop()
 

@@ -1,5 +1,30 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 1 (shared tool runtime, calendar conflict analyzer, encrypted Agent Memory, MCP opt-in scopes)
+
+- Goal: Land Slice 1 of the approved 8-slice mailbox agent harness & ACP design (`docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`) on `feat/expand-agent-harness` targeting `main`: shared local tool runtime across built-in assistant and `LocalMCPBroker`, calendar overlap/duplicate/invite-collision analysis, encrypted sandbox-contained `AgentMemoryStore`, separate opt-in read-only MCP scopes for Calendar/Tasks and Memory, and OTP/link redaction in `MailboxChatController`.
+- Changed:
+  - Spec: added `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`.
+  - `BrevCalendar`: added `CalendarConflictAnalyzer` and `CalendarConflictAnalyzerTests` (hard overlaps, cross-calendar duplicate bookings, incoming `.ics` invite collisions, working-hours + buffer free-slot suggestions).
+  - `BrevSettings`: added device-local, backup/sync-excluded opt-in toggles `allowCalendarAndTasksRead` and `allowAgentMemoryRead` (default `false`) to `AgentAccessSettings` and verified via `AgentAccessSettingsTests`.
+  - `BrevMail`:
+    - Added `AgentMemoryStore` (`agent-memory.brv1`, encrypted via `LocalStoreCipher` AES-256-GCM + device-only Keychain, backup-excluded, disabled in `BREV_USE_MOCK=1` demo mode, secret/OTP/IBAN/card rejector, untrusted-email prompt-injection write guard, pause/forget/clear-all, expiry, bounded prompt summary) and `AgentMemoryStoreTests`.
+    - Added `MailboxToolRuntime` (cache-only Mail search/thread/coverage, Calendar/Tasks conflict & free-slot queries, Agent Memory read/write, built-in-only staged sender cleanup with reversible `UndoQueue` moves + sender blocking and `DELETE N` permanent-delete guard, `MailboxToolCallerScope` isolation) and `MailboxToolRuntimeTests`.
+    - Wired `MailboxToolRuntime` into `LocalMCPBroker` (`get_cache_coverage`, `read_thread`, structured `search_messages`, conditionally listed + fail-closed opt-in Calendar/Tasks and `read_user_memory` tools) and fixed `LocalMCPServerTests`'s socket shutdown test to drain a full newline-terminated JSON-RPC response before `server.stop()`.
+    - Wired `agentMemoryStore`, `mailboxToolRuntime`, and cache-only `calendarSnapshotProvider` into `AppSession` and `LocalMCPBroker`.
+    - Routed `MailboxChatController` message header subjects and snippets through `MailboxToolRuntime.redactSignInCodes` before prompting AI backends.
+  - Docs: updated `docs/design/ai-and-agents.md`, `docs/design/privacy-and-security.md`, `PRIVACY.md`, and `CHANGELOG.md`.
+- Verification:
+  - `swift test --package-path packages/BrevCalendar` (325 tests in 31 suites passed, including 5/5 `CalendarConflictAnalyzerTests`).
+  - `swift test --package-path packages/BrevSettings --filter AgentAccess` (7 tests in 2 suites passed, including macOS `AgentAccessSection` snapshots).
+  - `swift test --package-path packages/BrevMail --filter "AgentMemoryStoreTests|MailboxToolRuntimeTests|LocalMCPServerTests|MailboxChatControllerTests"` (41 tests in 4 suites passed).
+  - `mise exec -- swiftformat --lint` (0/12 files require formatting), `mise exec -- swiftlint lint --strict` (0 violations in 12 touched Swift files), and `scripts/test-swiftlint-coverage.sh` (OK).
+  - Manual `grep -rnE` equivalents for telemetry imports, Realm in view packages, literal colors, and secret/body logging passed cleanly.
+- Skipped:
+  - `scripts/privacy-audit.sh` and `scripts/test-telemetry-artifacts.sh`: `rg` (ripgrep) is not installed on this local host (`command not found`); equivalent `grep -rnE` checks passed locally and GitHub Actions CI runs the full scripts.
+  - Full `tuist build BrevMacOS` / `tuist build BrevIOS`: deferred to CI for this package-layer slice (no `Project.swift`, entitlements, or app-target files modified).
+- Next: open Slice 1 PR targeting `main`, then branch Slice 2 (`feat/proactive-today-and-assistant-briefing`) off `feat/expand-agent-harness`.
+
 ## 2026-12-07 — Agent — Polish nested inline mail thread list hierarchy
 
 - Goal: Make expanded inline mail threads unmistakably nested and easy to scan on macOS and iOS (addressing flat indentation, unindented child unread dots, full-width child selection bar, missing expanded chevron when a child is selected, and missing end-of-thread separation).

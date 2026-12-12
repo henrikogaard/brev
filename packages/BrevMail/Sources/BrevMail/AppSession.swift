@@ -166,6 +166,10 @@ public final class AppSession {
     public let mcpApprovalCoordinator = MCPApprovalCoordinator(canDisplayUI: false)
     /// Session-owned local MCP broker operating strictly on opted-in accounts (#305, ADR-0095).
     public private(set) var localMCPBroker: LocalMCPBroker?
+    /// Session-owned encrypted sandboxed persistent agent memory store.
+    public let agentMemoryStore: AgentMemoryStore
+    /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
+    public private(set) var mailboxToolRuntime: MailboxToolRuntime?
     #if os(macOS)
     private var localMCPServer: LocalMCPUnixSocketServer?
     private var agentAccessSettingsObserver: NSObjectProtocol?
@@ -531,8 +535,15 @@ public final class AppSession {
         aiProviderBackendResolver: AIProviderBackendResolver = AIProviderBackendResolver(),
         pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in },
         backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
-        spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer()
+        spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer(),
+        agentMemoryStore: AgentMemoryStore? = nil
     ) {
+        let useIsolatedMemory = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
+        self.agentMemoryStore = agentMemoryStore ?? (
+            useIsolatedMemory
+                ? AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+                : .shared
+        )
         self.pimSourceCoordinator = pimSourceCoordinator
         self.pimCollectionService = pimCollectionService
         self.pimEventSyncService = pimEventSyncService
@@ -674,11 +685,36 @@ public final class AppSession {
         notificationActionExecutor.prepareBackends = { [weak self] in
             await self?.ensureAccountsRestored()
         }
+        let calendarSnapshotProvider: @Sendable () async -> MailboxToolCalendarSnapshot = { [weak self] in
+            let context = await MainActor.run { [weak self] in
+                (
+                    coordinator: self?.pimSourceCoordinator,
+                    collections: self?.pimCollectionService,
+                    events: self?.pimEventSyncService,
+                    tasks: self?.pimTaskSyncService,
+                    emails: Set(self?.visibleBackends.map(\.account.emailAddress) ?? [])
+                )
+            }
+            return await MailboxToolCalendarSnapshot.loadCached(
+                coordinator: context.coordinator,
+                collectionService: context.collections,
+                eventSyncService: context.events,
+                taskSyncService: context.tasks,
+                userEmails: context.emails
+            )
+        }
+        mailboxToolRuntime = MailboxToolRuntime(
+            backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
+            calendarProvider: calendarSnapshotProvider,
+            memoryStore: self.agentMemoryStore
+        )
         let broker = LocalMCPBroker(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
             settingsProvider: { AgentAccessSettings.load(from: .standard) },
             auditStore: .shared,
-            approvalCoordinator: mcpApprovalCoordinator
+            approvalCoordinator: mcpApprovalCoordinator,
+            calendarProvider: calendarSnapshotProvider,
+            memoryStore: self.agentMemoryStore
         )
         localMCPBroker = broker
         #if os(macOS)
