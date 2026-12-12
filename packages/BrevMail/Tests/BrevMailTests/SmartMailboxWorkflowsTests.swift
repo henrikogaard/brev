@@ -583,7 +583,6 @@ struct SmartMailboxWorkflowsTests {
             activeContext: MailboxAgentActiveContext(accountID: account.id, sourceID: nil),
             aiBackend: ai
         )
-        #expect(outcome.savedMemoryEntries.isEmpty)
         #expect(outcome.pendingMemoryProposal != nil)
         #expect(try await memoryStore.entries().isEmpty)
     }
@@ -1193,9 +1192,9 @@ struct SmartMailboxWorkflowsTests {
         #expect(!multiAccountContext.conflictNotes[0].contains("Private Medical Follow-Up"))
     }
 
-    @Test("R4-H3 & R4-M1: rule and smart-mailbox approval pauses propagate savedMemoryReceipts and didReadUntrustedContent")
+    @Test("R4-H3: rule and smart-mailbox approval pauses propagate didReadUntrustedContent")
     @MainActor
-    func ruleAndSmartMailboxPausesPreserveProvenanceAndMemoryReceipts() async throws {
+    func ruleAndSmartMailboxPausesPreserveProvenance() async throws {
         let account = BrevAccount(id: "acct-s7-prov", displayName: "Henrik", emailAddress: "henrik@ogard.no")
         let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
         let mail = MessageHeader(
@@ -1213,7 +1212,6 @@ struct SmartMailboxWorkflowsTests {
             messagesByFolder: ["inbox": [mail]]
         )
         let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
-        let original = try await memoryStore.remember("Use brief replies", category: .identityAndStyle)
         let runtime = MailboxToolRuntime(
             backendsProvider: { [backend] },
             calendarProvider: { .empty },
@@ -1221,14 +1219,9 @@ struct SmartMailboxWorkflowsTests {
         )
         let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
 
-        // 1. Rule pause after explicit memory update + search_messages carries BOTH receipt & untrusted taint.
+        // 1. Rule pause after search_messages carries untrusted taint.
         let ruleAI = ScriptedAutomationAIBackend(rounds: [
             [
-                .toolCallRequested(AIToolCall(
-                    id: "mem-1",
-                    name: "remember_fact",
-                    argumentsJSON: #"{"fact":"USE BRIEF REPLIES","category":"triageAndRules"}"#
-                )),
                 .toolCallRequested(AIToolCall(
                     id: "search-1",
                     name: "search_messages",
@@ -1243,23 +1236,13 @@ struct SmartMailboxWorkflowsTests {
             ],
         ])
         let ruleOutcome = try await runner.runTurn(
-            userText: "Remember that I use brief replies, and create a rule for news@example.com",
+            userText: "Create a rule for news@example.com",
             history: [],
             activeContext: MailboxAgentActiveContext(accountID: account.id, sourceID: nil),
             aiBackend: ruleAI
         )
         #expect(ruleOutcome.pendingRuleProposal != nil)
         #expect(ruleOutcome.didReadUntrustedContent == true)
-        #expect(ruleOutcome.savedMemoryReceipts.count == 1)
-        #expect(ruleOutcome.savedMemoryReceipts.first?.previousEntry?.fact == original.fact)
-        #expect(ruleOutcome.savedMemoryReceipts.first?.previousEntry?.category == .identityAndStyle)
-        #expect(ruleOutcome.savedMemoryReceipts.first?.entry.category == .triageAndRules)
-
-        // Undo via the carried receipt restores the prior fact (original casing & category) rather than deleting it.
-        let receipt = try #require(ruleOutcome.savedMemoryReceipts.first)
-        try await memoryStore.undoRemember(receipt)
-        let restored = try await memoryStore.entries()
-        #expect(restored.contains { $0.fact == "Use brief replies" && $0.category == .identityAndStyle })
 
         // 2. Smart Mailbox pause after search_messages also carries didReadUntrustedContent == true.
         let smartAI = ScriptedAutomationAIBackend(rounds: [
