@@ -246,13 +246,27 @@ public actor OpenAICompatibleBackend: AIBackend {
 
             var partialToolCalls: [Int: (id: String, name: String, arguments: String)] = [:]
             var usage: AITokenUsage?
+            var sawDone = false
+            var finishReason: String?
 
             try await AIShortcutPromptText.readSSEFrames(from: bytes) { frame in
                 let raw = frame.data.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !raw.isEmpty, raw != "[DONE]",
-                      let data = raw.data(using: .utf8),
+                guard !raw.isEmpty else { return }
+                if raw == "[DONE]" {
+                    sawDone = true
+                    return
+                }
+                guard let data = raw.data(using: .utf8),
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 else { return }
+
+                if let errorObj = json["error"] as? [String: Any] {
+                    let message = (errorObj["message"] as? String) ?? "Provider returned a stream error."
+                    throw AIBackendError.serverError(statusCode: 200, message: redacted(message))
+                }
+                if let errorText = json["error"] as? String, !errorText.isEmpty {
+                    throw AIBackendError.serverError(statusCode: 200, message: redacted(errorText))
+                }
 
                 if let usageObj = json["usage"] as? [String: Any] {
                     let prompt = usageObj["prompt_tokens"] as? Int ?? 0
@@ -261,9 +275,17 @@ public actor OpenAICompatibleBackend: AIBackend {
                 }
 
                 guard let choices = json["choices"] as? [[String: Any]],
-                      let first = choices.first,
-                      let delta = first["delta"] as? [String: Any]
+                      let first = choices.first
                 else { return }
+
+                if let reason = first["finish_reason"] as? String, !reason.isEmpty {
+                    finishReason = reason
+                    if reason == "content_filter" {
+                        throw AIBackendError.contentFiltered
+                    }
+                }
+
+                guard let delta = first["delta"] as? [String: Any] else { return }
 
                 if let text = delta["content"] as? String, !text.isEmpty {
                     continuation.yield(.textDelta(text))
@@ -291,13 +313,36 @@ public actor OpenAICompatibleBackend: AIBackend {
                 }
             }
 
-            for index in partialToolCalls.keys.sorted() {
-                guard let built = partialToolCalls[index], !built.name.isEmpty else { continue }
-                let resolvedID = built.id.isEmpty ? "call_\(index)" : built.id
-                let args = built.arguments.isEmpty ? "{}" : built.arguments
-                continuation.yield(.toolCallRequested(AIToolCall(id: resolvedID, name: built.name, argumentsJSON: args)))
+            guard sawDone || finishReason != nil else {
+                throw AIBackendError.networkError("AI stream ended unexpectedly before completion.")
+            }
+            if !partialToolCalls.isEmpty {
+                let validToolFinish = finishReason == "tool_calls"
+                    || finishReason == "function_call"
+                    || finishReason == "stop"
+                    || sawDone
+                guard validToolFinish else {
+                    throw AIBackendError.networkError("AI stream ended with an incomplete tool call.")
+                }
+                for index in partialToolCalls.keys.sorted() {
+                    guard let built = partialToolCalls[index], !built.name.isEmpty else { continue }
+                    let resolvedID = built.id.isEmpty ? "call_\(index)" : built.id
+                    let args = built.arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "{}"
+                        : built.arguments
+                    guard AIShortcutPromptText.isValidJSONObjectString(args) else {
+                        throw AIBackendError.networkError("AI stream produced truncated tool call arguments.")
+                    }
+                    continuation.yield(.toolCallRequested(AIToolCall(
+                        id: resolvedID,
+                        name: built.name,
+                        argumentsJSON: args
+                    )))
+                }
             }
             continuation.yield(.completed(usage: usage))
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as AIBackendError {
             throw error
         } catch {

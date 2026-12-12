@@ -316,6 +316,177 @@ struct MailboxAgentRunnerTests {
         #expect(await loopingAI.recordedRequests.count == 2)
         #expect(loopOutcome.reachedToolRoundLimit == true)
     }
+
+    @Test("resolves pending approval tool calls and deferred siblings cleanly so follow-up history never has orphan calls")
+    func pendingApprovalHistoryStaysBalancedAcrossFollowUpTurns() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let scripted = ScriptedAgentAIBackend(rounds: [
+            [
+                // Two tool calls in one batch: the first pauses for draft approval, so the second must be deferred.
+                .toolCallRequested(AIToolCall(
+                    id: "d-call",
+                    name: "create_draft",
+                    argumentsJSON: #"{"account_id":"acct-main","to":["ingrid@partner.example"],"subject":"Re: Contract","body_text":"Body"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "sibling-call",
+                    name: "list_accounts",
+                    argumentsJSON: "{}"
+                )),
+                .completed(usage: nil)
+            ],
+            [
+                .textDelta("Follow-up succeeded."),
+                .completed(usage: nil)
+            ]
+        ])
+
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
+            aiBackend: scripted,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
+            search: { _, _ in [] }
+        )
+
+        // Turn 1 pauses on draft approval.
+        await controller.send(userText: "Draft a reply to Ingrid")
+        guard let draftProposal = controller.turns.compactMap({ turn -> MailboxAgentDraftProposal? in
+            if case .draftReview(let proposal, _) = turn { return proposal }
+            return nil
+        }).first else {
+            Issue.record("Expected pending draft approval card")
+            return
+        }
+
+        // Dismiss the draft card, then send a follow-up question.
+        controller.cancelDraftProposal(id: draftProposal.id)
+        await controller.send(userText: "What else is in my inbox?")
+
+        let requests = await scripted.recordedRequests
+        #expect(requests.count == 2)
+        let followUpMessages = requests[1].messages
+        var expectedToolCallIDs: Set<String> = []
+        var seenToolResultIDs: Set<String> = []
+        for message in followUpMessages {
+            switch message {
+            case .assistant(_, let calls):
+                for call in calls {
+                    expectedToolCallIDs.insert(call.id)
+                }
+            case .toolResult(let result):
+                seenToolResultIDs.insert(result.toolCallID)
+            default:
+                break
+            }
+        }
+        #expect(expectedToolCallIDs == Set(["d-call", "sibling-call"]))
+        #expect(seenToolResultIDs == expectedToolCallIDs)
+    }
+
+    @Test("compactHistory keeps assistant tool-call batches atomic and caps multibyte UTF-8 tool results by bytes")
+    func compactHistoryAtomicToolUnitsAndUTF8ByteCap() {
+        let emojiPayload = String(repeating: "📬", count: 500) // 2,000 UTF-8 bytes
+        let history: [AIAgentMessage] = [
+            .user("Earlier prompt"),
+            .assistant(text: "", toolCalls: [AIToolCall(id: "tc-1", name: "read_message", argumentsJSON: "{}")]),
+            .toolResult(AIToolResult(toolCallID: "tc-1", name: "read_message", content: emojiPayload)),
+            .assistant(text: "Done"),
+            .toolResult(AIToolResult(toolCallID: "orphan", name: "search_messages", content: "stray")),
+            .user("Latest prompt")
+        ]
+
+        let compacted = MailboxAgentRunner.compactHistory(history, maxMessages: 3, compactedToolResultBytes: 120)
+        // Orphan tool result must be stripped, and remaining tool results must match an assistant call.
+        for message in compacted {
+            if case .toolResult(let result) = message {
+                #expect(result.toolCallID != "orphan")
+                #expect(result.content.utf8.count <= 200)
+            }
+        }
+
+        // Now verify UTF-8 byte truncation directly when tool result is kept inside compacted history.
+        let fullCompacted = MailboxAgentRunner.compactHistory(history, maxMessages: 10, compactedToolResultBytes: 120)
+        let keptToolResult = fullCompacted.compactMap { msg -> AIToolResult? in
+            if case .toolResult(let result) = msg, result.toolCallID == "tc-1" { return result }
+            return nil
+        }.first
+        #expect(keptToolResult != nil)
+        #expect((keptToolResult?.content.utf8.count ?? 9999) < 200)
+        #expect(keptToolResult?.content.contains("Compacted earlier") == true)
+    }
+
+    @Test("streaming-only backend without toolCalling streams grounded local mail and calendar prefetch")
+    func streamingOnlyBackendStreamsGroundedPrefetch() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let streamingOnly = StreamingOnlyAIBackend(chunks: ["You have ", "an updated contract from Ingrid."])
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
+            aiBackend: streamingOnly,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acct-main", sourceID: nil),
+            search: { _, _ in [] }
+        )
+
+        await controller.send(userText: "What is the latest on the contract?")
+        let answerText = controller.turns.compactMap { turn -> String? in
+            if case .answer(let text, _, _) = turn { return text }
+            return nil
+        }.last
+        #expect(answerText == "You have an updated contract from Ingrid.")
+
+        let requests = await streamingOnly.recordedRequests
+        #expect(requests.count == 1)
+        let promptPayload = requests[0].messages.compactMap { msg -> String? in
+            if case .user(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(promptPayload.contains("Updated contract draft"))
+        #expect(!promptPayload.contains("774411"))
+    }
+}
+
+private actor StreamingOnlyAIBackend: AIBackend {
+    nonisolated let identifier = "streaming-only-local"
+    nonisolated let displayName = "Apple Intelligence"
+    nonisolated let transparencyLabel = "On this Mac"
+    nonisolated let capabilities: AICapabilities = [.streaming]
+
+    private let chunks: [String]
+    private(set) var recordedRequests: [AIAgentTurnRequest] = []
+
+    init(chunks: [String]) {
+        self.chunks = chunks
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        AIResponse(text: chunks.joined())
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
+
+    nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                await self.record(request)
+                for chunk in self.chunks {
+                    continuation.yield(.textDelta(chunk))
+                }
+                continuation.yield(.completed(usage: nil))
+                continuation.finish()
+            }
+        }
+    }
+
+    private func record(_ request: AIAgentTurnRequest) {
+        recordedRequests.append(request)
+    }
 }
 
 private actor ScriptedAgentAIBackend: AIBackend {

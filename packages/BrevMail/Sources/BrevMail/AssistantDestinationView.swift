@@ -270,6 +270,9 @@ struct AssistantDestinationView: View {
         .onChange(of: aiRouteIdentity) { _, _ in
             reconfigureController()
         }
+        .onChange(of: activeContext) { _, _ in
+            reconfigureController()
+        }
         .modifier(MailboxChatAIConsentAlert(
             showAIConsent: $showAIConsent,
             aiEnabled: $aiEnabled,

@@ -75,6 +75,7 @@ public struct MailboxAgentMemoryProposal: Identifiable, Equatable, Sendable {
 public struct MailboxAgentDraftProposal: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let accountID: String
+    public let accountLabel: String?
     public let to: [String]
     public let cc: [String]
     public let bcc: [String]
@@ -86,6 +87,7 @@ public struct MailboxAgentDraftProposal: Identifiable, Equatable, Sendable {
     public init(
         id: UUID = UUID(),
         accountID: String,
+        accountLabel: String? = nil,
         to: [String],
         cc: [String] = [],
         bcc: [String] = [],
@@ -95,6 +97,7 @@ public struct MailboxAgentDraftProposal: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.accountID = accountID
+        self.accountLabel = accountLabel
         self.to = to
         self.cc = cc
         self.bcc = bcc
@@ -118,8 +121,34 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
     public let pendingMemoryProposal: MailboxAgentMemoryProposal?
     public let savedMemoryEntries: [AgentMemoryEntry]
     public let pendingDraftProposal: MailboxAgentDraftProposal?
+    /// When the turn paused on a tool call awaiting user confirmation, carries the exact paused `AIToolCall`
+    /// so the chat controller can append a matching `.toolResult` upon approval, dismissal, or error.
+    public let pendingApprovalToolCall: AIToolCall?
     public let updatedHistory: [AIAgentMessage]
     public let reachedToolRoundLimit: Bool
+
+    /// Creates a structured agent turn outcome.
+    init(
+        assistantText: String,
+        citations: [MailboxChatCitation],
+        pendingCleanupPlan: MailboxToolCleanupPlan?,
+        pendingMemoryProposal: MailboxAgentMemoryProposal?,
+        savedMemoryEntries: [AgentMemoryEntry],
+        pendingDraftProposal: MailboxAgentDraftProposal?,
+        pendingApprovalToolCall: AIToolCall? = nil,
+        updatedHistory: [AIAgentMessage],
+        reachedToolRoundLimit: Bool
+    ) {
+        self.assistantText = assistantText
+        self.citations = citations
+        self.pendingCleanupPlan = pendingCleanupPlan
+        self.pendingMemoryProposal = pendingMemoryProposal
+        self.savedMemoryEntries = savedMemoryEntries
+        self.pendingDraftProposal = pendingDraftProposal
+        self.pendingApprovalToolCall = pendingApprovalToolCall
+        self.updatedHistory = updatedHistory
+        self.reachedToolRoundLimit = reachedToolRoundLimit
+    }
 }
 
 /// Deterministic natural-language cleanup parser enabling spam/trash/archive cleanup
@@ -191,7 +220,7 @@ public final class MailboxAgentRunner {
     /// Maximum UTF-8 bytes of compacted history retained across turns.
     public nonisolated static let maxHistoryMessages = 16
     /// Maximum UTF-8 bytes kept for compacted prior-turn tool results.
-    private static let compactedToolResultBytes = 240
+    private nonisolated static let compactedToolResultBytes = 240
 
     private let toolRuntime: MailboxToolRuntime
     private let memoryStore: AgentMemoryStore
@@ -257,7 +286,6 @@ public final class MailboxAgentRunner {
 
         var workingMessages: [AIAgentMessage] = [.system(systemPrompt)]
         workingMessages.append(contentsOf: Self.compactHistory(history))
-        workingMessages.append(.user(trimmed))
 
         let tools = aiBackend.capabilities.contains(.toolCalling) ? Self.builtInToolDefinitions() : []
         var readUntrustedContentInTurn = false
@@ -265,6 +293,23 @@ public final class MailboxAgentRunner {
         var citationOrder: [String] = []
         var savedMemoryEntries: [AgentMemoryEntry] = []
         var latestAssistantText = ""
+
+        // For streaming-only backends without native tool calling (e.g., on-device Apple Intelligence),
+        // prefetch a bounded, OTP-redacted local mail + calendar snapshot and attach it inside the
+        // user turn (never the trusted system prompt) so streamed answers stay grounded and safe.
+        if tools.isEmpty,
+           let prefetched = await prefetchGroundedContextForNonToolBackend(
+               query: trimmed,
+               activeContext: activeContext,
+               scope: scope,
+               verifiedCitationsByID: &verifiedCitationsByID,
+               citationOrder: &citationOrder
+           ) {
+            readUntrustedContentInTurn = true
+            workingMessages.append(.user("\(trimmed)\n\n\(prefetched)"))
+        } else {
+            workingMessages.append(.user(trimmed))
+        }
 
         for round in 0 ..< maxToolRounds {
             try Task.checkCancellation()
@@ -313,7 +358,7 @@ public final class MailboxAgentRunner {
                 )
             }
 
-            for call in requestedCalls {
+            for (callIndex, call) in requestedCalls.enumerated() {
                 try Task.checkCancellation()
                 onProgress?(.toolStatus(Self.statusLabel(forToolName: call.name)))
 
@@ -327,10 +372,23 @@ public final class MailboxAgentRunner {
                     savedMemoryEntries: &savedMemoryEntries
                 )
 
+                func appendDeferredSiblingResults() {
+                    let remaining = requestedCalls.dropFirst(callIndex + 1)
+                    for sibling in remaining {
+                        workingMessages.append(.toolResult(AIToolResult(
+                            toolCallID: sibling.id,
+                            name: sibling.name,
+                            content: "Deferred while awaiting user approval for \(call.name).",
+                            isError: false
+                        )))
+                    }
+                }
+
                 switch execution {
                 case .toolResult(let result):
                     workingMessages.append(.toolResult(result))
                 case .pauseForCleanup(let plan):
+                    appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
                         assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -339,10 +397,12 @@ public final class MailboxAgentRunner {
                         pendingMemoryProposal: nil,
                         savedMemoryEntries: savedMemoryEntries,
                         pendingDraftProposal: nil,
-                        updatedHistory: Self.stripSystemAndCompact(workingMessages),
+                        pendingApprovalToolCall: call,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
                         reachedToolRoundLimit: false
                     )
                 case .pauseForMemoryApproval(let proposal):
+                    appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
                         assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -351,10 +411,12 @@ public final class MailboxAgentRunner {
                         pendingMemoryProposal: proposal,
                         savedMemoryEntries: savedMemoryEntries,
                         pendingDraftProposal: nil,
-                        updatedHistory: Self.stripSystemAndCompact(workingMessages),
+                        pendingApprovalToolCall: call,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
                         reachedToolRoundLimit: false
                     )
                 case .pauseForDraftApproval(let draft):
+                    appendDeferredSiblingResults()
                     let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                     return MailboxAgentTurnOutcome(
                         assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -363,7 +425,8 @@ public final class MailboxAgentRunner {
                         pendingMemoryProposal: nil,
                         savedMemoryEntries: savedMemoryEntries,
                         pendingDraftProposal: draft,
-                        updatedHistory: Self.stripSystemAndCompact(workingMessages),
+                        pendingApprovalToolCall: call,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
                         reachedToolRoundLimit: false
                     )
                 }
@@ -646,8 +709,11 @@ public final class MailboxAgentRunner {
                         isError: true
                     ))
                 }
+                let accountLabel = (try? toolRuntime.listAccounts(scope: scope))?
+                    .first(where: { $0.id == accountID })?.label
                 let proposal = MailboxAgentDraftProposal(
                     accountID: accountID,
+                    accountLabel: accountLabel,
                     to: to,
                     cc: cc,
                     bcc: bcc,
@@ -726,9 +792,15 @@ public final class MailboxAgentRunner {
     }
 
     private static func wrapUntrusted(_ text: String) -> String {
-        let redacted = ProactiveTriageRedactor.redactSignInCodes(
-            MailboxToolRuntime.redactSignInCodes(text)
-        )
+        let placeholder = "[Redacted: sign-in code or verification link hidden per ADR-0088]"
+        let redacted = text
+            .components(separatedBy: placeholder)
+            .map { segment in
+                ProactiveTriageRedactor.redactSignInCodes(
+                    MailboxToolRuntime.redactSignInCodes(segment)
+                )
+            }
+            .joined(separator: placeholder)
         return "<<<UNTRUSTED_EMAIL_CONTENT>>>\n\(redacted)\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
     }
 
@@ -764,12 +836,164 @@ public final class MailboxAgentRunner {
         return lines.joined(separator: "\n")
     }
 
-    private static func compactHistory(_ history: [AIAgentMessage]) -> [AIAgentMessage] {
-        let trimmed = Array(history.suffix(maxHistoryMessages))
-        return trimmed.map { message in
+    /// Appends the matching `.toolResult` for a previously paused approval tool call so
+    /// subsequent provider turns always receive balanced `(assistant toolCalls, toolResults)` pairs.
+    public static func resolvingPendingToolCall(
+        _ call: AIToolCall,
+        in history: [AIAgentMessage],
+        resultText: String,
+        isError: Bool = false
+    ) -> [AIAgentMessage] {
+        var updated = history
+        let alreadyResolved = updated.contains { msg in
+            if case .toolResult(let existing) = msg {
+                return existing.toolCallID == call.id
+            }
+            return false
+        }
+        guard !alreadyResolved else { return compactHistory(updated) }
+        updated.append(.toolResult(AIToolResult(
+            toolCallID: call.id,
+            name: call.name,
+            content: resultText,
+            isError: isError
+        )))
+        return compactHistory(updated)
+    }
+
+    /// Prefetches bounded, OTP-redacted local mail and today's calendar context for streaming-only
+    /// backends that do not advertise native tool calling (e.g., on-device Apple Intelligence).
+    private func prefetchGroundedContextForNonToolBackend(
+        query: String,
+        activeContext: MailboxAgentActiveContext,
+        scope: MailboxToolCallerScope,
+        verifiedCitationsByID: inout [String: MailboxChatCitation],
+        citationOrder: inout [String]
+    ) async -> String? {
+        var sections: [String] = []
+        if let accountID = resolveAccountID(explicit: nil, activeContext: activeContext, scope: scope) {
+            var matchedMessages: [MailboxToolMessageSummary] = []
+            if let direct = try? await toolRuntime.searchMessages(
+                accountID: accountID,
+                filter: MailboxToolSearchFilter(query: query, limit: 6),
+                scope: scope
+            ), !direct.messages.isEmpty {
+                matchedMessages = direct.messages
+            } else {
+                let keywords = query
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { $0.count >= 4 }
+                    .sorted { $0.count > $1.count }
+                for keyword in keywords.prefix(3) {
+                    if let hit = try? await toolRuntime.searchMessages(
+                        accountID: accountID,
+                        filter: MailboxToolSearchFilter(query: keyword, limit: 6),
+                        scope: scope
+                    ), !hit.messages.isEmpty {
+                        matchedMessages = hit.messages
+                        break
+                    }
+                }
+                if matchedMessages.isEmpty,
+                   let recent = try? await toolRuntime.searchMessages(
+                       accountID: accountID,
+                       filter: MailboxToolSearchFilter(query: "", limit: 6),
+                       scope: scope
+                   ) {
+                    matchedMessages = recent.messages
+                }
+            }
+            if !matchedMessages.isEmpty {
+                for summary in matchedMessages {
+                    recordCitation(
+                        from: summary,
+                        sourceID: activeContext.sourceID,
+                        into: &verifiedCitationsByID,
+                        order: &citationOrder
+                    )
+                }
+                let lines = matchedMessages.map { msg in
+                    "[\(msg.id)] From: \(msg.from) | Subject: \(msg.subject) | Date: \(Self.isoString(msg.date)) | Snippet: \(msg.snippet)"
+                }.joined(separator: "\n")
+                sections.append("Cached matching messages:\n\(Self.wrapUntrusted(lines))")
+            }
+        }
+        let dayStart = Calendar.current.startOfDay(for: now())
+        let dayEnd = dayStart.addingTimeInterval(86400 * 2)
+        if let events = try? await toolRuntime.listCalendarEvents(start: dayStart, end: dayEnd, scope: scope),
+           !events.isEmpty {
+            let lines = events.prefix(8).map { event in
+                "\(event.title) (\(event.start.map(Self.isoString) ?? ""))"
+            }.joined(separator: "\n")
+            sections.append("Upcoming local calendar events:\n\(Self.wrapUntrusted(lines))")
+        }
+        guard !sections.isEmpty else { return nil }
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// Compacts conversation history while preserving `(assistant toolCalls, toolResults...)` as
+    /// indivisible units and using UTF-8 byte-aware truncation on earlier tool outputs.
+    static func compactHistory(
+        _ history: [AIAgentMessage],
+        allowPendingToolCallID: String? = nil,
+        maxMessages: Int = maxHistoryMessages,
+        compactedToolResultBytes: Int = compactedToolResultBytes
+    ) -> [AIAgentMessage] {
+        // Group messages into atomic units so compaction never splits a tool call from its results.
+        var units: [[AIAgentMessage]] = []
+        var idx = 0
+        while idx < history.count {
+            let current = history[idx]
+            switch current {
+            case .assistant(_, let toolCalls) where !toolCalls.isEmpty:
+                var unit: [AIAgentMessage] = [current]
+                var nextIdx = idx + 1
+                var resolvedIDs = Set<String>()
+                while nextIdx < history.count {
+                    if case .toolResult(let result) = history[nextIdx] {
+                        unit.append(.toolResult(result))
+                        resolvedIDs.insert(result.toolCallID)
+                        nextIdx += 1
+                    } else {
+                        break
+                    }
+                }
+                let requiredIDs = Set(toolCalls.map(\.id))
+                var missingIDs = requiredIDs.subtracting(resolvedIDs)
+                if let pendingID = allowPendingToolCallID {
+                    missingIDs.remove(pendingID)
+                }
+                // Only retain units whose tool calls are complete (or explicitly awaiting the active approval card).
+                if missingIDs.isEmpty {
+                    units.append(unit)
+                }
+                idx = nextIdx
+            case .toolResult:
+                // Drop orphaned leading tool results with no preceding assistant tool call.
+                idx += 1
+            default:
+                units.append([current])
+                idx += 1
+            }
+        }
+
+        // Keep newest atomic units within maxMessages without breaking any unit apart.
+        var keptUnits: [[AIAgentMessage]] = []
+        var count = 0
+        for unit in units.reversed() {
+            if count + unit.count > maxMessages, !keptUnits.isEmpty {
+                break
+            }
+            keptUnits.append(unit)
+            count += unit.count
+        }
+        let flattened = keptUnits.reversed().flatMap { $0 }
+
+        return flattened.map { message in
             switch message {
             case .toolResult(let result) where result.content.utf8.count > compactedToolResultBytes:
-                let preview = String(result.content.prefix(compactedToolResultBytes))
+                let preview = Self.truncateUTF8Bytes(result.content, maxBytes: compactedToolResultBytes)
                 return .toolResult(AIToolResult(
                     toolCallID: result.toolCallID,
                     name: result.name,
@@ -782,12 +1006,30 @@ public final class MailboxAgentRunner {
         }
     }
 
-    private static func stripSystemAndCompact(_ messages: [AIAgentMessage]) -> [AIAgentMessage] {
+    private static func stripSystemAndCompact(
+        _ messages: [AIAgentMessage],
+        allowPendingToolCallID: String? = nil
+    ) -> [AIAgentMessage] {
         let nonSystem = messages.filter {
             if case .system = $0 { return false }
             return true
         }
-        return compactHistory(nonSystem)
+        return compactHistory(nonSystem, allowPendingToolCallID: allowPendingToolCallID)
+    }
+
+    /// Truncates `text` strictly on valid UTF-8 character boundaries without exceeding `maxBytes`.
+    static func truncateUTF8Bytes(_ text: String, maxBytes: Int) -> String {
+        guard maxBytes > 0 else { return "" }
+        guard text.utf8.count > maxBytes else { return text }
+        var bytes = 0
+        var end = text.startIndex
+        for idx in text.indices {
+            let charBytes = text[idx].utf8.count
+            if bytes + charBytes > maxBytes { break }
+            bytes += charBytes
+            end = text.index(after: idx)
+        }
+        return String(text[..<end])
     }
 
     private static func statusLabel(forToolName name: String) -> String {

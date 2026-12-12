@@ -198,6 +198,7 @@ public actor GeminiGenerateContentBackend: AIBackend {
 
             var usage: AITokenUsage?
             var callCounter = 0
+            var sawFinishReason = false
 
             try await AIShortcutPromptText.readSSEFrames(from: bytes) { frame in
                 let raw = frame.data.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -205,6 +206,16 @@ public actor GeminiGenerateContentBackend: AIBackend {
                       let data = raw.data(using: .utf8),
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 else { return }
+
+                if let errorObj = json["error"] as? [String: Any] {
+                    let msg = (errorObj["message"] as? String) ?? "Gemini stream error."
+                    throw AIBackendError.serverError(statusCode: 200, message: redacted(msg))
+                }
+                if let feedback = json["promptFeedback"] as? [String: Any],
+                   let blockReason = feedback["blockReason"] as? String,
+                   !blockReason.isEmpty {
+                    throw AIBackendError.contentFiltered
+                }
 
                 if let meta = json["usageMetadata"] as? [String: Any] {
                     let input = meta["promptTokenCount"] as? Int ?? 0
@@ -214,7 +225,17 @@ public actor GeminiGenerateContentBackend: AIBackend {
                 }
 
                 guard let candidates = json["candidates"] as? [[String: Any]],
-                      let content = candidates.first?["content"] as? [String: Any],
+                      let firstCandidate = candidates.first
+                else { return }
+
+                if let finishReason = firstCandidate["finishReason"] as? String, !finishReason.isEmpty {
+                    sawFinishReason = true
+                    if ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST"].contains(finishReason) {
+                        throw AIBackendError.contentFiltered
+                    }
+                }
+
+                guard let content = firstCandidate["content"] as? [String: Any],
                       let parts = content["parts"] as? [[String: Any]]
                 else { return }
 
@@ -242,7 +263,12 @@ public actor GeminiGenerateContentBackend: AIBackend {
                 }
             }
 
+            guard sawFinishReason else {
+                throw AIBackendError.networkError("Gemini stream ended unexpectedly before finishReason.")
+            }
             continuation.yield(.completed(usage: usage))
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as AIBackendError {
             throw error
         } catch {

@@ -204,6 +204,7 @@ public actor AnthropicMessagesBackend: AIBackend {
             var inputTokens = 0
             var cachedTokens = 0
             var outputTokens = 0
+            var sawMessageStop = false
 
             try await AIShortcutPromptText.readSSEFrames(from: bytes) { frame in
                 guard let data = frame.data.data(using: .utf8),
@@ -212,6 +213,10 @@ public actor AnthropicMessagesBackend: AIBackend {
                 else { return }
 
                 switch eventType {
+                case "error":
+                    let errorObj = json["error"] as? [String: Any]
+                    let msg = (errorObj?["message"] as? String) ?? "Anthropic stream error."
+                    throw AIBackendError.serverError(statusCode: 200, message: redacted(msg))
                 case "message_start":
                     if let message = json["message"] as? [String: Any],
                        let usageObj = message["usage"] as? [String: Any] {
@@ -244,7 +249,12 @@ public actor AnthropicMessagesBackend: AIBackend {
                 case "content_block_stop":
                     let index = json["index"] as? Int ?? 0
                     if let finished = activeToolBlocks.removeValue(forKey: index) {
-                        let args = finished.json.isEmpty ? "{}" : finished.json
+                        let args = finished.json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? "{}"
+                            : finished.json
+                        guard AIShortcutPromptText.isValidJSONObjectString(args) else {
+                            throw AIBackendError.networkError("Anthropic stream emitted truncated tool call arguments.")
+                        }
                         continuation.yield(.toolCallRequested(AIToolCall(
                             id: finished.id,
                             name: finished.name,
@@ -255,15 +265,22 @@ public actor AnthropicMessagesBackend: AIBackend {
                     if let usageObj = json["usage"] as? [String: Any] {
                         outputTokens = usageObj["output_tokens"] as? Int ?? outputTokens
                     }
+                case "message_stop":
+                    sawMessageStop = true
                 default:
                     break
                 }
             }
 
+            guard sawMessageStop, activeToolBlocks.isEmpty else {
+                throw AIBackendError.networkError("Anthropic stream ended unexpectedly before message_stop.")
+            }
             let usage = (inputTokens > 0 || outputTokens > 0 || cachedTokens > 0)
                 ? AITokenUsage(inputTokens: inputTokens, outputTokens: outputTokens, cachedInputTokens: cachedTokens)
                 : nil
             continuation.yield(.completed(usage: usage))
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as AIBackendError {
             throw error
         } catch {
