@@ -390,6 +390,7 @@ public final class MailboxAgentRunner {
     private let toolRuntime: MailboxToolRuntime
     private let memoryStore: AgentMemoryStore
     private let externalAccessSettingsProvider: @Sendable () -> AgentAccessSettings
+    private let attachmentConsentNotificationCenter: NotificationCenter
     private let maxToolRounds: Int
     private let now: @Sendable () -> Date
 
@@ -400,12 +401,14 @@ public final class MailboxAgentRunner {
         externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
             AgentAccessSettings.load(from: .standard)
         },
+        attachmentConsentNotificationCenter: NotificationCenter = .default,
         maxToolRounds: Int = MailboxAgentRunner.defaultMaxToolRounds,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.toolRuntime = toolRuntime
         self.memoryStore = memoryStore
         self.externalAccessSettingsProvider = externalAccessSettingsProvider
+        self.attachmentConsentNotificationCenter = attachmentConsentNotificationCenter
         self.maxToolRounds = max(1, maxToolRounds)
         self.now = now
     }
@@ -508,8 +511,8 @@ public final class MailboxAgentRunner {
         var tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
             ? Self.builtInToolDefinitions(includeAttachmentReading: canUseAttachmentTool)
             : []
-        var attachmentReadAccountIDs: Set<String> = []
-        var attachmentCitationKeysByAccountID: [String: Set<String>] = [:]
+        let consentTracker = AttachmentConsentTurnTracker()
+        consentTracker.onProgress = onProgress
         // Carry untrusted-content provenance across the entire conversation partition even after
         // earlier tool results age out of the compacted 16-message history window.
         var readUntrustedContentInSession = untrustedContentSeenInConversation
@@ -540,25 +543,37 @@ public final class MailboxAgentRunner {
             workingMessages.append(.user(trimmed))
         }
 
-        // Shared live attachment-consent revalidation called before every LLM round, before every
-        // streamed event, and before every terminal outcome (final answer, approval pause, or round-limit).
-        var attachmentConsentWasRevokedDuringTurn = false
+        // Shared live attachment-consent revalidation called on live revocation notifications,
+        // before every LLM round, before every streamed event, and before every terminal outcome.
+        let revokedResponseNotice = String(
+            localized: "Local attachment indexing was disabled before this response completed.",
+            bundle: .module
+        )
+
+        func hasUnrevokedAttachmentIndexing() -> Bool {
+            if let boundAccountID, !boundAccountID.isEmpty {
+                return !consentTracker.isAccountRevoked(boundAccountID, toolRuntime: toolRuntime, scope: scope)
+            }
+            let accounts = (try? toolRuntime.listAccounts(scope: scope)) ?? []
+            return accounts.contains { !consentTracker.isAccountRevoked($0.id, toolRuntime: toolRuntime, scope: scope) }
+        }
+
         @discardableResult
         func revalidateAttachmentConsent() -> Bool {
-            if !attachmentReadAccountIDs.isEmpty {
-                let revokedAccounts = attachmentReadAccountIDs.filter {
-                    !toolRuntime.isAttachmentTextReadingEnabled(accountID: $0, scope: scope)
+            if !consentTracker.attachmentReadAccountIDs.isEmpty {
+                let revokedAccounts = consentTracker.attachmentReadAccountIDs.filter {
+                    consentTracker.isAccountRevoked($0, toolRuntime: toolRuntime, scope: scope)
                 }
                 if !revokedAccounts.isEmpty {
                     workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
                     tools.removeAll { $0.name == "read_attachment_text" }
                     canUseAttachmentTool = false
-                    attachmentReadAccountIDs.subtract(revokedAccounts)
-                    attachmentConsentWasRevokedDuringTurn = true
+                    consentTracker.attachmentReadAccountIDs.subtract(revokedAccounts)
+                    consentTracker.attachmentConsentWasRevokedDuringTurn = true
                     latestAssistantText = ""
                     var revokedCitationKeys = Set<String>()
                     for acctID in revokedAccounts {
-                        if let trackedKeys = attachmentCitationKeysByAccountID.removeValue(forKey: acctID) {
+                        if let trackedKeys = consentTracker.attachmentCitationKeysByAccountID.removeValue(forKey: acctID) {
                             revokedCitationKeys.formUnion(trackedKeys)
                         }
                     }
@@ -573,7 +588,7 @@ public final class MailboxAgentRunner {
                     citationOrder.removeAll { revokedCitationKeys.contains($0) }
                     return true
                 }
-            } else if canUseAttachmentTool, !hasLiveAttachmentIndexing(boundAccountID: boundAccountID, scope: scope) {
+            } else if canUseAttachmentTool, !hasUnrevokedAttachmentIndexing() {
                 canUseAttachmentTool = false
                 tools.removeAll { $0.name == "read_attachment_text" }
             }
@@ -598,10 +613,60 @@ public final class MailboxAgentRunner {
             )
         }
 
-        let revokedResponseNotice = String(
-            localized: "Local attachment indexing was disabled before this response completed.",
-            bundle: .module
-        )
+        // Observe live per-account attachment-indexing consent changes during any attachment-enabled
+        // turn so a stalled/suspended stream clears its live UI placeholder immediately and latches
+        // revocation even if indexing is re-enabled before the provider resumes.
+        var consentObserver: NSObjectProtocol?
+        if allowAttachmentReading {
+            let runtime = toolRuntime
+            consentTracker.onNotification = { [weak consentTracker] changedAccountID, wasDisabledAtPostTime in
+                guard let consentTracker else { return }
+                if let changedAccountID {
+                    let isRevoked: Bool = if let wasDisabledAtPostTime {
+                        wasDisabledAtPostTime
+                    } else {
+                        !runtime.isAttachmentTextReadingEnabled(accountID: changedAccountID, scope: scope)
+                    }
+                    guard isRevoked else { return }
+                    consentTracker.latchedRevokedAccountIDs.insert(changedAccountID)
+                }
+                if consentTracker.hasAnyRevokedReadAccount(toolRuntime: runtime, scope: scope) {
+                    consentTracker.revokedDuringCurrentRound = true
+                    consentTracker.attachmentConsentWasRevokedDuringTurn = true
+                    if let streamTask = consentTracker.activeStreamTask {
+                        consentTracker.onProgress?(.resetStream(revokedResponseNotice))
+                        streamTask.cancel()
+                    } else {
+                        consentTracker.onProgress?(.resetStream(""))
+                    }
+                }
+            }
+            consentObserver = attachmentConsentNotificationCenter.addObserver(
+                forName: AttachmentIndexConsentStore.didChangeNotification,
+                object: nil,
+                queue: nil
+            ) { [weak consentTracker] notification in
+                let changedAccountID = notification.userInfo?["accountID"] as? String
+                let wasDisabledAtPostTime: Bool? = if let changedAccountID,
+                                                      let store = notification.object as? AttachmentIndexConsentStore {
+                    !store.isEnabled(accountID: changedAccountID)
+                } else {
+                    nil
+                }
+                consentTracker?.receiveNotification(
+                    changedAccountID: changedAccountID,
+                    wasDisabledAtPostTime: wasDisabledAtPostTime
+                )
+            }
+        }
+        defer {
+            consentTracker.onNotification = nil
+            consentTracker.onProgress = nil
+            consentTracker.activeStreamTask = nil
+            if let consentObserver {
+                attachmentConsentNotificationCenter.removeObserver(consentObserver)
+            }
+        }
 
         for round in 0 ..< maxToolRounds {
             try Task.checkCancellation()
@@ -609,7 +674,9 @@ public final class MailboxAgentRunner {
             // Live attachment-consent revalidation before every LLM round: if local attachment
             // indexing was revoked mid-turn, clear stale assistant text and live streaming text,
             // scrub `workingMessages`, and withdraw `read_attachment_text` before transmitting.
-            if revalidateAttachmentConsent() {
+            let scrubbedBeforeRound = revalidateAttachmentConsent()
+            if scrubbedBeforeRound || consentTracker.revokedDuringCurrentRound {
+                consentTracker.revokedDuringCurrentRound = false
                 onProgress?(.resetStream(""))
             }
 
@@ -628,36 +695,76 @@ public final class MailboxAgentRunner {
                 sessionAccountID: boundAccountID
             )
 
-            for try await event in aiBackend.streamTurn(turnRequest) {
+            let runtime = toolRuntime
+            let streamTask = Task<([AIToolCall], String, Bool), Error> { @MainActor in
+                var localText = ""
+                var localCalls: [AIToolCall] = []
+                for try await event in aiBackend.streamTurn(turnRequest) {
+                    try Task.checkCancellation()
+                    if consentTracker.revokedDuringCurrentRound
+                        || consentTracker.hasAnyRevokedReadAccount(toolRuntime: runtime, scope: scope) {
+                        consentTracker.revokedDuringCurrentRound = true
+                        consentTracker.attachmentConsentWasRevokedDuringTurn = true
+                        consentTracker.onProgress?(.resetStream(revokedResponseNotice))
+                        return ([], "", true)
+                    }
+                    switch event {
+                    case .textDelta(let delta):
+                        localText += delta
+                        consentTracker.onProgress?(.textDelta(delta))
+                    case .thinkingDelta:
+                        break
+                    case .toolCallRequested(let call):
+                        localCalls.append(call)
+                    case .toolCallProgress(_, let summary):
+                        consentTracker.onProgress?(.toolStatus(summary))
+                    case .completed:
+                        break
+                    }
+                }
                 try Task.checkCancellation()
-                if revalidateAttachmentConsent() {
+                return (localCalls, localText, false)
+            }
+            consentTracker.activeStreamTask = streamTask
+            do {
+                let (streamCalls, streamText, abortedInStream) = try await withTaskCancellationHandler {
+                    try await streamTask.value
+                } onCancel: {
+                    streamTask.cancel()
+                }
+                consentTracker.activeStreamTask = nil
+                if abortedInStream || consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
+                    revalidateAttachmentConsent()
                     onProgress?(.resetStream(revokedResponseNotice))
                     return makeRevokedTurnOutcome(
                         notice: revokedResponseNotice,
                         reachedToolRoundLimit: false
                     )
                 }
-                switch event {
-                case .textDelta(let delta):
-                    roundText += delta
-                    onProgress?(.textDelta(delta))
-                case .thinkingDelta:
-                    break
-                case .toolCallRequested(let call):
-                    rawRequestedCalls.append(call)
-                case .toolCallProgress(_, let summary):
-                    onProgress?(.toolStatus(summary))
-                case .completed:
-                    break
+                rawRequestedCalls = streamCalls
+                roundText = streamText
+            } catch is CancellationError {
+                consentTracker.activeStreamTask = nil
+                if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
+                    revalidateAttachmentConsent()
+                    onProgress?(.resetStream(revokedResponseNotice))
+                    return makeRevokedTurnOutcome(
+                        notice: revokedResponseNotice,
+                        reachedToolRoundLimit: false
+                    )
                 }
-            }
-
-            if revalidateAttachmentConsent() {
-                onProgress?(.resetStream(revokedResponseNotice))
-                return makeRevokedTurnOutcome(
-                    notice: revokedResponseNotice,
-                    reachedToolRoundLimit: false
-                )
+                throw CancellationError()
+            } catch {
+                consentTracker.activeStreamTask = nil
+                if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
+                    revalidateAttachmentConsent()
+                    onProgress?(.resetStream(revokedResponseNotice))
+                    return makeRevokedTurnOutcome(
+                        notice: revokedResponseNotice,
+                        reachedToolRoundLimit: false
+                    )
+                }
+                throw error
             }
 
             // Guarantee tool call IDs are unique across the entire conversation history even if a
@@ -674,7 +781,8 @@ public final class MailboxAgentRunner {
             workingMessages.append(.assistant(text: roundText, toolCalls: requestedCalls))
 
             if requestedCalls.isEmpty {
-                if revalidateAttachmentConsent() {
+                if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
+                    revalidateAttachmentConsent()
                     onProgress?(.resetStream(revokedResponseNotice))
                     return makeRevokedTurnOutcome(
                         notice: revokedResponseNotice,
@@ -683,7 +791,7 @@ public final class MailboxAgentRunner {
                 }
                 let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                 let trimmedAssistantText = latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalAssistantText = (attachmentConsentWasRevokedDuringTurn && trimmedAssistantText.isEmpty)
+                let finalAssistantText = (consentTracker.attachmentConsentWasRevokedDuringTurn && trimmedAssistantText.isEmpty)
                     ? revokedResponseNotice
                     : trimmedAssistantText
                 return MailboxAgentTurnOutcome(
@@ -710,8 +818,7 @@ public final class MailboxAgentRunner {
                     activeContext: activeContext,
                     scope: scope,
                     allowAttachmentReading: canUseAttachmentTool,
-                    attachmentReadAccountIDs: &attachmentReadAccountIDs,
-                    attachmentCitationKeysByAccountID: &attachmentCitationKeysByAccountID,
+                    consentTracker: consentTracker,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
@@ -732,6 +839,7 @@ public final class MailboxAgentRunner {
                 }
 
                 func makeRevokedApprovalAbortOutcome() -> MailboxAgentTurnOutcome {
+                    revalidateAttachmentConsent()
                     let abortNotice = String(
                         localized: "Local attachment indexing was disabled before this action could be staged.",
                         bundle: .module
@@ -754,7 +862,7 @@ public final class MailboxAgentRunner {
                 case .toolResult(let result):
                     workingMessages.append(.toolResult(result))
                 case .pauseForCleanup(let plan):
-                    if revalidateAttachmentConsent() {
+                    if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                         return makeRevokedApprovalAbortOutcome()
                     }
                     appendDeferredSiblingResults()
@@ -771,7 +879,7 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForMemoryApproval(let proposal):
-                    if revalidateAttachmentConsent() {
+                    if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                         return makeRevokedApprovalAbortOutcome()
                     }
                     appendDeferredSiblingResults()
@@ -788,7 +896,7 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForDraftApproval(let draft):
-                    if revalidateAttachmentConsent() {
+                    if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                         return makeRevokedApprovalAbortOutcome()
                     }
                     appendDeferredSiblingResults()
@@ -805,7 +913,7 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForRuleApproval(let proposal):
-                    if revalidateAttachmentConsent() {
+                    if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                         return makeRevokedApprovalAbortOutcome()
                     }
                     appendDeferredSiblingResults()
@@ -823,7 +931,7 @@ public final class MailboxAgentRunner {
                         reachedToolRoundLimit: false
                     )
                 case .pauseForSmartMailboxApproval(let proposal):
-                    if revalidateAttachmentConsent() {
+                    if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                         return makeRevokedApprovalAbortOutcome()
                     }
                     appendDeferredSiblingResults()
@@ -844,7 +952,8 @@ public final class MailboxAgentRunner {
             }
 
             if round == maxToolRounds - 1 {
-                if revalidateAttachmentConsent() {
+                if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
+                    revalidateAttachmentConsent()
                     onProgress?(.resetStream(revokedResponseNotice))
                     return makeRevokedTurnOutcome(
                         notice: revokedResponseNotice,
@@ -853,7 +962,7 @@ public final class MailboxAgentRunner {
                 }
                 let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
                 let trimmedAssistantText = latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalAssistantText = (attachmentConsentWasRevokedDuringTurn && trimmedAssistantText.isEmpty)
+                let finalAssistantText = (consentTracker.attachmentConsentWasRevokedDuringTurn && trimmedAssistantText.isEmpty)
                     ? revokedResponseNotice
                     : trimmedAssistantText
                 return MailboxAgentTurnOutcome(
@@ -869,7 +978,8 @@ public final class MailboxAgentRunner {
             }
         }
 
-        if revalidateAttachmentConsent() {
+        if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
+            revalidateAttachmentConsent()
             onProgress?(.resetStream(revokedResponseNotice))
             return makeRevokedTurnOutcome(
                 notice: revokedResponseNotice,
@@ -877,7 +987,7 @@ public final class MailboxAgentRunner {
             )
         }
         let trimmedFallback = latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalAssistantText = (attachmentConsentWasRevokedDuringTurn && trimmedFallback.isEmpty)
+        let finalAssistantText = (consentTracker.attachmentConsentWasRevokedDuringTurn && trimmedFallback.isEmpty)
             ? revokedResponseNotice
             : latestAssistantText
         return MailboxAgentTurnOutcome(
@@ -908,8 +1018,7 @@ public final class MailboxAgentRunner {
         activeContext: MailboxAgentActiveContext,
         scope: MailboxToolCallerScope,
         allowAttachmentReading: Bool,
-        attachmentReadAccountIDs: inout Set<String>,
-        attachmentCitationKeysByAccountID: inout [String: Set<String>],
+        consentTracker: AttachmentConsentTurnTracker,
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
@@ -1049,7 +1158,7 @@ public final class MailboxAgentRunner {
                 }
                 readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
-                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                guard !consentTracker.isAccountRevoked(accountID, toolRuntime: toolRuntime, scope: scope) else {
                     throw MailboxToolError.scopeNotPermitted("Local attachment indexing is disabled for this account.")
                 }
                 let explicitMessageID = args["message_id"] as? String
@@ -1064,7 +1173,7 @@ public final class MailboxAgentRunner {
                     limit: limit,
                     scope: scope
                 )
-                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                guard !consentTracker.isAccountRevoked(accountID, toolRuntime: toolRuntime, scope: scope) else {
                     throw MailboxToolError.scopeNotPermitted("Local attachment indexing was disabled before completion.")
                 }
                 let parentSummaries = try await toolRuntime.cachedHeaderSummaries(
@@ -1072,7 +1181,7 @@ public final class MailboxAgentRunner {
                     messageIDs: Set(excerpts.map(\.messageID)),
                     scope: scope
                 )
-                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                guard !consentTracker.isAccountRevoked(accountID, toolRuntime: toolRuntime, scope: scope) else {
                     throw MailboxToolError.scopeNotPermitted("Local attachment indexing was disabled before completion.")
                 }
                 let hasNarrowScope = activeContext.restrictedFolderID != nil || activeContext.restrictedSenderEmail != nil
@@ -1088,7 +1197,7 @@ public final class MailboxAgentRunner {
                     throw MailboxToolError.scopeNotPermitted("Requested attachment is outside the active chat scope.")
                 }
                 let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
-                guard toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) else {
+                guard !consentTracker.isAccountRevoked(accountID, toolRuntime: toolRuntime, scope: scope) else {
                     throw MailboxToolError.scopeNotPermitted("Local attachment indexing was disabled before completion.")
                 }
                 for item in scopedExcerpts {
@@ -1113,10 +1222,10 @@ public final class MailboxAgentRunner {
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
-                    attachmentCitationKeysByAccountID[accountID, default: []].insert(key)
+                    consentTracker.attachmentCitationKeysByAccountID[accountID, default: []].insert(key)
                 }
                 if !scopedExcerpts.isEmpty {
-                    attachmentReadAccountIDs.insert(accountID)
+                    consentTracker.attachmentReadAccountIDs.insert(accountID)
                 }
                 let formatted = scopedExcerpts.map { item in
                     let truncationNote = item.truncated ? " [truncated]" : ""
@@ -2845,5 +2954,54 @@ public final class MailboxAgentRunner {
             ),
         ])
         return tools
+    }
+}
+
+/// Per-turn mutable attachment-consent revocation state isolated to `@MainActor` so live
+/// `AttachmentIndexConsentStore.didChangeNotification` deliveries and streaming tasks can latch
+/// revocation and cancel suspended streams without Swift `inout` exclusivity conflicts.
+@MainActor
+private final class AttachmentConsentTurnTracker: @unchecked Sendable {
+    var latchedRevokedAccountIDs: Set<String> = []
+    var attachmentReadAccountIDs: Set<String> = []
+    var attachmentCitationKeysByAccountID: [String: Set<String>] = [:]
+    var attachmentConsentWasRevokedDuringTurn = false
+    var revokedDuringCurrentRound = false
+    var activeStreamTask: Task<([AIToolCall], String, Bool), Error>?
+    var onProgress: (@MainActor (MailboxAgentProgressEvent) -> Void)?
+    var onNotification: (@MainActor (String?, Bool?) -> Void)?
+
+    func isAccountRevoked(
+        _ accountID: String,
+        toolRuntime: MailboxToolRuntime,
+        scope: MailboxToolCallerScope
+    ) -> Bool {
+        if latchedRevokedAccountIDs.contains(accountID) {
+            return true
+        }
+        if !toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) {
+            latchedRevokedAccountIDs.insert(accountID)
+            return true
+        }
+        return false
+    }
+
+    func hasAnyRevokedReadAccount(
+        toolRuntime: MailboxToolRuntime,
+        scope: MailboxToolCallerScope
+    ) -> Bool {
+        attachmentReadAccountIDs.contains { isAccountRevoked($0, toolRuntime: toolRuntime, scope: scope) }
+    }
+
+    nonisolated func receiveNotification(changedAccountID: String?, wasDisabledAtPostTime: Bool?) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.onNotification?(changedAccountID, wasDisabledAtPostTime)
+            }
+        } else {
+            Task { @MainActor [weak self] in
+                self?.onNotification?(changedAccountID, wasDisabledAtPostTime)
+            }
+        }
     }
 }

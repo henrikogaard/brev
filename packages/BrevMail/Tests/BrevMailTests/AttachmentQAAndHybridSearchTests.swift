@@ -1624,6 +1624,229 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(!betweenRoundHistory.contains("950000"))
         #expect(!betweenRoundHistory.contains("Compensation.pdf"))
     }
+
+    @Test("Revoking attachment consent immediately clears suspended live stream and latches across re-enable")
+    @MainActor
+    func revokingAttachmentConsentClearsSuspendedLiveStreamAndLatchesAcrossReenable() async throws {
+        let suiteName = "brev.tests.suspended-stream-revocation.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let center = NotificationCenter()
+        let consentStore = AttachmentIndexConsentStore(defaults: defaults, notificationCenter: center)
+        consentStore.setEnabled(true, accountID: "acc-suspended")
+        consentStore.setEnabled(true, accountID: "acc-unrelated")
+
+        let account = BrevAccount(
+            id: "acc-suspended",
+            displayName: "Henrik",
+            emailAddress: "henrik@example.com"
+        )
+        let unrelatedAccount = BrevAccount(
+            id: "acc-unrelated",
+            displayName: "Other",
+            emailAddress: "other@example.com"
+        )
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "msg-susp-1",
+            threadID: "thread-susp-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Compensation PDF",
+            snippet: "See attached compensation table.",
+            date: Date(timeIntervalSince1970: 1_760_650_000),
+            hasAttachments: true
+        )
+        let secretAttachment = LocalIndexedAttachmentText(
+            messageID: "msg-susp-1",
+            folderID: "inbox",
+            attachmentID: "att-susp-1",
+            filename: "Compensation.pdf",
+            text: "Confidential salary schedule: base salary 950000 NOK, bonus 250000 NOK."
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+
+        let backend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment],
+            consentStore: consentStore
+        )
+        let unrelatedBackend = AttachmentQATestBackend(
+            account: unrelatedAccount,
+            folders: [inbox],
+            headers: [],
+            indexedAttachments: [],
+            consentStore: consentStore
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend, unrelatedBackend] },
+            memoryStore: memoryStore
+        )
+
+        func streamingPlaceholderText(in turns: [MailboxChatTurnKind]) -> String? {
+            for turn in turns.reversed() {
+                if case .streaming(let text, _, _) = turn {
+                    return text
+                }
+            }
+            return nil
+        }
+
+        func allTurnText(in turns: [MailboxChatTurnKind]) -> String {
+            turns.map { turn -> String in
+                switch turn {
+                case .user(let text): text
+                case .streaming(let text, let status, _): "\(text)\n\(status ?? "")"
+                case .answer(let text, let citations, _):
+                    ([text] + citations.map { "\($0.subject) \($0.snippet ?? "")" })
+                        .joined(separator: "\n")
+                case .error(let text, _): text
+                default: ""
+                }
+            }.joined(separator: "\n")
+        }
+
+        // Part 1: Main-thread revocation while provider stream is suspended clears live streaming
+        // placeholder synchronously BEFORE provider resumes, leaves unrelated account revocations
+        // isolated, and latches invalidation even if consent is re-enabled before stream resumes.
+        let gate1 = SearchPauseGate()
+        let suspendedAI1 = SuspendedStreamAttachmentAIBackend(
+            accountID: "acc-suspended",
+            messageID: "msg-susp-1",
+            firstDelta: "According to Compensation.pdf, base salary is 950000 NOK.",
+            secondDeltaAfterResume: " Plus 250000 NOK bonus.",
+            pauseGate: gate1
+        )
+        let controller1 = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acc-suspended", mailboxID: "acc-suspended"),
+            aiBackend: suspendedAI1,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acc-suspended", sourceID: nil),
+            attachmentConsentNotificationCenter: center,
+            search: { _, _ in [] }
+        )
+
+        let sendTask1 = Task { @MainActor in
+            await controller1.send(userText: "Check the attached PDF", allowAttachmentReading: true)
+        }
+        await gate1.waitUntilPaused()
+        for _ in 0 ..< 200 {
+            if streamingPlaceholderText(in: controller1.turns)?.contains("950000") == true {
+                break
+            }
+            await Task.yield()
+        }
+        #expect(streamingPlaceholderText(in: controller1.turns)?.contains("950000") == true)
+        #expect(streamingPlaceholderText(in: controller1.turns)?.contains("Compensation.pdf") == true)
+
+        // Revoking an unrelated account must NOT disturb the active "acc-suspended" stream.
+        consentStore.setEnabled(false, accountID: "acc-unrelated")
+        #expect(streamingPlaceholderText(in: controller1.turns)?.contains("950000") == true)
+
+        // Revoke active account consent WHILE the provider stream is still suspended on `gate1`.
+        consentStore.setEnabled(false, accountID: "acc-suspended")
+
+        // Immediately — BEFORE `gate1.resume()` — the live streaming placeholder must already be
+        // scrubbed and replaced with the revocation notice.
+        let clearedLiveText1 = try #require(streamingPlaceholderText(in: controller1.turns))
+        #expect(clearedLiveText1.contains("Local attachment indexing was disabled"))
+        #expect(!clearedLiveText1.contains("950000"))
+        #expect(!clearedLiveText1.contains("Compensation.pdf"))
+
+        // Re-enable consent BEFORE resuming the suspended provider stream: revocation must stay
+        // latched for this turn and never resurrect delta 2 ("250000 NOK") or the original answer.
+        consentStore.setEnabled(true, accountID: "acc-suspended")
+        await gate1.resume()
+        await sendTask1.value
+
+        #expect(streamingPlaceholderText(in: controller1.turns) == nil)
+        let finalAnswer1 = try #require(controller1.turns.compactMap { turn -> (String, [MailboxChatCitation])? in
+            if case .answer(let text, let citations, _) = turn {
+                return (text, citations)
+            }
+            return nil
+        }.last)
+        #expect(finalAnswer1.0.contains("Local attachment indexing was disabled"))
+        #expect(finalAnswer1.1.isEmpty)
+        let renderedTurns1 = allTurnText(in: controller1.turns)
+        #expect(!renderedTurns1.contains("950000"))
+        #expect(!renderedTurns1.contains("250000"))
+        #expect(!renderedTurns1.contains("Compensation.pdf"))
+
+        // Subsequent turn must receive scrubbed history with zero attachment content.
+        await controller1.send(userText: "Summarize what Maya sent me today")
+        let followUpRequests1 = await suspendedAI1.recordedRequests
+        let finalRequest1 = try #require(followUpRequests1.last)
+        let finalPayload1 = finalRequest1.messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!finalPayload1.contains("950000"))
+        #expect(!finalPayload1.contains("250000"))
+        #expect(!finalPayload1.contains("Compensation.pdf"))
+
+        // Part 2: Back-to-back off-main-thread revoke then re-enable while suspended still latches
+        // revocation, clears the live placeholder before resume, and blocks post-resume deltas.
+        let gate2 = SearchPauseGate()
+        let suspendedAI2 = SuspendedStreamAttachmentAIBackend(
+            accountID: "acc-suspended",
+            messageID: "msg-susp-1",
+            firstDelta: "Compensation.pdf reports 950000 NOK.",
+            secondDeltaAfterResume: " Bonus 250000 NOK.",
+            pauseGate: gate2
+        )
+        let controller2 = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acc-suspended", mailboxID: "acc-suspended"),
+            aiBackend: suspendedAI2,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acc-suspended", sourceID: nil),
+            attachmentConsentNotificationCenter: center,
+            search: { _, _ in [] }
+        )
+        let sendTask2 = Task { @MainActor in
+            await controller2.send(userText: "Check the attached PDF again", allowAttachmentReading: true)
+        }
+        await gate2.waitUntilPaused()
+        for _ in 0 ..< 200 {
+            if streamingPlaceholderText(in: controller2.turns)?.contains("950000") == true {
+                break
+            }
+            await Task.yield()
+        }
+        #expect(streamingPlaceholderText(in: controller2.turns)?.contains("950000") == true)
+
+        await Task.detached {
+            consentStore.setEnabled(false, accountID: "acc-suspended")
+            consentStore.setEnabled(true, accountID: "acc-suspended")
+        }.value
+        for _ in 0 ..< 200 {
+            if !allTurnText(in: controller2.turns).contains("950000") {
+                break
+            }
+            await Task.yield()
+        }
+        #expect(!allTurnText(in: controller2.turns).contains("950000"))
+        #expect(!allTurnText(in: controller2.turns).contains("Compensation.pdf"))
+
+        await gate2.resume()
+        await sendTask2.value
+        let renderedTurns2 = allTurnText(in: controller2.turns)
+        #expect(renderedTurns2.contains("Local attachment indexing was disabled"))
+        #expect(!renderedTurns2.contains("950000"))
+        #expect(!renderedTurns2.contains("250000"))
+        #expect(!renderedTurns2.contains("Compensation.pdf"))
+    }
 }
 
 private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {
@@ -1636,9 +1859,13 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     private let saveDraftError: (any Error)?
     private let onSearch: (@Sendable (SearchQuery) async -> Void)?
     private let onAttachmentRead: (@Sendable () async -> Void)?
+    private let consentStore: AttachmentIndexConsentStore?
     var attachmentIndexingEnabled: Bool
 
-    var isAttachmentTextReadingEnabled: Bool { attachmentIndexingEnabled }
+    var isAttachmentTextReadingEnabled: Bool {
+        consentStore?.isEnabled(accountID: account.id) ?? attachmentIndexingEnabled
+    }
+
     var capabilities: BackendCapabilities { wrapped.capabilities }
     var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
 
@@ -1650,6 +1877,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         failFolderSearchIDs: Set<Folder.ID> = [],
         saveDraftError: (any Error)? = nil,
         attachmentIndexingEnabled: Bool = true,
+        consentStore: AttachmentIndexConsentStore? = nil,
         onSearch: (@Sendable (SearchQuery) async -> Void)? = nil,
         onAttachmentRead: (@Sendable () async -> Void)? = nil
     ) {
@@ -1661,6 +1889,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         self.failFolderSearchIDs = failFolderSearchIDs
         self.saveDraftError = saveDraftError
         self.attachmentIndexingEnabled = attachmentIndexingEnabled
+        self.consentStore = consentStore
         self.onSearch = onSearch
         self.onAttachmentRead = onAttachmentRead
     }
@@ -1738,11 +1967,11 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     }
 
     func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
-        guard attachmentIndexingEnabled else { return [] }
+        guard isAttachmentTextReadingEnabled else { return [] }
         if let onAttachmentRead {
             await onAttachmentRead()
         }
-        guard attachmentIndexingEnabled else { return [] }
+        guard isAttachmentTextReadingEnabled else { return [] }
         return indexedAttachments.filter { $0.messageID == messageID }
     }
 
@@ -1840,5 +2069,78 @@ private actor SearchPauseGate {
     func resume() {
         resumeContinuation?.resume()
         resumeContinuation = nil
+    }
+}
+
+private actor SuspendedStreamAttachmentAIBackend: AIBackend {
+    nonisolated let identifier = "suspended-stream-attachment-qa"
+    nonisolated let displayName = "Suspended Stream Attachment QA"
+    nonisolated let transparencyLabel = "On this Mac"
+    nonisolated let isOnDeviceZeroNetwork = true
+    nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling]
+
+    private let accountID: String
+    private let messageID: String
+    private let firstDelta: String
+    private let secondDeltaAfterResume: String
+    private let pauseGate: SearchPauseGate
+    private var roundIndex = 0
+    private(set) var recordedRequests: [AIAgentTurnRequest] = []
+
+    init(
+        accountID: String,
+        messageID: String,
+        firstDelta: String,
+        secondDeltaAfterResume: String,
+        pauseGate: SearchPauseGate
+    ) {
+        self.accountID = accountID
+        self.messageID = messageID
+        self.firstDelta = firstDelta
+        self.secondDeltaAfterResume = secondDeltaAfterResume
+        self.pauseGate = pauseGate
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        AIResponse(text: "")
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
+
+    nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                let round = await self.recordAndAdvanceRound(request)
+                switch round {
+                case 0:
+                    continuation.yield(.toolCallRequested(AIToolCall(
+                        id: "att-susp-call-1",
+                        name: "read_attachment_text",
+                        argumentsJSON: #"{"account_id":"\#(self.accountID)","message_id":"\#(self.messageID)"}"#
+                    )))
+                    continuation.yield(.completed(usage: nil))
+                    continuation.finish()
+                case 1:
+                    continuation.yield(.textDelta(self.firstDelta))
+                    await self.pauseGate.pauseOnce()
+                    continuation.yield(.textDelta(self.secondDeltaAfterResume))
+                    continuation.yield(.completed(usage: nil))
+                    continuation.finish()
+                default:
+                    continuation.yield(.textDelta("Ordinary follow-up answer."))
+                    continuation.yield(.completed(usage: nil))
+                    continuation.finish()
+                }
+            }
+        }
+    }
+
+    private func recordAndAdvanceRound(_ request: AIAgentTurnRequest) -> Int {
+        recordedRequests.append(request)
+        let current = roundIndex
+        roundIndex += 1
+        return current
     }
 }

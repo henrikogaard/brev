@@ -79,6 +79,7 @@ final class MailboxChatController: ObservableObject {
     private var conversationResetEpoch: UInt64 = 0
     private var activeRequestGeneration: UInt64 = 0
     private let externalAccessSettingsProvider: @Sendable () -> AgentAccessSettings
+    private let attachmentConsentNotificationCenter: NotificationCenter
     private let maxMessages: Int
     private let maxBytes: Int
     private var inFlightTask: Task<MailboxChatTurnKind?, Never>?
@@ -102,6 +103,7 @@ final class MailboxChatController: ObservableObject {
         externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
             AgentAccessSettings.load(from: .standard)
         },
+        attachmentConsentNotificationCenter: NotificationCenter = .default,
         maxMessages: Int = 12,
         maxBytes: Int = 48 * 1024,
         turns: [MailboxChatTurnKind] = [],
@@ -128,6 +130,7 @@ final class MailboxChatController: ObservableObject {
         self.undoQueue = undoQueue
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.externalAccessSettingsProvider = externalAccessSettingsProvider
+        self.attachmentConsentNotificationCenter = attachmentConsentNotificationCenter
         sessionPartitionKey = Self.partitionKey(
             scope: scope,
             sourceID: sourceID,
@@ -701,7 +704,8 @@ final class MailboxChatController: ObservableObject {
         let runner = MailboxAgentRunner(
             toolRuntime: toolRuntime,
             memoryStore: memoryStore ?? .shared,
-            externalAccessSettingsProvider: externalAccessSettingsProvider
+            externalAccessSettingsProvider: externalAccessSettingsProvider,
+            attachmentConsentNotificationCenter: attachmentConsentNotificationCenter
         )
         let currentHistory = agentHistory
         let context = activeContext
