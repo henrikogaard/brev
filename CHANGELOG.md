@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Added the macOS App-Sandbox-safe local ACP agent bridge and zero-dependency ACP client (Slice 5 of the expanded mailbox agent harness):
+  - Added bundled companion CLI `Contents/Helpers/brev-agent-bridge` (`BrevAgentBridge` target in `apps/macOS/Project.swift`) supporting `install`, `uninstall`, `status`, and `serve` via a user LaunchAgent (`eu.brevmail.agent-bridge`) communicating over a bundle-isolated `0600` `AF_UNIX` socket (`acp-bridge.sock`) with same-UID `getpeereid` verification on both ends and zero TCP/UDP ports or sandbox entitlement changes.
+  - Added zero-dependency `ACPClient`, `ACPAgentBackend`, `ACPBridgeHost`, and `BridgeLocalModelInferenceRuntime` in `BrevAI`: advertises `clientCapabilities: { fs: null, terminal: false }`, spawns ACP agents inside an empty `0700` scratch `cwd`, attaches only `brev-mcp`, propagates `session/cancel`, auto-denies fail-closed any inbound permission/fs/terminal request, and exposes optional offline `llama-cli` execution via `0600` prompt files.
+
 - Added frictionless provider presets, 1-click OAuth sign-in, on-demand model discovery, Agent Memory Settings UI, and chat header engine switcher (Slice 4 of the expanded mailbox agent harness):
   - Expanded `AIProviderKind` and `AIProviderBackendResolver` with native/preset routing for **OpenRouter** (1-click OAuth PKCE sign-in via `ASWebAuthenticationSession`), **OpenCode (Go / Zen)**, official **ChatGPT OAuth 2.0 + PKCE** (behind build-time `BREV_OPENAI_OAUTH_CLIENT_ID`, failing closed when unset), **Anthropic Messages**, **OpenAI Responses**, **Mistral**, **Google Gemini**, **Ollama**, **LM Studio**, and local **OpenCode Server (`127.0.0.1:4096`)**.
   - Added goal-first 3-category provider setup in Settings → Writing → AI Writer (`On this device`, `Subscriptions & One-Click Sign-In`, `API Keys & Local Servers`), strictly user-initiated **Load models** discovery (`AIProviderModelDiscovery`), and a 1-click engine switcher menu on the Assistant header transparency pill when multiple providers are enabled.
