@@ -521,10 +521,10 @@ public struct BrevMailRootView: View {
     /// "Sign in again" action.
     private let onRequestReauthentication: ((BrevAccount) -> Void)?
     /// Opens the Calendar browsing surface (ADR-0072). Nil hides the
-    /// iOS sidebar entry; macOS reaches the surface via the Window menu.
+    /// iOS sidebar entry and the corresponding Mac sender action.
     private let onOpenCalendar: (() -> Void)?
     /// Opens the Contacts browsing surface (ADR-0072). Nil hides the
-    /// iOS sidebar entry; macOS reaches the surface via the Window menu.
+    /// iOS sidebar entry and the corresponding Mac sender action.
     private let onOpenContacts: (() -> Void)?
     /// Opens the Tasks browsing surface (ADR-0072 #12). Nil hides the
     /// iOS sidebar entry; macOS reaches the surface via the Window menu.
@@ -1412,8 +1412,12 @@ public struct BrevMailRootView: View {
                     VStack(spacing: 0) {
                         unfoldedMailboxPane.frame(height: floor(division.frame.minY))
                         Divider().padding(.bottom, division.frame.height)
-                        NavigationStack { readingPaneDetailPane }
-                            .frame(maxHeight: .infinity)
+                        NavigationStack {
+                            readingPaneDetailPane
+                                .safeAreaPadding(.top, BrevSpacing.sm)
+                                .toolbarBackground(.visible, for: .navigationBar)
+                        }
+                        .frame(maxHeight: .infinity)
                     }
                 }
             } else {
@@ -2088,7 +2092,9 @@ public struct BrevMailRootView: View {
                         onOpenMessage: openMailContextMessage,
                         onShowAllFromSender: showAllMailFromSender,
                         onOpenSettings: onOpenSettings,
-                        contactActions: senderContactActions
+                        contactActions: senderContactActions,
+                        onOpenCalendar: onOpenCalendar,
+                        onOpenContacts: onOpenContacts
                     ))
                     .environment(\.openReaderSender, OpenReaderSenderAction {
                         mailContextTab = .sender
@@ -3143,7 +3149,7 @@ public struct BrevMailRootView: View {
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
             .navigationTitle(Text(verbatim: selectedMessageDestinationTitle))
-            .mailListNavigationSubtitle(selectedMessageDestinationSubtitle)
+            .mailListNavigationSubtitle(usesCompactListHeading ? nil : selectedMessageDestinationSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
             // The rail lives inside the pane so it lays out below this
             // column's navigation bar; the list column is present in every
@@ -3516,26 +3522,14 @@ public struct BrevMailRootView: View {
     #endif
 
     private var macToolbarDestinationTitle: some View {
-        let subtitle = [selectedMessageDestinationContext, selectedMessageDestinationSubtitle]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-        // A title-sized mailbox name rather than a headline (#405): it names
-        // the column, the way Mimestream's "Inbox: Primary" does.
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: selectedMessageDestinationTitle)
-                .brevFont(.title, desktopSize: 20)
-                .fontWeight(.bold)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            if !subtitle.isEmpty {
-                Text(verbatim: subtitle)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        .accessibilityElement(children: .combine)
+        MailListTitle(
+            title: selectedMessageDestinationTitle,
+            context: selectedMessageDestinationContext,
+            unreadCount: selectedMessageDestinationUnreadCount,
+            inToolbar: true
+        )
+        .brevTheme(theme)
+        .help(selectedMessageDestinationSubtitle ?? selectedMessageDestinationTitle)
     }
     #endif
 
@@ -3591,10 +3585,32 @@ public struct BrevMailRootView: View {
             #endif
         }
         #else
-        // The title and its unread subtitle are the pane's navigation title (see
-        // `messageListPane`), so they are laid out the same in every list and scale with
-        // Dynamic Type. Selection mode swaps this group for the list's Select All / Cancel.
         if !navigation.isInSelectionMode {
+            if usesCompactListHeading {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(verbatim: selectedMessageDestinationTitle)
+                            .font(.title3.bold())
+                        HStack(spacing: BrevSpacing.xs) {
+                            if let context = selectedMessageDestinationContext {
+                                Text(verbatim: context).truncationMode(.middle)
+                                if selectedMessageDestinationUnreadCount != nil {
+                                    Text(verbatim: "·").accessibilityHidden(true)
+                                }
+                            }
+                            if let unread = MailRootMessageListTitlePolicy
+                                .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
+                                Text(verbatim: unread).layoutPriority(1)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsMailboxFilterControl {
                     mailboxFilterToolbarControl
@@ -3634,8 +3650,9 @@ public struct BrevMailRootView: View {
 
     #if os(iOS)
     /// What the system search field offers for the list on screen.
-    private var listSearchConfiguration: MailListSearchConfiguration {
-        if navigation.isAllAttachmentsSelected || navigation.isSubscriptionsSelected {
+    private var listSearchConfiguration: MailListSearchConfiguration? {
+        guard showsMailSearch else { return nil }
+        if navigation.isSubscriptionsSelected {
             return MailListSearchConfiguration(
                 showsMailboxScope: false,
                 offersFieldTokens: false,
@@ -3704,9 +3721,18 @@ public struct BrevMailRootView: View {
     private var listPullToRefresh: (() async -> Bool?)? { nil }
     #endif
 
-    /// Unread summary shown under the list's title.
+    #if os(iOS)
+    // A compact split view ignores the large-title request. Its principal
+    // item supplies both lines, so omit the system subtitle in that case.
+    private var usesCompactListHeading: Bool {
+        horizontalSizeClass == .compact && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+    }
+    #endif
+
     private var selectedMessageDestinationSubtitle: String? {
-        MailRootMessageListTitlePolicy.subtitle(unreadCount: selectedMessageDestinationUnreadCount)
+        MailRootMessageListTitlePolicy.subtitle(
+            context: selectedMessageDestinationContext, unreadCount: selectedMessageDestinationUnreadCount
+        )
     }
 
     /// Refreshes the visible mailbox.
@@ -3727,12 +3753,17 @@ public struct BrevMailRootView: View {
         .help(String(localized: "Refresh", bundle: .module))
     }
 
+    private var showsMailSearch: Bool {
+        MessageListSearchFieldPolicy.showsMailSearch(
+            isAllAttachments: navigation.isAllAttachmentsSelected,
+            savedSearchKind: selectedSavedSearch?.kind
+        )
+    }
+
     #if os(macOS)
     /// Whether the visible list column accepts the message-list search bar.
     private var showsMailboxSearchControl: Bool {
-        !navigation.isSubscriptionsSelected
-            && !navigation.isAllAttachmentsSelected
-            && selectedSavedSearch?.kind != .attachmentSearch
+        showsMailSearch && !navigation.isSubscriptionsSelected
     }
 
     private var isSearchBarVisible: Bool {
@@ -3788,12 +3819,13 @@ public struct BrevMailRootView: View {
             : String(localized: "Search Mail", bundle: .module))
     }
 
-    /// Full-width recessed search field pinned directly at the top of the mail list.
+    /// Full-width search field pinned directly at the top of the mail list.
     /// Hosted in a dedicated leaf view so `$navigation.searchText` keystrokes do not
     /// invalidate `BrevMailRootView`'s three-pane split layout or toolbars.
     private var macListSearchBar: some View {
         MacListSearchBarLeaf(
             navigation: navigation,
+            isInbox: selectedFolder?.role == .inbox,
             isSearchFieldToggledOpen: $isSearchFieldToggledOpen,
             lastEmptySearchAutoCollapseAt: $lastEmptySearchAutoCollapseAt
         )
@@ -3849,9 +3881,7 @@ public struct BrevMailRootView: View {
     /// Attachment and Subscriptions surfaces are not standard message lists, so
     /// quick filters would be inert there.
     private var showsMailboxFilterControl: Bool {
-        !navigation.isAllAttachmentsSelected
-            && !navigation.isSubscriptionsSelected
-            && selectedSavedSearch?.kind != .attachmentSearch
+        showsMailSearch && !navigation.isSubscriptionsSelected
     }
 
     private var mailboxSortOrderBinding: Binding<MailboxSortOrder> {
@@ -5040,6 +5070,7 @@ public struct BrevMailRootView: View {
             sidebarPane
                 .navigationDestination(isPresented: $showsUnfoldedList) {
                     messageListPane
+                        .environment(\.mailListHasUnfoldedReader, true)
                 }
         }
     }
@@ -10395,8 +10426,8 @@ enum MailRootInlineReplyLayout {
 /// Leaf view hosting the collapsible macOS list search field so keystroke
 /// mutations to `navigation.searchText` stay isolated from `BrevMailRootView`.
 private struct MacListSearchBarLeaf: View {
-    @Environment(\.brevTheme) private var theme
     @Bindable var navigation: MailNavigationState
+    let isInbox: Bool
     @Binding var isSearchFieldToggledOpen: Bool
     @Binding var lastEmptySearchAutoCollapseAt: Date?
     @State private var hasEditedSearch = false
@@ -10405,7 +10436,10 @@ private struct MacListSearchBarLeaf: View {
         let hasActiveQuery = navigation.hasActiveSearch
         MessageListSearchField(
             text: $navigation.searchText,
-            prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS),
+            prompt: MessageListSearchFieldPolicy.searchPrompt(
+                platform: .macOS,
+                searchesInbox: navigation.isUnifiedInboxSelected || (isInbox && !navigation.searchAllMailboxes)
+            ),
             // Programmatic queries (e.g. "Show all from sender") reveal the bar
             // without stealing keyboard focus from the result list unless the
             // user explicitly opened or focused search.
@@ -10430,16 +10464,7 @@ private struct MacListSearchBarLeaf: View {
         )
         .padding(.horizontal, BrevSpacing.md)
         .padding(.top, BrevSpacing.xs)
-        .padding(.bottom, hasActiveQuery ? BrevSpacing.xxs : BrevSpacing.xs)
-        .overlay(alignment: .bottom) {
-            // When a query is active, MailSearchOptionsBar immediately below
-            // draws the shared bottom hairline so input and scope read as one header.
-            if !hasActiveQuery {
-                Rectangle()
-                    .fill(BrevSeparator.color(for: theme))
-                    .frame(height: 0.5)
-            }
-        }
+        .padding(.bottom, hasActiveQuery ? BrevSpacing.xxs : BrevSpacing.sm)
     }
 }
 #endif

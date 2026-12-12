@@ -340,7 +340,9 @@ struct MailPaletteEntry: Identifiable {
     }
 
     static func mailDestinations(
-        in sections: [MailSourceSection], select: @escaping @MainActor (MailSourceID, Folder.ID) -> Void
+        in sections: [MailSourceSection],
+        aliases: FolderAliasPreferences = FolderAliasPreferencesStorage.load(),
+        select: @escaping @MainActor (MailSourceID, Folder.ID) -> Void
     ) -> [Self] {
         let available = sections.filter { $0.loadError == nil && !$0.folders.isEmpty }
         let groups = Dictionary(grouping: available, by: \.account.id)
@@ -367,9 +369,9 @@ struct MailPaletteEntry: Identifiable {
                     .joined(separator: " · ")
                 let priority = folder.role == .inbox ? 50 : 70
                 entries.append(Self(
-                    folder.name,
+                    FolderAliasPreferencesPolicy.displayName(for: folder, sourceID: source.id, preferences: aliases),
                     detail: detail,
-                    keywords: address,
+                    keywords: "\(address) \(folder.name)",
                     category: .jumpTo,
                     emptyQueryPriority: priority
                 ) { select(source.id, folder.id) })
@@ -418,6 +420,7 @@ struct MailPaletteEntry: Identifiable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "...", with: "…")
+            .replacingOccurrences(of: "\u{AD}", with: "")
         let normalizedDetail = detail.lowercased()
 
         // Settings… from the macOS app menu is a useful jump destination rather than boilerplate.
@@ -450,7 +453,7 @@ struct MailPaletteEntry: Identifiable {
             return (.jumpTo, isInbox ? 50 : 70)
         }
 
-        if normalizedTitle == "message viewer" {
+        if normalizedTitle == "message viewer" || normalizedTitle == "meldingsvisning" {
             return (.jumpTo, 90)
         }
 
@@ -503,7 +506,7 @@ struct MailPaletteEntry: Identifiable {
             return true
         }
         if detail == "window" || detail.hasPrefix("window ›") || detail == "vindu" || detail.hasPrefix("vindu ›") {
-            return title != "message viewer"
+            return title != "message viewer" && title != "meldingsvisning"
         }
         return false
     }
@@ -512,17 +515,19 @@ struct MailPaletteEntry: Identifiable {
         let explicitPriorities: [(matches: [String], priority: Int)] = [
             (["new message", "ny melding"], 10),
             (["reply", "svar"], 20),
-            (["reply all", "svar alle"], 25),
+            (["reply all", "svar alle", "svar til alle"], 25),
             (["forward", "videresend"], 30),
             (["archive", "arkiver"], 40),
-            (["snooze", "snooze…", "slumre", "slumre…"], 50),
+            (["snooze", "snooze…", "slumre", "slumre…", "utsett …"], 50),
             (["get new mail", "hent ny e-post"], 60),
-            (["start triage", "exit triage"], 70),
-            (["search mail", "focus search", "søk i e-post"], 80),
+            (["start triage", "exit triage", "start sortering", "avslutt sortering"], 70),
+            (["search mail", "focus search", "søk i e-post", "fokuser søk"], 80),
             (["mark as unread", "mark as read", "flag", "unflag", "star", "unstar"], 90),
+            (["merk som ulest", "merk som lest", "flagg", "fjern flagg"], 90),
             (["delete", "slett", "move to junk", "mark as junk", "not junk"], 100),
-            (["show ai sidebar", "hide ai sidebar", "select all messages"], 110),
+            (["show ai sidebar", "hide ai sidebar", "select all messages", "velg alle meldinger"], 110),
             (["import mail…", "export mail…", "print…", "export as pdf…"], 120),
+            (["importer e-post …", "eksporter e-post …", "skriv ut …", "eksporter som pdf …"], 120),
         ]
         for entry in explicitPriorities where entry.matches.contains(title) {
             return entry.priority

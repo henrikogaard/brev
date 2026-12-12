@@ -361,6 +361,9 @@ private struct MailPaneReaderHingeInsetsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// The unfolded workspace already shows the selected conversation on its other half.
+    @Entry var mailListHasUnfoldedReader = false
+
     /// Hinge clearance insets for the active reader pane.
     var mailPaneReaderHingeInsets: MailPaneReaderHingeInsets {
         get { self[MailPaneReaderHingeInsetsKey.self] }

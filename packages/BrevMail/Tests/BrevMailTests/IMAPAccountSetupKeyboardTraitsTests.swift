@@ -50,6 +50,35 @@ struct IMAPAccountSetupKeyboardTraitsTests {
         #expect(email.autocorrectionType == .no)
     }
 
+    @Test("Return advances to Password only when credentials can be entered", arguments: [true, false])
+    func displayNameReturnKey(preview: Bool) async throws {
+        let setup: AppSession.IMAPAccountSetupCoordinator = { _ in fatalError("not called") }
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(),
+            tokenStore: TraitsTokenStore(),
+            imapAccountSetupCoordinator: preview ? nil : setup,
+            imapAccountDiscoveryCoordinator: { MailAccountAutodiscovery.manualFallback(forEmailAddress: $0) }
+        )
+        let host = UIHostingController(
+            rootView: IMAPAccountSetupSheet(session: session, initialEmailAddress: "test@example.org", onClose: {})
+                .brevTheme(BrevTheme.brevMonoLight)
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        // Wait for discovery to mount the password row before checking the preceding field.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !textFields(in: host.view).contains(where: \.isSecureTextEntry), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let fields = textFields(in: host.view)
+        let passwordIndex = try #require(fields.firstIndex { $0.isSecureTextEntry })
+        let name = try #require(fields[..<passwordIndex].last)
+        #expect(name.returnKeyType == (preview ? .done : .next))
+    }
+
     private func textFields(in view: UIView) -> [UITextField] {
         var result: [UITextField] = []
         if let field = view as? UITextField { result.append(field) }

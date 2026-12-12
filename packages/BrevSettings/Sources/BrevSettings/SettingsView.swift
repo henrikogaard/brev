@@ -516,17 +516,18 @@ public struct SettingsView: View {
     }
 
     private func categoryRow(_ category: SettingsCategory, selected: Bool) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
+        HStack(spacing: BrevSpacing.md) {
             if showSidebarIcons {
                 Image(systemName: category.symbolName)
-                    .brevFont(.body, desktopSize: 14)
+                    .brevFont(.body, desktopSize: 16)
                 #if os(iOS)
                     .dynamicTypeSize(...DynamicTypeSize.large)
                 #endif
                     .foregroundStyle(categoryIconColor(category))
                     .frame(width: SettingsLayout.symbolWidth)
             }
-            Text(category.title)
+            Text(category.sidebarTitle)
+                .accessibilityLabel(category.title)
                 .lineLimit(nil)
                 .brevFont(.body, desktopSize: 14)
                 .fontWeight(sidebarRowWeight(selected: selected))
@@ -562,6 +563,7 @@ public struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
+            .help(category.title)
             .listRowInsets(sidebarRowInsets)
         }
     }
@@ -571,12 +573,9 @@ public struct SettingsView: View {
     private func sidebarRowChrome(_ row: some View, selected: Bool) -> some View {
         row
             .padding(.horizontal, BrevSpacing.sm)
-            .padding(
-                .vertical,
-                (MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable).desktopSpacing(BrevSpacing.xs)
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? theme.selection.color : Color.clear)
+            .padding(.vertical, interfaceDensity.desktopSpacing(BrevSpacing.xs))
+            .frame(maxWidth: .infinity, minHeight: 26 + interfaceDensity.desktopSpacing(BrevSpacing.sm), alignment: .leading)
+            .background(selected ? theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.28 : 0.16) : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: sidebarRowCornerRadius, style: .continuous))
             .contentShape(Rectangle())
     }
@@ -830,7 +829,15 @@ public struct SettingsView: View {
                     }
                     .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
                     .padding(.vertical, BrevSpacing.lg)
-                    Divider().overlay(theme.border.color)
+                    #if os(macOS)
+                        // Match the scroll pane’s tint over the window material, including behind the title bar.
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea(edges: .top))
+                    #endif
+                    #if os(iOS)
+                    BrevDivider()
+                        .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
+                    #endif
                 }
                 scopedDetail(for: navigation.selected)
                     .environment(\.settingsSearchTarget, searchTarget)
@@ -882,6 +889,7 @@ public struct SettingsView: View {
         #else
         VStack(spacing: 0) {
             settingsScope(for: section)
+                .background(BrevWindowSurfaceBackground(role: .content))
             detail(for: section)
         }
         .environment(\.settingsScopeCaption, settingsScopeCaption(for: section))

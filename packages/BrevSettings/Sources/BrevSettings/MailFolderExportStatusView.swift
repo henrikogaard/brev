@@ -43,9 +43,9 @@ public struct MailFolderExportStatusView: View {
                     Image(systemName: symbolName).foregroundStyle(theme.textSecondary.color)
                 }
                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    Text(sourceTitle).id(sourceTitle).brevFont(.caption).fontWeight(.medium)
+                    Text(sourceTitle).id(sourceTitle).brevFont(.caption, desktopSize: 13).fontWeight(.medium)
                         .foregroundStyle(theme.textPrimary.color).lineLimit(1).help(sourceTitle)
-                    Text(message).brevFont(.caption).foregroundStyle(theme.textSecondary.color)
+                    Text(message).brevFont(.caption, desktopSize: 12).foregroundStyle(theme.textSecondary.color)
                         .lineLimit(3).help(message)
                         .fixedSize(horizontal: false, vertical: true)
                 }

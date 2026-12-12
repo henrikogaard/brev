@@ -187,11 +187,14 @@ enum MailRootMessageListTitlePolicy {
         return count > 0 ? count : nil
     }
 
-    /// The line under the phone list's navigation title: the unread count, e.g. "5 unread".
-    /// The account line stays out of it: next to the toolbar buttons it truncated.
-    static func subtitle(unreadCount: Int?) -> String? {
-        guard let unreadCount, unreadCount > 0 else { return nil }
-        return String(localized: "\(unreadCount) unread", bundle: .module)
+    /// Account scope and unread count for a compact navigation bar or spoken title.
+    static func subtitle(context: String? = nil, unreadCount: Int?) -> String? {
+        var parts: [String] = []
+        if let context, !context.isEmpty { parts.append(context) }
+        if let unreadCount, unreadCount > 0 {
+            parts.append(String(localized: "\(unreadCount) unread", bundle: .module))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     static func accountContext(

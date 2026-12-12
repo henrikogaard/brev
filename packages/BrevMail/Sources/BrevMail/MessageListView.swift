@@ -46,6 +46,7 @@ func performDirectMessageActionFeedback(
 /// `MailNavigationState`.
 public struct MessageListView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
     @Environment(\.undoQueue) private var undoQueue
     @Environment(\.networkMonitor) private var networkMonitor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1653,6 +1654,7 @@ public struct MessageListView: View {
                             threadID: header.threadID,
                             threadCount: rowThreadCount,
                             isThreadingEnabled: backend.groupsMessagesIntoThreads,
+                            hasUnfoldedReader: hasUnfoldedReader,
                             in: &expandedThreadIDs
                         )
                     }
@@ -5263,7 +5265,20 @@ extension View {
     @ViewBuilder
     func brevBottomBarScrollInset() -> some View {
         #if os(iOS)
-        safeAreaInset(edge: .bottom, spacing: 0) {
+        // Stacking the system blur with our dock fade obscures an entire
+        // message in the short pane above a horizontal hinge.
+        Group {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                scrollEdgeEffectHidden(true, for: .bottom)
+            } else {
+                self
+            }
+            #else
+            self
+            #endif
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             MessageListBottomBarFade()
         }
         #else
@@ -5284,9 +5299,8 @@ private struct MessageListBottomBarFade: View {
                 LinearGradient(
                     stops: [
                         .init(color: Color.clear, location: 0.0),
-                        .init(color: theme.bgPrimary.color.opacity(0.75), location: 0.45),
-                        .init(color: theme.bgPrimary.color, location: 0.78),
-                        .init(color: theme.bgPrimary.color, location: 1.0)
+                        .init(color: theme.bgPrimary.color.opacity(0.08), location: 0.55),
+                        .init(color: theme.bgPrimary.color.opacity(0.55), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -5308,6 +5322,7 @@ struct MessageListRow: View {
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
+    @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
@@ -5443,7 +5458,7 @@ struct MessageListRow: View {
         #if os(iOS)
         max(12, textSize.captionPointSize) * phoneMetadataScale
         #else
-        max(12, textSize.captionPointSize)
+        max(12, textSize.listDetailPointSize)
         #endif
     }
 
@@ -5644,6 +5659,12 @@ struct MessageListRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            #if os(iOS)
+            if hasUnfoldedReader, threadCount > 1, !isInSelectionMode {
+                threadControls
+                    .accessibilityHidden(true)
+            }
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
@@ -5834,10 +5855,11 @@ struct MessageListRow: View {
     /// surfaces, whereas `bgTertiary` reads cleanly as an unfocused selection).
     private var rowSelectionFill: Color {
         #if os(macOS)
-        if isSelected, !isFocusedPane || controlActiveState == .inactive {
-            return theme.bgTertiary.color
-        }
-        return selectionFill
+        let focused = isFocusedPane && controlActiveState != .inactive
+        return MailAccentHierarchyPolicy.macOSSelectionFill(
+            isFocused: focused, in: theme,
+            fallback: isSelected && !focused ? theme.bgTertiary.color : selectionFill
+        )
         #else
         return selectionFill
         #endif
@@ -5856,7 +5878,7 @@ struct MessageListRow: View {
         #if os(iOS)
             .fill(header.isRead ? Color.clear : MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
         #else
-            .fill(header.isRead ? Color.clear : theme.accent.color)
+            .fill(header.isRead ? Color.clear : theme.semanticAccent.color)
         #endif
             .frame(width: unreadDotSize, height: unreadDotSize)
         #if os(iOS)
@@ -6147,11 +6169,11 @@ struct MessageListRow: View {
             .truncationMode(.tail)
     }
 
-    #if os(macOS)
     @ViewBuilder
     private var threadControls: some View {
         MessageListRowThreadControlView(
             isThreadExpanded: isThreadExpanded,
+            hasUnfoldedReader: hasUnfoldedReader,
             usesAccessibilityLayout: usesAccessibilityLayout,
             fontFamily: fontFamily,
             metadataPointSize: metadataPointSize,
@@ -6159,7 +6181,6 @@ struct MessageListRow: View {
             coordinateSpaceName: Self.rowCoordinateSpace
         )
     }
-    #endif
 
     private func metadataDateLabel(_ dateLabel: String, spokenDateLabel: String) -> some View {
         Text(dateLabel)
@@ -6582,9 +6603,9 @@ private struct MessageListRowAccountDotView: View {
     }
 }
 
-#if os(macOS)
 private struct MessageListRowThreadControlView: View {
     let isThreadExpanded: Bool
+    let hasUnfoldedReader: Bool
     let usesAccessibilityLayout: Bool
     let fontFamily: MailboxFontFamily
     let metadataPointSize: CGFloat
@@ -6592,7 +6613,7 @@ private struct MessageListRowThreadControlView: View {
     let coordinateSpaceName: String
 
     var body: some View {
-        let side: CGFloat = usesAccessibilityLayout ? 44 : 18
+        let side: CGFloat = usesAccessibilityLayout || hasUnfoldedReader ? 44 : 18
         Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
             .font(fontFamily.font(size: metadataPointSize, weight: .medium))
             .foregroundStyle(foregroundColor)
@@ -6608,7 +6629,6 @@ private struct MessageListRowThreadControlView: View {
             }
     }
 }
-#endif
 
 #if os(macOS)
 /// The Shift-range ends and the click-scroll guard of the macOS message list. They live in

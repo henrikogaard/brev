@@ -4,6 +4,12 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Mac search has a taller field and a short prompt that matches the search scope. Hover over the field for an example query.
+- Inbox headings show the active mailbox and unread count. Mac keeps the profile switcher, aligns Quick Reply with the message and marks attachments in sender history. iPhone and unfolded Duo keep more of the list readable above Compose.
+- Retry a message that failed to load without closing the conversation. Manual setup shows the full server name and resolved username, with the template still available to edit. The offline demo previews settings and skips the disabled password field when you press Return.
+- On Mac, the sender panel puts Reply, Calendar, Contacts and sender details below the address. Open sender details for first and last contact dates, or search recent mail by sender. Mail and Settings use clearer headings, aligned controls and quieter dividers.
+- All Attachments on iPhone has one search field alongside the file type filter. On an unfolded iPhone Duo, opening a conversation keeps the message list compact. Use the chevron to expand the conversation in the list.
+
 - Mac inboxes now start with Comfortable spacing and two preview lines. Saved choices still apply. Larger mailbox and conversation titles, clearer sender names and a roomier search field carry through to the revised Settings typography and mail preview. A subtle divider separates the list and reader, and the selected row shows keyboard focus without a bright frame around the pane.
 
 - First launch and Add Account share a provider picker on Mac and iPhone. Accounts puts Add Account above the account list. When Microsoft sign-in is unavailable, Outlook setup explains the limitation and offers manual IMAP settings.

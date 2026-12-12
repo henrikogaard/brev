@@ -10016,3 +10016,33 @@ buttons, and package-aware localization.
 - Run 49009337296 measured 171.11 ms for one scoped search and 134.70 ms for 20 separate searches. The unchanged local run reversed that result. Warm both paths and alternate which runs first across six measured pairs. Keep the strict median comparison and check every run against all 1,000 expected IDs without duplicates.
 - On macOS 27.2.1 with Xcode 27.2, all 70 BrevSyncEngine tests passed. The final package run measured 13.04 ms scoped and 29.50 ms per folder group. Three concurrent benchmark processes also passed. Strict lint, format and diff checks passed.
 - Updated the benchmark methodology. No production, schema, network or UI changes. App builds and live mail checks were unnecessary for this test change. The hosted runner will exercise the new sampling on the next push.
+
+## 2026-12-12 — Agent — PR #436 follow-up for mail and Settings
+
+- Brought the Mac sender header, inbox, reader, compose, command palette, connection screens and Settings closer to the approved layout. Shared joined tabs, kept account-aware actions and moved sender history dates into Details. Kept existing avatar, theme, density and transparency preferences.
+- All Attachments uses its own search and themed list. On unfolded Duo, selecting a conversation leaves list expansion to the disclosure control. Fixed clipped sidebar and search labels, Norwegian attachment status and the contact editor's undersized test viewport.
+- On macOS 27.2.1 with Xcode 27.2, passed 435 focused Mail tests and 594 Settings tests. Reviewed 133 Mail and 77 Settings image changes, including new setup and mailbox fixtures. Seeded static attachment snapshots and selected a loaded message for the toolbar snapshots to avoid asynchronous capture races.
+- Built isolated Mac and iOS Simulator test apps locally. Checked the Norwegian mock inbox, sender details and shortcuts, Settings, compose, Calendar and Contacts, iPhone 18 Pro and both unfolded Duo orientations. Standard formatting, strict lint and diff checks passed.
+- Feature parity remains an acceptance gate on #436 and its dependent PR. No live authorization, sending, physical device or full VoiceOver and theme matrix in this mock pass. iOS 27.0 snapshot runtime was unavailable, so checked current simulator renders on 27.2 and kept the iOS pixel references. No privacy, network, storage or release changes.
+
+## 2026-12-12 — Agent — PR #446 mailbox and setup refinements
+
+- Kept desktop profile cards, colors, counts and switching. Aligned inbox titles, the Quick Reply column and Settings controls. Recent mail now marks attachments. Reduced the iPhone and Duo list fade, separated the portrait reader toolbar and retained explicit thread disclosure.
+- Added retry inside an expanded message, resolved username previews with editable templates, full-width host fields and unavailable sign-in guidance. Isolated demo discovery uses only built-in and manual profiles. Test and Add remain disabled there.
+- Local macOS 27.2.1 and Xcode 27.2. Built and inspected the isolated Mac inbox, light/dark Settings with two mailbox switches, iPhone 18 Pro and unfolded Duo in both orientations. Verified the manual Outlook path in Norwegian. Passed 346 Mail, 594 Settings and 23 focused iOS tests, format, strict lint, iOS snapshot metadata and diff checks.
+- The broader iOS 27.2 run had 18 image mismatches. An independent build of ad9a528f produced the identical 18 images byte for byte on the same simulator. Preserved iOS references because 27.0 was unavailable. Reviewed 11 applicable macOS 26 captures from 6368aba7. Fresh macOS 26 checks, including two thread rows changed by main, still require CI.
+- Feature parity remains an acceptance gate. The locked screen prevented a fresh desktop accessibility walkthrough. No live sign-in, delivery, physical device or exhaustive theme and VoiceOver pass. No privacy, storage, release or architectural changes.
+
+## 2026-12-12 — Agent — PR #446 macOS 26 rows and preview keyboard
+
+- Reviewed both thread rows from macOS 26 run 49001340594 at 4202db3a. The updated 320×112 and 280×100 images matched the independent failing verification captures pixel for pixel in sRGB. Preserved per-branch styling and strict comparisons.
+- Offline setup now skips the disabled password field after discovery and when selecting the Google fallback. The display name field finishes input in a preview and still advances to an editable password in live setup.
+- Xcode 27.2 on iPhone 18 Pro Simulator reproduced the incorrect Next key only in preview. Both keyboard tests passed after the fix, including both capability cases. Passed 89 focused Mail tests on macOS 27.2.1, strict lint, format, iOS snapshot metadata and diff checks.
+- The macOS 26 comparison requires its CI runner. No live sign-in or delivery was needed. No provider, storage, theme or profile-switching changes.
+
+## 2026-12-12 — Agent — PR #446 Mac inbox search
+
+- Matched the inbox field to the approved 40 pt shape, preserved native editing and moved the example query into localized help. Kept the scope and type size consistent across inbox changes. Delay click-away collapse until the row receives the click.
+- Reproduced the undersized field, font change and early collapse before fixing them. On macOS 27.2.1 with Xcode 27.2, 148 focused tests passed, including light and dark snapshots, command routing and row gestures. Strict lint, format and diff checks passed.
+- Checked the Norwegian isolated demo with All Inboxes. Searching returned two matches, clearing restored the list, and clicking the first thread opened that thread. No live mail, full VoiceOver pass or iOS run for this Mac-only edit. The macOS 26 renderer needs CI.
+- The active search controls and nested message menus follow separately. No change to providers, data, permissions or window materials.

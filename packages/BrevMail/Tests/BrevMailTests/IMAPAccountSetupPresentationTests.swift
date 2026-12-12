@@ -28,6 +28,21 @@ struct IMAPAccountSetupPresentationTests {
         }
     }
 
+    @Test("Username previews resolve edited templates without changing the configured server")
+    func usernamePreview() throws {
+        let email = "first@example.org"
+        let server = try #require(MailAccountAutodiscovery.manualFallback(forEmailAddress: email).incoming)
+        func preview(_ template: String, for address: String) -> String? {
+            IMAPAccountSetupPresentation.usernamePreview(template, server: server, emailAddress: address)
+        }
+        #expect(preview("", for: " first@example.org ") == email)
+        #expect(preview("%EMAILADDRESS%", for: "new@example.org") == "new@example.org")
+        #expect(preview(" %LOCALPART% ", for: email) == "first")
+        #expect(preview("custom", for: email) == "custom")
+        #expect(preview("%EMAILADDRESS%", for: "") == nil)
+        #expect(server.usernameTemplate == "%EMAILADDRESS%")
+    }
+
     @Test("privacy disclosure explains DNS and full email autoconfig probes")
     func privacyDisclosureExplainsAutodiscoveryNetworkScope() {
         let disclosure = IMAPAccountSetupPresentation.privacyDisclosure
@@ -525,6 +540,9 @@ struct IMAPAccountSetupPresentationTests {
         #expect(!IMAPAccountSetupPresentation.canSubmit(state))
         #expect(IMAPAccountSetupPresentation.authenticationWarning(state)?.contains("OAuth2") == true)
         #expect(IMAPAccountSetupPresentation.authenticationWarning(state)?.contains("Microsoft") == true)
+        let unavailable = IMAPAccountSetupPresentation.authenticationWarning(state, oauthAvailable: false)
+        #expect(unavailable?.contains("OAuth2 sign-in is unavailable") == true)
+        #expect(unavailable?.contains("Sign in with Microsoft") == false)
     }
 
     @Test("encrypted-password guidance explains how to edit the account settings")

@@ -444,13 +444,13 @@ enum FolderSidebarPresentation {
         case .macOS:
             folderRowMinimumHeight = switch density {
             case .compact: 24
-            case .comfortable: 26
-            case .spacious: 32
+            case .comfortable: 32
+            case .spacious: 38
             }
             sourceHeaderMinimumHeight = switch density {
             case .compact: 20
-            case .comfortable: 20
-            case .spacious: 24
+            case .comfortable: 26
+            case .spacious: 30
             }
             profilePickerMinimumHeight = switch density {
             case .compact: 28

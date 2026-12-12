@@ -251,23 +251,25 @@ struct ContactsBrowsingSnapshotTests {
         draft.targetID = "c1"
 
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
-        // Tall enough that the editor's ScrollView never engages —
-        // scroll offset jitter would flake the pixel assertion.
+        // Match the editor's minimum width so both edges and remove buttons
+        // are visible. Pin the date picker to the snapshot runner's locale.
+        let size = CGSize(width: 460, height: 940)
         let view = ContactEditorView(
             editing: ContactsEditingModel(),
             draft: draft,
             source: nil
         )
-        .frame(width: 420, height: 940)
+        .frame(width: size.width, height: size.height)
+        .environment(\.locale, Locale(identifier: "en_US"))
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 940)
+        host.view.frame = CGRect(origin: .zero, size: size)
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 420, height: 940)),
+            as: .image(size: size),
             named: "editor-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

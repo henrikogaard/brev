@@ -1,6 +1,50 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "OAuth2 sign-in is unavailable. Choose Password or App Password only if your provider supports it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth2-pålogging er ikke tilgjengelig. Velg Passord eller App-passord bare hvis leverandøren din støtter det."
+          }
+        }
+      }
+    },
+    "Add by email": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til med e-postadresse"
+          }
+        }
+      }
+    },
+    "Username": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brukernavn"
+          }
+        }
+      }
+    },
+    "Preview only. Testing and adding accounts are unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun forhåndsvisning. Du kan ikke teste tilkoblingen eller legge til kontoer."
+          }
+        }
+      }
+    },
     "Microsoft sign-in isn’t available in this build. You can set up IMAP manually if your provider allows it.": {
       "extractionState": "manual",
       "localizations": {
@@ -3055,6 +3099,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vedlegg"
+          }
+        }
+      }
+    },
+    "Attachment contents are not indexed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innholdet i vedlegget er ikke indeksert."
+          }
+        }
+      }
+    },
+    "Attachment type is not supported for content indexing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne filtypen støtter ikke indeksering av innhold."
           }
         }
       }
@@ -6517,6 +6583,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nedlasting kreves"
+          }
+        }
+      }
+    },
+    "Download required before preview or content indexing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last ned vedlegget for å forhåndsvise eller indeksere innholdet."
           }
         }
       }
@@ -14015,6 +14092,17 @@
         }
       }
     },
+    "Search inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i innboks"
+          }
+        }
+      }
+    },
     "Search incomplete": {
       "extractionState": "manual",
       "localizations": {
@@ -14671,6 +14759,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis alle %lld"
+          }
+        }
+      }
+    },
+    "Sender details": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avsenderdetaljer"
           }
         }
       }

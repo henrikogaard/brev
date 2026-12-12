@@ -35,6 +35,19 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Keep the sidebar easy to scan. The full scope remains in the pane title,
+    /// search breadcrumbs and VoiceOver label.
+    var sidebarTitle: String {
+        switch self {
+        case .accountsConnections: SettingsSection.accounts.title
+        case .mailboxesReading: String(localized: "Mailboxes", bundle: .module)
+        case .rulesOrganization: SettingsSection.rules.title
+        case .privacySecurity: SettingsSection.privacy.title
+        case .syncStorage: String(localized: "Sync", bundle: .module)
+        default: title
+        }
+    }
+
     var symbolName: String {
         switch self {
         case .accountsConnections: "person.crop.circle"

@@ -2179,7 +2179,7 @@ public struct ComposeView: View {
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
         #else
         Image(systemName: systemImage)
-            .font(.system(size: 14, weight: .regular))
+            .font(.system(size: 16, weight: .regular))
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(theme.textSecondary.color)
             .frame(
@@ -2260,7 +2260,7 @@ public struct ComposeView: View {
             #if os(macOS)
             if usesGlass {
                 Image(systemName: "paperplane.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
                     .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
                     .contentShape(Circle())
@@ -2401,7 +2401,7 @@ public struct ComposeView: View {
 
     private var fieldVerticalPadding: CGFloat {
         #if os(macOS)
-        return (MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable).desktopSpacing(BrevSpacing.md)
+        return (MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable).desktopSpacing(BrevSpacing.sm)
         #else
         return BrevSpacing.md
         #endif
@@ -2546,7 +2546,7 @@ public struct ComposeView: View {
                     ComposeFieldLabel(String(localized: "From", bundle: .module))
                         .frame(width: fieldLabelWidth, alignment: .leading)
                     Text(currentFromEmail)
-                        .brevFont(.subheadline)
+                        .brevFont(.body, desktopSize: 14)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -2562,8 +2562,8 @@ public struct ComposeView: View {
             }
             Button(action: expandOptionalFields) {
                 Text(String(localized: "Cc/Bcc", bundle: .module))
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
+                    .brevFont(.subheadline, desktopSize: 14)
+                    .foregroundStyle(theme.semanticAccent.color)
             }
             .buttonStyle(.plain)
         }
@@ -2782,7 +2782,7 @@ public struct ComposeView: View {
                 )
         } else {
             Text(currentFromEmail)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textTertiary.color)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2821,7 +2821,7 @@ public struct ComposeView: View {
     private var fromPickerLabel: some View {
         HStack(spacing: BrevSpacing.xs) {
             Text(currentFromEmail)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
             Image(systemName: "chevron.up.chevron.down")
@@ -2913,7 +2913,7 @@ public struct ComposeView: View {
         fieldRow(label: String(localized: "Subject", bundle: .module)) {
             TextField("", text: $subject)
                 .textFieldStyle(.plain)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textPrimary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel(String(localized: "Subject", bundle: .module))
@@ -3214,17 +3214,19 @@ public struct ComposeView: View {
                     }
                 }
             } label: {
-                Image(systemName: "textformat")
-                    .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                Label(ComposeToolbarAction.format.accessibilityLabel, systemImage: "textformat")
+                    .labelStyle(.titleAndIcon)
+                    .brevFont(.subheadline, desktopSize: 13)
+                    .lineLimit(1)
                     .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isSelected ? theme.accent.color : theme.textSecondary.color)
-                    .frame(width: toolbarMetrics.buttonSize, height: toolbarMetrics.buttonSize)
+                    .foregroundStyle(isSelected ? theme.semanticAccent.color : theme.textPrimary.color)
+                    .frame(maxWidth: .infinity, minHeight: toolbarMetrics.buttonSize)
                     .background(
                         Capsule().fill(
-                            isSelected ? theme.accent.color.opacity(0.16) : Color.clear
+                            isSelected ? theme.semanticAccent.color.opacity(0.16) : Color.clear
                         )
                     )
-                    .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
+                    .frame(height: toolbarMetrics.hitTargetSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -5716,7 +5718,7 @@ struct ComposeFieldLabel: View {
 
     var body: some View {
         Text(label)
-            .brevFont(.subheadline)
+            .brevFont(.subheadline, desktopSize: ComposeLayout.fieldLabelSize)
             .foregroundStyle(theme.textSecondary.color)
     }
 }
@@ -5816,6 +5818,7 @@ private final class ComposeWindowTitleView: NSView {
 
 private enum ComposeLayout {
     static let fieldLabelWidth: CGFloat = 64
+    static let fieldLabelSize: CGFloat = 14
     /// Left and right inset of the header rows and the body text.
     static let contentHorizontalInset: CGFloat = BrevSpacing.xl
     #if os(iOS)
@@ -5825,10 +5828,8 @@ private enum ComposeLayout {
     static let headerRowMinHeight: CGFloat = 22
     #endif
     #if os(macOS)
-    /// One recipient chip's height at the default text size (a 12 pt icon
-    /// plus 2 pt padding above and below). Every macOS header row is at
-    /// least this tall, so rows with and without chips match.
-    static let headerRowMinHeight: CGFloat = 20
+    /// Reserve room for a chip or the signature picker on every row.
+    static let headerRowMinHeight = fieldAccessorySize
     static func fieldLabelWidth(for labels: [String], textSize: MailboxTextSize) -> CGFloat {
         let adjustment: CGFloat = switch textSize {
         case .small: -1
@@ -5836,7 +5837,7 @@ private enum ComposeLayout {
         case .large: 2
         }
         let font = NSFont.systemFont(
-            ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize + adjustment,
+            ofSize: fieldLabelSize + adjustment,
             weight: .medium
         )
         let widestLabel = labels

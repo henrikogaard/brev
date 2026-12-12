@@ -178,33 +178,47 @@ struct MailListTitle: View {
     /// The folder's unread count; nil or zero shows none (#306).
     var unreadCount: Int?
 
-    /// The second line, e.g. "Personal · 67 unread".
-    static func subtitle(context: String?, unreadCount: Int?) -> String? {
-        var parts: [String] = []
-        if let context, !context.isEmpty { parts.append(context) }
-        if let unreadCount, unreadCount > 0 {
-            parts.append(String(localized: "\(unreadCount) unread", bundle: .module))
+    var inToolbar = false
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                Text(verbatim: title)
+                    .brevFont(.title, desktopSize: 23)
+                    .fontWeight(.bold)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                if let unreadCount, unreadCount > 0 {
+                    Text(unreadCount, format: .number)
+                        .brevFont(.body, desktopSize: 17)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize()
+                }
+            }
+            if let context, !context.isEmpty {
+                Text(verbatim: context)
+                    .brevFont(.callout, desktopSize: 13)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(MailRootMessageListTitlePolicy.subtitle(context: context, unreadCount: unreadCount) ?? "")
+        .accessibilityAddTraits(.isHeader)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: title)
-                .brevFont(.title, desktopSize: 20)
-                .fontWeight(.bold)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(1)
-            if let context = Self.subtitle(context: context, unreadCount: unreadCount) {
-                Text(verbatim: context)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-            }
+        if inToolbar {
+            heading.frame(maxWidth: 220, alignment: .leading)
+        } else {
+            heading
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.xs)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
     }
 }
 
