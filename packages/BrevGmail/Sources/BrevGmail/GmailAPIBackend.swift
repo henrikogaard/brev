@@ -97,16 +97,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private var completedFolders = Set<Folder.ID>()
     private var completeSnapshot = false
     private var listingGeneration = UUID()
-    // A sparse label can contain older cached rows than the next provider
-    // page. Retain only the last delivered page's IDs per label so a replay
-    // gets the same rows even when they sorted before the old cache offset.
+    // In a sparse label, discoveries can sort ahead of the cached prefix.
+    // Windows advance independently, so remember the IDs for each consumed
+    // continuation until disconnect or snapshot replacement, never whole messages.
     private struct ListingReplay {
-        let token: String
         let ids: [String]
         let next: String?
     }
 
-    private var listingReplays: [Folder.ID: ListingReplay] = [:]
+    private var listingReplays: [Folder.ID: [String: ListingReplay]] = [:]
     private var refreshedCachedFolders: [Folder.ID: Date] = [:]
     private var cachedFolderRefreshTasks: [Folder.ID: Task<Void, Never>] = [:]
     /// The single in-flight reconcile; concurrent refresh callers join it
@@ -873,14 +872,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             offset = 0
         }
         let labelID = folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL" ? "ALL_MAIL" : folder.id
-        if let pageToken, let replay = lock.withLock({ listingReplays[folder.id] }), replay.token == pageToken {
-            let local = try await cachedListingMessages(replay.ids)
-            let labels = lock.withLock { labelCatalog }
-            let headers = replay.ids.compactMap { id -> MessageHeader? in
-                guard let message = local[id], Self.belongs(message, to: folder) else { return nil }
-                return Self.header(from: message, folderID: folder.id, labels: labels)
-            }
-            if headers.count == replay.ids.count { return (headers, replay.next) }
+        if let pageToken, let replay = lock.withLock({ listingReplays[folder.id]?[pageToken] }) {
+            return try await replayListing(replay, in: folder, generation: generation)
         }
         let cached = try await store.messages(
             accountID: account.id, labelID: labelID, offset: offset, limit: Self.pageSize + 1
@@ -911,6 +904,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         for _ in 0 ..< 6 {
             if let cursor { visited.insert(cursor) }
             let page = try await remoteMessages(in: folder, pageToken: cursor, skippingCached: pageToken != nil)
+            // A concurrent window may have filled this boundary while the
+            // provider request was in flight, making every result look cached.
+            if let pageToken, let replay = lock.withLock({ listingReplays[folder.id]?[pageToken] }) {
+                return try await replayListing(replay, in: folder, generation: generation)
+            }
             if let next = page.nextPageToken {
                 guard !next.isEmpty, !visited.contains(next) else { throw GmailAPIError.malformedResponse }
                 cursor = next
@@ -920,7 +918,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             try lock.withLock {
                 guard generation == listingGeneration else { throw CancellationError() }
                 if let pageToken, !page.headers.isEmpty {
-                    listingReplays[folder.id] = ListingReplay(token: pageToken, ids: page.headers.map(\.id), next: next)
+                    listingReplays[folder.id, default: [:]][pageToken] = ListingReplay(ids: page.headers.map(\.id), next: next)
                 }
                 if next == nil {
                     completedFolders.insert(folder.id)
@@ -935,6 +933,20 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         // from which the view can trigger a continuation. Surface retry.
         guard pageToken != nil else { throw GmailAPIError.malformedResponse }
         return ([], cursor.map { continuation($0, appended: 0) })
+    }
+
+    private func replayListing(_ replay: ListingReplay, in folder: Folder, generation: UUID) async throws
+        -> (headers: [MessageHeader], nextPageToken: String?) {
+        let local = try await cachedListingMessages(replay.ids)
+        let labels = try lock.withLock {
+            guard generation == listingGeneration else { throw CancellationError() }
+            return labelCatalog
+        }
+        let headers = replay.ids.compactMap { id -> MessageHeader? in
+            guard let message = local[id], Self.belongs(message, to: folder) else { return nil }
+            return Self.header(from: message, folderID: folder.id, labels: labels)
+        }
+        return (headers, replay.next)
     }
 
     private func refreshCachedFolderInBackground(_ folder: Folder) {

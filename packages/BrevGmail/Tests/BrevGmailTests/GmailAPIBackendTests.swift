@@ -669,6 +669,38 @@ struct GmailAPIBackendTests {
         #expect(await transport.metadataMessageRequestCount() == 1)
     }
 
+    @Test("a slower window can replay each sparse boundary after another window exhausts the label")
+    func replayMultipleSparsePages() async throws {
+        let old = Self.message(id: "old", threadID: "a", labels: ["INBOX"], internalDate: "1000")
+        let newer = Self.message(id: "newer", threadID: "b", labels: ["INBOX"], internalDate: "3000")
+        let middle = Self.message(id: "middle", threadID: "c", labels: ["INBOX"], internalDate: "2000")
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            pages: [
+                GmailMessagePage(messages: [.init(id: newer.id)], nextPageToken: "1"),
+                GmailMessagePage(messages: [.init(id: middle.id), .init(id: old.id)])
+            ],
+            messages: [newer, middle, old]
+        )
+        let store = InMemoryGmailAccountStore()
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        try await store.replaceSnapshot(Self.snapshot(messages: [old]))
+        let folder = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let seed = try await backend.messages(in: folder, pageToken: "cached:0")
+        #expect(seed.headers.map(\.id) == [old.id])
+        let token = try #require(seed.nextPageToken)
+        for _ in 0 ..< 2 {
+            let first = try await backend.messages(in: folder, pageToken: token)
+            #expect(first.headers.map(\.id) == [newer.id])
+            let next = try #require(first.nextPageToken)
+            let last = try await backend.messages(in: folder, pageToken: next)
+            #expect(last.headers.map(\.id) == [middle.id])
+            #expect(last.nextPageToken == nil)
+        }
+        #expect(await transport.metadataMessageRequestCount() == 2)
+    }
+
     @Test("provider overlap is skipped across pages and only missing details are fetched")
     func cachedToRemotePagination() async throws {
         let labels = [GmailLabel(id: "INBOX", name: "Inbox", type: "system")]
