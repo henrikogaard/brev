@@ -1,0 +1,362 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import Foundation
+
+/// Bidirectional newline-delimited JSON-RPC transport for an ACP agent session.
+public protocol ACPTransport: Sendable {
+    /// Sends one UTF-8 JSON-RPC frame (newline-terminated by the transport if needed).
+    func sendLine(_ data: Data) async throws
+    /// Stream of inbound JSON-RPC lines emitted by the agent process.
+    func incomingLines() -> AsyncStream<Data>
+    /// Closes the underlying transport or terminates the spawned child session.
+    func close() async
+}
+
+/// Zero-dependency Agent Client Protocol (ACP) JSON-RPC 2.0 client actor.
+///
+/// Security invariants:
+/// - Always declares `clientCapabilities: { "fs": null, "terminal": false }` in `initialize`.
+/// - Auto-denies fail-closed any inbound `session/request_permission`, `fs/*`, or `terminal/*`
+///   request from the external agent (mailbox approvals happen strictly inside Brev via `brev-mcp`).
+/// - Attaches ONLY Brev's `brev-mcp` server on `session/new`.
+public actor ACPClient {
+    public static let protocolVersion = 1
+
+    private let transport: any ACPTransport
+    private var nextRequestID = 1
+    private var pendingResponses: [Int: CheckedContinuation<[String: Any], Error>] = [:]
+    private var activeStreamContinuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
+    private var activeSessionID: String?
+    private var readerTask: Task<Void, Never>?
+    private var initializedResult: ACPInitializeResult?
+    /// Count of inbound permission/fs/terminal requests automatically denied fail-closed.
+    public private(set) var deniedInboundRequestsCount = 0
+
+    /// Creates an ACP client bound to `transport`.
+    public init(transport: any ACPTransport) {
+        self.transport = transport
+    }
+
+    deinit {
+        readerTask?.cancel()
+    }
+
+    /// Starts the background reader loop and sends ACP `initialize` with zero fs/terminal capabilities.
+    @discardableResult
+    public func initialize(clientName: String = "Brev", clientVersion: String = "0.3.0") async throws -> ACPInitializeResult {
+        ensureReaderStarted()
+        let params: [String: Any] = [
+            "protocolVersion": Self.protocolVersion,
+            "clientCapabilities": [
+                "fs": NSNull(),
+                "terminal": false,
+            ],
+            "clientInfo": [
+                "name": clientName,
+                "version": clientVersion,
+            ],
+        ]
+        let response = try await sendRequest(method: "initialize", params: params)
+        let resultDict = (response["result"] as? [String: Any]) ?? [:]
+        let version = (resultDict["protocolVersion"] as? Int) ?? Self.protocolVersion
+        let agentInfo = resultDict["agentInfo"] as? [String: Any]
+        let agentName = agentInfo?["name"] as? String
+        let agentVersion = agentInfo?["version"] as? String
+
+        var authMethods: [ACPAuthMethod] = []
+        if let rawMethods = resultDict["authMethods"] as? [[String: Any]] {
+            for item in rawMethods {
+                guard let id = item["id"] as? String,
+                      let name = item["name"] as? String
+                else { continue }
+                authMethods.append(ACPAuthMethod(
+                    id: id,
+                    name: name,
+                    description: item["description"] as? String
+                ))
+            }
+        }
+        let parsed = ACPInitializeResult(
+            protocolVersion: version,
+            agentName: agentName,
+            agentVersion: agentVersion,
+            authMethods: authMethods
+        )
+        initializedResult = parsed
+        return parsed
+    }
+
+    /// Invokes ACP `authenticate` for an advertised `authMethods` entry (e.g., `vibe-setup`).
+    public func authenticate(methodID: String) async throws {
+        ensureReaderStarted()
+        _ = try await sendRequest(method: "authenticate", params: ["methodId": methodID])
+    }
+
+    /// Creates a new ACP session constrained to an isolated scratch `cwd` and Brev's `brev-mcp` server only.
+    @discardableResult
+    public func newSession(
+        cwd: String,
+        brevMCPServer: ACPMCPServerSpec
+    ) async throws -> String {
+        ensureReaderStarted()
+        let mcpPayload: [[String: Any]] = [[
+            "name": brevMCPServer.name,
+            "command": brevMCPServer.command,
+            "args": brevMCPServer.args,
+            "env": [],
+        ]]
+        let params: [String: Any] = [
+            "cwd": cwd,
+            "mcpServers": mcpPayload,
+        ]
+        let response = try await sendRequest(method: "session/new", params: params)
+        guard let resultDict = response["result"] as? [String: Any],
+              let sessionID = resultDict["sessionId"] as? String,
+              !sessionID.isEmpty
+        else {
+            throw ACPError.invalidJSONRPC("session/new missing sessionId")
+        }
+        activeSessionID = sessionID
+        return sessionID
+    }
+
+    /// Sends an ACP `session/prompt` turn and streams `AIStreamEvent` deltas until completion or cancellation.
+    public nonisolated func prompt(
+        sessionID: String? = nil,
+        text: String
+    ) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let runner = Task {
+                do {
+                    try await self.executePrompt(
+                        sessionID: sessionID,
+                        text: text,
+                        continuation: continuation
+                    )
+                    continuation.finish()
+                } catch is CancellationError {
+                    await self.sendCancelNotification(sessionID: sessionID)
+                    continuation.finish(throwing: CancellationError())
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                runner.cancel()
+            }
+        }
+    }
+
+    /// Sends an ACP `session/cancel` notification for the active session.
+    public func cancelActivePrompt(sessionID: String? = nil) async {
+        await sendCancelNotification(sessionID: sessionID)
+    }
+
+    /// Closes the underlying transport and fails any pending requests.
+    public func close() async {
+        readerTask?.cancel()
+        readerTask = nil
+        await transport.close()
+        failAllPending(ACPError.transportClosed)
+    }
+
+    // MARK: - Private JSON-RPC machinery
+
+    private func executePrompt(
+        sessionID: String?,
+        text: String,
+        continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
+    ) async throws {
+        ensureReaderStarted()
+        guard let targetSessionID = sessionID ?? activeSessionID else {
+            throw ACPError.sessionNotInitialized
+        }
+        activeStreamContinuation = continuation
+        defer { activeStreamContinuation = nil }
+
+        let params: [String: Any] = [
+            "sessionId": targetSessionID,
+            "prompt": [
+                [
+                    "type": "text",
+                    "text": text,
+                ],
+            ],
+        ]
+        _ = try await sendRequest(method: "session/prompt", params: params)
+        continuation.yield(.completed(usage: nil))
+    }
+
+    private func sendCancelNotification(sessionID: String?) async {
+        guard let targetSessionID = sessionID ?? activeSessionID else { return }
+        let payload: [String: Any] = [
+            "jsonrpc": "2.0",
+            "method": "session/cancel",
+            "params": ["sessionId": targetSessionID],
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload) {
+            try? await transport.sendLine(data)
+        }
+    }
+
+    private func ensureReaderStarted() {
+        guard readerTask == nil else { return }
+        let stream = transport.incomingLines()
+        readerTask = Task { [weak self] in
+            for await line in stream {
+                guard let self else { break }
+                await handleIncomingLine(line)
+            }
+            await self?.failAllPending(ACPError.transportClosed)
+        }
+    }
+
+    private func sendRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
+        let id = nextRequestID
+        nextRequestID += 1
+        let frame: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: frame)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pendingResponses[id] = continuation
+                Task {
+                    do {
+                        try await transport.sendLine(data)
+                    } catch {
+                        self.failPending(id: id, error: error)
+                    }
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.failPending(id: id, error: CancellationError())
+            }
+        }
+    }
+
+    private func failPending(id: Int, error: Error) {
+        guard let continuation = pendingResponses.removeValue(forKey: id) else { return }
+        continuation.resume(throwing: error)
+    }
+
+    private func failAllPending(_ error: Error) {
+        let pending = pendingResponses
+        pendingResponses.removeAll()
+        for (_, continuation) in pending {
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func handleIncomingLine(_ data: Data) async {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return
+        }
+
+        // 1. Response to one of our outbound client requests.
+        if object["method"] == nil, let rawID = object["id"] as? Int {
+            guard let continuation = pendingResponses.removeValue(forKey: rawID) else { return }
+            if let errorObj = object["error"] as? [String: Any] {
+                let code = (errorObj["code"] as? Int) ?? -32000
+                let message = (errorObj["message"] as? String) ?? "Unknown ACP error"
+                if code == -32001 || message.lowercased().contains("auth"),
+                   let methods = initializedResult?.authMethods, !methods.isEmpty {
+                    continuation.resume(throwing: ACPError.authenticationRequired(methods))
+                } else {
+                    continuation.resume(throwing: ACPError.remoteError(code: code, message: message))
+                }
+            } else {
+                continuation.resume(returning: object)
+            }
+            return
+        }
+
+        guard let method = object["method"] as? String else { return }
+        let params = (object["params"] as? [String: Any]) ?? [:]
+
+        // 2. Inbound server-to-client requests (has `id`): FAIL CLOSED on every permission / fs / terminal call.
+        if let inboundID = object["id"] {
+            await handleInboundServerRequest(id: inboundID, method: method)
+            return
+        }
+
+        // 3. Inbound notifications (`session/update`).
+        if method == "session/update" {
+            handleSessionUpdate(params: params)
+        }
+    }
+
+    private func handleInboundServerRequest(id: Any, method: String) async {
+        deniedInboundRequestsCount += 1
+        let responseFrame: [String: Any]
+        if method == "session/request_permission" {
+            // Standard ACP cancelled/denied outcome — Brev never grants arbitrary host/tool permissions via ACP.
+            responseFrame = [
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    "outcome": [
+                        "outcome": "cancelled",
+                    ],
+                ],
+            ]
+        } else {
+            // Explicitly deny fs/*, terminal/*, or any other client callback fail-closed.
+            responseFrame = [
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": [
+                    "code": -32601,
+                    "message": "Client capability disabled by Brev security policy: \(method)",
+                ],
+            ]
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: responseFrame) {
+            try? await transport.sendLine(data)
+        }
+    }
+
+    private func handleSessionUpdate(params: [String: Any]) {
+        guard let continuation = activeStreamContinuation,
+              let update = params["update"] as? [String: Any],
+              let kind = update["sessionUpdate"] as? String
+        else { return }
+
+        switch kind {
+        case "agent_message_chunk":
+            if let content = update["content"] as? [String: Any],
+               let text = content["text"] as? String, !text.isEmpty {
+                continuation.yield(.textDelta(text))
+            } else if let text = update["text"] as? String, !text.isEmpty {
+                continuation.yield(.textDelta(text))
+            }
+        case "agent_thought_chunk":
+            if let content = update["content"] as? [String: Any],
+               let text = content["text"] as? String, !text.isEmpty {
+                continuation.yield(.thinkingDelta(text))
+            }
+        case "tool_call", "tool_call_update":
+            let id = (update["toolCallId"] as? String) ?? UUID().uuidString
+            let title = (update["title"] as? String)
+                ?? (update["kind"] as? String)
+                ?? "Running tool…"
+            continuation.yield(.toolCallProgress(id: id, summary: title))
+        default:
+            break
+        }
+    }
+}

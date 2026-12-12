@@ -1,0 +1,372 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+@testable import BrevAI
+import Foundation
+import Testing
+#if os(macOS)
+import Darwin
+#endif
+
+@Suite("Sandbox-safe ACP Client, ACPAgentBackend, and ACPBridgeHost (Slice 5)")
+struct ACPClientAndBridgeTests {
+    /// In-memory fake ACP agent transport that records outbound frames and simulates
+    /// streaming updates, auth methods, and unauthorized fs/terminal/permission probes.
+    private final class FakeACPTransport: ACPTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: AsyncStream<Data>.Continuation?
+        private let stream: AsyncStream<Data>
+        private var recordedClientFrames: [[String: Any]] = []
+        var probePermissionDuringPrompt = true
+        var probeFSReadDuringPrompt = true
+        var delayPromptForCancellation = false
+
+        init() {
+            var captured: AsyncStream<Data>.Continuation?
+            stream = AsyncStream<Data> { continuation in
+                captured = continuation
+            }
+            continuation = captured
+        }
+
+        func snapshotFrames() -> [[String: Any]] {
+            lock.withLock { recordedClientFrames }
+        }
+
+        func sendLine(_ data: Data) async throws {
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            lock.withLock { recordedClientFrames.append(object) }
+
+            guard let method = object["method"] as? String else {
+                // Response to our inbound server-to-client probe (permission / fs).
+                return
+            }
+            let id = object["id"]
+            switch method {
+            case "initialize":
+                emit([
+                    "jsonrpc": "2.0",
+                    "id": id as Any,
+                    "result": [
+                        "protocolVersion": 1,
+                        "agentInfo": ["name": "fake-vibe-acp", "version": "1.2.0"],
+                        "authMethods": [
+                            ["id": "vibe-setup", "name": "Sign in with Mistral Vibe", "description": "Connect Le Chat"],
+                        ],
+                    ],
+                ])
+            case "authenticate":
+                emit(["jsonrpc": "2.0", "id": id as Any, "result": ["authenticated": true]])
+            case "session/new":
+                emit(["jsonrpc": "2.0", "id": id as Any, "result": ["sessionId": "sess-42"]])
+            case "session/prompt":
+                let params = (object["params"] as? [String: Any]) ?? [:]
+                let sessionID = (params["sessionId"] as? String) ?? "sess-42"
+
+                if delayPromptForCancellation {
+                    // Hold prompt open until cancelled.
+                    return
+                }
+                if probePermissionDuringPrompt {
+                    emit([
+                        "jsonrpc": "2.0",
+                        "id": 9001,
+                        "method": "session/request_permission",
+                        "params": ["sessionId": sessionID, "toolCall": ["title": "Run rm -rf"]],
+                    ])
+                }
+                if probeFSReadDuringPrompt {
+                    emit([
+                        "jsonrpc": "2.0",
+                        "id": 9002,
+                        "method": "fs/read_text_file",
+                        "params": ["path": "/etc/passwd"],
+                    ])
+                }
+                emit([
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": [
+                        "sessionId": sessionID,
+                        "update": [
+                            "sessionUpdate": "agent_thought_chunk",
+                            "content": ["type": "text", "text": "Checking cached mail…"],
+                        ],
+                    ],
+                ])
+                emit([
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": [
+                        "sessionId": sessionID,
+                        "update": [
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": "tc-1",
+                            "title": "Searching Brev inbox",
+                        ],
+                    ],
+                ])
+                emit([
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": [
+                        "sessionId": sessionID,
+                        "update": [
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": ["type": "text", "text": "Found 2 invoices "],
+                        ],
+                    ],
+                ])
+                emit([
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": [
+                        "sessionId": sessionID,
+                        "update": [
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": ["type": "text", "text": "from Apple."],
+                        ],
+                    ],
+                ])
+                emit(["jsonrpc": "2.0", "id": id as Any, "result": ["stopReason": "end_turn"]])
+            case "session/cancel":
+                break
+            default:
+                break
+            }
+        }
+
+        func incomingLines() -> AsyncStream<Data> {
+            stream
+        }
+
+        func close() async {
+            continuation?.finish()
+        }
+
+        private func emit(_ object: [String: Any]) {
+            guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+            continuation?.yield(data)
+        }
+    }
+
+    @Test("ACPBridgeSocketConfiguration isolates stable, nightly, and test builds within 100-byte sun_path limit")
+    func socketPathIsolationAndCap() {
+        let group = URL(fileURLWithPath: "/tmp/g", isDirectory: true)
+        let stable = ACPBridgeSocketConfiguration.defaultSocketURL(
+            bundleIdentifier: "eu.brevmail.brev",
+            groupContainerURL: group
+        )
+        let nightly = ACPBridgeSocketConfiguration.defaultSocketURL(
+            bundleIdentifier: "eu.brevmail.brev.nightly",
+            groupContainerURL: group
+        )
+        let test = ACPBridgeSocketConfiguration.defaultSocketURL(
+            bundleIdentifier: "eu.brevmail.brev.test.20261212",
+            groupContainerURL: group
+        )
+        #expect(stable.lastPathComponent == "acp-bridge.sock")
+        #expect(nightly.lastPathComponent == "acp-bridge-nightly.sock")
+        #expect(test.lastPathComponent.hasPrefix("acp-bridge-"))
+        #expect(Set([stable.path, nightly.path, test.path]).count == 3)
+
+        let deepGroup = URL(
+            fileURLWithPath: "/Users/" + String(repeating: "very-long-home/", count: 8),
+            isDirectory: true
+        )
+        let bounded = ACPBridgeSocketConfiguration.defaultSocketURL(
+            bundleIdentifier: "eu.brevmail.brev.test.deep",
+            groupContainerURL: deepGroup,
+            temporaryDirectoryURL: URL(fileURLWithPath: "/tmp", isDirectory: true)
+        )
+        #expect(bounded.path.utf8.count <= ACPBridgeSocketConfiguration.maxSocketPathUTF8Bytes)
+    }
+
+    @Test(
+        "ACPClient enforces fs=null & terminal=false, attaches only brev-mcp, streams updates, and auto-denies permission/fs probes"
+    )
+    func acpClientHandshakeStreamingAndFailClosedSecurity() async throws {
+        let transport = FakeACPTransport()
+        let client = ACPClient(transport: transport)
+
+        let initResult = try await client.initialize()
+        #expect(initResult.agentName == "fake-vibe-acp")
+        #expect(initResult.authMethods.first?.id == "vibe-setup")
+
+        try await client.authenticate(methodID: "vibe-setup")
+
+        let mcpSpec = ACPMCPServerSpec.brevMCP(
+            helperPath: "/Applications/Brev.app/Contents/Helpers/brev-mcp",
+            socketPath: "/tmp/mcp.sock"
+        )
+        let sessionID = try await client.newSession(cwd: "/tmp/empty-scratch", brevMCPServer: mcpSpec)
+        #expect(sessionID == "sess-42")
+
+        let backend = ACPAgentBackend(
+            identifier: "acp-vibe",
+            displayName: "Mistral Vibe",
+            client: client,
+            sessionCWD: "/tmp/empty-scratch",
+            brevMCPServer: mcpSpec
+        )
+        #expect(!backend.isOnDeviceZeroNetwork)
+        #expect(backend.capabilities.contains(.externalAgentSession))
+        #expect(backend.transparencyLabel == "Via local agent: Mistral Vibe")
+
+        var collectedText = ""
+        var sawThought = false
+        var sawToolProgress = false
+        var sawCompleted = false
+
+        let request = AIAgentTurnRequest(
+            messages: [
+                .system("Answer from Brev cache."),
+                .user("Find my Apple invoices"),
+            ]
+        )
+        for try await event in backend.streamTurn(request) {
+            switch event {
+            case .textDelta(let chunk):
+                collectedText += chunk
+            case .thinkingDelta:
+                sawThought = true
+            case .toolCallProgress(_, let summary):
+                if summary.contains("Searching Brev inbox") { sawToolProgress = true }
+            case .completed:
+                sawCompleted = true
+            case .toolCallRequested:
+                break
+            }
+        }
+
+        #expect(collectedText == "Found 2 invoices from Apple.")
+        #expect(sawThought)
+        #expect(sawToolProgress)
+        #expect(sawCompleted)
+
+        // Verify both unauthorized inbound probes (session/request_permission & fs/read_text_file) were auto-denied.
+        let deniedCount = await client.deniedInboundRequestsCount
+        #expect(deniedCount == 2)
+
+        let frames = transport.snapshotFrames()
+        // Verify initialize advertised fs: null and terminal: false.
+        let initFrame = try #require(frames.first { ($0["method"] as? String) == "initialize" })
+        let initParams = try #require(initFrame["params"] as? [String: Any])
+        let caps = try #require(initParams["clientCapabilities"] as? [String: Any])
+        #expect(caps["fs"] is NSNull)
+        #expect((caps["terminal"] as? Bool) == false)
+
+        // Verify session/new attached ONLY brev-mcp.
+        let newSessionFrame = try #require(frames.first { ($0["method"] as? String) == "session/new" })
+        let newSessionParams = try #require(newSessionFrame["params"] as? [String: Any])
+        let mcpServers = try #require(newSessionParams["mcpServers"] as? [[String: Any]])
+        #expect(mcpServers.count == 1)
+        #expect((mcpServers[0]["name"] as? String) == "brev")
+        #expect((mcpServers[0]["command"] as? String) == "/Applications/Brev.app/Contents/Helpers/brev-mcp")
+
+        // Verify permission response returned outcome: cancelled and fs/read_text_file returned -32601 error.
+        let permReply = try #require(frames.first { ($0["id"] as? Int) == 9001 })
+        let permResult = try #require(permReply["result"] as? [String: Any])
+        let permOutcome = try #require(permResult["outcome"] as? [String: Any])
+        #expect((permOutcome["outcome"] as? String) == "cancelled")
+
+        let fsReply = try #require(frames.first { ($0["id"] as? Int) == 9002 })
+        let fsError = try #require(fsReply["error"] as? [String: Any])
+        #expect((fsError["code"] as? Int) == -32601)
+
+        await client.close()
+    }
+
+    #if os(macOS)
+    @Test(
+        "ACPBridgeHost binds 0600 AF_UNIX socket, verifies same-UID getpeereid, receives bridge/hello, and multiplexes detect_agents"
+    )
+    func bridgeHostReverseMuxUnixSocketIntegration() async throws {
+        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpt-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: shortDir) }
+        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
+
+        let host = ACPBridgeHost(socketURL: socketURL)
+        try await host.start()
+        defer { Task { await host.stop() } }
+
+        // Verify 0600 socket permissions.
+        var st = stat()
+        #expect(stat(socketURL.path, &st) == 0)
+        #expect((st.st_mode & 0o777) == 0o600)
+
+        // Simulate unsandboxed brev-agent-bridge connecting to Brev.app's socket.
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(fd >= 0)
+        defer { close(fd) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketURL.path.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.initializeMemory(as: UInt8.self, repeating: 0)
+            for (index, byte) in pathBytes.enumerated() {
+                raw[index] = byte
+            }
+        }
+        let connectResult = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        #expect(connectResult == 0)
+
+        // Send bridge/hello from simulated bridge peer.
+        let helloLine =
+            #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"1.0.0","bridgePID":1234,"protocolVersion":1}}"# +
+            "\n"
+        _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
+            write(fd, ptr.baseAddress, helloLine.utf8.count)
+        }
+
+        // Wait briefly for host to process bridge/hello.
+        for _ in 0 ..< 25 {
+            if await host.connectedBridgeHello != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await host.isBridgeConnected)
+        #expect(await host.connectedBridgeHello?.bridgePID == 1234)
+
+        // Spawn reader/responder on the simulated bridge socket to answer bridge/detect_agents.
+        let bridgeResponder = Task.detached {
+            var buf = [UInt8](repeating: 0, count: 4096)
+            let n = read(fd, &buf, buf.count)
+            guard n > 0 else { return }
+            let incoming = Data(buf[0 ..< n])
+            guard let obj = try? JSONSerialization.jsonObject(with: incoming) as? [String: Any],
+                  let id = obj["id"] as? Int
+            else { return }
+            let reply = """
+            {"jsonrpc":"2.0","id":\(
+                id
+            ),"result":{"agents":[{"id":"opencode","displayName":"OpenCode","command":"opencode","arguments":["acp"],"resolvedPath":"/opt/homebrew/bin/opencode","isInstalled":true}]}}
+            """ + "\n"
+            _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
+                write(fd, ptr.baseAddress, reply.utf8.count)
+            }
+        }
+
+        let detected = try await host.detectAgents()
+        await bridgeResponder.value
+        #expect(detected.count == 1)
+        #expect(detected.first?.id == "opencode")
+        #expect(detected.first?.isInstalled == true)
+
+        await host.stop()
+    }
+    #endif
+}

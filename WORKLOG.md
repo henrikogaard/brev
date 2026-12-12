@@ -1,5 +1,27 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 5 (sandbox-safe `brev-agent-bridge` + ACP client)
+
+- Goal: Keep `Brev.app` App-Sandboxed on macOS while enabling local ACP CLI harnesses (and optional Homebrew `llama-cli` inference) via a reverse-mux `0600` `AF_UNIX` bridge with same-UID `getpeereid` verification on both ends and strict fail-closed ACP containment (Slice 5 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #441 `feat/provider-presets-oauth-memory-ui`).
+- Changed:
+  - `BrevAI`:
+    - Added `ACP/ACPProtocolModels.swift` (`ACPBridgeSocketConfiguration` with Stable/Nightly/Test socket isolation and 100-byte `sun_path` cap, bridge multiplexer models, ACP protocol models).
+    - Added `ACP/ACPClient.swift` (zero-dependency JSON-RPC 2.0 ACP client advertising `fs: null, terminal: false`, `authenticate`, `session/new` attaching only `brev-mcp`, streaming `session/prompt`, `session/cancel` on Task cancellation, and automatic fail-closed auto-deny for `session/request_permission` and `fs/*` / `terminal/*`).
+    - Added `ACP/ACPAgentBackend.swift` (`AIBackend` conformance with `[.streaming, .toolCalling, .externalAgentSession]`, `isOnDeviceZeroNetwork = false`, `"Via local agent: <name>"` attribution).
+    - Added `ACP/ACPBridgeHost.swift` (macOS in-app `0600` `AF_UNIX` socket host verifying `getpeereid == geteuid()`, multiplexing `bridge/detect_agents`, `bridge/spawn_agent`, `bridge/stop_agent`, `acp/send`/`acp/receive`, and `BridgeLocalModelInferenceRuntime` for `llama-cli`).
+    - Added `ACPClientAndBridgeTests.swift` verifying socket isolation, handshake/streaming/auth, fail-closed auto-deny of permission & `fs/read_text_file` probes, and live `AF_UNIX` `ACPBridgeHost` reverse-mux loopback.
+  - `apps/macOS`:
+    - Added `apps/macOS/BrevAgentBridge/main.swift` (`install` / `uninstall` / `status` / `serve` user LaunchAgent, same-UID `getpeereid`, empty `0700` scratch `cwd`, env-drop sanitization, file-presence-only CLI discovery, `0600` prompt-file `llama-cli` runner).
+    - Wired `BrevAgentBridge` `.commandLineTool` (`SKIP_INSTALL = YES`, Hardened Runtime, Manual Developer ID in Release) and `Contents/Helpers/brev-agent-bridge` embedding into `apps/macOS/Project.swift`, regenerated Xcode projects via `tuist generate`, and extended `scripts/test-developer-id-release-config.sh` to enforce `SKIP_INSTALL = YES` on both `BrevMCPHelper` and `BrevAgentBridge`.
+  - `BrevMail`: added inert `#if os(macOS) public let acpBridgeHost = ACPBridgeHost()` to `AppSession`.
+  - Docs: updated `docs/design/ai-and-agents.md`, `docs/design/privacy-and-security.md`, `CHANGELOG.md`, and `WORKLOG.md`.
+- Verification:
+  - `swift test --package-path packages/BrevAI` (108/108 tests in 16 suites passed).
+  - `swiftc -DDEBUG apps/macOS/BrevAgentBridge/main.swift` compiled cleanly and ran `help`.
+  - `tuist install && tuist generate --no-open && scripts/test-developer-id-release-config.sh` verified cleanly.
+  - `swiftformat --lint`, `swiftlint lint --strict`, `scripts/test-swiftlint-coverage.sh`, and privacy/telemetry grep checks passed.
+- Next: open PR 5 targeting `feat/provider-presets-oauth-memory-ui`, then branch Slice 6 (`feat/acp-cli-discovery-and-login`) off `feat/acp-sandbox-bridge`.
+
 ## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 4 (provider presets, OAuth PKCE, on-demand `/models`, Agent Memory UI, MCP scope toggles)
 
 - Goal: Make AI provider setup frictionless across macOS and iOS with goal-first categories, native streaming adapters, 1-click OpenRouter OAuth PKCE, build-time-gated ChatGPT OAuth PKCE seam, strictly user-initiated `/models` discovery, encrypted Agent Memory management UI, optional MCP scope toggles in Settings, and a chat header engine switcher (Slice 4 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #440 `feat/streaming-agentic-harness`).
