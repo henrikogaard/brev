@@ -3978,13 +3978,28 @@ public struct ComposeView: View {
         await executeAIRequest(preview, backend: backend)
     }
 
-    private func loadLocalVoiceStyleContext() async -> ComposeVoiceStyleContext {
-        let folders = await (try? selectedComposeBackend.folders()) ?? []
+    private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
+        let isExternalSession = aiBackend.capabilities.contains(.externalAgentSession)
+        let allowSentSamples: Bool
+        let effectiveMemoryStore: AgentMemoryStore?
+        if isExternalSession {
+            let access = AgentAccessSettings.load(from: .standard)
+            let accountConsented = access.isEnabled && access.isAccountEnabled(selectedComposeBackend.account.id)
+            allowSentSamples = accountConsented
+            effectiveMemoryStore = (accountConsented && access.canReadAgentMemory) ? memoryStore : nil
+        } else {
+            allowSentSamples = true
+            effectiveMemoryStore = memoryStore
+        }
+
         var cachedSentHeaders: [MessageHeader] = []
-        if let sentFolder = folders.first(where: { $0.role == .sent }) {
-            cachedSentHeaders = await (try? selectedComposeBackend.search(
-                SearchQuery(text: "", folderID: sentFolder.id, execution: .cacheOnly)
-            )) ?? []
+        if allowSentSamples {
+            let folders = await (try? selectedComposeBackend.folders()) ?? []
+            if let sentFolder = folders.first(where: { $0.role == .sent }) {
+                cachedSentHeaders = await (try? selectedComposeBackend.search(
+                    SearchQuery(text: "", folderID: sentFolder.id, execution: .cacheOnly)
+                )) ?? []
+            }
         }
         var recipients = to + cc
         if let replyFrom = replyingTo?.from.email, !replyFrom.isEmpty {
@@ -3992,14 +4007,14 @@ public struct ComposeView: View {
         }
         return await ComposeVoiceStyleContext.loadLocal(
             recipientEmails: recipients,
-            memoryStore: memoryStore,
+            memoryStore: effectiveMemoryStore,
             cachedSentHeaders: cachedSentHeaders
         )
     }
 
     private func runAIPromptDraft(_ prompt: String, backend: any AIBackend) async {
         guard disabledReasonForPromptEntry() == nil else { return }
-        let voiceStyle = await loadLocalVoiceStyleContext()
+        let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
         guard let context = ComposeAIGenerativeContext.promptDraft(
             prompt: prompt,
             voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
@@ -4028,7 +4043,7 @@ public struct ComposeView: View {
         let originalText: String?
         switch action {
         case .draftReply:
-            let voiceStyle = await loadLocalVoiceStyleContext()
+            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,
@@ -4037,7 +4052,7 @@ public struct ComposeView: View {
             applyTarget = .body
             originalText = context?.messages.map(\.content).joined(separator: "\n\n")
         case .replyStarter(let starter):
-            let voiceStyle = await loadLocalVoiceStyleContext()
+            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,

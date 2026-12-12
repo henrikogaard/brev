@@ -985,7 +985,8 @@ public struct ThreadConversationView: View {
             }
             let calendarContext = await buildThreadCalendarSummaryContext(
                 headers: includedHeaders,
-                bodies: bodies
+                bodies: bodies,
+                aiBackend: aiBackend
             )
             guard let context = ThreadAISummaryContextBuilder.context(
                 headers: threadHeaders,
@@ -1031,7 +1032,8 @@ public struct ThreadConversationView: View {
 
     private func buildThreadCalendarSummaryContext(
         headers: [MessageHeader],
-        bodies: [MessageHeader.ID: MessageBody]
+        bodies: [MessageHeader.ID: MessageBody],
+        aiBackend: any AIBackend
     ) async -> ThreadCalendarSummaryContext {
         let userEmail = backend.account.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let participantEmails = Set(
@@ -1039,10 +1041,28 @@ public struct ThreadConversationView: View {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                 .filter { !$0.isEmpty && $0 != userEmail }
         )
+        let subjectTokens = Set(
+            headers.flatMap { header in
+                header.subject
+                    .lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { $0.count >= 4 }
+            }
+        )
+
+        let allowCalendarForBackend: Bool
+        if aiBackend.capabilities.contains(.externalAgentSession) {
+            let access = AgentAccessSettings.load(from: .standard)
+            allowCalendarForBackend = access.isEnabled
+                && access.isAccountEnabled(backend.account.id)
+                && access.canReadCalendarAndTasks
+        } else {
+            allowCalendarForBackend = true
+        }
 
         var meetingLines: [String] = []
         var conflictNotes: [String] = []
-        if let snapshot = await calendarSnapshotProvider?(), !snapshot.events.isEmpty {
+        if allowCalendarForBackend, let snapshot = await calendarSnapshotProvider?(), !snapshot.events.isEmpty {
             let now = Date()
             let window = DateInterval(start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(7 * 86400))
             let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
@@ -1054,11 +1074,23 @@ public struct ThreadConversationView: View {
             let formatter = DateFormatter()
             formatter.dateStyle = .short
             formatter.timeStyle = .short
-            for occurrence in occurrences {
+            func isRelevantToThread(_ occurrence: PIMEventOccurrence) -> Bool {
                 let attendees = Set(occurrence.event.attendees.map { $0.email.lowercased() })
-                if !participantEmails.isEmpty, attendees.isDisjoint(with: participantEmails) {
-                    continue
+                if !participantEmails.isEmpty, !attendees.isDisjoint(with: participantEmails) {
+                    return true
                 }
+                let titleTokens = Set(
+                    (occurrence.event.summary ?? "")
+                        .lowercased()
+                        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                        .filter { $0.count >= 4 }
+                )
+                return !subjectTokens.isEmpty && !titleTokens.isDisjoint(with: subjectTokens)
+            }
+
+            var relevantOccurrenceIDs: Set<String> = []
+            for occurrence in occurrences where isRelevantToThread(occurrence) {
+                relevantOccurrenceIDs.insert(occurrence.id)
                 let title = occurrence.event.summary ?? String(localized: "Untitled event", bundle: .module)
                 if let start = occurrence.start {
                     meetingLines.append("\(title) (\(formatter.string(from: start)))")
@@ -1067,10 +1099,16 @@ public struct ThreadConversationView: View {
                 }
                 if meetingLines.count >= 3 { break }
             }
-            for conflict in report.allConflicts.prefix(2) {
+            // Restrict conflict notes strictly to conflicts touching a thread-relevant meeting
+            // so unrelated private calendar events are never leaked into an email summary prompt.
+            for conflict in report.allConflicts where relevantOccurrenceIDs.contains(conflict.primary.id)
+                || relevantOccurrenceIDs.contains(conflict.secondary.id)
+                || isRelevantToThread(conflict.primary)
+                || isRelevantToThread(conflict.secondary) {
                 let firstTitle = conflict.primary.event.summary ?? "Event"
                 let secondTitle = conflict.secondary.event.summary ?? "Event"
                 conflictNotes.append("\(firstTitle) overlaps \(secondTitle)")
+                if conflictNotes.count >= 2 { break }
             }
         }
 

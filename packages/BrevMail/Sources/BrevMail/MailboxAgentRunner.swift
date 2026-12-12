@@ -924,6 +924,7 @@ public final class MailboxAgentRunner {
                 return .pauseForDraftApproval(proposal)
 
             case "prepare_meeting_brief":
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let start = Self.parseISO8601(args["start"] as? String) ?? Date()
                 let end = Self.parseISO8601(args["end"] as? String) ?? start.addingTimeInterval(86400)
@@ -949,7 +950,7 @@ public final class MailboxAgentRunner {
                 ))
 
             case "extract_commitments":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let limit = (args["limit"] as? Int) ?? 15
                 let items = try await toolRuntime.extractCommitments(
@@ -973,7 +974,7 @@ public final class MailboxAgentRunner {
                 ))
 
             case "scan_invoices_and_receipts":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let scan = try await toolRuntime.scanInvoicesAndReceipts(accountID: accountID, scope: scope)
                 if let filing = scan.filingProposal {
