@@ -190,6 +190,8 @@ enum IMAPAccountSetupPresentation {
         let title: String
         let isEnabled: Bool
         let helpText: String
+
+        var needsOutlookRecovery: Bool { provider == .microsoft && !isEnabled }
     }
 
     struct NativeExchangeGuidance: Equatable, Sendable {

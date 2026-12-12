@@ -41,6 +41,23 @@ struct LoginViewSnapshotTests {
         )
     }
 
+    @Test("Unavailable Outlook sign-in exposes manual setup", arguments: [false, true])
+    func outlookRecovery(dark: Bool) {
+        let view = OutlookRecoveryView(emailAddress: "person@outlook.com", edit: {}, setUpManually: {}) {
+            EmptyView()
+        }
+        .padding()
+        .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 460, height: 360)),
+            named: dark ? "dark" : "light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("A prefilled address goes straight to account repair")
     func repairSkipsPicker() {
         let session = AppSession(

@@ -5555,24 +5555,18 @@ struct MessageListRow: View {
                 .accessibilityLabel(Text(verbatim: replacesSourceLine ? (sourceContext ?? "") : ""))
                 .accessibilityHidden(!replacesSourceLine)
             }
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            VStack(alignment: .leading, spacing: density == .compact ? BrevSpacing.xxs : BrevSpacing.xs) {
                 senderMetadataHeader
                 // Status glyphs sit with the subject they qualify. In the
                 // trailing column they competed with the arrival time for the
                 // same right edge, leaving the row with two end points.
                 HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
                     Text(header.subject)
-                    #if os(macOS)
-                        .font(fontFamily.font(size: senderPointSize, weight: .semibold))
+                        .font(fontFamily.font(size: detailPointSize, weight: header.isRead ? .regular : .medium))
                         .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
-                    #else
-                        .font(fontFamily.font(size: detailPointSize, weight: .regular))
-                        .foregroundStyle(isSelected ? selectionPalette.text
-                            .color : (header.isRead ? theme.textSecondary.color : theme.textPrimary.color))
-                    #endif
-                            .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
-                                usesAccessibilityLayout: usesAccessibilityLayout
-                            ))
+                        .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
+                            usesAccessibilityLayout: usesAccessibilityLayout
+                        ))
 
                     if contentPresentation.showsStatusIcons {
                         rowStatusIcons
@@ -5644,109 +5638,103 @@ struct MessageListRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
-        #if os(iOS)
-            .padding(.vertical, isCompactWidth
-                ? MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
-                : density.verticalPadding)
-        #else
-            .padding(.vertical, isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding)
-        #endif
-            .background {
-                ZStack {
-                    MessageListRowBackgroundView(
-                        hoverState: hoverState,
-                        isSelected: isSelected,
-                        selectionFill: rowSelectionFill,
-                        selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
-                        hoverFill: theme.bgSecondary.color,
-                        chrome: Self.selectionChrome
+        .padding(.vertical, rowVerticalPadding)
+        .background {
+            ZStack {
+                MessageListRowBackgroundView(
+                    hoverState: hoverState,
+                    isSelected: isSelected,
+                    selectionFill: rowSelectionFill,
+                    selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
+                    hoverFill: theme.bgSecondary.color,
+                    chrome: Self.selectionChrome
+                )
+                if isThreadExpanded, threadCount > 1 {
+                    ThreadParentConnectorStem(
+                        railX: expandedThreadRailX,
+                        stemTopY: expandedThreadStemTopY
                     )
-                    if isThreadExpanded, threadCount > 1 {
-                        ThreadParentConnectorStem(
-                            railX: expandedThreadRailX,
-                            stemTopY: expandedThreadStemTopY
-                        )
-                    }
                 }
             }
+        }
         // Rows hid the list separator, so length alone separated them and long
         // snippets merged into one block. A hairline keeps the continuous
         // surface while giving the eye a stopping point; expanded thread
         // parents omit it so they flow seamlessly into their nested replies.
         #if os(macOS)
-            .overlay(alignment: .bottom) {
-                if !isSelected, !(isThreadExpanded && threadCount > 1) {
-                    Rectangle()
-                        .fill(theme.separator.color)
-                        .frame(height: 0.5)
-                        .padding(.leading, BrevSpacing.md)
-                }
+        .overlay(alignment: .bottom) {
+            if !isSelected, !(isThreadExpanded && threadCount > 1) {
+                Rectangle()
+                    .fill(theme.separator.color)
+                    .frame(height: 0.5)
+                    .padding(.leading, BrevSpacing.md)
             }
+        }
         #endif
-            .contentShape(Rectangle())
-            .coordinateSpace(name: Self.rowCoordinateSpace)
-            .onPreferenceChange(MessageListThreadTogglePreference.self) { frame in
-                threadToggleFrameBox.frame = frame
-            }
-            .highPriorityGesture(
-                SpatialTapGesture(coordinateSpace: .named(Self.rowCoordinateSpace))
-                    .onEnded { value in
+        .contentShape(Rectangle())
+        .coordinateSpace(name: Self.rowCoordinateSpace)
+        .onPreferenceChange(MessageListThreadTogglePreference.self) { frame in
+            threadToggleFrameBox.frame = frame
+        }
+        .highPriorityGesture(
+            SpatialTapGesture(coordinateSpace: .named(Self.rowCoordinateSpace))
+                .onEnded { value in
+                    #if canImport(AppKit)
+                    // Secondary clicks arrive here too and would otherwise run
+                    // the primary action, swallowing the context menu. Platform
+                    // convention selects the row under the pointer instead.
+                    if NSApp.currentEvent?.type == .rightMouseUp {
+                        if !isSelected {
+                            onActivate()
+                        }
+                        return
+                    }
+                    #endif
+                    switch MessageListRowTapRouting.destination(
+                        for: value.location,
+                        threadToggleFrame: threadToggleFrameBox.frame
+                    ) {
+                    case .toggleThread:
+                        onToggleThread()
+                    case .activate:
                         #if canImport(AppKit)
-                        // Secondary clicks arrive here too and would otherwise run
-                        // the primary action, swallowing the context menu. Platform
-                        // convention selects the row under the pointer instead.
-                        if NSApp.currentEvent?.type == .rightMouseUp {
-                            if !isSelected {
-                                onActivate()
-                            }
+                        let flags = NSApp.currentEvent?.modifierFlags ?? []
+                        if let onModifiedClick,
+                           let modifier = MessageListClickModifier(
+                               command: flags.contains(.command),
+                               shift: flags.contains(.shift)
+                           ) {
+                            onModifiedClick(modifier)
                             return
                         }
                         #endif
-                        switch MessageListRowTapRouting.destination(
-                            for: value.location,
-                            threadToggleFrame: threadToggleFrameBox.frame
-                        ) {
-                        case .toggleThread:
-                            onToggleThread()
-                        case .activate:
-                            #if canImport(AppKit)
-                            let flags = NSApp.currentEvent?.modifierFlags ?? []
-                            if let onModifiedClick,
-                               let modifier = MessageListClickModifier(
-                                   command: flags.contains(.command),
-                                   shift: flags.contains(.shift)
-                               ) {
-                                onModifiedClick(modifier)
-                                return
-                            }
-                            #endif
-                            onActivate()
-                        }
+                        onActivate()
                     }
-            )
-            .onHover { hovering in
-                #if os(macOS)
-                if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
-                    return
                 }
-                #endif
-                if hoverState.isHovered != hovering {
-                    hoverState.isHovered = hovering
-                }
+        )
+        .onHover { hovering in
+            #if os(macOS)
+            if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
+                return
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAddTraits(isInSelectionMode && isChecked ? .isSelected : [])
-            .accessibilityCompactStatusValue(
-                isCompactWidth,
-                value: compactAccessibilityStatusValue
-            )
-            .accessibilityAction(named: "Open", onActivate)
-            .accessibilityThreadToggleAction(
-                isThreadExpanded: isThreadExpanded,
-                isThread: threadCount > 1,
-                action: onToggleThread
-            )
+            #endif
+            if hoverState.isHovered != hovering {
+                hoverState.isHovered = hovering
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isInSelectionMode && isChecked ? .isSelected : [])
+        .accessibilityCompactStatusValue(
+            isCompactWidth,
+            value: compactAccessibilityStatusValue
+        )
+        .accessibilityAction(named: "Open", onActivate)
+        .accessibilityThreadToggleAction(
+            isThreadExpanded: isThreadExpanded,
+            isThread: threadCount > 1,
+            action: onToggleThread
+        )
     }
 
     private var compactAccessibilityStatusValue: String {
@@ -6052,18 +6040,18 @@ struct MessageListRow: View {
         #endif
     }
 
+    private var rowVerticalPadding: CGFloat {
+        #if os(iOS)
+        MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
+        #else
+        isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding + BrevSpacing.xxs
+        #endif
+    }
+
     /// Top y-coordinate where the descending thread rail emerges cleanly below
     /// the parent's avatar (or unread dot when avatars are hidden).
     private var expandedThreadStemTopY: CGFloat {
-        let topPadding: CGFloat = {
-            #if os(iOS)
-            isCompactWidth
-                ? MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
-                : density.verticalPadding
-            #else
-            isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding
-            #endif
-        }()
+        let topPadding = rowVerticalPadding
         if showAvatar, !usesAccessibilityLayout {
             return topPadding + rowAvatarSize + 3
         }
@@ -6139,21 +6127,13 @@ struct MessageListRow: View {
         .layoutPriority(1)
     }
 
-    private var senderMetadataPointSize: CGFloat {
-        #if os(macOS)
-        detailPointSize
-        #else
-        senderPointSize
-        #endif
-    }
-
     private func senderName() -> some View {
         Text(header.from.displayName)
             .font(fontFamily.font(
-                size: senderMetadataPointSize,
+                size: senderPointSize,
                 weight: MessageListSenderPresentation.fontWeight(isRead: header.isRead)
             ))
-            .foregroundStyle(theme.textPrimary.color)
+            .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
             .lineLimit(usesAccessibilityLayout ? nil : 1)
             .truncationMode(.tail)
     }

@@ -223,7 +223,7 @@ struct SenderContextPanel: View {
             BrevAvatarView(
                 email: email,
                 displayName: contactDisplayName ?? displayName,
-                size: 40
+                size: 48
             )
 
             VStack(alignment: .leading, spacing: 2) {
@@ -285,16 +285,8 @@ struct SenderContextPanel: View {
             MailContextDivider()
             actionsSection(for: header)
         }
-        .padding(BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                .fill(theme.bgTertiary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                .strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
-        )
     }
 
     /// Recent mail from this sender.

@@ -9985,3 +9985,10 @@ buttons, and package-aware localization.
 - Replaced the Mac welcome and Add Account entry points with a shared provider picker. Preserved direct account repair, provider availability checks, manual setup and JMAP. Applied the root theme to the sheet and deferred connection actions until details are shown.
 - Mac mini, macOS 27.0 and Xcode 27.2, 73 focused BrevMail tests passed, including light/dark snapshots, recovery, OAuth cancellation and JMAP. Inspected the rendered sheets, checked Norwegian strings, parsed the app entry point, and passed scripts/lint.sh including SwiftFormat.
 - Package-level verification used test coordinators. Full app builds and live provider sign-in were outside this visual check. Review the sheet in the integrated app before release. Broader iPhone and desktop design explorations remain proposals only.
+
+## 2026-12-12 — Agent — PR #436
+
+- Extended the shared picker to iPhone, added Outlook recovery and reorganized Accounts. Updated the Mac sidebar, sender panel and message hierarchy. Split the unfolded Duo workspace at its reported division and retained the current unsent reply across display changes.
+- Local Xcode 27.2 with permission. Built the isolated Mac mock app and iOS app. Verified the four-column Mac view and search toggle, iPhone Settings → Accounts → Other → Outlook discovery → manual settings, and Duo landscape, portrait and cover-screen continuity with mock mail. No messages sent.
+- Passed 285 BrevMail and 27 BrevSettings tests, 18 focused iOS tests, lint including format, snapshot metadata and diff checks. Reviewed Mac references including the existing native-toolbar migration. The broader iOS 27.2 run found 16 unrelated render mismatches identical to 1d8f42b1. Left those references intact. iOS 27.0 was unavailable.
+- Feature parity remains a review gate. Live provider authorization and delivery, real Keychain persistence, full keyboard and VoiceOver passes, every appearance combination and physical Duo hardware remain unverified. No provider, storage, privacy or theme-setting changes.

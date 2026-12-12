@@ -51,15 +51,11 @@ public struct MailAccountSetupSheet: View {
     }
 
     public var body: some View {
-        #if os(macOS)
         if showsPicker && !session.authFailureRequiresJMAPTokenUpdate {
             LoginView(session: session, otherAccount: { showsPicker = false }, onClose: onClose)
         } else {
             accountForm
         }
-        #else
-        accountForm
-        #endif
     }
 
     @ViewBuilder

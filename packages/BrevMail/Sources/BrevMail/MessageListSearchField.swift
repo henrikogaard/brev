@@ -53,18 +53,13 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
-    /// Before iOS 26 the field would otherwise hide above the list until pulled down.
-    private var placement: SearchFieldPlacement {
-        if #available(iOS 26.0, *) { .automatic } else { .navigationBarDrawer(displayMode: .always) }
-    }
-
     func body(content: Content) -> some View {
         content
             .searchable(
                 text: $navigation.searchFreeText,
                 tokens: $navigation.searchTokens,
                 isPresented: $isPresented,
-                placement: placement,
+                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text(MessageListSearchFieldPolicy.searchPrompt(platform: .iOS))
             ) { token in
                 Label(token.title, systemImage: token.symbolName)

@@ -29,13 +29,11 @@ public struct LoginView: View {
 
     private let closePicker: (() -> Void)?
 
-    #if os(macOS)
     init(session: AppSession, otherAccount: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.session = session
         onAddAccount = otherAccount
         closePicker = onClose
     }
-    #endif
 
     public init(session: AppSession, onAddAccount: (() -> Void)? = nil) {
         self.session = session
@@ -45,17 +43,18 @@ public struct LoginView: View {
 
     public var body: some View {
         Group {
-            #if os(macOS)
             if closePicker != nil {
+                #if os(macOS)
                 providerPicker
                     .frame(width: 440)
                     .background(theme.bgPrimary.color)
+                #else
+                landing
+                    .interactiveDismissDisabled(isAuthenticationActionBlocked)
+                #endif
             } else {
                 landing
             }
-            #else
-            landing
-            #endif
         }
         .onChange(of: session.signInError) { _, error in
             // The inline status appears without moving VoiceOver focus; say
@@ -101,28 +100,12 @@ public struct LoginView: View {
 
     private var landing: some View {
         GeometryReader { proxy in
-            let layout = LoginViewPresentation.layout(for: proxy.size.width)
-
             ZStack {
                 BrevWindowSurfaceBackground(role: .mainWindow)
                     .ignoresSafeArea()
-
                 ScrollView {
-                    Group {
-                        #if os(macOS)
-                        providerPicker
-                        #else
-                        if layout == .wide {
-                            wideContent
-                        } else {
-                            compactContent
-                        }
-                        #endif
-                    }
-                    .frame(maxWidth: 920)
-                    .padding(.horizontal, layout == .wide ? BrevSpacing.xxl : BrevSpacing.xl)
-                    .padding(.vertical, BrevSpacing.xxl)
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
+                    providerPicker
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
                 .scrollIndicators(.hidden)
             }
@@ -130,7 +113,6 @@ public struct LoginView: View {
         .brevWindowTranslucency(windowRole: .mainWindow)
     }
 
-    #if os(macOS)
     private var offersOtherAccount: Bool {
         session.canUseIMAPAccountSetup || session.canUseJMAPAccountSetup || session.canUseInteractiveSignIn
     }
@@ -154,6 +136,7 @@ public struct LoginView: View {
                         providerRow("Google", icon: Image("GoogleMark", bundle: .module)) {
                             startAuthentication { await session.signInWithIMAPOAuthProvider(.google) }
                         }
+                        .accessibilityHint(Text("Uses Google's secure sign-in to connect this mailbox.", bundle: .module))
                     }
                     if session.canStartMicrosoftSignIn {
                         if session.canStartGoogleSignIn { Divider() }
@@ -179,7 +162,12 @@ public struct LoginView: View {
                     RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color)
                 }
             } else {
-                accountSetupSection
+                Text(
+                    "Mail account setup is not available in this build. Use the demo mailbox for local UI testing.",
+                    bundle: .module
+                )
+                .brevFont(supportingFont)
+                .foregroundStyle(theme.textSecondary.color)
             }
             if LoginViewPresentation.showsGoogleUnavailableNotice(
                 googleConfigIsInvalid: session.googleOAuthConfigIsInvalid,
@@ -200,12 +188,17 @@ public struct LoginView: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(theme.accent.color)
                     .keyboardShortcut(.cancelAction)
+                    .loginTouchTarget()
             } else {
                 secondaryActions
                 privacyNote
             }
         }
+        #if os(iOS)
+        .padding(BrevSpacing.lg)
+        #else
         .padding(BrevSpacing.xxl)
+        #endif
         .frame(maxWidth: 440)
         .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
     }
@@ -221,264 +214,14 @@ public struct LoginView: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, BrevSpacing.lg)
+            .padding(.vertical, BrevSpacing.sm)
             .frame(minHeight: 52)
             .foregroundStyle(theme.textPrimary.color)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
-    #endif
 
-    // MARK: - Responsive composition
-
-    private var wideContent: some View {
-        HStack(alignment: .center, spacing: BrevSpacing.xxl) {
-            VStack(alignment: .leading, spacing: BrevSpacing.xl) {
-                wordmark(iconSize: 52)
-                welcomeCopy
-            }
-            .frame(maxWidth: 320, alignment: .leading)
-
-            accountConnectionSection
-                .padding(BrevSpacing.xl)
-                .frame(maxWidth: 380, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                        .fill(theme.bgSecondary.color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                        .strokeBorder(theme.border.color.opacity(0.6), lineWidth: 1)
-                )
-        }
-        .frame(maxWidth: 780, alignment: .center)
-    }
-
-    private var compactContent: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xl) {
-            wordmark(iconSize: 48)
-            welcomeCopy
-            accountConnectionSection
-        }
-        .frame(maxWidth: 460, alignment: .leading)
-    }
-
-    // MARK: - Brand and account setup
-
-    private func wordmark(iconSize: CGFloat) -> some View {
-        HStack(spacing: BrevSpacing.md) {
-            BrevBrandIcon(size: iconSize, cornerRadius: BrevRadius.md)
-
-            Text(verbatim: "Brev")
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: "Brev"))
-    }
-
-    private var welcomeCopy: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            Text("Connect your mailbox.", bundle: .module)
-                .brevFont(.largeTitle)
-                .foregroundStyle(theme.textPrimary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(
-                "Gmail, Google Workspace, Microsoft 365, JMAP, and standard IMAP accounts in one place.",
-                bundle: .module
-            )
-            .brevFont(.body)
-            .foregroundStyle(theme.textSecondary.color)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var accountConnectionSection: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            restoreFailureStatus
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                Text(connectionSectionTitle, bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-
-                if session.authFailedIMAPAccountEmail != nil {
-                    Text("Repair the saved account or choose another sign-in method.", bundle: .module)
-                        .brevFont(supportingFont)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            accountSetupSection
-            if session.canUseDemoAccount {
-                Rectangle()
-                    .fill(theme.border.color.opacity(0.6))
-                    .frame(height: 0.5)
-                secondaryActions
-            }
-            privacyNote
-        }
-    }
-
-    private var connectionSectionTitle: LocalizedStringKey {
-        // Only a stored account awaiting re-authentication is a repair
-        // flow; a failed first-time add still presents "Choose how to
-        // connect".
-        session.authFailedIMAPAccountEmail == nil
-            ? "Choose how to connect"
-            : "Reconnect your mailbox"
-    }
-
-    @ViewBuilder
-    private var accountSetupSection: some View {
-        if session.canUseIMAPAccountSetup
-            || session.canUseJMAPAccountSetup
-            || session.canUseInteractiveSignIn
-            || session.canStartGoogleSignIn
-            || session.canStartNativeMicrosoftSignIn {
-            accountSetupControls
-        } else {
-            Text(
-                "Mail account setup is not available in this build. Use the demo mailbox for local UI testing.",
-                bundle: .module
-            )
-            .brevFont(supportingFont)
-            .foregroundStyle(theme.textTertiary.color)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var accountSetupControls: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.md) {
-            if session.canStartGoogleSignIn {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    BrevButton("Continue with Google", bundle: .module, expands: true) {
-                        startAuthentication {
-                            await session.signInWithIMAPOAuthProvider(.google)
-                        }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isAuthenticationActionBlocked)
-                    .loginTouchTarget()
-
-                    Text(googleConnectionDescription, bundle: .module)
-                        .brevFont(supportingFont)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if session.canUseIMAPAccountSetup || session.canUseInteractiveSignIn {
-                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                        BrevButton(
-                            "Use another mail account",
-                            style: .secondary,
-                            bundle: .module,
-                            expands: true,
-                            action: startAccountSetup
-                        )
-                        .disabled(isAuthenticationActionBlocked)
-                        .loginTouchTarget()
-
-                        Text("For Fastmail and other IMAP/SMTP providers.", bundle: .module)
-                            .brevFont(supportingFont)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            } else {
-                // A sign-in/restore error banner takes priority: don't stack
-                // the configuration caption under it.
-                if LoginViewPresentation.showsGoogleUnavailableNotice(
-                    googleConfigIsInvalid: session.googleOAuthConfigIsInvalid,
-                    hasSignInError: session.signInError != nil
-                ) {
-                    Text(
-                        "Google sign-in isn't available in this build. You can still add a Gmail account with an app password.",
-                        bundle: .module
-                    )
-                    .brevFont(supportingFont)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    BrevButton("Add mail account", bundle: .module, expands: true, action: startAccountSetup)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(isAuthenticationActionBlocked)
-                        .loginTouchTarget()
-
-                    Text(
-                        "Brev finds IMAP and SMTP settings from your email, or lets you enter them yourself.",
-                        bundle: .module
-                    )
-                    .brevFont(supportingFont)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            if session.canStartNativeMicrosoftSignIn {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    BrevButton(
-                        "Continue with Microsoft 365",
-                        style: .secondary,
-                        bundle: .module,
-                        expands: true
-                    ) {
-                        startAuthentication {
-                            await session.signInWithIMAPOAuthProvider(.microsoft)
-                        }
-                    }
-                    .disabled(isAuthenticationActionBlocked)
-                    .loginTouchTarget()
-
-                    Text("Uses Microsoft's secure sign-in and Microsoft Graph.", bundle: .module)
-                        .brevFont(supportingFont)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            if session.canUseJMAPAccountSetup {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    BrevButton(
-                        "Connect with JMAP",
-                        style: .secondary,
-                        bundle: .module,
-                        expands: true
-                    ) {
-                        isShowingJMAPSetup = true
-                    }
-                    .disabled(isAuthenticationActionBlocked)
-                    .loginTouchTarget()
-
-                    Text("For Fastmail, Stalwart, Cyrus, or any JMAP server.", bundle: .module)
-                        .brevFont(supportingFont)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            if isAuthenticationActionBlocked {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: BrevSpacing.sm) {
-                        connectingStatusLabel
-                        cancelSignInButton
-                    }
-
-                    VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                        connectingStatusLabel
-                        cancelSignInButton
-                    }
-                }
-            }
-        }
-    }
-
-    /// Explanatory copy under the sign-in actions. The page has plenty of room
-    /// on iPhone, so it reads at callout size there instead of caption.
     private var supportingFont: BrevFont {
         #if os(iOS)
         .callout
@@ -487,21 +230,13 @@ public struct LoginView: View {
         #endif
     }
 
-    private var googleConnectionDescription: LocalizedStringKey {
-        if session.canStartNativeGoogleSignIn {
-            "Uses Google's secure sign-in and the Gmail API."
-        } else {
-            "Uses Google's secure sign-in to connect this mailbox."
-        }
-    }
-
     private func startAccountSetup() {
-        if session.canUseIMAPAccountSetup {
-            if let onAddAccount {
-                onAddAccount()
-            } else {
-                isShowingIMAPSetup = true
-            }
+        if let onAddAccount, session.canUseIMAPAccountSetup || session.canDiscoverIMAPSettings {
+            // Offline preview sessions can discover settings without a live
+            // provisioning coordinator. Keep the manual form reachable there.
+            onAddAccount()
+        } else if session.canUseIMAPAccountSetup {
+            isShowingIMAPSetup = true
         } else if session.canUseInteractiveSignIn {
             startAuthentication {
                 await session.signIn()
