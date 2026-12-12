@@ -14042,6 +14042,17 @@
         }
       }
     },
+    "Search inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i innboks"
+          }
+        }
+      }
+    },
     "Search incomplete": {
       "extractionState": "manual",
       "localizations": {
