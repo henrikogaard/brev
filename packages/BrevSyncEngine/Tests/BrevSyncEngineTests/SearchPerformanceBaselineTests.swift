@@ -17,12 +17,13 @@ import Testing
 
 /// Baseline for the all-folders local search path (issue #28 §5). Compares
 /// one folder-scoped query (`SearchQuery.folderIDs`) with the pre-2026-09
-/// shape of one query per folder over the same SQLite index. Prints a stable
-/// `PERF ...` line and asserts only that the single query is not slower.
+/// shape of one query per folder over the same SQLite index. Both shapes must
+/// return the exact fixture matches, and the scoped median must be no slower.
 @Suite("Search performance baseline", .serialized)
 struct SearchPerformanceBaselineTests {
     private static let folderCount = 20
     private static let headersPerFolder = 500
+    private static let sampleCount = 6
 
     @Test("all-folders local search: one scoped query vs one query per folder")
     func scopedQueryVersusPerFolder() async throws {
@@ -36,39 +37,54 @@ struct SearchPerformanceBaselineTests {
         let account = BrevAccount(id: "perf", displayName: "Perf", emailAddress: "perf@example.org")
         let engine = try BrevSyncEngine(databaseURL: url)
         let folderIDs = (0 ..< Self.folderCount).map { "Folder-\($0)" }
+        var expectedIDs = Set<MessageHeader.ID>()
         for folderID in folderIDs {
-            await engine.storeHeaders(Self.headers(in: folderID), account: account)
+            let headers = Self.headers(in: folderID)
+            expectedIDs.formUnion(headers.filter { $0.subject.hasPrefix("Invoice ") }.map(\.id))
+            await engine.storeHeaders(headers, account: account)
+        }
+        try #require(expectedIDs.count == 1000)
+
+        let scoped = [SearchQuery(text: "invoice", folderIDs: Set(folderIDs), execution: .cacheOnly)]
+        let perFolder = folderIDs.map { SearchQuery(text: "invoice", folderID: $0, execution: .cacheOnly) }
+        func measure(_ queries: [SearchQuery]) async -> Duration {
+            var matches: [MessageHeader] = []
+            let start = ContinuousClock.now
+            for query in queries {
+                matches += await engine.search(query, account: account, limit: 10000)
+            }
+            let duration = ContinuousClock.now - start
+            #expect(matches.count == expectedIDs.count)
+            #expect(Set(matches.map(\.id)) == expectedIDs)
+            return duration
         }
 
-        let clock = ContinuousClock()
-        // Warm SQLite's page cache once so both shapes are measured warm.
-        _ = await engine.search(SearchQuery(text: "invoice", execution: .cacheOnly), account: account, limit: 10000)
-
-        let scopedStart = clock.now
-        let scoped = await engine.search(
-            SearchQuery(text: "invoice", folderIDs: Set(folderIDs), execution: .cacheOnly),
-            account: account,
-            limit: 10000
-        )
-        let scopedDuration = clock.now - scopedStart
-
-        let perFolderStart = clock.now
-        var perFolder: [MessageHeader] = []
-        for folderID in folderIDs {
-            perFolder += await engine.search(
-                SearchQuery(text: "invoice", folderID: folderID, execution: .cacheOnly),
-                account: account,
-                limit: 10000
-            )
+        // Warm both paths, then give each the first slot equally often. A
+        // single scheduling delay on a busy runner should not decide the gate.
+        _ = await measure(scoped)
+        _ = await measure(perFolder)
+        var scopedSamples: [Duration] = []
+        var perFolderSamples: [Duration] = []
+        for sample in 0 ..< Self.sampleCount {
+            if sample.isMultiple(of: 2) {
+                await scopedSamples.append(measure(scoped))
+                await perFolderSamples.append(measure(perFolder))
+            } else {
+                await perFolderSamples.append(measure(perFolder))
+                await scopedSamples.append(measure(scoped))
+            }
         }
-        let perFolderDuration = clock.now - perFolderStart
-
+        let scopedDuration = Self.median(scopedSamples)
+        let perFolderDuration = Self.median(perFolderSamples)
         print(
-            "PERF search.all-folders folders=\(Self.folderCount) rows=\(Self.folderCount * Self.headersPerFolder) matches=\(scoped.count) scoped_ms=\(Self.ms(scopedDuration)) per_folder_ms=\(Self.ms(perFolderDuration))"
+            "PERF search.all-folders folders=\(Self.folderCount) rows=\(Self.folderCount * Self.headersPerFolder) matches=\(expectedIDs.count) scoped_ms=\(Self.ms(scopedDuration)) per_folder_ms=\(Self.ms(perFolderDuration))"
         )
-        #expect(Set(scoped.map(\.id)) == Set(perFolder.map(\.id)), "both shapes must return the same rows")
-        #expect(!scoped.isEmpty)
         #expect(scopedDuration <= perFolderDuration)
+    }
+
+    private static func median(_ samples: [Duration]) -> Duration {
+        let sorted = samples.sorted()
+        return (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
     }
 
     private static func headers(in folderID: String) -> [MessageHeader] {
