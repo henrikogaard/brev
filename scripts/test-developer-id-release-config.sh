@@ -66,9 +66,9 @@ if ! grep -Fq -- 'gh run list' "$nightly_workflow" ||
 fi
 
 for workflow in "$release_workflow" "$nightly_workflow"; do
-  for key in BREV_GOOGLE_API_KEY BREV_GOOGLE_APP_ID; do
+  for key in BREV_GOOGLE_API_KEY BREV_GOOGLE_APP_ID BREV_MICROSOFT_OAUTH_CLIENT_ID; do
     if ! grep -Fq "$key: \${{ secrets.$key }}" "$workflow"; then
-      echo "ERROR: archive workflow must receive $key" >&2
+      echo "ERROR: $workflow must receive $key" >&2
       exit 1
     fi
   done
@@ -239,12 +239,14 @@ if ! "${release_env[@]}" BREV_BUILD_NUMBER=5 "$fixture_script" --dry-run >/dev/n
 fi
 
 microsoft_client_id="11111111-2222-3333-4444-555555555555"
-archive_command="$("${release_env[@]}" BREV_BUILD_NUMBER=5 \
-  BREV_MICROSOFT_OAUTH_CLIENT_ID="$microsoft_client_id" "$fixture_script" --dry-run)"
-if [[ "$archive_command" != *"BREV_MICROSOFT_OAUTH_CLIENT_ID=$microsoft_client_id"* ]]; then
-  echo "ERROR: release archive must forward the Microsoft OAuth client ID to xcodebuild" >&2
-  exit 1
-fi
+for ring in stable nightly; do
+  archive_command="$("${release_env[@]}" BREV_BUILD_NUMBER=5 \
+    BREV_MICROSOFT_OAUTH_CLIENT_ID="$microsoft_client_id" "$fixture_script" --ring "$ring" --dry-run)"
+  if [[ "$archive_command" != *"BREV_MICROSOFT_OAUTH_CLIENT_ID=$microsoft_client_id"* ]]; then
+    echo "ERROR: $ring archive must forward the Microsoft OAuth client ID to xcodebuild" >&2
+    exit 1
+  fi
+done
 
 if ! grep -Fq 'codesign --force --sign "$BREV_SIGNING_IDENTITY" --timestamp "$DMG_PATH"' "$dmg_script"; then
   echo "ERROR: release packaging must sign the DMG before notarization" >&2
@@ -274,4 +276,4 @@ python3 scripts/test-release-dispatch.py
 
 echo "test-developer-id-release-config.sh: OK"
 
-exit=0
+exit 0

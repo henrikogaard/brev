@@ -9947,3 +9947,11 @@ buttons, and package-aware localization.
 - On macOS 26 run 48957468167 still observed only a pending group in a visible window. All 27 recording assertions were accepted. Window placement alone did not resolve the failure.
 - Compute the first result with the body for plain messages up to 512 UTF-8 bytes and queries up to 128 bytes. Retain one result per reader to keep navigation stable. Longer searches and rich text retain cancellable background matching.
 - The short-query test observed pending results for both queries before the fix. Both short and larger query replacement cases passed afterward along with all 72 focused tests in seven suites on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI must verify macOS 26. No changes to snapshots, workflows, privacy or architecture.
+
+## 2026-12-12 — Codex — Microsoft 365 sign-in in macOS Nightly
+
+- The installed December 11 Nightly had an empty Microsoft client ID. Pass the existing repository setting to the archive step and check both release workflows and both archive dry runs.
+- Recognize the Exchange Online IMAP and SMTP host pair for work domains. Remove obsolete Exchange roadmap guidance, explain an unconfigured build in English and Bokmål, and align the setup and provider docs. No change to OAuth scopes, endpoints or storage.
+- Reproduced the missing workflow setting, stale guidance and missing work-domain action before the fix. Afterward, release configuration, actionlint, Bash syntax, ShellCheck at warning level, lint, format (zero changes), string catalog and diff checks passed.
+- On macmini-devbox with Xcode 27.2, 53 tests passed across setup presentation, OAuth login flow and login snapshots. This includes a temporary hosted render test of the shared reauthentication sheet with a synthetic Microsoft 365 MX record, with and without a client ID. Inspected both renders and ran the two existing manual setup snapshots.
+- No live mailbox login, signed archive or publication. Verify the next signed Nightly with an authorized Microsoft account. Organization consent policies may still require approval.
