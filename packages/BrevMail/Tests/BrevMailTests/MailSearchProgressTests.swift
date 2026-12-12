@@ -283,6 +283,249 @@ struct MailSearchProgressTests {
         #expect(filteredResults.isEmpty)
     }
 
+    @MainActor
+    @Test("Gmail-shaped progressive cached search retains all pages when an empty completion update arrives")
+    func gmailShapedProgressiveCachedSearchRetainsAllPages() async throws {
+        let account = BrevAccount(id: "acc-gmail", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+        let page1Hit = MessageHeader(
+            id: "m-lex-1",
+            threadID: "t-1",
+            folderID: "INBOX",
+            from: Correspondent(name: "Travel", email: "travel@example.org"),
+            subject: "Flight confirmation Oslo",
+            snippet: "Booking reference 111",
+            date: Date(timeIntervalSince1970: 3000)
+        )
+        let page2Hit = MessageHeader(
+            id: "m-lex-2",
+            threadID: "t-2",
+            folderID: "INBOX",
+            from: Correspondent(name: "Travel", email: "travel@example.org"),
+            subject: "Flight confirmation Bergen",
+            snippet: "Booking reference 222",
+            date: Date(timeIntervalSince1970: 2000)
+        )
+        let semanticHit = MessageHeader(
+            id: "m-sem-sas",
+            threadID: "t-3",
+            folderID: "INBOX",
+            from: Correspondent(name: "SAS", email: "noreply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to London Seat 12A PNR X9K2L",
+            date: Date(timeIntervalSince1970: 1000)
+        )
+        let backend = ProgressiveSearchTestBackend(
+            account: account,
+            folders: [inbox, trash],
+            cachedHeaders: [page1Hit, page2Hit, semanticHit],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: [page1Hit], coverage: .cached, replacesResults: true, isComplete: false),
+                MailSearchUpdate(headers: [page2Hit], coverage: .cached, replacesResults: false, isComplete: false),
+                MailSearchUpdate(headers: [], coverage: .cached, replacesResults: false, isComplete: true)
+            ],
+            scriptedReturn: [page1Hit, page2Hit]
+        )
+
+        var state = MailSearchProgressState()
+        let request = state.begin(sources: [source])
+        let localIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        let targetSource = source
+
+        let results = try await MailSearchExecution.run(
+            backend: backend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheOnly),
+            sourceID: nil,
+            semanticIndex: localIndex,
+            onUpdate: { update in
+                await MainActor.run {
+                    _ = state.apply(update, source: targetSource, request: request)
+                }
+            }
+        )
+
+        #expect(Set(results.map(\.id)) == ["m-lex-1", "m-lex-2", "m-sem-sas"])
+        #expect(Set(state.headers(for: source).map(\.id)) == ["m-lex-1", "m-lex-2", "m-sem-sas"])
+        #expect(!state.isSearching)
+        #expect(state.cachedSourceCount == 1)
+    }
+
+    @MainActor
+    @Test("serverOnly progressive search never mixes in cached semantic hits and keeps pure server coverage")
+    func serverOnlyPreservesPureServerResults() async throws {
+        let account = BrevAccount(id: "acc-srv", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let serverHit = MessageHeader(
+            id: "m-server-1",
+            threadID: "t-srv",
+            folderID: "INBOX",
+            from: Correspondent(name: "Airline", email: "info@airline.example"),
+            subject: "Flight confirmation",
+            snippet: "Confirmed",
+            date: Date(timeIntervalSince1970: 3000)
+        )
+        let cachedSemanticOnly = MessageHeader(
+            id: "m-sem-only",
+            threadID: "t-sem",
+            folderID: "INBOX",
+            from: Correspondent(name: "SAS", email: "noreply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to London Seat 12A PNR X9K2L",
+            date: Date(timeIntervalSince1970: 1000)
+        )
+        let backend = ProgressiveSearchTestBackend(
+            account: account,
+            folders: [inbox],
+            cachedHeaders: [serverHit, cachedSemanticOnly],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: [serverHit], coverage: .server, replacesResults: true, isComplete: false),
+                MailSearchUpdate(headers: [], coverage: .server, replacesResults: false, isComplete: true)
+            ],
+            scriptedReturn: [serverHit]
+        )
+
+        var state = MailSearchProgressState()
+        let request = state.begin(sources: [source])
+        let localIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        let targetSource = source
+
+        let results = try await MailSearchExecution.run(
+            backend: backend,
+            query: SearchQuery(text: "flight confirmation", execution: .serverOnly),
+            sourceID: nil,
+            semanticIndex: localIndex,
+            onUpdate: { update in
+                await MainActor.run {
+                    _ = state.apply(update, source: targetSource, request: request)
+                }
+            }
+        )
+
+        #expect(results.map(\.id) == ["m-server-1"])
+        #expect(state.headers(for: source).map(\.id) == ["m-server-1"])
+        #expect(!state.isSearching)
+        #expect(state.cachedSourceCount == 0)
+        #expect(state.unverifiedSourceCount == 0)
+    }
+
+    @MainActor
+    @Test("cacheThenServer does not label cached semantic augmentation as pure server coverage")
+    func cacheThenServerDistinguishesSemanticCoverage() async throws {
+        let account = BrevAccount(id: "acc-hybrid", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let serverHit = MessageHeader(
+            id: "m-server-1",
+            threadID: "t-srv",
+            folderID: "INBOX",
+            from: Correspondent(name: "Airline", email: "info@airline.example"),
+            subject: "Flight confirmation",
+            snippet: "Confirmed",
+            date: Date(timeIntervalSince1970: 3000)
+        )
+        let cachedSemanticOnly = MessageHeader(
+            id: "m-sem-only",
+            threadID: "t-sem",
+            folderID: "INBOX",
+            from: Correspondent(name: "SAS", email: "noreply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to London Seat 12A PNR X9K2L",
+            date: Date(timeIntervalSince1970: 1000)
+        )
+        let mixedBackend = ProgressiveSearchTestBackend(
+            account: account,
+            folders: [inbox],
+            cachedHeaders: [serverHit, cachedSemanticOnly],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: [serverHit], coverage: .server, replacesResults: true, isComplete: false),
+                MailSearchUpdate(headers: [], coverage: .server, replacesResults: false, isComplete: true)
+            ],
+            scriptedReturn: [serverHit]
+        )
+
+        var mixedState = MailSearchProgressState()
+        let mixedReq = mixedState.begin(sources: [source])
+        let targetSource = source
+        let mixedResults = try await MailSearchExecution.run(
+            backend: mixedBackend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheThenServer),
+            sourceID: nil,
+            semanticIndex: LocalSemanticSearchIndex(enableNativeEmbeddings: false),
+            onUpdate: { update in
+                await MainActor.run {
+                    _ = mixedState.apply(update, source: targetSource, request: mixedReq)
+                }
+            }
+        )
+        #expect(Set(mixedResults.map(\.id)) == ["m-server-1", "m-sem-only"])
+        #expect(Set(mixedState.headers(for: source).map(\.id)) == ["m-server-1", "m-sem-only"])
+        #expect(!mixedState.isSearching)
+        #expect(mixedState.unverifiedSourceCount == 1)
+
+        // When the server returns no lexical matches and only offline cached semantic recall matches,
+        // final coverage must report `.cached` rather than `.server`.
+        let cacheOnlySemanticBackend = ProgressiveSearchTestBackend(
+            account: account,
+            folders: [inbox],
+            cachedHeaders: [cachedSemanticOnly],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: [], coverage: .server, replacesResults: false, isComplete: true)
+            ],
+            scriptedReturn: []
+        )
+        var semanticOnlyState = MailSearchProgressState()
+        let semReq = semanticOnlyState.begin(sources: [source])
+        let semResults = try await MailSearchExecution.run(
+            backend: cacheOnlySemanticBackend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheThenServer),
+            sourceID: nil,
+            semanticIndex: LocalSemanticSearchIndex(enableNativeEmbeddings: false),
+            onUpdate: { update in
+                await MainActor.run {
+                    _ = semanticOnlyState.apply(update, source: targetSource, request: semReq)
+                }
+            }
+        )
+        #expect(semResults.map(\.id) == ["m-sem-only"])
+        #expect(semanticOnlyState.headers(for: source).map(\.id) == ["m-sem-only"])
+        #expect(!semanticOnlyState.isSearching)
+        #expect(semanticOnlyState.cachedSourceCount == 1)
+    }
+
+    @Test("offline semantic augmentation fails closed if Trash exclusion lookup fails")
+    func semanticAugmentationFailsClosedOnTrashEnumerationError() async throws {
+        let account = BrevAccount(id: "acc-fail", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+        let cachedSemanticOnly = MessageHeader(
+            id: "m-sem-only",
+            threadID: "t-sem",
+            folderID: "INBOX",
+            from: Correspondent(name: "SAS", email: "noreply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to London Seat 12A PNR X9K2L",
+            date: Date(timeIntervalSince1970: 1000)
+        )
+        let backend = ProgressiveSearchTestBackend(
+            account: account,
+            folders: [inbox, trash],
+            cachedHeaders: [cachedSemanticOnly],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: [], coverage: .cached, replacesResults: true, isComplete: true)
+            ],
+            scriptedReturn: [],
+            failFolderSearchIDs: ["TRASH"]
+        )
+        let results = try await MailSearchExecution.run(
+            backend: backend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheOnly),
+            sourceID: nil,
+            semanticIndex: LocalSemanticSearchIndex(enableNativeEmbeddings: false),
+            onUpdate: { _ in }
+        )
+        #expect(results.isEmpty)
+    }
+
     private func header(_ id: String, _ date: TimeInterval, threadID: String? = nil) -> MessageHeader {
         MessageHeader(
             id: id,
@@ -304,5 +547,98 @@ private actor SearchWorkerSignal {
     func wait() async {
         guard !ready else { return }
         await withCheckedContinuation { waiter = $0 }
+    }
+}
+
+private final class ProgressiveSearchTestBackend: MailBackend, ProgressiveMailSearching, @unchecked Sendable {
+    let account: BrevAccount
+    private let wrapped: MockBackend
+    private let folderList: [Folder]
+    private let cachedHeaders: [MessageHeader]
+    private let scriptedUpdates: [MailSearchUpdate]
+    private let scriptedReturn: [MessageHeader]
+    private let failFolderSearchIDs: Set<Folder.ID>
+
+    var capabilities: BackendCapabilities { wrapped.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
+
+    init(
+        account: BrevAccount,
+        folders: [Folder],
+        cachedHeaders: [MessageHeader],
+        scriptedUpdates: [MailSearchUpdate],
+        scriptedReturn: [MessageHeader],
+        failFolderSearchIDs: Set<Folder.ID> = []
+    ) {
+        self.account = account
+        wrapped = MockBackend(account: account, folders: folders, messagesByFolder: [:])
+        folderList = folders
+        self.cachedHeaders = cachedHeaders
+        self.scriptedUpdates = scriptedUpdates
+        self.scriptedReturn = scriptedReturn
+        self.failFolderSearchIDs = failFolderSearchIDs
+    }
+
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
+        if ObjectIdentifier(serviceType) == ObjectIdentifier(ProgressiveMailSearching.self) {
+            return self as? Service
+        }
+        return wrapped.extensionService(serviceType)
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func folders() async throws -> [Folder] { folderList }
+    func refresh(folder: Folder) async throws { _ = folder }
+
+    func messages(in folder: Folder, pageToken: String?) async throws -> (
+        headers: [MessageHeader],
+        nextPageToken: String?
+    ) {
+        _ = pageToken
+        return (cachedHeaders.filter { $0.folderID == folder.id }, nil)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody {
+        throw MailBackendError.notFound(id: messageID)
+    }
+
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {}
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {}
+    func move(messageIDs: [String], to folder: Folder) async throws {}
+    func delete(messageIDs: [String]) async throws {}
+    func save(draft: Draft) async throws -> Draft { draft }
+    func discard(draftID: String) async throws {}
+    func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
+
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] {
+        if let folderID = query.folderID, failFolderSearchIDs.contains(folderID) {
+            throw MailBackendError.network(underlying: "Simulated cache exclusion read failure")
+        }
+        return cachedHeaders.filter { query.matches($0) }
+    }
+
+    func searchWithProgress(
+        _ query: SearchQuery,
+        sourceID _: MailSourceID?,
+        onUpdate: @escaping MailSearchProgressHandler
+    ) async throws -> [MessageHeader] {
+        _ = query
+        for update in scriptedUpdates {
+            await onUpdate(update)
+        }
+        return scriptedReturn
+    }
+
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await wrapped.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await wrapped.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> {
+        AsyncStream { $0.finish() }
     }
 }

@@ -210,6 +210,7 @@ struct AttachmentTextExtractorTests {
 private actor RecordingAttachmentIndex: MailLocalSearchIndex {
     struct Row: Equatable {
         let messageID: String
+        let folderID: String
         let attachmentID: String
         let name: String
         let text: String
@@ -230,7 +231,13 @@ private actor RecordingAttachmentIndex: MailLocalSearchIndex {
         text: String
     ) async throws {
         rows.removeAll { $0.messageID == messageID && $0.attachmentID == attachmentID }
-        rows.append(Row(messageID: messageID, attachmentID: attachmentID, name: name, text: text))
+        rows.append(Row(
+            messageID: messageID,
+            folderID: folderID,
+            attachmentID: attachmentID,
+            name: name,
+            text: text
+        ))
     }
 
     func removeAttachmentText(accountID: String, messageIDs: [MessageHeader.ID]) async throws {
@@ -254,6 +261,49 @@ private actor RecordingAttachmentIndex: MailLocalSearchIndex {
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String] { [:] }
+
+    func indexedAttachmentTexts(
+        accountID _: String,
+        messageID: MessageHeader.ID
+    ) async -> [LocalIndexedAttachmentText] {
+        rows
+            .filter { $0.messageID == messageID }
+            .map {
+                LocalIndexedAttachmentText(
+                    messageID: $0.messageID,
+                    folderID: $0.folderID,
+                    attachmentID: $0.attachmentID,
+                    filename: $0.name,
+                    text: $0.text
+                )
+            }
+    }
+
+    func searchIndexedAttachments(
+        accountID _: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        let needle = query.lowercased()
+        return Array(
+            rows
+                .filter {
+                    !excludedFolderIDs.contains($0.folderID)
+                        && ($0.name.lowercased().contains(needle) || $0.text.lowercased().contains(needle))
+                }
+                .prefix(limit)
+                .map {
+                    LocalIndexedAttachmentText(
+                        messageID: $0.messageID,
+                        folderID: $0.folderID,
+                        attachmentID: $0.attachmentID,
+                        filename: $0.name,
+                        text: $0.text
+                    )
+                }
+        )
+    }
 
     // Unused protocol surface.
     func cachedHeaders(
@@ -480,14 +530,16 @@ struct AttachmentIndexCapabilityTests {
     )
 
     private static func imapBackend(
-        index: (any MailLocalSearchIndex)?
+        index: (any MailLocalSearchIndex)?,
+        consent: AttachmentIndexConsentStore? = nil
     ) -> IMAPSMTPBackend {
         IMAPSMTPBackend(
             account: account,
             configuration: configuration,
             credential: credential,
             listFolders: { _, _ in [] },
-            localSearchIndex: index
+            localSearchIndex: index,
+            attachmentIndexConsent: consent
         )
     }
 
@@ -497,6 +549,63 @@ struct AttachmentIndexCapabilityTests {
             .extendedCapabilities.contains(.localAttachmentIndex))
         #expect(!Self.imapBackend(index: nil)
             .extendedCapabilities.contains(.localAttachmentIndex))
+    }
+
+    @Test("IMAP attachment read APIs enforce current indexing consent immediately")
+    func imapAttachmentReadRespectsConsentImmediately() async throws {
+        let suiteName = "brev.tests.imap-att-consent.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let index = RecordingAttachmentIndex()
+        try await index.indexAttachmentText(
+            accountID: Self.account.id,
+            messageID: "INBOX:42",
+            folderID: "INBOX",
+            attachmentID: "att-1",
+            name: "contract.pdf",
+            text: "Confidential renewal notice is 30 days."
+        )
+
+        // Without a consent store wired, reads fail closed.
+        let unwired = Self.imapBackend(index: index, consent: nil)
+        let unwiredTexts = await unwired.indexedAttachmentTexts(for: "INBOX:42")
+        let unwiredSearch = await unwired.searchIndexedAttachments(
+            query: "renewal",
+            excludedFolderIDs: [],
+            limit: 5
+        )
+        #expect(unwiredTexts.isEmpty)
+        #expect(unwiredSearch.isEmpty)
+
+        // With consent store wired, reads require active per-account consent and stop immediately on revocation.
+        let consent = AttachmentIndexConsentStore(defaults: defaults, notificationCenter: NotificationCenter())
+        let backend = Self.imapBackend(index: index, consent: consent)
+        let disabledTexts = await backend.indexedAttachmentTexts(for: "INBOX:42")
+        #expect(disabledTexts.isEmpty)
+
+        consent.setEnabled(true, accountID: Self.account.id)
+        let enabledTexts = await backend.indexedAttachmentTexts(for: "INBOX:42")
+        let enabledSearch = await backend.searchIndexedAttachments(
+            query: "renewal",
+            excludedFolderIDs: [],
+            limit: 5
+        )
+        #expect(enabledTexts.map(\.filename) == ["contract.pdf"])
+        #expect(enabledSearch.map(\.filename) == ["contract.pdf"])
+
+        // Even before any async purge clears index rows, revoking consent immediately blocks reads.
+        consent.setEnabled(false, accountID: Self.account.id)
+        let revokedTexts = await backend.indexedAttachmentTexts(for: "INBOX:42")
+        let revokedSearch = await backend.searchIndexedAttachments(
+            query: "renewal",
+            excludedFolderIDs: [],
+            limit: 5
+        )
+        #expect(revokedTexts.isEmpty)
+        #expect(revokedSearch.isEmpty)
+        let remainingRows = await index.indexedRows
+        #expect(remainingRows.count == 1)
     }
 
     @Test("local mail advertises the capability only with a local index")

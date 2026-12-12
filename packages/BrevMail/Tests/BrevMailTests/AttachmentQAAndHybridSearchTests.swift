@@ -237,6 +237,193 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(toolContent.contains("<<<UNTRUSTED_EMAIL_CONTENT>>>"))
         #expect(toolContent.contains("Attachment: OrderForm-2026.pdf"))
     }
+
+    @Test("read_attachment_text upgrades an earlier search citation with attachment filename and resolves real sourceID")
+    func readAttachmentUpgradesExistingSearchCitationAndResolvesSource() async throws {
+        let backend = AttachmentQATestBackend(
+            account: BrevAccount(id: "acc-1", displayName: "Work", emailAddress: "me@brev.example"),
+            folders: [Folder(id: "inbox", name: "Inbox", role: .inbox)],
+            headers: [
+                MessageHeader(
+                    id: "m-doc",
+                    threadID: "t-doc",
+                    folderID: "inbox",
+                    from: Correspondent(name: "Vendor", email: "sales@vendor.example"),
+                    subject: "Order Form",
+                    snippet: "See attached PDF.",
+                    date: Date(),
+                    hasAttachments: true
+                ),
+            ],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "m-doc",
+                    folderID: "inbox",
+                    attachmentID: "a-1",
+                    filename: "OrderForm-2026.pdf",
+                    text: "Total annual fee: 4,800 EUR."
+                ),
+            ]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let ai = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-search",
+                    name: "search_messages",
+                    argumentsJSON: #"{"account_id":"acc-1","query":"Order Form"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-att",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-1","message_id":"m-doc"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("The OrderForm-2026.pdf states 4,800 EUR."),
+                .completed(usage: nil),
+            ],
+        ])
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let outcome = try await runner.runTurn(
+            userText: "Find the order form and read its attached PDF.",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: "acc-1",
+                sourceID: nil
+            ),
+            aiBackend: ai
+        )
+
+        #expect(outcome.citations.map(\.id) == ["m-doc"])
+        #expect(outcome.citations.first?.subject.contains("OrderForm-2026.pdf") == true)
+        #expect(outcome.citations.first?.sourceID?.accountID == "acc-1")
+    }
+
+    @Test("readAttachmentText fails closed when Trash/Spam cache enumeration fails")
+    func readAttachmentFailsClosedOnExclusionFailure() async throws {
+        let backend = AttachmentQATestBackend(
+            account: BrevAccount(id: "acc-1", displayName: "Work", emailAddress: "me@brev.example"),
+            folders: [
+                Folder(id: "inbox", name: "Inbox", role: .inbox),
+                Folder(id: "trash", name: "Trash", role: .trash),
+            ],
+            headers: [
+                MessageHeader(
+                    id: "m-doc",
+                    threadID: "t-doc",
+                    folderID: "inbox",
+                    from: Correspondent(name: "Vendor", email: "sales@vendor.example"),
+                    subject: "Order Form",
+                    snippet: "See attached PDF.",
+                    date: Date(),
+                    hasAttachments: true
+                ),
+            ],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "m-doc",
+                    folderID: "inbox",
+                    attachmentID: "a-1",
+                    filename: "OrderForm-2026.pdf",
+                    text: "Total annual fee: 4,800 EUR."
+                ),
+            ],
+            failFolderSearchIDs: ["trash"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        await #expect(throws: Error.self) {
+            _ = try await runtime.readAttachmentText(
+                accountID: "acc-1",
+                messageID: "m-doc",
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: Error.self) {
+            _ = try await runtime.cachedHeaderSummaries(
+                accountID: "acc-1",
+                messageIDs: ["m-doc"],
+                scope: .builtInAssistant()
+            )
+        }
+    }
+
+    @Test("read_attachment_text enforces active folder scope and blocks out-of-scope attachments")
+    func readAttachmentEnforcesRestrictedFolderScope() async throws {
+        let backend = AttachmentQATestBackend(
+            account: BrevAccount(id: "acc-1", displayName: "Work", emailAddress: "me@brev.example"),
+            folders: [
+                Folder(id: "inbox", name: "Inbox", role: .inbox),
+                Folder(id: "work", name: "Work", role: .custom),
+            ],
+            headers: [
+                MessageHeader(
+                    id: "m-inbox",
+                    threadID: "t-inbox",
+                    folderID: "inbox",
+                    from: Correspondent(name: "Vendor", email: "sales@vendor.example"),
+                    subject: "Inbox PDF",
+                    snippet: "Private inbox file.",
+                    date: Date(),
+                    hasAttachments: true
+                ),
+            ],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "m-inbox",
+                    folderID: "inbox",
+                    attachmentID: "a-inbox",
+                    filename: "Secret.pdf",
+                    text: "Should stay blocked in work-only folder scope."
+                ),
+            ]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let ai = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-att",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-1","message_id":"m-inbox"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("That attachment is outside the selected folder."),
+                .completed(usage: nil),
+            ],
+        ])
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let outcome = try await runner.runTurn(
+            userText: "Read Secret.pdf",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: "acc-1",
+                sourceID: MailSourceID(accountID: "acc-1", mailboxID: "acc-1"),
+                restrictedFolderID: "work"
+            ),
+            aiBackend: ai
+        )
+
+        #expect(outcome.citations.isEmpty)
+        let recordedRequests = await ai.recordedRequests
+        let secondTurnMessages = try #require(recordedRequests.dropFirst().first?.messages)
+        let toolResult = secondTurnMessages.compactMap { msg -> AIToolResult? in
+            if case .toolResult(let result) = msg { return result }
+            return nil
+        }.first
+        #expect(toolResult?.isError == true)
+        #expect(toolResult?.content.contains("Secret.pdf") == false)
+    }
 }
 
 private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {
@@ -245,6 +432,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     private let folderList: [Folder]
     private let headerList: [MessageHeader]
     private let indexedAttachments: [LocalIndexedAttachmentText]
+    private let failFolderSearchIDs: Set<Folder.ID>
 
     var capabilities: BackendCapabilities { wrapped.capabilities }
     var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
@@ -253,13 +441,15 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         account: BrevAccount,
         folders: [Folder],
         headers: [MessageHeader],
-        indexedAttachments: [LocalIndexedAttachmentText]
+        indexedAttachments: [LocalIndexedAttachmentText],
+        failFolderSearchIDs: Set<Folder.ID> = []
     ) {
         self.account = account
         wrapped = MockBackend()
         folderList = folders
         headerList = headers
         self.indexedAttachments = indexedAttachments
+        self.failFolderSearchIDs = failFolderSearchIDs
     }
 
     func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
@@ -295,7 +485,10 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
 
     func search(_ query: SearchQuery) async throws -> [MessageHeader] {
-        headerList.filter { query.matches($0) }
+        if let folderID = query.folderID, failFolderSearchIDs.contains(folderID) {
+            throw MailBackendError.network(underlying: "Simulated cache exclusion read failure")
+        }
+        return headerList.filter { query.matches($0) }
     }
 
     func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
