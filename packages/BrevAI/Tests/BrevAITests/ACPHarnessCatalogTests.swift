@@ -83,4 +83,64 @@ struct ACPHarnessCatalogTests {
         #expect(!detection.isReachable)
         #expect(detection.modelCount == 0)
     }
+
+    @Test("ACPLocalServerProbe rejects 200 HTML/empty JSON and exposes discovered modelIDs on valid /v1/models payloads")
+    func localServerProbeRequiresValidNonEmptyModelsPayload() async {
+        final class StubProbeProtocol: URLProtocol, @unchecked Sendable {
+            nonisolated(unsafe) static var responseBody = Data()
+            override static func canInit(with _: URLRequest) -> Bool { true }
+            override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Self.responseBody)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProbeProtocol.self]
+        let session = URLSession(configuration: config)
+
+        // 1. Unrelated local web app returning 200 HTML must NOT be flagged reachable.
+        StubProbeProtocol.responseBody = Data("<html><body>Dashboard</body></html>".utf8)
+        let htmlProbe = await ACPLocalServerProbe.probe(
+            id: "html",
+            displayName: "Unrelated Local Server",
+            baseURL: URL(string: "http://127.0.0.1:4096/v1")!,
+            urlSession: session
+        )
+        #expect(!htmlProbe.isReachable)
+        #expect(htmlProbe.modelIDs.isEmpty)
+
+        // 2. Empty OpenAI-compatible JSON model list must NOT be flagged reachable.
+        StubProbeProtocol.responseBody = Data(#"{"data":[]}"#.utf8)
+        let emptyProbe = await ACPLocalServerProbe.probe(
+            id: "empty",
+            displayName: "Empty Server",
+            baseURL: URL(string: "http://127.0.0.1:4096/v1")!,
+            urlSession: session
+        )
+        #expect(!emptyProbe.isReachable)
+        #expect(emptyProbe.modelIDs.isEmpty)
+
+        // 3. Valid /v1/models payload marks reachable and exposes exact model IDs.
+        StubProbeProtocol.responseBody = Data(#"{"data":[{"id":"claude-sonnet-4-5"},{"id":"gpt-5"}]}"#.utf8)
+        let validProbe = await ACPLocalServerProbe.probe(
+            id: "opencode-serve",
+            displayName: "OpenCode Server",
+            baseURL: URL(string: "http://127.0.0.1:4096/v1")!,
+            urlSession: session
+        )
+        #expect(validProbe.isReachable)
+        #expect(validProbe.modelCount == 2)
+        #expect(validProbe.modelIDs == ["claude-sonnet-4-5", "gpt-5"])
+    }
 }

@@ -122,6 +122,9 @@ public final class AppSession {
     /// App-sandbox-safe reverse-mux Unix domain socket host for `brev-agent-bridge` (Slice 5).
     /// Inert until explicitly started by the user's Local CLI Agents workflow.
     public let acpBridgeHost = ACPBridgeHost()
+    private var activeACPClient: ACPClient?
+    private var activeACPSessionID: String?
+    private var activeACPBackend: ACPAgentBackend?
 
     /// Sweeps unlocked/abandoned private local-AI prompt temp directories on macOS launch (#304).
     public static func cleanupAbandonedLocalAIPromptFiles() {
@@ -1353,17 +1356,47 @@ public final class AppSession {
     /// explicit compose, summary, or mailbox-chat action.
     public func reloadConfiguredAIBackends() async {
         availableAIProviders = await aiProviderBackendResolver.availableEnabledProviders()
-        aiBackends = await aiProviderBackendResolver.backends(
+        var resolved = await aiProviderBackendResolver.backends(
             forAccountIDs: Array(backends.keys),
             builtInBackends: builtInAIBackends
         )
+        #if os(macOS)
+        let localACPSettings = LocalACPAgentSettings.load()
+        if localACPSettings.isBridgeListenerEnabled,
+           let persistedHarnessID = localACPSettings.activeHarnessID,
+           !persistedHarnessID.isEmpty {
+            if let liveBackend = activeACPBackend {
+                for accountID in backends.keys {
+                    resolved[accountID] = liveBackend
+                }
+            } else if await acpBridgeHost.isBridgeConnected,
+                      let rehydrated = try? await spawnAndStoreACPHarness(
+                          persistedHarnessID,
+                          settings: localACPSettings
+                      ) {
+                for accountID in backends.keys {
+                    resolved[accountID] = rehydrated
+                }
+            }
+        } else if activeACPClient != nil || activeACPBackend != nil {
+            await teardownActiveACPSession(clearPersistedSelection: false)
+        }
+        #endif
+        aiBackends = resolved
+        #if os(macOS)
+        aiBackend = backend.flatMap { aiBackends[$0.account.id] } ?? activeACPBackend
+        #else
         aiBackend = backend.flatMap { aiBackends[$0.account.id] }
+        #endif
         onDeviceThreadTriageStore.clearAll()
     }
 
     /// Switches the active AI provider for `accountID` (or the active account) locally in one click.
     public func selectActiveAIProvider(_ providerID: AIProviderID, forAccountID accountID: String? = nil) async {
         guard let selectedBackend = await aiProviderBackendResolver.backend(for: providerID) else { return }
+        #if os(macOS)
+        await teardownActiveACPSession(clearPersistedSelection: true)
+        #endif
         if let targetAccountID = accountID ?? backend?.account.id {
             var updated = aiBackends
             updated[targetAccountID] = selectedBackend
@@ -1394,11 +1427,16 @@ public final class AppSession {
                 }
                 var settings = LocalACPAgentSettings.load()
                 settings.isBridgeListenerEnabled = enabled
+                if !enabled {
+                    settings.activeHarnessID = nil
+                }
                 settings.save()
                 if enabled {
                     try await acpBridgeHost.start()
                 } else {
+                    await teardownActiveACPSession(clearPersistedSelection: false)
                     await acpBridgeHost.stop()
+                    await reloadConfiguredAIBackends()
                 }
                 return await buildLocalCLIAgentsSnapshot(probeServers: false)
             },
@@ -1461,8 +1499,32 @@ public final class AppSession {
         )
     }
 
-    private func activateLocalACPHarness(_ harnessID: String) async throws -> LocalCLIAgentsSettingsSnapshot {
-        var settings = LocalACPAgentSettings.load()
+    private func teardownActiveACPSession(clearPersistedSelection: Bool) async {
+        let client = activeACPClient
+        let sessionID = activeACPSessionID
+        activeACPClient = nil
+        activeACPSessionID = nil
+        activeACPBackend = nil
+        if let client {
+            await client.close()
+        }
+        if let sessionID {
+            await acpBridgeHost.stopAgent(sessionID: sessionID)
+        }
+        if clearPersistedSelection {
+            var settings = LocalACPAgentSettings.load()
+            if settings.activeHarnessID != nil {
+                settings.activeHarnessID = nil
+                settings.save()
+            }
+        }
+    }
+
+    private func spawnAndStoreACPHarness(
+        _ harnessID: String,
+        settings: LocalACPAgentSettings
+    ) async throws -> ACPAgentBackend {
+        await teardownActiveACPSession(clearPersistedSelection: false)
         let detected = await (try? acpBridgeHost.detectAgents()) ?? []
         let match = detected.first { $0.id == harnessID }
         let sessionID = "chat-\(UUID().uuidString.prefix(8))"
@@ -1490,6 +1552,15 @@ public final class AppSession {
             sessionCWD: scratchCWD,
             brevMCPServer: mcpSpec
         )
+        activeACPClient = client
+        activeACPSessionID = sessionID
+        activeACPBackend = acpBackend
+        return acpBackend
+    }
+
+    private func activateLocalACPHarness(_ harnessID: String) async throws -> LocalCLIAgentsSettingsSnapshot {
+        var settings = LocalACPAgentSettings.load()
+        let acpBackend = try await spawnAndStoreACPHarness(harnessID, settings: settings)
         settings.activeHarnessID = harnessID
         settings.save()
 
@@ -1534,15 +1605,30 @@ public final class AppSession {
     }
 
     private func attachDirectLoopbackServer(_ server: ACPLocalServerDetection) async throws -> String {
+        let discoveredModelID: String?
+        if let preloaded = server.modelIDs.first, !preloaded.isEmpty {
+            discoveredModelID = preloaded
+        } else {
+            discoveredModelID = await (try? AIProviderModelDiscovery.fetchModels(
+                kind: .openCodeLocalServer,
+                baseURL: server.baseURL,
+                apiKey: nil
+            ).first?.id)
+        }
+        guard let modelID = discoveredModelID, !modelID.isEmpty else {
+            throw ACPError.invalidJSONRPC(
+                String(
+                    localized: "No compatible models were advertised by \(server.displayName) at \(server.baseURL.absoluteString).",
+                    bundle: .module
+                )
+            )
+        }
+        await teardownActiveACPSession(clearPersistedSelection: true)
+
         let store = AIProviderConfigurationStore()
         var configs = (try? store.load()) ?? []
         let id = AIProviderID("local-server-\(server.id)")
         configs.removeAll { $0.id == id }
-        let modelID = await (try? AIProviderModelDiscovery.fetchModels(
-            kind: .openCodeLocalServer,
-            baseURL: server.baseURL,
-            apiKey: nil
-        ).first?.id) ?? "default"
         guard let config = AIProviderConfiguration(
             id: id,
             kind: .openCodeLocalServer,
