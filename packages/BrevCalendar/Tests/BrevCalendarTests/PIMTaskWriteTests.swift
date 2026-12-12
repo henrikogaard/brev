@@ -1183,4 +1183,148 @@ struct PIMTaskWriteTests {
         )
         #expect(cached.first?.parentKey == "g-p")
     }
+
+    @Test("Renaming a legacy floating CalDAV task preserves VALUE=DATE in PIMTaskICSWriter and cache")
+    func legacyFloatingCalDAVRenamePreservesDateOnly() async throws {
+        let sourceStore = InMemorySourceStore()
+        let collectionStore = InMemoryCollectionStore()
+        let taskStore = InMemoryTaskStore()
+        let credentials = InMemoryCredentialStore()
+        let source = Self.source()
+        try await sourceStore.save(source)
+        let collection = Self.collection()
+        try await collectionStore.saveCollections([collection], for: source.id)
+        try await credentials.setCredential(
+            CalDAVCredential.bearer(token: "pw"),
+            for: "pim-source-pim-test"
+        )
+
+        let legacyICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:legacy-float-1
+        SUMMARY:Original floating task
+        DUE;VALUE=DATE:20261212
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        END:VCALENDAR
+        """
+        let parsed = try #require(ICSParser.parseTasks(from: legacyICS).first)
+        let href = "https://dav.example.com/calendars/henrik/tasks/legacy-float-1.ics"
+        var legacyTask = PIMTask(
+            id: PIMTask.makeID(collectionID: collection.id, providerItemKey: href),
+            sourceID: source.id,
+            collectionID: collection.id,
+            providerItemKey: href,
+            providerVersion: "\"e1\"",
+            uid: "legacy-float-1",
+            title: "Original floating task",
+            due: parsed.due,
+            dueIsDateOnly: false,
+            status: .needsAction,
+            rawPayload: legacyICS
+        )
+        try await taskStore.saveTasks([legacyTask], for: source.id, collectionID: collection.id)
+
+        // Direct ICS serialization must consult isDueDateOnly fallback.
+        legacyTask.title = "Renamed floating task"
+        let directICS = PIMTaskICSWriter.vcalendar(
+            for: legacyTask,
+            dtstamp: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        #expect(directICS.contains("DUE;VALUE=DATE:20261212"))
+        #expect(!directICS.contains("DUE:20261212T000000Z"))
+
+        let transport = ScriptedTransport(steps: [
+            .response(200, headers: ["ETag": "\"e2\""]),
+        ])
+        let service = Self.makeService(
+            sourceStore: sourceStore,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: credentials,
+            googleTransport: ScriptedTransport(steps: []),
+            davTransport: transport
+        )
+
+        let saved = try await service.update(legacyTask, in: collection, source: source)
+        let uploadedICS = transport.requests.first?.httpBody.flatMap { String(data: $0, encoding: .utf8) }
+        #expect(uploadedICS?.contains("DUE;VALUE=DATE:20261212") == true)
+        #expect(uploadedICS?.contains("DUE:20261212T000000Z") == false)
+        #expect(saved.dueIsDateOnly == true)
+        #expect(saved.isDueDateOnly == true)
+        let cached = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+        #expect(cached.first?.dueIsDateOnly == true)
+        #expect(cached.first?.isDueDateOnly == true)
+    }
+
+    @Test("Google insert and patch adopt canonical midnight-UTC due dates and date-only semantics")
+    func serviceGoogleCanonicalDateOnlyDueOnInsertAndPatch() async throws {
+        let sourceStore = InMemorySourceStore()
+        let collectionStore = InMemoryCollectionStore()
+        let taskStore = InMemoryTaskStore()
+        let credentials = InMemoryCredentialStore()
+        let source = Self.source(provider: .google)
+        try await sourceStore.save(source)
+        var collection = Self.collection(providerKey: "list-1")
+        collection.kind = .tasks
+        try await collectionStore.saveCollections([collection], for: source.id)
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12NoonUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)))
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+        let dec13AfternoonUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 15)))
+        let dec13MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 0)))
+
+        let transport = ScriptedTransport(steps: [
+            .response(
+                200,
+                body: #"{"id":"g-due","etag":"\"v1\"","title":"Submit VAT","due":"2026-12-12T00:00:00.000Z","position":"0001"}"#
+            ),
+            .response(
+                200,
+                body: #"{"id":"g-due","etag":"\"v2\"","title":"Submit VAT","due":"2026-12-13T00:00:00.000Z","position":"0001"}"#
+            ),
+            .response(
+                200,
+                body: #"{"id":"g-due","etag":"\"v3\"","title":"Submit VAT","position":"0001"}"#
+            ),
+        ])
+        let service = Self.makeService(
+            sourceStore: sourceStore,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: credentials,
+            googleTransport: transport,
+            davTransport: ScriptedTransport(steps: []),
+            googleAccessToken: { _ in "token" }
+        )
+
+        var draft = Self.task(collectionID: collection.id, title: "Submit VAT")
+        draft.due = dec12NoonUTC
+        draft.dueIsDateOnly = false
+
+        let created = try await service.create(draft, in: collection, source: source)
+        #expect(created.due == dec12MidnightUTC)
+        #expect(created.dueIsDateOnly == true)
+        #expect(created.isDueDateOnly == true)
+
+        var patchTarget = created
+        patchTarget.due = dec13AfternoonUTC
+        patchTarget.dueIsDateOnly = false
+        let patched = try await service.update(patchTarget, in: collection, source: source)
+        #expect(patched.due == dec13MidnightUTC)
+        #expect(patched.dueIsDateOnly == true)
+        #expect(patched.isDueDateOnly == true)
+
+        var clearDueTarget = patched
+        clearDueTarget.due = nil
+        clearDueTarget.dueIsDateOnly = false
+        let cleared = try await service.update(clearDueTarget, in: collection, source: source)
+        #expect(cleared.due == nil)
+        #expect(cleared.dueIsDateOnly == false)
+        #expect(cleared.isDueDateOnly == false)
+    }
 }

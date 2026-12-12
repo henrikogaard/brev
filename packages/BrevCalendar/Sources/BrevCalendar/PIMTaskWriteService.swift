@@ -195,7 +195,7 @@ public actor PIMTaskWriteService {
                 operationID: operationID
             )
             let uid = task.uid ?? "\(UUID().uuidString)@brev"
-            let optimistic = PIMTask(
+            var optimistic = PIMTask(
                 id: PIMTask.makeID(
                     collectionID: collection.id,
                     providerItemKey: pendingKey
@@ -208,7 +208,7 @@ public actor PIMTaskWriteService {
                 title: task.title,
                 notes: task.notes,
                 due: task.due,
-                dueIsDateOnly: task.dueIsDateOnly,
+                dueIsDateOnly: task.isDueDateOnly,
                 completedAt: task.completedAt,
                 status: task.status,
                 position: task.position,
@@ -218,6 +218,9 @@ public actor PIMTaskWriteService {
                 providerUpdatedAt: task.providerUpdatedAt,
                 syncedAt: now()
             )
+            if source.provider == .google {
+                Self.applyGoogleCanonicalDue(from: nil, to: &optimistic)
+            }
             try await store(optimistic, in: collection)
             try await offlineQueue.enqueue(
                 PIMOfflineWriteOperation(
@@ -258,11 +261,16 @@ public actor PIMTaskWriteService {
                 draft.completedAt = Self.parseRFC3339(item.completed)
                     ?? draft.completedAt
                 draft.providerUpdatedAt = Self.parseRFC3339(item.updated)
+                if let raw = Self.encodeGoogleRawPayload(item) {
+                    draft.rawPayload = raw
+                }
             }
+            Self.applyGoogleCanonicalDue(from: result.item, to: &draft)
         case .calDAV:
             if draft.uid == nil {
                 draft.uid = "\(UUID().uuidString)@brev"
             }
+            draft.dueIsDateOnly = draft.isDueDateOnly
             let credential = try await davCredential(for: source)
             let ics = PIMTaskICSWriter.vcalendar(
                 for: draft,
@@ -378,6 +386,10 @@ public actor PIMTaskWriteService {
         queue: PIMOfflineWriteQueue
     ) async throws -> PIMTask {
         var optimistic = target
+        optimistic.dueIsDateOnly = optimistic.isDueDateOnly
+        if source.provider == .google {
+            Self.applyGoogleCanonicalDue(from: nil, to: &optimistic)
+        }
         optimistic.syncedAt = now()
         let record = reanchored(optimistic, in: collection)
         try await store(record, in: collection, superseding: supersedingID)
@@ -420,8 +432,13 @@ public actor PIMTaskWriteService {
                 updated.completedAt = Self.parseRFC3339(item.completed)
                     ?? updated.completedAt
                 updated.providerUpdatedAt = Self.parseRFC3339(item.updated)
+                if let raw = Self.encodeGoogleRawPayload(item) {
+                    updated.rawPayload = raw
+                }
             }
+            Self.applyGoogleCanonicalDue(from: result.item, to: &updated)
         case .calDAV:
+            updated.dueIsDateOnly = updated.isDueDateOnly
             let credential = try await davCredential(for: source)
             let ics = PIMTaskICSWriter.vcalendar(
                 for: updated,
@@ -670,7 +687,7 @@ public actor PIMTaskWriteService {
         let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
             operationID: operationID
         )
-        let optimistic = PIMTask(
+        var optimistic = PIMTask(
             id: PIMTask.makeID(
                 collectionID: target.id,
                 providerItemKey: pendingKey
@@ -683,7 +700,7 @@ public actor PIMTaskWriteService {
             title: resolvedTask.title,
             notes: resolvedTask.notes,
             due: resolvedTask.due,
-            dueIsDateOnly: resolvedTask.dueIsDateOnly,
+            dueIsDateOnly: resolvedTask.isDueDateOnly,
             completedAt: resolvedTask.completedAt,
             status: resolvedTask.status,
             position: nil,
@@ -693,6 +710,9 @@ public actor PIMTaskWriteService {
             providerUpdatedAt: resolvedTask.providerUpdatedAt,
             syncedAt: now()
         )
+        if source.provider == .google {
+            Self.applyGoogleCanonicalDue(from: nil, to: &optimistic)
+        }
         try await store(optimistic, in: target)
         try await removeFromCache(
             ids: originIDs,
@@ -729,6 +749,7 @@ public actor PIMTaskWriteService {
         // user-facing fields carry over. Parent links are list-scoped
         // on Google and UID-scoped on DAV — a moved task re-roots.
         var draft = task
+        draft.dueIsDateOnly = task.isDueDateOnly
         draft.uid = nil
         draft.providerItemKey = ""
         draft.providerVersion = nil
@@ -1177,6 +1198,35 @@ public actor PIMTaskWriteService {
             providerUpdatedAt: task.providerUpdatedAt,
             syncedAt: task.syncedAt
         )
+    }
+
+    /// Normalizes a Google Tasks cached record to Google's date-only `due` semantics:
+    /// prefers the canonical RFC 3339 midnight-UTC date echoed by Google, and falls back
+    /// to UTC start-of-day when a due date is set so the cache never retains a timed instant.
+    private static func applyGoogleCanonicalDue(
+        from item: GoogleTaskSync.TaskItem?,
+        to task: inout PIMTask
+    ) {
+        if let item, let canonicalDue = parseRFC3339(item.due) {
+            task.due = canonicalDue
+            task.dueIsDateOnly = true
+            return
+        }
+        if let due = task.due {
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            task.due = utc.startOfDay(for: due)
+            task.dueIsDateOnly = true
+        } else {
+            task.dueIsDateOnly = false
+        }
+    }
+
+    private static func encodeGoogleRawPayload(_ item: GoogleTaskSync.TaskItem) -> String? {
+        guard let data = try? JSONEncoder().encode(item),
+              let raw = String(data: data, encoding: .utf8)
+        else { return nil }
+        return raw
     }
 
     // MARK: - Credentials

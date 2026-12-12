@@ -530,4 +530,201 @@ struct TasksEditingModelTests {
         #expect(model.conflicts.isEmpty)
         #expect(!model.hasConflicts)
     }
+
+    @Test("editing a floating task's deadline clears dueIsDateOnly while title-only edits preserve floating status")
+    func updateAppliesDraftResolvedDueIsDateOnly() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: [
+                "s1": [Self.collection(id: "list1", sourceID: "s1")],
+            ]
+        )
+        await model.load()
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let dec12At1700PST = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17)))
+
+        let floatingICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:float-edit-1
+        SUMMARY:Tax filing
+        DUE;VALUE=DATE:20261212
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        END:VCALENDAR
+        """
+        let floatingTask = PIMTask(
+            id: "list1|k-float",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "k-float",
+            uid: "float-edit-1",
+            title: "Tax filing",
+            due: dec12UTC,
+            dueIsDateOnly: true,
+            status: .needsAction,
+            rawPayload: floatingICS
+        )
+
+        // Changing deadline from floating Dec 12 to Dec 12 17:00 PST (= 2026-12-13 01:00 UTC) must clear dueIsDateOnly.
+        var deadlineDraft = TaskDraft(task: floatingTask)
+        deadlineDraft.due = dec12At1700PST
+        _ = try await model.update(deadlineDraft, for: floatingTask)
+
+        guard case .update(let timedUpdate) = writer.calls.first else {
+            Issue.record("expected timed update call")
+            return
+        }
+        #expect(timedUpdate.due == dec12At1700PST)
+        #expect(timedUpdate.dueIsDateOnly == false)
+        #expect(timedUpdate.isDueDateOnly == false)
+        let timedICS = PIMTaskICSWriter.vcalendar(for: timedUpdate, dtstamp: Self.fixedNow)
+        #expect(timedICS.contains("DUE:20261213T010000Z"))
+        #expect(!timedICS.contains("DUE;VALUE=DATE:"))
+
+        // Renaming a legacy floating task (dueIsDateOnly == false, rawPayload has VALUE=DATE) without editing due preserves
+        // floating status.
+        let legacyFloatingTask = PIMTask(
+            id: "list1|k-legacy",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "k-legacy",
+            uid: "float-edit-1",
+            title: "Tax filing",
+            due: dec12UTC,
+            dueIsDateOnly: false,
+            status: .needsAction,
+            rawPayload: floatingICS
+        )
+        var renameDraft = TaskDraft(task: legacyFloatingTask)
+        renameDraft.title = "Tax filing (final)"
+        _ = try await model.update(renameDraft, for: legacyFloatingTask)
+
+        guard writer.calls.count == 2, case .update(let renamedUpdate) = writer.calls[1] else {
+            Issue.record("expected rename update call")
+            return
+        }
+        #expect(renamedUpdate.due == dec12UTC)
+        #expect(renamedUpdate.dueIsDateOnly == true)
+        #expect(renamedUpdate.isDueDateOnly == true)
+        let renamedICS = PIMTaskICSWriter.vcalendar(for: renamedUpdate, dtstamp: Self.fixedNow)
+        #expect(renamedICS.contains("DUE;VALUE=DATE:20261212"))
+    }
+
+    private actor MemoryTaskStore: PIMTaskStore {
+        var byCollection: [PIMCollection.ID: [PIMTask]] = [:]
+
+        func tasks(for _: PIMSource.ID, collectionID: PIMCollection.ID) async throws -> [PIMTask] {
+            byCollection[collectionID] ?? []
+        }
+
+        func tasks(for _: PIMSource.ID) async throws -> [PIMTask] {
+            byCollection.values.flatMap { $0 }
+        }
+
+        func saveTasks(_ tasks: [PIMTask], for _: PIMSource.ID, collectionID: PIMCollection.ID) async throws {
+            byCollection[collectionID] = tasks
+        }
+
+        func deleteTasks(for _: PIMSource.ID, collectionID: PIMCollection.ID) async throws {
+            byCollection[collectionID] = nil
+        }
+    }
+
+    @Test("Google insert via TasksEditingModel normalizes canonical midnight-UTC due and is not overdue at 15:00 Oslo")
+    func googleInsertThroughEditingModelNotOverdueInOslo() async throws {
+        let sourceStore = SourceStore()
+        let collectionStore = CollectionStore()
+        let taskStore = MemoryTaskStore()
+        var source = Self.source(id: "g-src", provider: .google)
+        source.linkedAccountID = "acct-google"
+        let collection = Self.collection(id: "g-list", sourceID: "g-src")
+        try await sourceStore.save(source)
+        try await collectionStore.saveCollections([collection], for: source.id)
+
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: CredentialStore(),
+            localData: LocalDataStore(),
+            now: { Self.fixedNow }
+        )
+        let collectionService = PIMCollectionService(
+            coordinator: coordinator,
+            store: collectionStore,
+            credentials: CredentialStore(),
+            now: { Self.fixedNow }
+        )
+        let googleWriter = GoogleTaskWriter { request in
+            let body = Data(
+                #"{"id":"g-oslo-1","etag":"\"v1\"","title":"File expense report","due":"2026-12-12T00:00:00.000Z","position":"0001"}"#
+                    .utf8
+            )
+            let url = try #require(request.url)
+            let response = try #require(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            return (body, response)
+        }
+        let writeService = PIMTaskWriteService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: CredentialStore(),
+            googleWriter: googleWriter,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let model = TasksEditingModel(
+            writeService: writeService,
+            coordinator: coordinator,
+            collectionService: collectionService,
+            now: { Self.fixedNow }
+        )
+        await model.load()
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12NoonUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)))
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        var draft = TaskDraft()
+        draft.title = "File expense report"
+        draft.due = dec12NoonUTC
+        draft.targetID = collection.id
+
+        let saved = try await model.create(draft)
+        #expect(saved.due == dec12MidnightUTC)
+        #expect(saved.dueIsDateOnly == true)
+
+        var oslo = Calendar(identifier: .gregorian)
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let oslo1500 = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0)))
+        let cachedTasks = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+        let briefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [],
+            calendarSnapshot: MailboxToolCalendarSnapshot(
+                events: [],
+                tasks: cachedTasks,
+                calendarNamesByCollectionID: [:],
+                taskListNamesByCollectionID: [collection.id: "Google Tasks"],
+                userEmails: ["henrik@ogard.no"]
+            ),
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: oslo1500,
+            calendar: oslo,
+            classify: { _, _ in .primary }
+        )
+        #expect(briefing.schedule.dueTasks.count == 1)
+        #expect(briefing.schedule.dueTasks.first?.id == saved.id)
+        #expect(briefing.schedule.dueTasks.first?.dueIsDateOnly == true)
+        #expect(briefing.schedule.dueTasks.first?.isOverdue == false)
+    }
 }

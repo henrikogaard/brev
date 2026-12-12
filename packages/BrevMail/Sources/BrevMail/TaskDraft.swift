@@ -68,6 +68,12 @@ public struct TaskDraft: Sendable, Hashable {
         dueIsDateOnly = task.isDueDateOnly
     }
 
+    /// Whether the draft's due date stays a floating calendar date:
+    /// true only when the original task had a date-only due and `due` was not changed.
+    var resolvedDueIsDateOnly: Bool {
+        due != nil && due == originalDue && dueIsDateOnly
+    }
+
     /// Whether the draft has enough to save — a non-empty title.
     public var isSaveEnabled: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -95,7 +101,7 @@ public struct TaskDraft: Sendable, Hashable {
             title: title,
             notes: notes.isEmpty ? nil : notes,
             due: due,
-            dueIsDateOnly: due != nil && due == originalDue && dueIsDateOnly,
+            dueIsDateOnly: resolvedDueIsDateOnly,
             completedAt: status == .completed
                 ? (completedAt ?? Date())
                 : nil,

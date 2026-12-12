@@ -18,7 +18,7 @@ import Foundation
 ///
 /// The writer emits the fields the shared model owns: UID, DTSTAMP,
 /// SUMMARY, DESCRIPTION, DUE (UTC timestamp or `VALUE=DATE` when
-/// `task.dueIsDateOnly` is true), COMPLETED, STATUS, X-APPLE-SORT-ORDER,
+/// `task.isDueDateOnly` is true), COMPLETED, STATUS, X-APPLE-SORT-ORDER,
 /// RELATED-TO;RELTYPE=PARENT, URL, and LAST-MODIFIED. Provider payload
 /// fields the model does not read are preserved separately via
 /// `PIMTask.rawPayload`; this writer emits a clean canonical VTODO.
@@ -51,7 +51,7 @@ public enum PIMTaskICSWriter {
             lines.append("DESCRIPTION:" + escape(notes))
         }
         if let due = task.due {
-            if task.dueIsDateOnly {
+            if task.isDueDateOnly {
                 lines.append("DUE;VALUE=DATE:" + utcDateOnly(due))
             } else {
                 lines.append("DUE:" + utcStamp(due))
