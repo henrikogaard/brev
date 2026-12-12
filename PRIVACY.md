@@ -1230,6 +1230,18 @@ TCP or UDP ports and makes no network requests of its own.
   Keychain-backed local store key, excluded from iCloud sync and `.brevbackup`
   exports, filtered to reject secrets/OTPs/card numbers, and guarded against
   silent writes triggered by untrusted email content.
+- **Local ACP CLI bridge (`brev-agent-bridge`):** On macOS, Brev keeps the macOS
+  App Sandbox enabled and bundles an optional companion CLI
+  (`Contents/Helpers/brev-agent-bridge`) that you can install as a user
+  LaunchAgent (`brev-agent-bridge install` / `uninstall`) to connect local ACP
+  CLIs (such as OpenCode, Mistral Vibe, Antigravity, Claude Code, Codex, Gemini
+  CLI, or Goose) to Mailbox Chat. Communication runs exclusively over a
+  user-private `0600` Unix domain socket (`acp-bridge.sock`) with same-UID
+  `getpeereid` verification on both ends and zero TCP or UDP ports. Spawned ACP
+  processes receive `fs: null` and `terminal: false` capabilities, run inside an
+  empty `0700` scratch directory, receive only `brev-mcp` as their MCP server,
+  and any inbound permission, filesystem, or terminal request is automatically
+  denied fail-closed.
 - **External client boundary:** When you enable Agent access and connect a local
   tool such as Claude Code or Codex CLI, mail returned by Brev leaves Brev to
   that local tool and may then be sent to that tool's configured model provider

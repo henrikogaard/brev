@@ -101,6 +101,15 @@ let project = Project(
                     name: "Embed brev-mcp helper",
                     inputPaths: ["$(BUILT_PRODUCTS_DIR)/brev-mcp"],
                     outputPaths: ["$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/brev-mcp"]
+                ),
+                .post(
+                    script: """
+                    mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
+                    cp -f "${BUILT_PRODUCTS_DIR}/brev-agent-bridge" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/brev-agent-bridge"
+                    """,
+                    name: "Embed brev-agent-bridge helper",
+                    inputPaths: ["$(BUILT_PRODUCTS_DIR)/brev-agent-bridge"],
+                    outputPaths: ["$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/brev-agent-bridge"]
                 )
             ],
             dependencies: [
@@ -118,7 +127,8 @@ let project = Project(
                 .package(product: "BrevThemes", type: .runtime),
                 .external(name: "Sparkle"),
                 .target(name: "BrevMacWidgets"),
-                .target(name: "BrevMCPHelper")
+                .target(name: "BrevMCPHelper"),
+                .target(name: "BrevAgentBridge")
             ],
             settings: .settings(
                 base: [
@@ -202,6 +212,33 @@ let project = Project(
                     // Embedded `.commandLineTool` helpers must skip install so
                     // `xcodebuild archive` does not emit `Products/usr/local/bin/brev-mcp`
                     // alongside `Brev.app` and turn the archive into a Generic Xcode Archive.
+                    "SKIP_INSTALL": "YES"
+                ],
+                configurations: [
+                    .release(name: "Release", settings: [
+                        "CODE_SIGN_STYLE": "Manual",
+                        "CODE_SIGN_IDENTITY": "Developer ID Application",
+                        "DEVELOPMENT_TEAM": .string(BrevConstants.teamID)
+                    ])
+                ]
+            )
+        ),
+        // Sandbox-safe local ACP agent bridge (`brev-agent-bridge`) embedded under
+        // `Contents/Helpers/brev-agent-bridge` so users can install a user LaunchAgent
+        // bridging local ACP CLIs over Brev's `0600` Unix domain socket (`acp-bridge.sock`)
+        // without relaxing `Brev.app`'s macOS App Sandbox.
+        .target(
+            name: "BrevAgentBridge",
+            destinations: .macOS,
+            product: .commandLineTool,
+            productName: "brev-agent-bridge",
+            bundleId: "$(BREV_APP_BUNDLE_ID).agent-bridge",
+            deploymentTargets: BrevConstants.macOSDeploymentTarget,
+            sources: ["BrevAgentBridge/**"],
+            settings: .settings(
+                base: [
+                    "BREV_APP_BUNDLE_ID": .string(BrevConstants.bundleIDPrefix),
+                    "ENABLE_HARDENED_RUNTIME": "YES",
                     "SKIP_INSTALL": "YES"
                 ],
                 configurations: [

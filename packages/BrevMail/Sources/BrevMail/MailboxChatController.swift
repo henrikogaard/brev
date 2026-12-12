@@ -12,6 +12,7 @@
 
 import BrevAI
 import BrevBackend
+import BrevSettings
 import Combine
 import Foundation
 
@@ -70,8 +71,11 @@ final class MailboxChatController: ObservableObject {
     private var inFlightConfirmationCardIDs: Set<UUID> = []
     private var activeConfirmationTasks: [UUID: Task<Void, Never>] = [:]
     private var memoryUndoReceiptsByMutationID: [UUID: AgentMemoryMutationReceipt] = [:]
+    private let controllerInstanceID = UUID()
     private var sessionPartitionKey: String
+    private var conversationResetEpoch: UInt64 = 0
     private var activeRequestGeneration: UInt64 = 0
+    private let externalAccessSettingsProvider: @Sendable () -> AgentAccessSettings
     private let maxMessages: Int
     private let maxBytes: Int
     private var inFlightTask: Task<MailboxChatTurnKind?, Never>?
@@ -91,6 +95,9 @@ final class MailboxChatController: ObservableObject {
         memoryStore: AgentMemoryStore? = nil,
         activeContext: MailboxAgentActiveContext? = nil,
         undoQueue: UndoQueue? = nil,
+        externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
+            AgentAccessSettings.load(from: .standard)
+        },
         maxMessages: Int = 12,
         maxBytes: Int = 48 * 1024,
         turns: [MailboxChatTurnKind] = [],
@@ -115,6 +122,7 @@ final class MailboxChatController: ObservableObject {
             focusedFolder: focusedFolder
         )
         self.undoQueue = undoQueue
+        self.externalAccessSettingsProvider = externalAccessSettingsProvider
         sessionPartitionKey = Self.partitionKey(
             scope: scope,
             sourceID: sourceID,
@@ -160,6 +168,7 @@ final class MailboxChatController: ObservableObject {
             pendingToolCallsByCardID = [:]
             pendingToolCallOrder = []
             memoryUndoReceiptsByMutationID = [:]
+            conversationResetEpoch &+= 1
             sessionPartitionKey = nextKey
         }
         self.scope = scope
@@ -198,7 +207,11 @@ final class MailboxChatController: ObservableObject {
         )
         turns.append(.user(message))
 
-        if starterIntent == nil,
+        let isExternalAgent = aiBackend?.capabilities.contains(.externalAgentSession) == true
+        // External ACP agents MUST always route through the consent-aware agent runner (including
+        // starter prompts) so cached mailbox context is never forwarded to `generateReply` when
+        // Agent Access is disabled for the account.
+        if starterIntent == nil || isExternalAgent,
            let toolRuntime,
            let aiBackend,
            aiBackend.capabilities.contains(.toolCalling)
@@ -239,6 +252,22 @@ final class MailboxChatController: ObservableObject {
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
             ))
             return
+        }
+
+        if aiBackend.capabilities.contains(.externalAgentSession) {
+            let settings = externalAccessSettingsProvider()
+            let accountID = sourceID?.accountID ?? activeContext.accountID
+            let allowed = settings.isEnabled && (accountID.map { settings.isAccountEnabled($0) } ?? false)
+            guard allowed else {
+                turns.append(.clarification(
+                    text: String(
+                        localized: "Agent access is disabled for this account in Settings → AI & Agents.",
+                        bundle: .module
+                    ),
+                    providerLabel: MailboxChatProviderLabelPolicy.localClarification()
+                ))
+                return
+            }
         }
 
         cancel()
@@ -619,12 +648,15 @@ final class MailboxChatController: ObservableObject {
         turns.append(.streaming(text: "", status: nil, providerLabel: providerLabel))
         let runner = MailboxAgentRunner(
             toolRuntime: toolRuntime,
-            memoryStore: memoryStore ?? .shared
+            memoryStore: memoryStore ?? .shared,
+            externalAccessSettingsProvider: externalAccessSettingsProvider
         )
         let currentHistory = agentHistory
         let context = activeContext
         let untrustedSeen = hasReadUntrustedContentInPartition
         let startPartition = sessionPartitionKey
+        let startEpoch = conversationResetEpoch
+        let externalPartitionKey = "\(controllerInstanceID.uuidString)::\(sessionPartitionKey)#\(conversationResetEpoch)"
 
         let task = Task<MailboxChatTurnKind?, Never> { [weak self] in
             guard let self else { return nil }
@@ -638,8 +670,12 @@ final class MailboxChatController: ObservableObject {
                     activeContext: context,
                     aiBackend: aiBackend,
                     untrustedContentSeenInConversation: untrustedSeen,
+                    sessionPartitionKey: externalPartitionKey,
                     onMemorySaved: { [weak self] receipt in
-                        guard let self, sessionPartitionKey == startPartition else { return }
+                        guard let self,
+                              sessionPartitionKey == startPartition,
+                              conversationResetEpoch == startEpoch
+                        else { return }
                         if deliveredReceiptIDs.insert(receipt.id).inserted {
                             memoryUndoReceiptsByMutationID[receipt.id] = receipt
                             appendMemorySavedTurn(receipt: receipt, providerLabel: providerLabel)

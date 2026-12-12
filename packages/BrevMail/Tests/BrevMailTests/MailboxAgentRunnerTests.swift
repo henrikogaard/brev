@@ -14,6 +14,7 @@ import BrevAI
 import BrevBackend
 import BrevCalendar
 @testable import BrevMail
+import BrevSettings
 import Foundation
 import Testing
 
@@ -1100,6 +1101,325 @@ struct MailboxAgentRunnerTests {
         #expect(toolErrors.count == 3)
         #expect(toolErrors.allSatisfy { $0.isError })
     }
+
+    @Test("external ACP session enforces effective master, account, and memory consent and scrubs metadata when denied")
+    func externalAgentSessionRespectsMemorySharingOptIn() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        _ = try await memoryStore.remember("Private preference: always cc finance@ogard.no", category: .triageAndRules)
+
+        let richContext = MailboxAgentActiveContext(
+            accountID: "acct-main",
+            sourceID: MailSourceID(accountID: "acct-main", mailboxID: "default"),
+            selectedMessageID: "msg-contract",
+            selectedSenderName: "Ingrid",
+            selectedSenderEmail: "ingrid@partner.example"
+        )
+
+        // 1. Raw allowAgentMemoryRead=true but master isEnabled=false -> MUST omit memory AND selected sender metadata!
+        let masterDisabledAI = RecordingExternalSessionAIBackend()
+        let masterDisabledRunner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: false,
+                    enabledAccountIDs: ["acct-main"],
+                    allowAgentMemoryRead: true
+                )
+            },
+            now: { [baseDate] in baseDate }
+        )
+        _ = try await masterDisabledRunner.runTurn(
+            userText: "Check my schedule",
+            history: [],
+            activeContext: richContext,
+            aiBackend: masterDisabledAI
+        )
+        let masterDisabledPrompt = await (masterDisabledAI.recordedRequests)[0].messages.compactMap { msg -> String? in
+            if case .system(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(!masterDisabledPrompt.contains("finance@ogard.no"))
+        #expect(!masterDisabledPrompt.contains("ingrid@partner.example"))
+        #expect(!masterDisabledPrompt.contains("msg-contract"))
+
+        // 2. Master enabled + memory enabled, but acct-main is NOT opted in -> MUST omit memory AND metadata!
+        let acctDeniedAI = RecordingExternalSessionAIBackend()
+        let acctDeniedRunner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-other"],
+                    allowAgentMemoryRead: true
+                )
+            },
+            now: { [baseDate] in baseDate }
+        )
+        _ = try await acctDeniedRunner.runTurn(
+            userText: "Check my schedule",
+            history: [],
+            activeContext: richContext,
+            aiBackend: acctDeniedAI
+        )
+        let acctDeniedPrompt = await (acctDeniedAI.recordedRequests)[0].messages.compactMap { msg -> String? in
+            if case .system(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(!acctDeniedPrompt.contains("finance@ogard.no"))
+        #expect(!acctDeniedPrompt.contains("ingrid@partner.example"))
+
+        // 3. Master enabled + acct-main opted in + allowAgentMemoryRead=true -> injects memory and context.
+        let externalAllowedAI = RecordingExternalSessionAIBackend()
+        let allowedRunner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-main"],
+                    allowAgentMemoryRead: true
+                )
+            },
+            now: { [baseDate] in baseDate }
+        )
+        _ = try await allowedRunner.runTurn(
+            userText: "Check my schedule",
+            history: [],
+            activeContext: richContext,
+            aiBackend: externalAllowedAI
+        )
+        let allowedPrompt = await (externalAllowedAI.recordedRequests)[0].messages.compactMap { msg -> String? in
+            if case .system(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(allowedPrompt.contains("finance@ogard.no"))
+        #expect(allowedPrompt.contains("ingrid@partner.example"))
+    }
+
+    @Test(
+        "Assistant starter prompts with ACP backend enforce effective Agent Access consent and never leak mail to generateReply"
+    )
+    func externalAgentStarterPromptsEnforceConsent() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "acct-main")
+
+        // 1. With toolRuntime wired: starterIntent routes through consent-aware runner (zero mailbox leak).
+        let externalAIWithRuntime = RecordingExternalSessionAIBackend()
+        var searchInvocations = 0
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAIWithRuntime,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(isEnabled: false, enabledAccountIDs: [])
+            },
+            search: { _, _ in
+                searchInvocations += 1
+                return []
+            }
+        )
+        await controller.send(userText: "What needs my attention today?", starterIntent: .needsMeToday)
+        #expect(searchInvocations == 0)
+        let sentRequests = await externalAIWithRuntime.recordedRequests
+        let combined = sentRequests.flatMap(\.messages).compactMap { msg -> String? in
+            switch msg {
+            case .system(let text), .user(let text): text
+            default: nil
+            }
+        }.joined(separator: "\n")
+        #expect(!combined.contains("Updated contract draft"))
+        #expect(!combined.contains("ingrid@partner.example"))
+
+        // 2. Without toolRuntime: fallback path checks effective Agent Access and refuses to collect/forward mail.
+        let externalAINoRuntime = RecordingExternalSessionAIBackend()
+        let noRuntimeController = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAINoRuntime,
+            toolRuntime: nil,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acct-other"])
+            },
+            search: { _, _ in
+                searchInvocations += 1
+                return []
+            }
+        )
+        await noRuntimeController.send(userText: "What needs my attention today?", starterIntent: .needsMeToday)
+        #expect(searchInvocations == 0)
+        let noRuntimeSent = await externalAINoRuntime.recordedRequests
+        #expect(noRuntimeSent.isEmpty)
+    }
+
+    @Test("Recreated MailboxChatController instances use distinct external ACP session partition keys")
+    @MainActor
+    func recreatedChatControllersUseDistinctExternalSessionPartitions() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "acct-main")
+        let externalAI = RecordingExternalSessionAIBackend()
+        let enabledSettings = AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acct-main"])
+
+        let firstController = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAI,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: { enabledSettings },
+            search: { _, _ in [] }
+        )
+        let secondController = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAI,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: { enabledSettings },
+            search: { _, _ in [] }
+        )
+
+        await firstController.send(userText: "First session question")
+        await secondController.send(userText: "Second session question")
+
+        let recorded = await externalAI.recordedRequests
+        #expect(recorded.count == 2)
+        let firstKey = try #require(recorded[0].sessionPartitionKey)
+        let secondKey = try #require(recorded[1].sessionPartitionKey)
+        #expect(firstKey != secondKey)
+    }
+
+    @Test("LocalMCPBroker enforces server-side session token account restriction and fails closed on revocation")
+    func localMCPBrokerEnforcesSessionAccountScopeAndRevocation() async throws {
+        let inboxA = Folder(id: "inbox-a", name: "Inbox", role: .inbox)
+        let inboxB = Folder(id: "inbox-b", name: "Inbox", role: .inbox)
+        let backendA = MockBackend(
+            account: BrevAccount(id: "acct-a", displayName: "Account A", emailAddress: "a@example.org"),
+            folders: [inboxA],
+            messagesByFolder: ["inbox-a": []]
+        )
+        let backendB = MockBackend(
+            account: BrevAccount(id: "acct-b", displayName: "Account B", emailAddress: "b@example.org"),
+            folders: [inboxB],
+            messagesByFolder: ["inbox-b": []]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        _ = try await memoryStore.remember("Secret user preference", category: .identityAndStyle)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [backendA, backendB] },
+            settingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-a", "acct-b"],
+                    allowAgentMemoryRead: true
+                )
+            },
+            memoryStore: memoryStore
+        )
+
+        let tokenA = broker.registerSessionScope(allowedAccountIDs: ["acct-a"])
+        let client = MCPClientContext(processName: "brev-mcp", pid: 42)
+        let listReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": ["name": "list_accounts", "arguments": [:]],
+            "_brevSessionToken": tokenA
+        ])
+        let listRespData = try #require(await broker.handleJSONRPCData(listReq, client: client))
+        let listRespStr = String(decoding: listRespData, as: UTF8.self)
+        #expect(listRespStr.contains("acct-a"))
+        #expect(!listRespStr.contains("acct-b"))
+
+        // Attempting to list folders for acct-b using acct-a's session token is rejected.
+        let crossAcctReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": ["name": "list_folders", "arguments": ["account_id": "acct-b"]],
+            "_brevSessionToken": tokenA
+        ])
+        let crossRespData = try #require(await broker.handleJSONRPCData(crossAcctReq, client: client))
+        let crossRespStr = String(decoding: crossRespData, as: UTF8.self)
+        #expect(crossRespStr.contains("Account not found"))
+
+        // Revoking acct-a's session scopes fails closed on both accounts AND optional memory reads.
+        broker.revokeSessionScopes(forAccountID: "acct-a")
+        let revokedListData = try #require(await broker.handleJSONRPCData(listReq, client: client))
+        let revokedListStr = String(decoding: revokedListData, as: UTF8.self)
+        #expect(!revokedListStr.contains("acct-a"))
+
+        let memReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": ["name": "read_user_memory", "arguments": [:]],
+            "_brevSessionToken": tokenA
+        ])
+        let memRespData = try #require(await broker.handleJSONRPCData(memReq, client: client))
+        let memRespStr = String(decoding: memRespData, as: UTF8.self)
+        #expect(!memRespStr.contains("Secret user preference"))
+    }
+
+    @Test("LocalMCPBroker fails closed if a session scope token is revoked while an approval prompt is pending")
+    @MainActor
+    func localMCPBrokerRevokingSessionTokenMidApprovalFailsClosed() async throws {
+        let slowBackend = SlowDraftSaveBackend(
+            account: BrevAccount(id: "acct-a", displayName: "Account A", emailAddress: "a@example.org")
+        )
+        let approvalCoordinator = MCPApprovalCoordinator()
+        let broker = LocalMCPBroker(
+            backendsProvider: { [slowBackend] },
+            settingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-a"]
+                )
+            },
+            approvalCoordinator: approvalCoordinator
+        )
+        let tokenA = broker.registerSessionScope(allowedAccountIDs: ["acct-a"])
+        let client = MCPClientContext(processName: "brev-mcp", pid: 99)
+        let draftReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": [
+                "name": "create_draft",
+                "arguments": [
+                    "account_id": "acct-a",
+                    "to": ["recipient@example.org"],
+                    "subject": "Revoked Mid-Approval",
+                    "body_text": "Should never be saved."
+                ]
+            ],
+            "_brevSessionToken": tokenA
+        ])
+
+        let callTask = Task {
+            await broker.handleJSONRPCData(draftReq, client: client)
+        }
+        // Wait until the approval prompt is awaiting user decision.
+        for _ in 0 ..< 40 {
+            if approvalCoordinator.activeRequest != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(approvalCoordinator.activeRequest != nil)
+
+        // Revoke ONLY the session scope token while global AgentAccessSettings still keeps acct-a enabled.
+        broker.revokeSessionScope(token: tokenA)
+        approvalCoordinator.approveActiveRequest()
+
+        let responseData = try #require(await callTask.value)
+        let responseText = String(decoding: responseData, as: UTF8.self)
+        #expect(responseText.contains("-32001"))
+        #expect(responseText.contains("disabled before execution"))
+        #expect(await slowBackend.saveCount == 0)
+    }
 }
 
 private actor FailingSecondRoundAIBackend: AIBackend {
@@ -1278,6 +1598,38 @@ private actor BlockingCancelAIBackend: AIBackend {
                 task.cancel()
             }
         }
+    }
+}
+
+private actor RecordingExternalSessionAIBackend: AIBackend {
+    nonisolated let identifier = "external-acp-test"
+    nonisolated let displayName = "Test ACP"
+    nonisolated let transparencyLabel = "Via local agent: Test ACP"
+    nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling, .externalAgentSession]
+
+    private(set) var recordedRequests: [AIAgentTurnRequest] = []
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        AIResponse(text: "Done")
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
+
+    nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                await self.record(request)
+                continuation.yield(.textDelta("OK"))
+                continuation.yield(.completed(usage: nil))
+                continuation.finish()
+            }
+        }
+    }
+
+    private func record(_ request: AIAgentTurnRequest) {
+        recordedRequests.append(request)
     }
 }
 
