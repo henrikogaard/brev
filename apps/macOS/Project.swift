@@ -27,6 +27,7 @@ let project = Project(
     organizationName: "Brev",
     options: .options(defaultKnownRegions: ["en", "Base", "nb"]),
     packages: [
+        .package(path: "../../packages/BrevAI"),
         .package(path: "../../packages/BrevBackend"),
         .package(path: "../../packages/BrevCalendar"),
         .package(path: "../../packages/BrevGmail"),
@@ -104,6 +105,7 @@ let project = Project(
                 )
             ],
             dependencies: [
+                .package(product: "BrevAI", type: .runtime),
                 .package(product: "BrevBackend", type: .runtime),
                 .package(product: "BrevCalendar", type: .runtime),
                 .package(product: "BrevGmail", type: .runtime),
