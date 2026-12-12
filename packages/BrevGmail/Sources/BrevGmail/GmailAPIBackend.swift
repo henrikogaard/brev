@@ -4860,7 +4860,10 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
 
     /// Returns locally indexed attachment texts for one Gmail message without network calls.
     public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
-        await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return []
+        }
+        return await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
     }
 
     /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`.
@@ -4869,7 +4872,10 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
-        await localSearchIndex?.searchIndexedAttachments(
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return []
+        }
+        return await localSearchIndex?.searchIndexedAttachments(
             accountID: account.id,
             query: query,
             excludedFolderIDs: excludedFolderIDs,

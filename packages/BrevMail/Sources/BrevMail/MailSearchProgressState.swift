@@ -145,46 +145,104 @@ enum MailSearchExecution {
             return headers
         }
         let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shouldApplyOfflineHybrid = trimmedText.count >= 2
+        let shouldApplyOfflineHybrid = trimmedText.count >= 2 && query.execution != .serverOnly
         let progressiveTracker = ProgressiveHybridSearchTracker()
         // Decorate cached updates with offline hybrid semantic recall (M14) and
         // attachment-content match names so the "Found in <name>" badge reaches the list (ADR-0078 §5).
         let decorated: MailSearchProgressHandler = { update in
-            guard update.coverage == .cached else {
-                if update.coverage == .server {
-                    await progressiveTracker.markSawServerUpdate()
+            switch update.coverage {
+            case .server:
+                await progressiveTracker.recordServerPage(update)
+                if !shouldApplyOfflineHybrid || !update.isComplete {
+                    await onUpdate(update)
+                    return
                 }
-                await onUpdate(update)
+                // Defer `isComplete: true` until post-search hybrid fusion runs against `rawFinal`
+                // so `MailSearchProgressState` does not freeze before final coverage is known.
+                if !update.headers.isEmpty || update.replacesResults {
+                    await onUpdate(MailSearchUpdate(
+                        headers: update.headers,
+                        coverage: .server,
+                        replacesResults: update.replacesResults,
+                        isComplete: false,
+                        attachmentMatchNames: update.attachmentMatchNames
+                    ))
+                }
                 return
-            }
-            var effectiveHeaders = update.headers
-            if shouldApplyOfflineHybrid, update.isComplete || !update.headers.isEmpty {
-                effectiveHeaders = await augmentCachedResultsWithSemanticSearch(
+
+            case .unverified:
+                await progressiveTracker.markSawUnverifiedUpdate()
+                if !shouldApplyOfflineHybrid || !update.isComplete {
+                    await onUpdate(update)
+                    return
+                }
+                if !update.headers.isEmpty || update.replacesResults {
+                    await onUpdate(MailSearchUpdate(
+                        headers: update.headers,
+                        coverage: .unverified,
+                        replacesResults: update.replacesResults,
+                        isComplete: false,
+                        attachmentMatchNames: update.attachmentMatchNames
+                    ))
+                }
+                return
+
+            case .cached:
+                let accumulatedCached = await progressiveTracker.recordCachedPage(update)
+                if !shouldApplyOfflineHybrid {
+                    guard !update.headers.isEmpty else {
+                        await onUpdate(update)
+                        return
+                    }
+                    let names = await backend.matchedAttachmentNames(
+                        matching: query,
+                        account: backend.account,
+                        messageIDs: update.headers.map(\.id)
+                    )
+                    await onUpdate(MailSearchUpdate(
+                        headers: update.headers,
+                        coverage: .cached,
+                        replacesResults: update.replacesResults,
+                        isComplete: update.isComplete,
+                        attachmentMatchNames: names
+                    ))
+                    return
+                }
+                // Hold back `isComplete: true` so final fusion always runs once against the
+                // authoritative `rawFinal` result rather than an empty completion sentinel page.
+                guard !update.isComplete else { return }
+                guard !accumulatedCached.isEmpty else {
+                    if update.replacesResults {
+                        await onUpdate(MailSearchUpdate(
+                            headers: [],
+                            coverage: .cached,
+                            replacesResults: true,
+                            isComplete: false
+                        ))
+                    }
+                    return
+                }
+                let effectiveHeaders = await augmentCachedResultsWithSemanticSearch(
                     query: query,
                     trimmedText: trimmedText,
-                    lexicalHeaders: update.headers,
+                    lexicalHeaders: accumulatedCached,
                     backend: backend,
                     sourceID: sourceID,
                     semanticIndex: semanticIndex
                 )
-                await progressiveTracker.recordCached(effectiveHeaders)
+                let names = await backend.matchedAttachmentNames(
+                    matching: query,
+                    account: backend.account,
+                    messageIDs: effectiveHeaders.map(\.id)
+                )
+                await onUpdate(MailSearchUpdate(
+                    headers: effectiveHeaders,
+                    coverage: .cached,
+                    replacesResults: true,
+                    isComplete: false,
+                    attachmentMatchNames: names
+                ))
             }
-            guard !effectiveHeaders.isEmpty else {
-                await onUpdate(update)
-                return
-            }
-            let names = await backend.matchedAttachmentNames(
-                matching: query,
-                account: backend.account,
-                messageIDs: effectiveHeaders.map(\.id)
-            )
-            await onUpdate(MailSearchUpdate(
-                headers: effectiveHeaders,
-                coverage: update.coverage,
-                replacesResults: update.replacesResults,
-                isComplete: update.isComplete,
-                attachmentMatchNames: names
-            ))
         }
         if let progressive = backend.extensionService(ProgressiveMailSearching.self) {
             let rawFinal = try await progressive.searchWithProgress(query, sourceID: sourceID, onUpdate: decorated)
@@ -193,35 +251,8 @@ enum MailSearchExecution {
                 return rawFinal
             }
             let sawServer = await progressiveTracker.sawServerUpdate
-            if !sawServer {
-                if let augmentedCached = await progressiveTracker.latestAugmentedCached {
-                    return augmentedCached
-                }
-                let augmented = await augmentCachedResultsWithSemanticSearch(
-                    query: query,
-                    trimmedText: trimmedText,
-                    lexicalHeaders: rawFinal,
-                    backend: backend,
-                    sourceID: sourceID,
-                    semanticIndex: semanticIndex
-                )
-                if augmented.map(\.id) != rawFinal.map(\.id) {
-                    let names = await backend.matchedAttachmentNames(
-                        matching: query,
-                        account: backend.account,
-                        messageIDs: augmented.map(\.id)
-                    )
-                    await onUpdate(MailSearchUpdate(
-                        headers: augmented,
-                        coverage: .cached,
-                        replacesResults: true,
-                        isComplete: true,
-                        attachmentMatchNames: names
-                    ))
-                }
-                return augmented
-            }
-            let fusedServer = await augmentCachedResultsWithSemanticSearch(
+            let sawUnverified = await progressiveTracker.sawUnverifiedUpdate
+            let fused = await augmentCachedResultsWithSemanticSearch(
                 query: query,
                 trimmedText: trimmedText,
                 lexicalHeaders: rawFinal,
@@ -229,21 +260,58 @@ enum MailSearchExecution {
                 sourceID: sourceID,
                 semanticIndex: semanticIndex
             )
-            if fusedServer.map(\.id) != rawFinal.map(\.id) {
-                let names = await backend.matchedAttachmentNames(
-                    matching: query,
-                    account: backend.account,
-                    messageIDs: fusedServer.map(\.id)
-                )
+            if !sawServer {
+                let finalCoverage: MailSearchCoverage = sawUnverified ? .unverified : .cached
+                let names: [MessageHeader.ID: String] = if finalCoverage == .cached, !fused.isEmpty {
+                    await backend.matchedAttachmentNames(
+                        matching: query,
+                        account: backend.account,
+                        messageIDs: fused.map(\.id)
+                    )
+                } else {
+                    [:]
+                }
                 await onUpdate(MailSearchUpdate(
-                    headers: fusedServer,
-                    coverage: .server,
+                    headers: fused,
+                    coverage: finalCoverage,
                     replacesResults: true,
                     isComplete: true,
                     attachmentMatchNames: names
                 ))
+                return fused
             }
-            return fusedServer
+            let serverIDs = Set(rawFinal.map(\.id))
+            let addedCachedSemanticHits = fused.contains { !serverIDs.contains($0.id) }
+            if !addedCachedSemanticHits {
+                let missingFromProgress = await progressiveTracker.serverHeadersMissingFromProgress(in: rawFinal)
+                await onUpdate(MailSearchUpdate(
+                    headers: missingFromProgress,
+                    coverage: .server,
+                    replacesResults: false,
+                    isComplete: true
+                ))
+                return fused
+            }
+            // Cached semantic recall added local-only hits not returned by the server:
+            // never mislabel the combined set as pure `.server` coverage.
+            let finalCoverage: MailSearchCoverage = rawFinal.isEmpty ? .cached : .unverified
+            let names: [MessageHeader.ID: String] = if !fused.isEmpty {
+                await backend.matchedAttachmentNames(
+                    matching: query,
+                    account: backend.account,
+                    messageIDs: fused.map(\.id)
+                )
+            } else {
+                [:]
+            }
+            await onUpdate(MailSearchUpdate(
+                headers: fused,
+                coverage: finalCoverage,
+                replacesResults: true,
+                isComplete: true,
+                attachmentMatchNames: names
+            ))
+            return fused
         }
         let rawResults: [MessageHeader]
         if let sourceID {
@@ -297,10 +365,15 @@ enum MailSearchExecution {
         semanticIndex: LocalSemanticSearchIndex
     ) async -> [MessageHeader] {
         let folders: [Folder]
-        if let sourceID {
-            folders = await (try? backend.folders(in: sourceID)) ?? []
-        } else {
-            folders = await (try? backend.folders()) ?? []
+        do {
+            if let sourceID {
+                folders = try await backend.folders(in: sourceID)
+            } else {
+                folders = try await backend.folders()
+            }
+        } catch {
+            // Fail closed: without authoritative folder roles, do not pull extra cached candidates.
+            return lexicalHeaders
         }
         let trashSpamFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
         let explicitTargetScope = query.folderScope
@@ -309,17 +382,22 @@ enum MailSearchExecution {
 
         var excludedMessageIDs: Set<MessageHeader.ID> = []
         if !excludedFolderIDs.isEmpty {
-            for folderID in excludedFolderIDs {
-                let trashQuery = SearchQuery(text: "", folderID: folderID, execution: .cacheOnly)
-                let trashHeaders: [MessageHeader]
-                if let sourceID {
-                    trashHeaders = await (try? backend.search(trashQuery, sourceID: sourceID)) ?? []
-                } else {
-                    trashHeaders = await (try? backend.search(trashQuery)) ?? []
+            do {
+                for folderID in excludedFolderIDs {
+                    let trashQuery = SearchQuery(text: "", folderID: folderID, execution: .cacheOnly)
+                    let trashHeaders: [MessageHeader]
+                    if let sourceID {
+                        trashHeaders = try await backend.search(trashQuery, sourceID: sourceID)
+                    } else {
+                        trashHeaders = try await backend.search(trashQuery)
+                    }
+                    for header in trashHeaders {
+                        excludedMessageIDs.insert(header.id)
+                    }
                 }
-                for header in trashHeaders {
-                    excludedMessageIDs.insert(header.id)
-                }
+            } catch {
+                // Fail closed: if Trash/Spam membership cannot be enumerated, do not pull extra cached candidates.
+                return lexicalHeaders
             }
         }
 
@@ -405,14 +483,38 @@ enum MailSearchExecution {
 
 private actor ProgressiveHybridSearchTracker {
     private(set) var sawServerUpdate = false
-    private(set) var latestAugmentedCached: [MessageHeader]?
+    private(set) var sawUnverifiedUpdate = false
+    private var accumulatedCached: [MessageHeader] = []
+    private var seenCachedIDs = Set<MessageHeader.ID>()
+    private var seenServerIDs = Set<MessageHeader.ID>()
 
-    func markSawServerUpdate() {
-        sawServerUpdate = true
+    func markSawUnverifiedUpdate() {
+        sawUnverifiedUpdate = true
     }
 
-    func recordCached(_ headers: [MessageHeader]) {
-        latestAugmentedCached = headers
+    func recordCachedPage(_ update: MailSearchUpdate) -> [MessageHeader] {
+        if update.replacesResults {
+            accumulatedCached = []
+            seenCachedIDs = []
+        }
+        for header in update.headers where seenCachedIDs.insert(header.id).inserted {
+            accumulatedCached.append(header)
+        }
+        return accumulatedCached
+    }
+
+    func recordServerPage(_ update: MailSearchUpdate) {
+        sawServerUpdate = true
+        if update.replacesResults {
+            seenServerIDs = []
+        }
+        for header in update.headers {
+            seenServerIDs.insert(header.id)
+        }
+    }
+
+    func serverHeadersMissingFromProgress(in finalHeaders: [MessageHeader]) -> [MessageHeader] {
+        finalHeaders.filter { !seenServerIDs.contains($0.id) }
     }
 }
 

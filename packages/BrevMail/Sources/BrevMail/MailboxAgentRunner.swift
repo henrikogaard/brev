@@ -695,10 +695,11 @@ public final class MailboxAgentRunner {
                     limit: min(max(1, args["limit"] as? Int ?? 15), 50)
                 )
                 let result = try await toolRuntime.searchMessages(accountID: accountID, filter: filter, scope: scope)
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
                 for summary in result.messages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
@@ -743,7 +744,7 @@ public final class MailboxAgentRunner {
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(payload)))
 
             case "read_attachment_text":
-                readUntrustedContentInTurn = true
+                readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
                 let explicitMessageID = args["message_id"] as? String
                 let query = args["query"] as? String
@@ -757,12 +758,25 @@ public final class MailboxAgentRunner {
                     limit: limit,
                     scope: scope
                 )
-                let parentSummaries = await toolRuntime.cachedHeaderSummaries(
+                let parentSummaries = try await toolRuntime.cachedHeaderSummaries(
                     accountID: accountID,
                     messageIDs: Set(excerpts.map(\.messageID)),
                     scope: scope
                 )
-                for item in excerpts {
+                let hasNarrowScope = activeContext.restrictedFolderID != nil || activeContext.restrictedSenderEmail != nil
+                let scopedExcerpts: [MailboxToolAttachmentTextExcerpt] = if hasNarrowScope {
+                    excerpts.filter { item in
+                        guard let parent = parentSummaries[item.messageID] else { return false }
+                        return Self.messageSummaryMatchesScope(parent, activeContext: activeContext)
+                    }
+                } else {
+                    excerpts
+                }
+                if hasNarrowScope, messageID != nil, !excerpts.isEmpty, scopedExcerpts.isEmpty {
+                    throw MailboxToolError.scopeNotPermitted("Requested attachment is outside the active chat scope.")
+                }
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
+                for item in scopedExcerpts {
                     guard let parent = parentSummaries[item.messageID] else { continue }
                     let attributedSummary = MailboxToolMessageSummary(
                         id: parent.id,
@@ -770,7 +784,7 @@ public final class MailboxAgentRunner {
                         folderID: parent.folderID,
                         from: parent.from,
                         to: parent.to,
-                        subject: "\(parent.subject) — \(item.filename)",
+                        subject: parent.subject,
                         snippet: String(item.excerpt.prefix(180)),
                         date: parent.date,
                         isRead: parent.isRead,
@@ -779,12 +793,13 @@ public final class MailboxAgentRunner {
                     )
                     recordCitation(
                         from: attributedSummary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
+                        attachmentFilename: item.filename,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
                 }
-                let formatted = excerpts.map { item in
+                let formatted = scopedExcerpts.map { item in
                     let truncationNote = item.truncated ? " [truncated]" : ""
                     return "[\(item.messageID)] Attachment: \(item.filename)\(truncationNote)\n\(item.excerpt)"
                 }.joined(separator: "\n---\n")
@@ -820,10 +835,11 @@ public final class MailboxAgentRunner {
                     olderThanDays: olderThanDays,
                     scope: scope
                 )
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
                 for summary in preview.sampleMessages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
@@ -1205,6 +1221,22 @@ public final class MailboxAgentRunner {
         return true
     }
 
+    private static func messageSummaryMatchesScope(
+        _ summary: MailboxToolMessageSummary,
+        activeContext: MailboxAgentActiveContext
+    ) -> Bool {
+        if let restrictedFolder = activeContext.restrictedFolderID, summary.folderID != restrictedFolder {
+            return false
+        }
+        if let restrictedSender = activeContext.restrictedSenderEmail {
+            let participants = ([summary.from] + summary.to).map { $0.lowercased() }
+            if !participants.contains(where: { $0.contains(restrictedSender) }) {
+                return false
+            }
+        }
+        return true
+    }
+
     private static func validateMessageDetailScope(
         _ detail: MailboxToolMessageDetail,
         activeContext: MailboxAgentActiveContext
@@ -1377,19 +1409,66 @@ public final class MailboxAgentRunner {
         return id
     }
 
+    private func resolvedSourceID(
+        for accountID: String,
+        activeContext: MailboxAgentActiveContext,
+        scope: MailboxToolCallerScope
+    ) async -> MailSourceID {
+        if let activeSource = activeContext.sourceID, activeSource.accountID == accountID {
+            return activeSource
+        }
+        if let resolved = await toolRuntime.resolvedSourceID(accountID: accountID, scope: scope) {
+            return resolved
+        }
+        return MailSourceID(accountID: accountID, mailboxID: accountID)
+    }
+
     private func recordCitation(
         from summary: MailboxToolMessageSummary,
         sourceID: MailSourceID?,
+        attachmentFilename: String? = nil,
         into map: inout [String: MailboxChatCitation],
         order: inout [String]
     ) {
-        guard map[summary.id] == nil else { return }
+        let trimmedAttachment = attachmentFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedAttachment = (trimmedAttachment?.isEmpty == false) ? trimmedAttachment : nil
+        let effectiveSubject: String = if let normalizedAttachment,
+                                          !summary.subject.contains(normalizedAttachment) {
+            "\(summary.subject) — \(normalizedAttachment)"
+        } else {
+            summary.subject
+        }
+        if let existing = map[summary.id] {
+            let needsAttachment = normalizedAttachment.map { !existing.subject.contains($0) } ?? false
+            let needsSource = existing.sourceID == nil && sourceID != nil
+            guard needsAttachment || needsSource else { return }
+            let upgradedSubject = if let normalizedAttachment, needsAttachment {
+                "\(existing.subject) — \(normalizedAttachment)"
+            } else {
+                existing.subject
+            }
+            let upgradedSnippet = (needsAttachment && !summary.snippet.isEmpty) ? summary.snippet : existing.snippet
+            map[summary.id] = MailboxChatCitation(
+                id: existing.id,
+                folderID: existing.folderID,
+                sourceID: existing.sourceID ?? sourceID,
+                subject: upgradedSubject,
+                date: existing.date,
+                senderName: existing.senderName,
+                senderEmail: existing.senderEmail,
+                snippet: upgradedSnippet,
+                isRead: existing.isRead,
+                isFlagged: existing.isFlagged,
+                isAnswered: existing.isAnswered
+            )
+            return
+        }
         order.append(summary.id)
         map[summary.id] = MailboxChatCitation(
             id: summary.id,
             folderID: summary.folderID,
             sourceID: sourceID,
-            subject: summary.subject,
+            subject: effectiveSubject,
             date: summary.date,
             senderName: nil,
             senderEmail: summary.from,
@@ -1554,10 +1633,15 @@ public final class MailboxAgentRunner {
                 }
             }
             if !matchedMessages.isEmpty {
+                let citationSourceID = await resolvedSourceID(
+                    for: accountID,
+                    activeContext: activeContext,
+                    scope: scope
+                )
                 for summary in matchedMessages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )

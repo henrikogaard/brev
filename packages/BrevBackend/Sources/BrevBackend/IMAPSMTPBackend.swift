@@ -700,7 +700,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String] {
-        await localSearchIndex?.matchedAttachmentNames(
+        if let attachmentIndexConsent, !attachmentIndexConsent.isEnabled(accountID: account.id) {
+            return [:]
+        }
+        return await localSearchIndex?.matchedAttachmentNames(
             matching: query, account: account, messageIDs: messageIDs
         ) ?? [:]
     }
@@ -6669,7 +6672,10 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
     }
 
     public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
-        await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return []
+        }
+        return await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
     }
 
     public func searchIndexedAttachments(
@@ -6677,7 +6683,10 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
-        await localSearchIndex?.searchIndexedAttachments(
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return []
+        }
+        return await localSearchIndex?.searchIndexedAttachments(
             accountID: account.id,
             query: query,
             excludedFolderIDs: excludedFolderIDs,

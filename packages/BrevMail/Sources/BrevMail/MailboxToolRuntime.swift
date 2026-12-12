@@ -704,7 +704,7 @@ public final class MailboxToolRuntime {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let folders = try await backend.folders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
-        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
 
         if let targetID = trimmedMessageID, excludedIDs.contains(targetID) {
             throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
@@ -843,21 +843,34 @@ public final class MailboxToolRuntime {
         accountID: String,
         messageIDs: Set<String>,
         scope: MailboxToolCallerScope
-    ) async -> [String: MailboxToolMessageSummary] {
-        guard !messageIDs.isEmpty,
-              let backend = try? resolveBackend(accountID: accountID, scope: scope),
-              let folders = try? await backend.folders()
-        else { return [:] }
+    ) async throws -> [String: MailboxToolMessageSummary] {
+        guard !messageIDs.isEmpty else { return [:] }
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
-        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
-        guard let found = try? await Self.findHeaders(
+        let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
+        let found = try await Self.findHeaders(
             messageIDs: messageIDs,
             in: backend,
             folders: folders,
             excludedFolderIDs: excludedFolderIDs,
             excludedMessageIDs: excludedIDs
-        ) else { return [:] }
+        )
         return found.mapValues(Self.makeSummary(from:))
+    }
+
+    /// Resolves the canonical `MailSourceID` for `accountID` under `scope` without hitting the network.
+    public func resolvedSourceID(
+        accountID: String,
+        scope: MailboxToolCallerScope
+    ) async -> MailSourceID? {
+        guard let backend = try? resolveBackend(accountID: accountID, scope: scope) else {
+            return nil
+        }
+        if let mailbox = try? await backend.currentMailbox() {
+            return backend.sourceID(for: mailbox)
+        }
+        return MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
     }
 
     /// Reads one cached message body as sanitized, OTP-redacted plain text without hitting the network.
