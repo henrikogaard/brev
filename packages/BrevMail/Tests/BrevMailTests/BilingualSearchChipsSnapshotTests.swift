@@ -51,17 +51,20 @@ struct BilingualSearchChipsSnapshotTests {
                 text: .constant(""),
                 prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS, searchesInbox: true)
             )
-            MessageListSearchField(
-                text: .constant("from Maya last week"),
-                prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS)
-            )
-            .frame(width: 280)
-            MailSearchOptionsBar(
-                execution: .constant(.cacheOnly),
-                availableExecutions: [.cacheOnly],
-                isUnifiedInbox: true
-            )
-            .frame(width: 280)
+            VStack(spacing: BrevSpacing.xxs) {
+                MessageListSearchField(
+                    text: .constant("from Maya last week"),
+                    prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS, searchesInbox: true)
+                )
+                .padding(.horizontal, BrevSpacing.md)
+                MailSearchOptionsBar(
+                    execution: .constant(.cacheThenServer),
+                    availableExecutions: [.cacheOnly, .cacheThenServer, .serverOnly],
+                    isUnifiedInbox: true,
+                    resultCount: 1
+                )
+            }
+            .frame(width: 360)
             HStack(spacing: 6) {
                 NaturalLanguageSearchChipStrip(chips: englishPlan.chips, onRemove: { _ in })
             }

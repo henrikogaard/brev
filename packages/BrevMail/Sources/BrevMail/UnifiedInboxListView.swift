@@ -1583,7 +1583,9 @@ struct UnifiedInboxListView: View {
                 availableExecutions: availableSearchExecutions,
                 folderScope: isCrossAccountFolderSearch ? crossAccountFolderScopeSelection : nil,
                 fieldScope: isCrossAccountFolderSearch ? $navigation.searchFieldScope : nil,
-                isUnifiedInbox: navigation.isUnifiedInboxSelected
+                isUnifiedInbox: navigation.isUnifiedInboxSelected,
+                resultCount: resultCount,
+                isSearching: searchProgress.isSearching || isLoading
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {
@@ -1599,10 +1601,6 @@ struct UnifiedInboxListView: View {
                 .scrollIndicators(.hidden)
                 .padding(.horizontal, BrevSpacing.md)
             }
-            MailSearchResultCountRow(
-                resultCount: resultCount,
-                isSearching: searchProgress.isSearching || isLoading
-            )
         }
     }
 
@@ -1860,6 +1858,10 @@ struct UnifiedInboxListView: View {
                     isInSelectionMode: isInSelectionMode,
                     onSelect: {
                         if !isInSelectionMode {
+                            if child.folder.role == .drafts,
+                               composeActions.openDraft(child.header, sourceID: child.sourceID) {
+                                return
+                            }
                             selectMessage(child)
                         } else {
                             toggleSelection(for: child)
@@ -1872,6 +1874,13 @@ struct UnifiedInboxListView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .messageListThemedRowBackground()
+                #if os(macOS)
+                    .contextMenu { messageContextMenu(for: child) }
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        guard !isInSelectionMode, child.folder.role != .drafts else { return }
+                        openInNewWindow(child)
+                    })
+                #endif
             }
         }
     }
@@ -2011,49 +2020,7 @@ struct UnifiedInboxListView: View {
                     leadingSwipeButton(action, for: item)
                 }
             }
-            .contextMenu {
-                MessageRowContextMenu(
-                    item: item,
-                    presentation: { contextMenuPresentation(for: $0) },
-                    actionButton: { presentation, item in
-                        messageContextMenuButton(presentation, for: item)
-                    },
-                    pluginItems: { pluginMessageContextMenuItems },
-                    categoryMenu: {
-                        let messageID = SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
-                        let currentCategory = InboxClassificationPolicy.classification(
-                            for: item.header,
-                            sourceID: item.sourceID,
-                            overrideStore: inboxCategoryOverrideStore
-                        ).category
-                        return Menu {
-                            ForEach(InboxCategory.assignableCases) { category in
-                                Button {
-                                    inboxCategoryOverrideStore.set(category, for: messageID)
-                                    inboxCategoryOverrideRevision += 1
-                                } label: {
-                                    Label(
-                                        category.title,
-                                        systemImage: currentCategory == category ? "checkmark" : category.symbolName
-                                    )
-                                }
-                            }
-                            Divider()
-                            Button {
-                                inboxCategoryOverrideStore.clear(messageID)
-                                inboxCategoryOverrideRevision += 1
-                            } label: {
-                                Label(
-                                    String(localized: "Use automatic category", bundle: .module),
-                                    systemImage: "wand.and.stars"
-                                )
-                            }
-                        } label: {
-                            Label(String(localized: "Category", bundle: .module), systemImage: "tray.2")
-                        }
-                    }
-                )
-            }
+            .contextMenu { messageContextMenu(for: item) }
             .onAppear {
                 triageViewportTracker.rowAppeared(
                     item.id,
@@ -2071,6 +2038,50 @@ struct UnifiedInboxListView: View {
                     onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
                 )
             }
+    }
+
+    private func messageContextMenu(for item: UnifiedInboxItem) -> some View {
+        MessageRowContextMenu(
+            item: item,
+            presentation: { contextMenuPresentation(for: $0) },
+            actionButton: { presentation, item in
+                messageContextMenuButton(presentation, for: item)
+            },
+            pluginItems: { pluginMessageContextMenuItems },
+            categoryMenu: {
+                let messageID = SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
+                let currentCategory = InboxClassificationPolicy.classification(
+                    for: item.header,
+                    sourceID: item.sourceID,
+                    overrideStore: inboxCategoryOverrideStore
+                ).category
+                return Menu {
+                    ForEach(InboxCategory.assignableCases) { category in
+                        Button {
+                            inboxCategoryOverrideStore.set(category, for: messageID)
+                            inboxCategoryOverrideRevision += 1
+                        } label: {
+                            Label(
+                                category.title,
+                                systemImage: currentCategory == category ? "checkmark" : category.symbolName
+                            )
+                        }
+                    }
+                    Divider()
+                    Button {
+                        inboxCategoryOverrideStore.clear(messageID)
+                        inboxCategoryOverrideRevision += 1
+                    } label: {
+                        Label(
+                            String(localized: "Use automatic category", bundle: .module),
+                            systemImage: "wand.and.stars"
+                        )
+                    }
+                } label: {
+                    Label(String(localized: "Category", bundle: .module), systemImage: "tray.2")
+                }
+            }
+        )
     }
 
     /// Resolves the row's context-menu inventory. The phone uses the shorter layout; the

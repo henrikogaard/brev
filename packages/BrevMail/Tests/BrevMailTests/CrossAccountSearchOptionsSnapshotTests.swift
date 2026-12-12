@@ -39,7 +39,8 @@ struct CrossAccountSearchOptionsSnapshotTests {
                 execution: .constant(.cacheThenServer),
                 availableExecutions: [.cacheOnly, .cacheThenServer, .serverOnly],
                 folderScope: .constant(true),
-                fieldScope: .constant(.from)
+                fieldScope: .constant(.from),
+                resultCount: 28
             )
             ScrollView(.horizontal) {
                 HStack(spacing: BrevSpacing.xs) {

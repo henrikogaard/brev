@@ -24,17 +24,25 @@ struct MailSearchOptionsBar: View {
     var folderScope: Binding<Bool>?
     var fieldScope: Binding<SearchScope>?
     var isUnifiedInbox = false
+    var resultCount: Int?
+    var isSearching = false
 
     var body: some View {
         controls
-            .brevFont(.subheadline).fontWeight(.regular)
-            .labelStyle(.titleAndIcon)
-            .foregroundStyle(theme.textSecondary.color)
-            .padding(.horizontal, BrevSpacing.md)
-            .padding(.vertical, BrevSpacing.xs)
+        #if os(macOS)
+        .brevFont(.body)
+        #else
+        .brevFont(.subheadline).fontWeight(.regular)
+        #endif
+        .labelStyle(.titleAndIcon)
+        .foregroundStyle(theme.textSecondary.color)
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.xs)
+        #if os(iOS)
             .overlay(alignment: .bottom) {
                 Rectangle().fill(BrevSeparator.color(for: theme)).frame(height: 0.5)
             }
+        #endif
     }
 
     @ViewBuilder
@@ -44,10 +52,19 @@ struct MailSearchOptionsBar: View {
         } else {
             #if os(macOS)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: BrevSpacing.xs) {
-                    mailboxScope.fixedSize()
+                HStack(spacing: BrevSpacing.sm) {
+                    mailboxScope
+                    resultSummary
                     Spacer(minLength: 0)
-                    filters.fixedSize()
+                    filters
+                }
+                if let folderScope {
+                    HStack(spacing: BrevSpacing.sm) {
+                        scopeMenu(folderScope)
+                        resultSummary
+                        Spacer(minLength: 0)
+                        filters
+                    }
                 }
                 stackedControls
             }
@@ -64,7 +81,15 @@ struct MailSearchOptionsBar: View {
     private var stackedControls: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             mailboxScope
+            #if os(macOS)
+            HStack(spacing: BrevSpacing.sm) {
+                resultSummary
+                Spacer(minLength: 0)
+                filters
+            }
+            #else
             filters
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -81,25 +106,45 @@ struct MailSearchOptionsBar: View {
             .labelsHidden()
             .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
             #else
-            Menu {
-                Picker(String(localized: "Search folder scope", bundle: .module), selection: folderScope) {
-                    Text("This folder", bundle: .module).tag(false)
-                    Text("All mailboxes", bundle: .module).tag(true)
-                }
-            } label: {
-                Label(folderScope.wrappedValue
-                    ? String(localized: "All mailboxes", bundle: .module)
-                    : String(localized: "This folder", bundle: .module), systemImage: "tray")
-                    .searchOptionsTouchTarget()
-            }
-            .menuStyle(.borderlessButton)
-            .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
+            scopeMenu(folderScope)
             #endif
         } else {
-            Label(isUnifiedInbox
+            let title = isUnifiedInbox
                 ? String(localized: "All Inboxes", bundle: .module)
-                : String(localized: "All mailboxes", bundle: .module), systemImage: "tray.2")
-                .searchOptionsTouchTarget()
+                : String(localized: "All mailboxes", bundle: .module)
+            #if os(macOS)
+            Text(title)
+                .foregroundStyle(theme.textPrimary.color)
+            #else
+            Label(title, systemImage: "tray.2").searchOptionsTouchTarget()
+            #endif
+        }
+    }
+
+    private func scopeMenu(_ scope: Binding<Bool>) -> some View {
+        Menu {
+            Picker(String(localized: "Search folder scope", bundle: .module), selection: scope) {
+                Text("This folder", bundle: .module).tag(false)
+                Text("All mailboxes", bundle: .module).tag(true)
+            }
+        } label: {
+            let title = scope.wrappedValue
+                ? String(localized: "All mailboxes", bundle: .module)
+                : String(localized: "This folder", bundle: .module)
+            #if os(macOS)
+            Text(title)
+            #else
+            Label(title, systemImage: "tray").searchOptionsTouchTarget()
+            #endif
+        }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel(String(localized: "Search folder scope", bundle: .module))
+    }
+
+    @ViewBuilder
+    private var resultSummary: some View {
+        if let resultCount {
+            MailSearchResultCountRow(resultCount: resultCount, isSearching: isSearching)
         }
     }
 
@@ -119,10 +164,27 @@ struct MailSearchOptionsBar: View {
                 }
             }
         } label: {
+            #if os(macOS)
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .accessibilityHidden(true)
+                Text(filterTitle)
+            }
+            .brevFont(.body)
+            .padding(.vertical, BrevSpacing.xxs)
+            .brevChip(selected: execution != .cacheThenServer || (fieldScope?.wrappedValue ?? .all) != .all)
+            #else
             Label(filterTitle, systemImage: "line.3.horizontal.decrease.circle")
                 .searchOptionsTouchTarget()
+            #endif
         }
+        #if os(macOS)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        #else
         .menuStyle(.borderlessButton)
+        #endif
         .accessibilityLabel(String(localized: "Search filters", bundle: .module))
         .accessibilityValue(execution.messageListTitle)
     }
@@ -135,10 +197,7 @@ struct MailSearchOptionsBar: View {
     }
 }
 
-/// Compact search hit-count line displayed beneath the macOS search options bar.
-///
-/// The in-pane search field directly above already displays the query and clear
-/// control, so this strip reports only live search progress and the hit tally.
+/// Live progress and hit count alongside the scope, including partial results.
 struct MailSearchResultCountRow: View {
     @Environment(\.brevTheme) private var theme
     let resultCount: Int
@@ -149,22 +208,13 @@ struct MailSearchResultCountRow: View {
             if isSearching {
                 ProgressView()
                     .controlSize(.mini)
-                if resultCount > 0 {
-                    Text(Self.label(for: resultCount))
-                        .brevFont(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(theme.textSecondary.color)
-                }
-            } else {
+            }
+            if !isSearching || resultCount > 0 {
                 Text(Self.label(for: resultCount))
-                    .brevFont(.caption)
                     .monospacedDigit()
                     .foregroundStyle(theme.textSecondary.color)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.top, BrevSpacing.xxs)
     }
 
     static func label(for count: Int) -> String {
