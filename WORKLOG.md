@@ -10010,3 +10010,9 @@ buttons, and package-aware localization.
 - Reviewed compact and narrow thread rows from run 48999126269 at 1fa0d89e. The macOS 26 references still used the previous 72 and 84 point heights. The current fixtures require 112 and 100 points.
 - Compared each recorded candidate with its independent failing verification capture after decoding to sRGB. Both matched pixel for pixel and retained a readable preview and persistent disclosure. The unchanged macOS 27 references show the same layout.
 - Only macOS 26 test images changed. The local host runs 27.2.1, so the strict 26 rerun stays with CI.
+
+## 2026-12-12 — Agent — PR #436 search performance check
+
+- Run 49009337296 measured 171.11 ms for one scoped search and 134.70 ms for 20 separate searches. The unchanged local run reversed that result. Warm both paths and alternate which runs first across six measured pairs. Keep the strict median comparison and check every run against all 1,000 expected IDs without duplicates.
+- On macOS 27.2.1 with Xcode 27.2, all 70 BrevSyncEngine tests passed. The final package run measured 13.04 ms scoped and 29.50 ms per folder group. Three concurrent benchmark processes also passed. Strict lint, format and diff checks passed.
+- Updated the benchmark methodology. No production, schema, network or UI changes. App builds and live mail checks were unnecessary for this test change. The hosted runner will exercise the new sampling on the next push.
