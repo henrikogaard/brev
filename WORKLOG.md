@@ -9979,3 +9979,9 @@ buttons, and package-aware localization.
 - Run 48978970481 passed both WebKit replacement cases. The failed refresh test observed only the initial fetch after its fixed settling interval.
 - Keep the backend configured to reject the first page until it receives the second fetch, bounded by the existing test timeout. Preserve the duplicate request, loaded mail and reader checks and require exactly three first-page fetches after recovery.
 - All nine MessageListAppearLoad tests passed with three iterations on the Mac mini with Xcode 27.2 and macOS 27. Focused strict lint, formatting and whitespace checks passed. The full package runs in CI. No app changes.
+
+## 2026-12-12 — Agent — macOS mailbox onboarding
+
+- Replaced the Mac welcome and Add Account entry points with a shared provider picker. Preserved direct account repair, provider availability checks, manual setup and JMAP. Applied the root theme to the sheet and deferred connection actions until details are shown.
+- Mac mini, macOS 27.0 and Xcode 27.2, 73 focused BrevMail tests passed, including light/dark snapshots, recovery, OAuth cancellation and JMAP. Inspected the rendered sheets, checked Norwegian strings, parsed the app entry point, and passed scripts/lint.sh including SwiftFormat.
+- Package-level verification used test coordinators. Full app builds and live provider sign-in were outside this visual check. Review the sheet in the integrated app before release. Broader iPhone and desktop design explorations remain proposals only.

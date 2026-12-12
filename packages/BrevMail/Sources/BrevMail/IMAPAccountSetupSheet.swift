@@ -266,7 +266,7 @@ public struct IMAPAccountSetupSheet: View {
                 #if os(macOS)
                 HStack(alignment: .center, spacing: BrevSpacing.sm) {
                     emailAddressField
-                    findSettingsButton
+                    if showsAccountDetails { findSettingsButton() }
                 }
                 #else
                 emailAddressField
@@ -274,7 +274,7 @@ public struct IMAPAccountSetupSheet: View {
             }
 
             #if os(iOS)
-            findSettingsButton
+            findSettingsButton()
                 .frame(maxWidth: .infinity, alignment: .leading)
             #endif
 
@@ -484,12 +484,12 @@ public struct IMAPAccountSetupSheet: View {
         }
     }
 
-    private var findSettingsButton: some View {
+    private func findSettingsButton(style: BrevButtonStyle = .secondary) -> some View {
         BrevButton(
             verbatim: isDiscovering
                 ? String(localized: "Finding...", bundle: .module)
                 : String(localized: "Find settings", bundle: .module),
-            style: .secondary
+            style: style
         ) {
             discover(asPath: .discovered)
         }
@@ -735,21 +735,17 @@ public struct IMAPAccountSetupSheet: View {
 
     #if os(macOS)
     private var actions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.sm) {
-                cancelButton
-                Spacer()
-                testConnectionButton
+        HStack(spacing: BrevSpacing.sm) {
+            cancelButton
+            Spacer()
+            if !showsAccountDetails {
+                findSettingsButton(style: .primary)
+                    .keyboardShortcut(.defaultAction)
+            } else if !showsOAuthPrimary {
+                if session.canValidateIMAPAccountSetup && isAdvancedSetupExpanded {
+                    testConnectionButton
+                }
                 addAccountButton
-            }
-
-            VStack(spacing: BrevSpacing.sm) {
-                addAccountButton
-                    .frame(maxWidth: .infinity)
-                testConnectionButton
-                    .frame(maxWidth: .infinity)
-                cancelButton
-                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -947,6 +943,9 @@ public struct IMAPAccountSetupSheet: View {
             let providerName = discovery.displayName ?? String(localized: "your provider", bundle: .module)
             return String(localized: "Found \(providerName) from your domain's mail records.", bundle: .module)
         case .manualFallback:
+            if isAdvancedSetupExpanded {
+                return String(localized: "Review the IMAP and SMTP settings before adding the account.", bundle: .module)
+            }
             return String(
                 localized: "Couldn't find settings automatically. Open Advanced setup to enter IMAP and SMTP details.",
                 bundle: .module
@@ -1367,6 +1366,9 @@ public struct IMAPAccountSetupSheet: View {
         // Keep the common path clean: only auto-expand the server fields when
         // the result needs manual review or the user chose Manual.
         showServerFields = path == .manual || result.requiresManualReview
+        #if os(macOS)
+        if showServerFields { isAdvancedSetupExpanded = true }
+        #endif
         if displayName.isEmpty,
            let discoveredName = result.displayName,
            path != .google, path != .outlook {

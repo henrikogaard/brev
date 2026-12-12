@@ -1,6 +1,28 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Choose your email provider to get started.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg e-postleverandør for å komme i gang."
+          }
+        }
+      }
+    },
+    "Welcome to Brev": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velkommen til Brev"
+          }
+        }
+      }
+    },
     "%@ %@ the message.": {
       "extractionState": "manual",
       "localizations": {

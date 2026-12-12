@@ -25,6 +25,7 @@ public struct MailAccountSetupSheet: View {
 
     @Environment(\.brevTheme) private var theme
     @Bindable private var session: AppSession
+    @State private var showsPicker: Bool
     @State private var selectedProtocol: ProtocolChoice
     private let initialEmailAddress: String
     private let onClose: () -> Void
@@ -45,10 +46,24 @@ public struct MailAccountSetupSheet: View {
         } else {
             .imapSMTP
         }
+        _showsPicker = State(initialValue: initialProtocol == nil && initialEmailAddress.isEmpty)
         _selectedProtocol = State(initialValue: resolvedProtocol)
     }
 
     public var body: some View {
+        #if os(macOS)
+        if showsPicker && !session.authFailureRequiresJMAPTokenUpdate {
+            LoginView(session: session, otherAccount: { showsPicker = false }, onClose: onClose)
+        } else {
+            accountForm
+        }
+        #else
+        accountForm
+        #endif
+    }
+
+    @ViewBuilder
+    private var accountForm: some View {
         let isReauth = !initialEmailAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if session.authFailureRequiresJMAPTokenUpdate {
             JMAPAccountSetupView(
