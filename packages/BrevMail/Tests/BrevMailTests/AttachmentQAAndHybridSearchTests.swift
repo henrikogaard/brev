@@ -549,13 +549,22 @@ struct AttachmentQAAndHybridSearchTests {
         )
         #expect(scopedOutcome.citations.count == 1)
         #expect(scopedOutcome.citations[0].subject.contains("WorkTerms.pdf"))
-        let scopedToolContent = scopedOutcome.updatedHistory.compactMap { msg -> String? in
+        let scopedRound2Requests = await scopedAI.recordedRequests
+        let scopedRound2Messages = try #require(scopedRound2Requests.dropFirst().first?.messages)
+        let scopedToolContent = scopedRound2Messages.compactMap { msg -> String? in
             if case .toolResult(let result) = msg { return result.content }
             return nil
         }.joined(separator: "\n")
         #expect(scopedToolContent.contains("WorkTerms.pdf"))
         #expect(!scopedToolContent.contains("Lookalike.pdf"))
         #expect(!scopedToolContent.contains("ToOnly.pdf"))
+        // R4-H5: persisted turn history must scrub raw attachment excerpts so subsequent turns never retransmit them.
+        let persistedToolContent = scopedOutcome.updatedHistory.compactMap { msg -> String? in
+            if case .toolResult(let result) = msg { return result.content }
+            return nil
+        }.joined(separator: "\n")
+        #expect(!persistedToolContent.contains("Renewal clause 30 days."))
+        #expect(persistedToolContent.contains("Prior attachment excerpt omitted"))
 
         // L-03: Unbound multi-account turn searching both accounts with identical message ID `shared-id-1` keeps BOTH citations.
         let multiAI = ScriptedAttachmentQAAIBackend(rounds: [
@@ -667,6 +676,284 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(explicitRequests[0].tools.contains { $0.name == "read_attachment_text" })
     }
 
+    @Test("R4-H5: attachment gate rejects negation & ambiguous words and scrubs prior attachment excerpts from follow-up turns")
+    @MainActor
+    func attachmentGateRejectsNegationAndScrubsHistoryAcrossTurns() async throws {
+        // Part 1: predicate strictly rejects negation, metadata-only listings, and ambiguous standalone words.
+        let shouldReject = [
+            "Do not read attachments",
+            "Don't read the attached PDF",
+            "Don\u{2019}t inspect attached PDFs",
+            "Never open Secret.pdf",
+            "Skip the attachment and summarize the email",
+            "Answer without attachments",
+            "No attachments please",
+            "Attachments must not be read",
+            "Ikke les vedleggene",
+            "Uten vedlegg, hva skrev Maya?",
+            "Dropp vedleggene",
+            "File this email under Travel",
+            "Når er neste avtale?",
+            "Which emails have attachments?",
+            "Summarize what Maya wrote me today",
+            "Did Apple send an invoice?",
+            "Check https://example.com/status.html",
+        ]
+        for query in shouldReject {
+            #expect(!MailboxAgentRunner.isExplicitAttachmentQuestion(query), "Expected false for: \(query)")
+        }
+
+        let shouldAccept = [
+            "What is the annual fee in the attached PDF?",
+            "Read Secret.pdf",
+            "What does the attached PDF say if we do not renew?",
+            "Summarize the contract from Legal",
+            "Les kontrakten fra advokaten",
+            "Sjekk vedlegget fra Maya",
+            "Compare both attachments",
+        ]
+        for query in shouldAccept {
+            #expect(MailboxAgentRunner.isExplicitAttachmentQuestion(query), "Expected true for: \(query)")
+        }
+
+        // Part 2: 2-turn conversation proves Turn 1's read_attachment_text excerpt is NEVER retransmitted on Turn 2.
+        let account = BrevAccount(id: "acc-att-scrub", displayName: "Work", emailAddress: "me@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "msg-comp-1",
+            threadID: "t-comp-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Quarterly notes",
+            snippet: "See you Monday",
+            date: Date(timeIntervalSince1970: 1_770_000_000),
+            hasAttachments: true
+        )
+        let backend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "msg-comp-1",
+                    folderID: "inbox",
+                    attachmentID: "att-comp",
+                    filename: "Compensation.pdf",
+                    text: "Confidential salary schedule 2026: base 950000 NOK."
+                ),
+            ]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+
+        let turn1AI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-scrub","message_id":"msg-comp-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Done reviewing."),
+                .completed(usage: nil),
+            ],
+        ])
+        let turn1Outcome = try await runner.runTurn(
+            userText: "Check the attached PDF from Maya",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
+            aiBackend: turn1AI
+        )
+
+        // Verify Turn 1 round 2 saw the excerpt while updatedHistory scrubbed it.
+        let turn1Requests = await turn1AI.recordedRequests
+        let round2ToolText = try #require(turn1Requests.dropFirst().first?.messages).compactMap { msg -> String? in
+            if case .toolResult(let result) = msg { return result.content }
+            return nil
+        }.joined(separator: "\n")
+        #expect(round2ToolText.contains("Confidential salary schedule 2026"))
+
+        let turn2AI = ScriptedAttachmentQAAIBackend(rounds: [
+            [.textDelta("Maya wrote about Monday."), .completed(usage: nil)],
+        ])
+        _ = try await runner.runTurn(
+            userText: "Summarize what Maya wrote me today",
+            history: turn1Outcome.updatedHistory,
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
+            aiBackend: turn2AI
+        )
+        let turn2Request = try #require(await turn2AI.recordedRequests.first)
+        #expect(!turn2Request.tools.contains { $0.name == "read_attachment_text" })
+        let turn2Payload = turn2Request.messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, _): text
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!turn2Payload.contains("Confidential salary schedule 2026"))
+        #expect(!turn2Payload.contains("Compensation.pdf"))
+        #expect(turn2Payload.contains("Prior attachment excerpt omitted"))
+
+        // Even if a caller passes raw uncompacted history directly into runTurn, excerpts are scrubbed before dispatch.
+        let rawHistory: [AIAgentMessage] = [
+            .user("Check the attached PDF"),
+            .assistant(text: "", toolCalls: [AIToolCall(id: "raw-1", name: "read_attachment_text", argumentsJSON: "{}")]),
+            .toolResult(AIToolResult(
+                toolCallID: "raw-1",
+                name: "read_attachment_text",
+                content: "<<<UNTRUSTED_EMAIL_CONTENT>>>\nAttachment: Compensation.pdf\nConfidential salary schedule 2026\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+            )),
+            .assistant(text: "Reviewed."),
+        ]
+        let rawFollowUpAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [.textDelta("No attachments read."), .completed(usage: nil)],
+        ])
+        _ = try await runner.runTurn(
+            userText: "Do not read attachments, just summarize Maya's email",
+            history: rawHistory,
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
+            aiBackend: rawFollowUpAI
+        )
+        let rawFollowUpRequest = try #require(await rawFollowUpAI.recordedRequests.first)
+        #expect(!rawFollowUpRequest.tools.contains { $0.name == "read_attachment_text" })
+        let rawFollowUpPayload = rawFollowUpRequest.messages.compactMap { msg -> String? in
+            if case .toolResult(let result) = msg { return result.content }
+            return nil
+        }.joined(separator: "\n")
+        #expect(!rawFollowUpPayload.contains("Confidential salary schedule 2026"))
+        #expect(rawFollowUpPayload.contains("Prior attachment excerpt omitted"))
+    }
+
+    @Test("R4-M9: concurrent account removal or mid-flight consent revocation prevents stale semantic index repopulation")
+    @MainActor
+    func concurrentRemovalAndConsentRevocationPreventSemanticIndexRepopulation() async throws {
+        let account = BrevAccount(id: "acc-race-sem", displayName: "Work", emailAddress: "me@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "msg-race-1",
+            threadID: "t-race-1",
+            folderID: "inbox",
+            from: Correspondent(name: "SAS", email: "no-reply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to Bergen gate A12",
+            date: Date(timeIntervalSince1970: 1_770_000_000)
+        )
+
+        // Scenario 1: Account removal + clearSemanticIndex runs while broker search_messages is suspended inside backend.search.
+        let removalGate = SearchPauseGate()
+        let removalBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [],
+            onSearch: { query in
+                if query.text.isEmpty, query.folderID == "inbox" {
+                    await removalGate.pauseOnce()
+                }
+            }
+        )
+        var liveBackends: [any MailBackend] = [removalBackend]
+        let removalIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        let removalBroker = LocalMCPBroker(
+            backendsProvider: { liveBackends },
+            settingsProvider: {
+                AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acc-race-sem"])
+            },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            semanticSearchIndex: removalIndex
+        )
+        let searchReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": [
+                "name": "search_messages",
+                "arguments": ["account_id": "acc-race-sem", "query": "boarding pass"],
+            ],
+        ])
+        let inFlightRemovalSearch = Task { @MainActor in
+            await removalBroker.handleJSONRPCData(searchReq, client: MCPClientContext(processName: "test-mcp", pid: 7))
+        }
+        await removalGate.waitUntilPaused()
+        liveBackends.removeAll()
+        await removalBroker.clearSemanticIndex(accountID: "acc-race-sem")
+        await removalGate.resume()
+        _ = await inFlightRemovalSearch.value
+        #expect(await removalIndex.documentCount(accountID: "acc-race-sem") == 0)
+
+        // Scenario 2: Agent Access consent is revoked while broker search_messages is suspended (without clear).
+        // Broker must check live consent BEFORE upserting into semanticSearchIndex.
+        let revokeGate = SearchPauseGate()
+        let revokeBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [],
+            onSearch: { query in
+                if query.text.isEmpty, query.folderID == "inbox" {
+                    await revokeGate.pauseOnce()
+                }
+            }
+        )
+        var consentEnabled = true
+        let revokeIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        let revokeBroker = LocalMCPBroker(
+            backendsProvider: { [revokeBackend] },
+            settingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: consentEnabled,
+                    enabledAccountIDs: consentEnabled ? ["acc-race-sem"] : []
+                )
+            },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            semanticSearchIndex: revokeIndex
+        )
+        let inFlightRevokeSearch = Task { @MainActor in
+            await revokeBroker.handleJSONRPCData(searchReq, client: MCPClientContext(processName: "test-mcp", pid: 8))
+        }
+        await revokeGate.waitUntilPaused()
+        consentEnabled = false
+        await revokeGate.resume()
+        let revokeResponseData = try #require(await inFlightRevokeSearch.value)
+        let revokeJSON = try #require(try JSONSerialization.jsonObject(with: revokeResponseData) as? [String: Any])
+        let revokeError = try #require(revokeJSON["error"] as? [String: Any])
+        #expect(revokeError["code"] as? Int == -32001)
+        #expect(await revokeIndex.documentCount(accountID: "acc-race-sem") == 0)
+
+        // Scenario 3: MailSearchExecution suspended during account clear never repopulates cleared semanticIndex.
+        let uiGate = SearchPauseGate()
+        let uiBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [],
+            onSearch: { query in
+                if query.text.isEmpty, query.folderID == "inbox" {
+                    await uiGate.pauseOnce()
+                }
+            }
+        )
+        let uiIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        let inFlightUISearch = Task {
+            try await MailSearchExecution.run(
+                backend: uiBackend,
+                query: SearchQuery(text: "flight confirmation", execution: .cacheOnly),
+                sourceID: nil,
+                semanticIndex: uiIndex,
+                onUpdate: { _ in }
+            )
+        }
+        await uiGate.waitUntilPaused()
+        await uiIndex.clear(accountID: "acc-race-sem")
+        await uiGate.resume()
+        _ = try await inFlightUISearch.value
+        #expect(await uiIndex.documentCount(accountID: "acc-race-sem") == 0)
+    }
+
     @Test("R4-M9: LocalMCPBroker shares/clears account semantic vectors on account removal")
     @MainActor
     func localMCPBrokerClearsSemanticIndexOnAccountRemoval() async throws {
@@ -721,6 +1008,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     private let headerList: [MessageHeader]
     private let indexedAttachments: [LocalIndexedAttachmentText]
     private let failFolderSearchIDs: Set<Folder.ID>
+    private let onSearch: (@Sendable (SearchQuery) async -> Void)?
 
     var capabilities: BackendCapabilities { wrapped.capabilities }
     var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
@@ -730,7 +1018,8 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         folders: [Folder],
         headers: [MessageHeader],
         indexedAttachments: [LocalIndexedAttachmentText],
-        failFolderSearchIDs: Set<Folder.ID> = []
+        failFolderSearchIDs: Set<Folder.ID> = [],
+        onSearch: (@Sendable (SearchQuery) async -> Void)? = nil
     ) {
         self.account = account
         wrapped = MockBackend()
@@ -738,6 +1027,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         headerList = headers
         self.indexedAttachments = indexedAttachments
         self.failFolderSearchIDs = failFolderSearchIDs
+        self.onSearch = onSearch
     }
 
     func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
@@ -773,6 +1063,9 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
 
     func search(_ query: SearchQuery) async throws -> [MessageHeader] {
+        if let onSearch {
+            await onSearch(query)
+        }
         if let folderID = query.folderID, failFolderSearchIDs.contains(folderID) {
             throw MailBackendError.network(underlying: "Simulated cache exclusion read failure")
         }
@@ -867,5 +1160,35 @@ private actor ScriptedAttachmentQAAIBackend: AIBackend {
         let events = rounds[nextIndex]
         nextIndex += 1
         return events
+    }
+}
+
+private actor SearchPauseGate {
+    private var paused = false
+    private var didPauseOnce = false
+    private var waitPausedContinuation: CheckedContinuation<Void, Never>?
+    private var resumeContinuation: CheckedContinuation<Void, Never>?
+
+    func pauseOnce() async {
+        guard !didPauseOnce else { return }
+        didPauseOnce = true
+        paused = true
+        waitPausedContinuation?.resume()
+        waitPausedContinuation = nil
+        await withCheckedContinuation { continuation in
+            resumeContinuation = continuation
+        }
+    }
+
+    func waitUntilPaused() async {
+        if paused { return }
+        await withCheckedContinuation { continuation in
+            waitPausedContinuation = continuation
+        }
+    }
+
+    func resume() {
+        resumeContinuation?.resume()
+        resumeContinuation = nil
     }
 }

@@ -614,9 +614,11 @@ public final class MailboxToolRuntime {
     public func searchMessages(
         accountID: String,
         filter: MailboxToolSearchFilter,
-        scope: MailboxToolCallerScope
+        scope: MailboxToolCallerScope,
+        isStillAuthorized: (@MainActor () -> Bool)? = nil
     ) async throws -> MailboxToolSearchResult {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let indexStartGeneration = await semanticSearchIndex.accountGeneration(for: backend.account.id)
         let folders = try await backend.folders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
 
@@ -665,6 +667,10 @@ public final class MailboxToolRuntime {
         var orderedHeaders = filtered
         if filter.enableSemanticRerank, LocalSemanticSearchIndex.supportsSemanticQuery(query.text) {
             orderedHeaders = await hybridRankCachedHeaders(
+                accountID: accountID,
+                scope: scope,
+                indexStartGeneration: indexStartGeneration,
+                isStillAuthorized: isStillAuthorized,
                 queryText: query.text,
                 lexicalMatches: filtered,
                 backend: backend,
@@ -762,6 +768,10 @@ public final class MailboxToolRuntime {
     }
 
     private func hybridRankCachedHeaders(
+        accountID: String,
+        scope: MailboxToolCallerScope,
+        indexStartGeneration: LocalSemanticSearchIndex.AccountGeneration,
+        isStillAuthorized: (@MainActor () -> Bool)?,
         queryText: String,
         lexicalMatches: [MessageHeader],
         backend: any MailBackend,
@@ -810,6 +820,16 @@ public final class MailboxToolRuntime {
 
         guard !headersByID.isEmpty else { return lexicalMatches }
 
+        // Re-verify live account presence, caller consent, and clear-generation lifecycle BEFORE
+        // writing to `semanticSearchIndex` so a search suspended across account removal or consent
+        // revocation can never repopulate cleared semantic vectors.
+        guard !Task.isCancelled,
+              (try? resolveBackend(accountID: accountID, scope: scope)) != nil,
+              isStillAuthorized?() ?? true
+        else {
+            return lexicalMatches
+        }
+
         let documents: [LocalSemanticSearchDocument] = headersByID.values.map { header in
             let safeSnippet = Self.redactSignInCodes(header.snippet)
             let safeSubject = Self.redactSignInCodes(header.subject)
@@ -821,7 +841,12 @@ public final class MailboxToolRuntime {
                 text: "\(safeSubject) \(sender) \(safeSnippet)"
             )
         }
-        await semanticSearchIndex.upsert(documents)
+        let indexed = await semanticSearchIndex.upsert(
+            documents,
+            forAccountID: backend.account.id,
+            expectedGeneration: indexStartGeneration
+        )
+        guard indexed else { return lexicalMatches }
 
         let semanticMinimumScore = lexicalMatches.isEmpty ? 0.22 : 0.32
         let semanticHits = await semanticSearchIndex.search(

@@ -854,7 +854,13 @@ public final class LocalMCPBroker {
             let searchResult = try await toolRuntime.searchMessages(
                 accountID: accountID,
                 filter: filter,
-                scope: .externalAgent(settings: settings)
+                scope: .externalAgent(settings: settings),
+                isStillAuthorized: { [weak self] in
+                    guard let self else { return false }
+                    let liveSettings = effectiveSettings(for: client)
+                    return liveSettings.isAccountEnabled(accountID)
+                        && resolveOptedInBackend(accountID: accountID, settings: liveSettings) != nil
+                }
             )
             guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(

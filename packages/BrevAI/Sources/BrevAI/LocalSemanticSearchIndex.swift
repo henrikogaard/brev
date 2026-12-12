@@ -114,6 +114,21 @@ public actor LocalSemanticSearchIndex {
     /// Default per-account vector retention cap so the shared in-memory index stays bounded.
     public static let defaultMaxDocumentsPerAccount = 1000
 
+    /// Monotonic clear/removal lifecycle generation token for one account so searches suspended
+    /// across account removal or consent revocation cannot repopulate cleared semantic vectors.
+    public struct AccountGeneration: Equatable, Sendable {
+        /// Global `clearAll()` epoch.
+        public let global: UInt64
+        /// Per-account `clear(accountID:)` epoch.
+        public let account: UInt64
+
+        /// Creates an account lifecycle generation token.
+        public init(global: UInt64, account: UInt64) {
+            self.global = global
+            self.account = account
+        }
+    }
+
     /// Returns `true` only for plain positive free-text queries (rejecting negation `-term` / `!term`,
     /// exact-match `+term`, boolean operators `NOT` / `OR` / `AND`, grouping `()` / `{}`, quoted phrases,
     /// trailing colons, and `key:` search operators) so offline semantic tokenization never reintroduces
@@ -192,8 +207,18 @@ public actor LocalSemanticSearchIndex {
 
     private var recordsByAccount: [String: [String: IndexedRecord]] = [:]
     private var touchSequence: UInt64 = 0
+    private var globalClearGeneration: UInt64 = 0
+    private var clearGenerationByAccount: [String: UInt64] = [:]
     private let enableNativeEmbeddings: Bool
     private let maxDocumentsPerAccount: Int
+
+    /// Returns the current clear/removal generation token for `accountID`.
+    public func accountGeneration(for accountID: String) -> AccountGeneration {
+        AccountGeneration(
+            global: globalClearGeneration,
+            account: clearGenerationByAccount[accountID] ?? 0
+        )
+    }
 
     /// Creates an offline semantic search index.
     /// - Parameters:
@@ -206,6 +231,23 @@ public actor LocalSemanticSearchIndex {
     ) {
         self.enableNativeEmbeddings = enableNativeEmbeddings
         self.maxDocumentsPerAccount = max(1, maxDocumentsPerAccount)
+    }
+
+    /// Indexes or updates cached documents for `accountID` only when `expectedGeneration` still
+    /// matches the account's current clear/removal generation, returning `false` if a concurrent
+    /// clear invalidated this write.
+    @discardableResult
+    public func upsert(
+        _ documents: [LocalSemanticSearchDocument],
+        forAccountID accountID: String,
+        expectedGeneration: AccountGeneration
+    ) -> Bool {
+        guard accountGeneration(for: accountID) == expectedGeneration else {
+            return false
+        }
+        let matching = documents.filter { $0.accountID == accountID }
+        upsert(matching)
+        return true
     }
 
     /// Indexes or updates cached documents for offline semantic similarity queries, evicting
@@ -273,11 +315,13 @@ public actor LocalSemanticSearchIndex {
 
     /// Clears all indexed semantic vectors for `accountID`.
     public func clear(accountID: String) {
+        clearGenerationByAccount[accountID, default: 0] &+= 1
         recordsByAccount.removeValue(forKey: accountID)
     }
 
     /// Clears all indexed semantic vectors across every account.
     public func clearAll() {
+        globalClearGeneration &+= 1
         recordsByAccount.removeAll()
     }
 
