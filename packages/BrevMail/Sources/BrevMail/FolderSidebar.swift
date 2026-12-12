@@ -494,15 +494,14 @@ public struct FolderSidebar: View {
                     .padding(sidebarMetrics.sidebarPadding)
                 }
                 .folderSidebarScrollEdgeEffect()
-                // focusSection puts the sidebar in the Tab key loop so the
-                // keyboard focus ring below can actually engage.
+                // Keep the sidebar in the Tab loop and show focus through selection tint.
                 .focusSection()
                 .focusable()
                 .focused($sidebarKeyboardFocus)
-                .mailPaneFocus(sidebarKeyboardFocus)
+                .mailPaneFocus(sidebarKeyboardFocus, hasSelection: sidebarKeyboardSelectionItem != nil)
                 .onKeyPress(.upArrow) {
                     // Arrow input may arrive via a focused child — claim
-                    // container focus so the ring reflects keyboard use.
+                    // container focus so the selected row reflects keyboard use.
                     sidebarKeyboardFocus = true
                     moveSidebarKeyboardSelection(by: -1)
                     return .handled
@@ -536,8 +535,6 @@ public struct FolderSidebar: View {
                     }
                     return .handled
                 }
-                // No visible ring — Apple Mail implies the focused pane
-                // by the row selection tint alone.
                 .onChange(of: sidebarKeyboardSelectionItem) { _, item in
                     guard let item else { return }
                     proxy.scrollTo(item)
@@ -565,7 +562,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body)
+                        .brevFont(.body, desktopSize: 14)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: { EmptyView() }
@@ -1464,7 +1461,7 @@ public struct FolderSidebar: View {
                     ) {
                         if showSidebarIcons {
                             Image(systemName: favorite.symbol)
-                                .brevFont(.body)
+                                .brevFont(.body, desktopSize: 14)
                                 .foregroundStyle(
                                     FolderSidebarIconTint.macOSRowColor(
                                         for: favorite.role,
@@ -1757,7 +1754,7 @@ public struct FolderSidebar: View {
                     leading: {
                         Image(systemName: "arrow.up.circle")
                             .foregroundStyle(theme.warning.color)
-                            .brevFont(.body)
+                            .brevFont(.body, desktopSize: 14)
                             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     },
                     trailing: {
@@ -1929,7 +1926,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body)
+                        .brevFont(.body, desktopSize: 14)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -1959,7 +1956,7 @@ public struct FolderSidebar: View {
                     leading: {
                         Image(systemName: row.symbolName)
                             .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
-                            .brevFont(.body)
+                            .brevFont(.body, desktopSize: 14)
                             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     },
                     trailing: { EmptyView() }
@@ -1992,7 +1989,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body)
+                        .brevFont(.body, desktopSize: 14)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -2023,7 +2020,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body)
+                        .brevFont(.body, desktopSize: 14)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -2115,7 +2112,7 @@ public struct FolderSidebar: View {
                             leading: {
                                 Image(systemName: contribution.sfSymbolName)
                                     .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme))
-                                    .brevFont(.body)
+                                    .brevFont(.body, desktopSize: 14)
                                     .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                             },
                             trailing: { EmptyView() }
@@ -2145,7 +2142,7 @@ public struct FolderSidebar: View {
                 leading()
             }
             Text(verbatim: title)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .fontWeight(isSelected ? .semibold : .regular)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
@@ -2237,7 +2234,7 @@ public struct FolderSidebar: View {
 
     private var sidebarActionsLabel: some View {
         Image(systemName: "ellipsis")
-            .brevFont(.body)
+            .brevFont(.body, desktopSize: 14)
             .foregroundStyle(theme.textSecondary.color)
             .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
             .contentShape(Rectangle())
@@ -2303,7 +2300,7 @@ public struct FolderSidebar: View {
                 HStack(spacing: BrevSpacing.sm) {
                     Image(systemName: "tray.2")
                         .foregroundStyle(theme.textSecondary.color)
-                        .brevFont(.body)
+                        .brevFont(.body, desktopSize: 14)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     Text(verbatim: activeMailbox?.email ?? String(localized: "Mailbox", bundle: .module))
                         .brevFont(.footnote)
@@ -2502,7 +2499,7 @@ public struct FolderSidebar: View {
                         roleIcon(for: folder.role, isSelected: selected)
                     }
                     Text(title)
-                        .brevFont(.body)
+                        .brevFont(.body, desktopSize: 14)
                         .fontWeight(selected ? .semibold : .regular)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
@@ -2948,7 +2945,7 @@ public struct FolderSidebar: View {
     private func roleIcon(for role: FolderRole, isSelected: Bool) -> some View {
         Image(systemName: systemImage(for: role))
             .foregroundStyle(FolderSidebarIconTint.macOSRowColor(for: role, isSelected: isSelected, in: theme))
-            .brevFont(.body)
+            .brevFont(.body, desktopSize: 14)
             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
     }
     #endif

@@ -44,35 +44,45 @@ struct ReaderToolbarSnapshotTests {
     /// Hosts the real root view with a mock message open, then crops the
     /// window's titlebar, where SwiftUI bridges the toolbar.
     private static func renderToolbar(windowWidth: CGFloat, dark: Bool) async throws -> NSImage {
-        let defaults = try #require(UserDefaults(suiteName: "ReaderToolbarSnapshotTests-\(UUID().uuidString)"))
-        var route: NotificationMailRoute?
-        let routeBinding = Binding(get: { route }, set: { route = $0 })
+        let suiteName = "ReaderToolbarSnapshotTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        // Exercise overflow in a narrow three-column window and the sender
+        // tabs in a wide four-column window, independent of saved preferences.
+        defaults.set(windowWidth > 1000, forKey: "mail.aiSidebar.presented")
+        let navigation = MailNavigationState()
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
-        func root() -> some View {
-            BrevMailRootView(
-                backend: MockBackend(),
-                settingsStore: SettingsPersistenceStore(defaults: defaults),
-                pendingNotificationRoute: routeBinding
-            )
-            .brevTheme(theme)
-            .environment(\.colorScheme, theme.mode.colorScheme)
-        }
-        let host = NSHostingController(rootView: root())
+        let root = BrevMailRootView(
+            testingBackend: MockBackend(),
+            navigation: navigation,
+            settingsStore: SettingsPersistenceStore(defaults: defaults)
+        )
+        .brevTheme(theme)
+        .defaultAppStorage(defaults)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = NSHostingController(rootView: root)
         host.sceneBridgingOptions = [.toolbars]
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setContentSize(NSSize(width: windowWidth, height: 720))
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
-        window.orderFrontRegardless()
+        window.orderBack(nil)
         defer { window.orderOut(nil) }
 
-        await settle(seconds: 3)
-        route = NotificationMailRoute(accountID: BrevAccount.preview.id, folderID: "inbox", messageID: "m1")
-        host.rootView = root()
-        await settle(seconds: 3)
+        // Select from the mounted list. Replacing the root while the mailbox
+        // was loading could capture the empty reader instead of its actions.
+        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let headers = navigation.currentFolderHeaders
+        let header = try #require(headers.first)
+        navigation.selectMessage(header, from: headers)
+        await settle(seconds: 1)
+        try #require(navigation.selectedHeader?.id == header.id)
 
         let frameView = try #require(window.contentView?.superview)
+        #expect(frameView.bounds.width == windowWidth)
         let toolbarHeight: CGFloat = 52
         let rect = NSRect(x: 0, y: frameView.bounds.height - toolbarHeight,
                           width: frameView.bounds.width, height: toolbarHeight)

@@ -120,12 +120,12 @@ struct SettingsGroup<Content: View>: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(title)
                     .id(title)
-                    .brevFont(.headline)
+                    .brevFont(.headline, desktopSize: 16)
                     .foregroundStyle(theme.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .brevFont(.footnote)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -818,12 +818,12 @@ struct SettingsRowLabel: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(title)
                     .id(title)
-                    .brevFont(.body)
+                    .brevFont(.body, desktopSize: 14)
                     .foregroundStyle(titleColor)
                     .fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .brevFont(.footnote)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -949,7 +949,7 @@ struct SettingsDisclosureRow: View {
                 SettingsSymbol(symbolName: symbolName)
                 Text(title)
                     .id(title)
-                    .brevFont(.body)
+                    .brevFont(.body, desktopSize: 14)
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer(minLength: BrevSpacing.md)
                 if let count {
@@ -1112,7 +1112,7 @@ extension View {
         #if os(iOS)
         brevFont(.subheadline)
         #else
-        brevFont(.body)
+        brevFont(.body, desktopSize: 14)
         #endif
     }
 
@@ -1121,7 +1121,7 @@ extension View {
         #if os(iOS)
         brevFont(.caption)
         #else
-        brevFont(.footnote)
+        brevFont(.callout)
         #endif
     }
 

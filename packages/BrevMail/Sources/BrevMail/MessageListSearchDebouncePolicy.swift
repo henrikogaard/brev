@@ -67,7 +67,7 @@ enum MessageListSearchFieldPolicy {
                 placement: .inPaneField,
                 disablesAutocorrection: false,
                 hidesInputAssistant: false,
-                chromeHeight: 24
+                chromeHeight: 32
             )
         }
     }

@@ -83,20 +83,20 @@ struct MessageListRowSnapshotTests {
     func mailboxHeader() {
         let theme = BrevTheme.brevSlate
         let view = MailListTitle(title: "Inbox", context: "Personal")
-            .frame(width: 360, height: 44)
+            .frame(width: 360, height: 56)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
 
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 44)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 56)),
             named: "mailbox-title",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
 
-    @Test("read message row gives the subject the strongest emphasis")
+    @Test("read message row keeps the sender above a quieter subject")
     func readMessageSender() {
         let theme = BrevTheme.brevSlate
         let header = MessageHeader(
@@ -235,7 +235,7 @@ struct MessageListRowSnapshotTests {
             onToggleCheck: {},
             onToggleThread: {}
         )
-        .frame(width: 280, height: 84)
+        .frame(width: 280, height: 100)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.locale, Locale(identifier: "en_US"))
@@ -243,11 +243,11 @@ struct MessageListRowSnapshotTests {
         .environment(\.timeZone, TimeZone(identifier: "UTC")!)
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 280, height: 84)
+        host.view.frame = CGRect(x: 0, y: 0, width: 280, height: 100)
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 280, height: 84)),
+            as: .image(size: CGSize(width: 280, height: 100)),
             named: mailChromeSnapshotName("narrow-single-line-timestamp"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -357,17 +357,17 @@ struct MessageListRowSnapshotTests {
             onToggleCheck: {},
             onToggleThread: {}
         )
-        .frame(width: 320, height: 72)
+        .frame(width: 320, height: 112)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.locale, Locale(identifier: "en_US"))
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 72)
+        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 112)
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 320, height: 72)),
+            as: .image(size: CGSize(width: 320, height: 112)),
             named: mailChromeSnapshotName("compact-primary-hierarchy"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

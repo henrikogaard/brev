@@ -60,21 +60,23 @@ public enum BrevFont: Sendable, Hashable, CaseIterable {
 }
 
 public extension View {
-    /// Apply a Brev typography token.
-    func brevFont(_ token: BrevFont) -> some View {
-        modifier(BrevFontModifier(token: token))
+    /// Apply a typography token, optionally specifying its medium desktop size.
+    /// The user's size adjustment and section font still apply.
+    func brevFont(_ token: BrevFont, desktopSize: CGFloat? = nil) -> some View {
+        modifier(BrevFontModifier(token: token, desktopSize: desktopSize))
     }
 }
 
 private struct BrevFontModifier: ViewModifier {
     let token: BrevFont
+    let desktopSize: CGFloat?
     @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
     @Environment(\.brevFontFamily) private var family
 
     func body(content: Content) -> some View {
         #if os(macOS)
         let textSize = MailboxTextSize(rawValue: textSizeRaw) ?? .medium
-        content.font(token.desktopFont(textSize: textSize, design: family.fontDesign))
+        content.font(token.desktopFont(textSize: textSize, design: family.fontDesign, desktopSize: desktopSize))
         #else
         content.font(token.font(design: family.fontDesign))
         #endif
@@ -83,10 +85,10 @@ private struct BrevFontModifier: ViewModifier {
 
 #if os(macOS)
 extension BrevFont {
-    func desktopFont(textSize: MailboxTextSize, design: Font.Design = .default) -> Font {
+    func desktopFont(textSize: MailboxTextSize, design: Font.Design = .default, desktopSize: CGFloat? = nil) -> Font {
         // Non-default designs take the explicit-size path: on macOS a text-style
         // font did not visibly pick up `.rounded` in testing.
-        guard textSize != .medium || design != .default else { return font }
+        guard desktopSize != nil || textSize != .medium || design != .default else { return font }
         let style: NSFont.TextStyle = switch self {
         case .largeTitle: .largeTitle
         case .title: .title2
@@ -108,7 +110,7 @@ extension BrevFont {
         case .large: 2
         }
         return .system(
-            size: NSFont.preferredFont(forTextStyle: style).pointSize + adjustment,
+            size: (desktopSize ?? NSFont.preferredFont(forTextStyle: style).pointSize) + adjustment,
             weight: weight,
             design: design
         )

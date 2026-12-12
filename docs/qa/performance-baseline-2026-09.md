@@ -7,8 +7,8 @@ budgets in `performance-budgets.md`.
 ## What is measured, and how
 
 Two Swift Testing suites build synthetic fixtures, time the **public** API
-with `ContinuousClock`, print one `PERF …` line each, and assert only ordinal
-relationships so they never flake on host speed:
+with `ContinuousClock`, print one `PERF …` line each, and compare relative
+timings on the same host.
 
 - `packages/BrevBackend/Tests/BrevBackendTests/PerformanceBaselineTests.swift`
   (`swift test --package-path packages/BrevBackend --filter PerformanceBaseline`)
@@ -17,6 +17,13 @@ relationships so they never flake on host speed:
 
 Fixtures contain no real mail: generated subjects, `example.org` addresses,
 reply chains every third message. Nothing about a user's mailbox is recorded.
+
+Since 2026-12-12 the all-folders search test warms both query shapes and
+reports the median of six samples each in `scoped_ms` and `per_folder_ms`.
+Each shape runs first in three pairs. Every run must return exactly the
+1,000 expected messages without duplicates. The scoped median must be less
+than or equal to the per-folder median. The September figures below used
+one timed run per shape.
 
 ## Recorded values
 

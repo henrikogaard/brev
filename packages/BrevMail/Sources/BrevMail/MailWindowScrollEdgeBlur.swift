@@ -191,12 +191,13 @@ struct MailListTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(verbatim: title)
-                .brevFont(.headline)
+                .brevFont(.title, desktopSize: 20)
+                .fontWeight(.bold)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
             if let context = Self.subtitle(context: context, unreadCount: unreadCount) {
                 Text(verbatim: context)
-                    .brevFont(.caption)
+                    .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
             }

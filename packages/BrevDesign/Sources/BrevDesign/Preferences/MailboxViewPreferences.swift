@@ -368,18 +368,8 @@ public enum MailboxListDensity: String, Sendable, Hashable, CaseIterable, Identi
     case comfortable
     case spacious
 
-    /// Density a platform starts with before the user picks one.
-    ///
-    /// A desktop window is tall and wide enough to trade a little air for more
-    /// visible messages, while a phone screen is not. The stored preference
-    /// still wins the moment someone chooses a density in Settings.
-    public static var platformDefault: MailboxListDensity {
-        #if os(macOS)
-        .compact
-        #else
-        .comfortable
-        #endif
-    }
+    /// Fresh mailboxes give the avatar and sender room. Stored density always wins.
+    public static var platformDefault: MailboxListDensity { .comfortable }
 
     public var id: String { rawValue }
 
@@ -455,6 +445,15 @@ public enum MailboxPreviewLineCount: Int, Sendable, Hashable, CaseIterable, Iden
     case one = 1
     case two = 2
     case three = 3
+
+    /// Desktop rows have room for a second preview line beside the reader.
+    public static var platformDefault: Self {
+        #if os(macOS)
+        .two
+        #else
+        .one
+        #endif
+    }
 
     public var id: Int { rawValue }
 

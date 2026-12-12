@@ -9979,3 +9979,40 @@ buttons, and package-aware localization.
 - Run 48978970481 passed both WebKit replacement cases. The failed refresh test observed only the initial fetch after its fixed settling interval.
 - Keep the backend configured to reject the first page until it receives the second fetch, bounded by the existing test timeout. Preserve the duplicate request, loaded mail and reader checks and require exactly three first-page fetches after recovery.
 - All nine MessageListAppearLoad tests passed with three iterations on the Mac mini with Xcode 27.2 and macOS 27. Focused strict lint, formatting and whitespace checks passed. The full package runs in CI. No app changes.
+
+## 2026-12-12 — Agent — macOS mailbox onboarding
+
+- Replaced the Mac welcome and Add Account entry points with a shared provider picker. Preserved direct account repair, provider availability checks, manual setup and JMAP. Applied the root theme to the sheet and deferred connection actions until details are shown.
+- Mac mini, macOS 27.0 and Xcode 27.2, 73 focused BrevMail tests passed, including light/dark snapshots, recovery, OAuth cancellation and JMAP. Inspected the rendered sheets, checked Norwegian strings, parsed the app entry point, and passed scripts/lint.sh including SwiftFormat.
+- Package-level verification used test coordinators. Full app builds and live provider sign-in were outside this visual check. Review the sheet in the integrated app before release. Broader iPhone and desktop design explorations remain proposals only.
+
+## 2026-12-12 — Agent — PR #436
+
+- Extended the shared picker to iPhone, added Outlook recovery and reorganized Accounts. Updated the Mac sidebar, sender panel and message hierarchy. Split the unfolded Duo workspace at its reported division and retained the current unsent reply across display changes.
+- Local Xcode 27.2 with permission. Built the isolated Mac mock app and iOS app. Verified the four-column Mac view and search toggle, iPhone Settings → Accounts → Other → Outlook discovery → manual settings, and Duo landscape, portrait and cover-screen continuity with mock mail. No messages sent.
+- Passed 285 BrevMail and 27 BrevSettings tests, 18 focused iOS tests, lint including format, snapshot metadata and diff checks. Reviewed Mac references including the existing native-toolbar migration. The broader iOS 27.2 run found 16 unrelated render mismatches identical to 1d8f42b1. Left those references intact. iOS 27.0 was unavailable.
+- Feature parity remains a review gate. Live provider authorization and delivery, real Keychain persistence, full keyboard and VoiceOver passes, every appearance combination and physical Duo hardware remain unverified. No provider, storage, privacy or theme-setting changes.
+
+## 2026-12-12 — Agent — PR #436 inbox typography
+
+- Aligned Mac sidebar, list, reader, sender and Settings typography. Fresh Mac defaults use Comfortable density and two preview lines. Explicit preferences still win. Matched the mail preview to the list and kept the empty search field open at launch.
+- Replaced the bright split rule with a theme hairline. Selected rows carry focus, with an outline retained for empty selection and Increase Contrast. Removed redundant recent-mail rules.
+- Local Xcode mock builds on macOS and iPhone 18 Pro Simulator. Checked Norwegian dark inbox and Settings, including Smart Views and the preview. The Mac divider measured 59 instead of 245 on the 0–255 red channel at six heights. Stabilized settings snapshot widths across scrollbar layouts.
+- Passed 9 Design, 136 Mail and 55 Settings tests, lint, formatting and diff checks. No architecture, privacy or release procedure changes. Live sign-in, full VoiceOver, every theme/transparency combination and physical Duo remain outside this visual pass. Keep feature parity as the acceptance gate on #436.
+
+## 2026-12-12 — Agent — PR #436 thread disclosure integration
+
+- Integrated main's persistent disclosure and reviewed the affected inbox and reader snapshots. Brought the deterministic toolbar fixture forward from #446 so both widths exercise a selected message.
+- Passed 112 focused Mail tests on macOS 27. Reviewed the matching macOS 26 row and reader captures from #436's earlier CI run. The two thread-row images need a fresh macOS 26 runner because their disclosure changed on main.
+
+## 2026-12-12 — Agent — PR #436 macOS 26 thread references
+
+- Reviewed compact and narrow thread rows from run 48999126269 at 1fa0d89e. The macOS 26 references still used the previous 72 and 84 point heights. The current fixtures require 112 and 100 points.
+- Compared each recorded candidate with its independent failing verification capture after decoding to sRGB. Both matched pixel for pixel and retained a readable preview and persistent disclosure. The unchanged macOS 27 references show the same layout.
+- Only macOS 26 test images changed. The local host runs 27.2.1, so the strict 26 rerun stays with CI.
+
+## 2026-12-12 — Agent — PR #436 search performance check
+
+- Run 49009337296 measured 171.11 ms for one scoped search and 134.70 ms for 20 separate searches. The unchanged local run reversed that result. Warm both paths and alternate which runs first across six measured pairs. Keep the strict median comparison and check every run against all 1,000 expected IDs without duplicates.
+- On macOS 27.2.1 with Xcode 27.2, all 70 BrevSyncEngine tests passed. The final package run measured 13.04 ms scoped and 29.50 ms per folder group. Three concurrent benchmark processes also passed. Strict lint, format and diff checks passed.
+- Updated the benchmark methodology. No production, schema, network or UI changes. App builds and live mail checks were unnecessary for this test change. The hosted runner will exercise the new sampling on the next push.

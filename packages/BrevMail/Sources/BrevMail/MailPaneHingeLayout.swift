@@ -169,11 +169,19 @@ enum MailPaneHingeLayoutPolicy {
             return nil
         }
         guard platform == .iPad,
-              snapsMessageListToVerticalHinge(splitViewVisibility: splitViewVisibility),
-              let division = normalizedContainerDivision(in: containerSize, divisionRect: divisionRect),
-              division.orientation == .vertical
-        else {
-            return base
+              snapsMessageListToVerticalHinge(splitViewVisibility: splitViewVisibility)
+        else { return base }
+        guard let division = normalizedContainerDivision(in: containerSize, divisionRect: divisionRect),
+              division.orientation == .vertical else {
+            // A narrow regular-width scene still needs room for the reader and reply controls.
+            let available = containerSize.width
+            guard available > 0, available < base.ideal + 420 else { return base }
+            let maximum = max(base.minimum, available - 360)
+            return MailPaneColumnWidth(
+                minimum: base.minimum,
+                ideal: max(base.minimum, available - 420),
+                maximum: maximum
+            )
         }
 
         // Align the split divider directly to the vertical hinge centerline so

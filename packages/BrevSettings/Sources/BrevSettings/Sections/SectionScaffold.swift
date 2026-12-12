@@ -163,7 +163,7 @@ struct SettingsPaneTitle: View {
 
     var body: some View {
         Text(title)
-            .brevFont(.title)
+            .brevFont(.title, desktopSize: 22)
             .fontWeight(.bold)
             .foregroundStyle(theme.textPrimary.color)
             .accessibilityAddTraits(.isHeader)

@@ -16,6 +16,18 @@ import Testing
 
 @Suite("IMAPAccountSetupPresentation")
 struct IMAPAccountSetupPresentationTests {
+    @Test("only unavailable Microsoft authorization offers the Outlook recovery screen")
+    func outlookRecovery() {
+        for provider in [IMAPOAuthProvider.microsoft, .google] {
+            for enabled in [true, false] {
+                let action = IMAPAccountSetupPresentation.OAuthAction(
+                    provider: provider, title: "Sign in", isEnabled: enabled, helpText: "Help"
+                )
+                #expect(action.needsOutlookRecovery == (provider == .microsoft && !enabled))
+            }
+        }
+    }
+
     @Test("privacy disclosure explains DNS and full email autoconfig probes")
     func privacyDisclosureExplainsAutodiscoveryNetworkScope() {
         let disclosure = IMAPAccountSetupPresentation.privacyDisclosure

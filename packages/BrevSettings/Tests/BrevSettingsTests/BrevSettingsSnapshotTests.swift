@@ -310,7 +310,8 @@ struct AIWriterSectionMacSnapshotTests {
         let theme = BrevTheme.brevMonoLight
         let view = SettingsView(accountStore: InMemoryAccountStore(), activeTheme: .constant(theme),
                                 initialSection: .appearance, settingsStore: SettingsPersistenceStore(defaults: defaults))
-        capture(view, theme: theme, name: large ? "desktop-large-spacious" : "desktop-small-compact",
+        // Keep the text width independent of the host Mac’s scrollbar preference.
+        capture(view.scrollIndicators(.hidden), theme: theme, name: large ? "desktop-large-spacious" : "desktop-small-compact",
                 size: CGSize(width: 960, height: 640))
     }
 

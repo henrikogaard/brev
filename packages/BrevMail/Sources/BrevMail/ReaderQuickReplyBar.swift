@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevDesign
 import SwiftUI
 
@@ -75,6 +76,36 @@ struct ReaderQuickReplyBottomFade: View {
     }
 }
 
+/// Lives above the split view so switching displays keeps the current reply.
+/// A different account or message must never inherit the previous recipient’s text.
+@MainActor
+@Observable
+final class ReaderReplyDraft {
+    private struct Target: Equatable {
+        let messageID: String
+        let folderID: String
+        let owner: MailSourceID?
+        let sender: BrevAccount.ID
+    }
+
+    var isDelivering = false
+    private var target: Target?
+    private var text = ""
+
+    func binding(messageID: String, folderID: String, owner: MailSourceID?, sender: BrevAccount.ID) -> Binding<String> {
+        let key = Target(messageID: messageID, folderID: folderID, owner: owner, sender: sender)
+        return Binding(
+            get: { self.target == key ? self.text : "" },
+            set: { value in
+                // A delayed send completion may clear only its own draft.
+                guard !value.isEmpty || self.target == key else { return }
+                self.target = key
+                self.text = value
+            }
+        )
+    }
+}
+
 struct ReaderQuickReplyBar: View {
     private enum Status: Equatable {
         case sent
@@ -94,7 +125,7 @@ struct ReaderQuickReplyBar: View {
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
     @Binding private var draftWasSaved: Bool
-    @State private var draftText = ""
+    @Binding private var draftText: String
     @State private var isSending = false
     @State private var remainingSeconds: Int?
     @State private var pendingSendText: String?
@@ -106,13 +137,15 @@ struct ReaderQuickReplyBar: View {
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
         isDisabled: Bool,
-        draftWasSaved: Binding<Bool> = .constant(false)
+        draftWasSaved: Binding<Bool> = .constant(false),
+        draft: Binding<String> = .constant("")
     ) {
         self.recipientName = recipientName
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
         _draftWasSaved = draftWasSaved
+        _draftText = draft
     }
 
     private static var isTouchPlatform: Bool {
@@ -394,7 +427,7 @@ struct ReaderQuickReplyBar: View {
         isSending = false
         pendingSendText = nil
         if sent {
-            draftText = ""
+            if draftText == text { draftText = "" }
             draftWasSaved = false
             status = .sent
             Task {

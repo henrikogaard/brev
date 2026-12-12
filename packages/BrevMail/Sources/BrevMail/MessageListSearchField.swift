@@ -53,18 +53,13 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
-    /// Before iOS 26 the field would otherwise hide above the list until pulled down.
-    private var placement: SearchFieldPlacement {
-        if #available(iOS 26.0, *) { .automatic } else { .navigationBarDrawer(displayMode: .always) }
-    }
-
     func body(content: Content) -> some View {
         content
             .searchable(
                 text: $navigation.searchFreeText,
                 tokens: $navigation.searchTokens,
                 isPresented: $isPresented,
-                placement: placement,
+                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text(MessageListSearchFieldPolicy.searchPrompt(platform: .iOS))
             ) { token in
                 Label(token.title, systemImage: token.symbolName)
@@ -234,7 +229,7 @@ struct MessageListSearchField: View {
             onEndEditing: onEndEditing,
             onCancel: onCancel
         )
-        .frame(height: configuration.chromeHeight ?? 24)
+        .frame(height: configuration.chromeHeight ?? 32)
         .dynamicTypeSize(MailDenseChromeDynamicType.compactRange)
     }
 }
@@ -252,8 +247,8 @@ private struct NativeSearchField: NSViewRepresentable {
         searchField.delegate = context.coordinator
         context.coordinator.startMonitoringOutsideClicks(of: searchField)
         searchField.placeholderString = prompt
-        searchField.controlSize = .small
-        searchField.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        searchField.controlSize = .large
+        searchField.font = .systemFont(ofSize: NSFont.systemFontSize(for: .regular))
         searchField.sendsSearchStringImmediately = true
         // Debouncing already happens downstream in the search task; AppKit's
         // own throttle would only add a second, invisible delay.

@@ -20,6 +20,64 @@ import Testing
 @Suite("Login view snapshots")
 @MainActor
 struct LoginViewSnapshotTests {
+    @Test("Add Account opens the provider picker in the presenting theme", arguments: [false, true])
+    func addAccountPicker(dark: Bool) {
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(),
+            tokenStore: SnapshotTokenStore(),
+            imapAccountSetupCoordinator: { _ in fatalError("snapshot") },
+            googleOAuthLoginCoordinator: { fatalError("snapshot") },
+            microsoftOAuthLoginCoordinator: { fatalError("snapshot") }
+        )
+        let view = MailAccountSetupSheet(session: session, onClose: {})
+            .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 440, height: 428)),
+            named: dark ? "dark" : "light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Unavailable Outlook sign-in exposes manual setup", arguments: [false, true])
+    func outlookRecovery(dark: Bool) {
+        let view = OutlookRecoveryView(emailAddress: "person@outlook.com", edit: {}, setUpManually: {}) {
+            EmptyView()
+        }
+        .padding()
+        .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 460, height: 360)),
+            named: dark ? "dark" : "light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("A prefilled address goes straight to account repair")
+    func repairSkipsPicker() {
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(),
+            tokenStore: SnapshotTokenStore(),
+            imapAccountSetupCoordinator: { _ in fatalError("snapshot") },
+            googleOAuthLoginCoordinator: { fatalError("snapshot") }
+        )
+        let view = MailAccountSetupSheet(session: session, initialEmailAddress: "hello@example.org", onClose: {})
+            .brevTheme(BrevTheme.brevMonoDark)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .darkAqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 560, height: 480)),
+            named: "repair",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("brand mark uses the shipped Brev app icon artwork")
     func brandIconArtwork() {
         let view = BrevBrandIcon(size: 64, cornerRadius: BrevRadius.lg)
@@ -64,7 +122,7 @@ struct LoginViewSnapshotTests {
         )
     }
 
-    @Test("compact Google IMAP fallback uses route-neutral connection copy")
+    @Test("compact browser fallback offers both configured providers")
     func compactGoogleIMAPFallback() {
         let session = AppSession(
             accountStore: InMemoryAccountStore(),
@@ -88,7 +146,7 @@ struct LoginViewSnapshotTests {
         )
     }
 
-    @Test("wide light onboarding keeps a restrained two-column hierarchy")
+    @Test("wide light onboarding groups the available providers")
     func wideLightOnboarding() {
         let session = AppSession(
             accountStore: InMemoryAccountStore(),
@@ -125,7 +183,8 @@ struct LoginViewSnapshotTests {
             },
             googleOAuthLoginCoordinator: {
                 fatalError("not called by the snapshot")
-            }
+            },
+            microsoftOAuthLoginCoordinator: { fatalError("snapshot") }
         )
         let view = LoginView(session: session)
             .frame(width: 956, height: 638)
@@ -284,7 +343,7 @@ struct LoginViewSnapshotTests {
                 fatalError("not called by the snapshot")
             }
         )
-        let view = IMAPAccountSetupSheet(session: session, onClose: {})
+        let view = MailAccountSetupSheet(session: session, initialProtocol: .imapSMTP, onClose: {})
             .frame(width: 560, height: 680)
             .brevTheme(BrevTheme.brevMonoLight)
         let host = NSHostingController(rootView: view)

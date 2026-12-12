@@ -125,7 +125,7 @@ struct MessageListSearchDebouncePolicyTests {
         #expect(configuration.placement == .inPaneField)
         #expect(!configuration.disablesAutocorrection)
         #expect(!configuration.hidesInputAssistant)
-        #expect(configuration.chromeHeight == 24)
+        #expect(configuration.chromeHeight == 32)
     }
 
     /// The macOS search bar sits inside the message list column and opens from
