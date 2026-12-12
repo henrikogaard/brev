@@ -1295,7 +1295,7 @@ final class MailboxChatController: ObservableObject {
     }
 
     private static func receiptConfirmationKey(proposal: ReceiptFilingProposal, accountID: String) -> String {
-        let messageKey = proposal.messageIDs.sorted().joined(separator: ",")
+        let messageKey = proposal.items.map(\.header.id).sorted().joined(separator: ",")
         return "receipt:\(accountID):\(proposal.targetFolder.id):\(messageKey)"
     }
 

@@ -587,6 +587,340 @@ struct SmartMailboxWorkflowsTests {
         #expect(outcome.pendingMemoryProposal != nil)
         #expect(try await memoryStore.entries().isEmpty)
     }
+
+    @Test(
+        "H-01: prepare_meeting_brief, extract_commitments, and scan_invoices_and_receipts respect folder and exact sender scope"
+    )
+    @MainActor
+    func smartWorkflowToolsEnforceFolderAndSenderScope() async throws {
+        let now = Date()
+        let account = BrevAccount(id: "acct-scope", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let work = Folder(id: "work", name: "Work", role: .custom)
+        let archive = Folder(id: "archive", name: "Archive", role: .archive)
+
+        // Exact sender in Work folder
+        let inScopeReceipt = MessageHeader(
+            id: "m-inscope",
+            threadID: "t-1",
+            folderID: "work",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Payment receipt for $42.00 — Q4 Roadmap",
+            snippet: "Can you send the final Q4 roadmap deck tomorrow? Payment receipt attached.",
+            date: now
+        )
+        // Same sender in a DIFFERENT folder (must be excluded when folder-scoped to Work)
+        let wrongFolderReceipt = MessageHeader(
+            id: "m-wrong-folder",
+            threadID: "t-2",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Payment receipt for $99.00 — Secret Inbox",
+            snippet: "Can you send the secret inbox budget tomorrow?",
+            date: now.addingTimeInterval(-60)
+        )
+        // Substring-matching OTHER sender in the same Work folder (must be excluded when sender-scoped)
+        let substringSenderReceipt = MessageHeader(
+            id: "m-substring-sender",
+            threadID: "t-3",
+            folderID: "work",
+            from: Correspondent(name: "Impostor", email: "not-maya@northwind.example"),
+            subject: "Payment receipt for $88.00 — Other Sender",
+            snippet: "Can you send the unrelated vendor report tomorrow?",
+            date: now.addingTimeInterval(-120)
+        )
+
+        let event = PIMEvent(
+            id: "ev-q4",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-q4",
+            summary: "Q4 Roadmap Sync",
+            start: now.addingTimeInterval(3600),
+            end: now.addingTimeInterval(7200),
+            attendees: [
+                PIMEventPerson(name: "Maya", email: "maya@northwind.example"),
+                PIMEventPerson(name: "Impostor", email: "not-maya@northwind.example"),
+            ]
+        )
+
+        let backend = RecordingCacheOnlyBackend(
+            account: account,
+            folders: [inbox, work, archive],
+            messagesByFolder: [
+                "inbox": [wrongFolderReceipt],
+                "work": [inScopeReceipt, substringSenderReceipt],
+                "archive": [],
+            ]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { MailboxToolCalendarSnapshot(events: [event], tasks: [], userEmails: ["henrik@ogard.no"]) },
+            memoryStore: memoryStore
+        )
+
+        // Direct runtime verification under folder + exact sender restriction.
+        let briefs = try await runtime.prepareMeetingBriefs(
+            accountID: account.id,
+            start: now,
+            end: now.addingTimeInterval(86400),
+            restrictedFolderID: "work",
+            restrictedSenderEmail: "maya@northwind.example",
+            scope: .builtInAssistant()
+        )
+        #expect(briefs.count == 1)
+        #expect(briefs[0].relatedMessages.map(\.id) == ["m-inscope"])
+
+        let commitments = try await runtime.extractCommitments(
+            accountID: account.id,
+            restrictedFolderID: "work",
+            restrictedSenderEmail: "maya@northwind.example",
+            scope: .builtInAssistant()
+        )
+        #expect(commitments.map(\.messageID) == ["m-inscope"])
+
+        let scan = try await runtime.scanInvoicesAndReceipts(
+            accountID: account.id,
+            restrictedFolderID: "work",
+            restrictedSenderEmail: "maya@northwind.example",
+            scope: .builtInAssistant()
+        )
+        #expect(scan.items.map(\.id) == ["m-inscope"])
+        #expect(scan.filingProposal?.items.map(\.header.id) == ["m-inscope"])
+
+        // End-to-end MailboxAgentRunner verification under narrow sender+folder context.
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAutomationAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-brief",
+                    name: "prepare_meeting_brief",
+                    argumentsJSON: #"{"account_id":"acct-scope"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "c-commit",
+                    name: "extract_commitments",
+                    argumentsJSON: #"{"account_id":"acct-scope"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "c-inv",
+                    name: "scan_invoices_and_receipts",
+                    argumentsJSON: #"{"account_id":"acct-scope"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Done."),
+                .completed(usage: nil),
+            ],
+        ])
+        let outcome = try await runner.runTurn(
+            userText: "Check briefs, commitments, and receipts",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                sourceID: nil,
+                restrictedFolderID: "work",
+                restrictedSenderEmail: "maya@northwind.example"
+            ),
+            aiBackend: ai
+        )
+        #expect(outcome.pendingCommitmentReminders.map(\.messageID) == ["m-inscope"])
+        #expect(outcome.pendingReceiptFiling?.items.map(\.header.id) == ["m-inscope"])
+        let toolOutputJSON = outcome.updatedHistory
+            .compactMap { message -> String? in
+                if case .toolResult(let result) = message { return result.content }
+                return nil
+            }
+            .joined(separator: "\n")
+        #expect(toolOutputJSON.contains("Q4 Roadmap"))
+        #expect(!toolOutputJSON.contains("Secret Inbox"))
+        #expect(!toolOutputJSON.contains("Other Sender"))
+    }
+
+    @Test(
+        "H-08: Compose drops rank-0 unrelated Sent mail, thread summary anonymizes unrelated conflict titles, and opt-ins default off"
+    )
+    func composeAndThreadSummaryPrivacyBoundary() async throws {
+        // 1. New opt-ins default off and reset cleanly on resetConsent().
+        let suite = "AIPrivacyOptIns-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var aiSettings = AIWriterSettings.load(from: defaults)
+        #expect(!aiSettings.composeVoiceMatchingEnabled)
+        #expect(!aiSettings.threadSummaryCalendarContextEnabled)
+        #expect(!aiSettings.isComposeVoiceMatchingAvailable)
+        #expect(!aiSettings.isThreadSummaryCalendarContextAvailable)
+
+        aiSettings.setAvailable(true)
+        aiSettings.composeVoiceMatchingEnabled = true
+        aiSettings.threadSummaryCalendarContextEnabled = true
+        aiSettings.save(to: defaults)
+        let reloaded = AIWriterSettings.load(from: defaults)
+        #expect(reloaded.isComposeVoiceMatchingAvailable)
+        #expect(reloaded.isThreadSummaryCalendarContextAvailable)
+
+        var reset = reloaded
+        reset.resetConsent()
+        #expect(!reset.composeVoiceMatchingEnabled)
+        #expect(!reset.threadSummaryCalendarContextEnabled)
+
+        // 2. Compose never attaches rank-0 Sent mail when recipients are empty or unmatched.
+        let now = Date()
+        let unrelatedSent = MessageHeader(
+            id: "s-unrelated",
+            threadID: "t-u",
+            folderID: "sent",
+            from: Correspondent(name: "Henrik", email: "henrik@ogard.no"),
+            to: [Correspondent(name: "Lawyer", email: "counsel@legal.example")],
+            subject: "Confidential M&A",
+            snippet: "Confidential acquisition terms for board review.",
+            date: now
+        )
+        let noRecipientVoice = await ComposeVoiceStyleContext.loadLocal(
+            recipientEmails: [],
+            memoryStore: nil,
+            cachedSentHeaders: [unrelatedSent]
+        )
+        #expect(noRecipientVoice.recentSentSamples.isEmpty)
+
+        let unmatchedVoice = await ComposeVoiceStyleContext.loadLocal(
+            recipientEmails: ["bob@othercompany.example"],
+            memoryStore: nil,
+            cachedSentHeaders: [unrelatedSent]
+        )
+        #expect(unmatchedVoice.recentSentSamples.isEmpty)
+
+        // 3. Thread summary respects allowCalendarContext == false and anonymizes unrelated conflict titles when true.
+        let start = now.addingTimeInterval(3600)
+        let end = now.addingTimeInterval(7200)
+        let threadEvent = PIMEvent(
+            id: "ev-thread",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-thread",
+            summary: "Q4 Launch Review",
+            start: start,
+            end: end,
+            attendees: [PIMEventPerson(name: "Maya", email: "maya@northwind.example")]
+        )
+        let privateEvent = PIMEvent(
+            id: "ev-private",
+            sourceID: "cal",
+            collectionID: "personal",
+            providerItemKey: "ev-private",
+            summary: "Private Oncology Consultation",
+            start: start.addingTimeInterval(900),
+            end: end,
+            attendees: []
+        )
+        let threadHeader = MessageHeader(
+            id: "m-th",
+            threadID: "t-th",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Q4 Launch Review agenda",
+            snippet: "Can you send the slides before our meeting?",
+            date: now
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [threadEvent, privateEvent],
+            tasks: [],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        let optedOut = ThreadCalendarSummaryContext.build(
+            headers: [threadHeader],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: false,
+            sourceID: nil,
+            now: now
+        )
+        #expect(optedOut.upcomingMeetingLines.isEmpty)
+        #expect(optedOut.conflictNotes.isEmpty)
+
+        let optedIn = ThreadCalendarSummaryContext.build(
+            headers: [threadHeader],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(optedIn.upcomingMeetingLines.count == 1)
+        #expect(optedIn.conflictNotes.count == 1)
+        #expect(optedIn.conflictNotes[0].contains("Q4 Launch Review"))
+        #expect(optedIn.conflictNotes[0].contains("another calendar commitment"))
+        #expect(!optedIn.conflictNotes[0].contains("Private Oncology Consultation"))
+    }
+
+    @Test("M-01 & M-02 (Slice 7): superseded rule/smart-mailbox/receipt cards are retired and cannot execute after a newer turn")
+    @MainActor
+    func supersededSlice7ApprovalCardsAreRetired() async throws {
+        let suite = "Slice7Retirement-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let account = BrevAccount(id: "acct-s7", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let archive = Folder(id: "archive", name: "Archive", role: .archive)
+        let backend = RecordingCacheOnlyBackend(
+            account: account,
+            folders: [inbox, archive],
+            messagesByFolder: ["inbox": [], "archive": []]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { .empty },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let ai = ScriptedAutomationAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "rule-call-1",
+                    name: "propose_mail_rule",
+                    argumentsJSON: #"{"name":"Auto archive newsletters","sender_contains":"news@example.com","action":"archive"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Never mind that rule."),
+                .completed(usage: nil),
+            ],
+        ])
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+            aiBackend: ai,
+            toolRuntime: runtime,
+            activeContext: MailboxAgentActiveContext(accountID: account.id, sourceID: nil),
+            search: { _, _ in [] }
+        )
+
+        _ = await controller.send(userText: "Create a rule for news@example.com")
+        let ruleProposal: MailboxRuleProposal? = controller.turns.compactMap { turn in
+            if case .ruleReview(let proposal, _) = turn { return proposal }
+            return nil
+        }.first
+        let stagedRule = try #require(ruleProposal)
+
+        // Sending a newer turn retires the superseded rule card immediately.
+        _ = await controller.send(userText: "Actually skip that")
+        let remainingRuleCards = controller.turns.filter {
+            if case .ruleReview = $0 { return true }
+            return false
+        }
+        #expect(remainingRuleCards.isEmpty)
+
+        // Clicking confirm on the stale proposal must be ignored and must NOT persist any rule.
+        controller.confirmRuleProposal(stagedRule, defaults: defaults)
+        #expect(LocalRulesSettings.load(from: defaults).rules.isEmpty)
+    }
 }
 
 private final class RecordingCacheOnlyBackend: MailBackend, @unchecked Sendable {
