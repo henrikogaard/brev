@@ -867,6 +867,118 @@ public final class MailboxAgentRunner {
                 )
                 return .pauseForDraftApproval(proposal)
 
+            case "prepare_meeting_brief":
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let start = Self.parseISO8601(args["start"] as? String) ?? Date()
+                let end = Self.parseISO8601(args["end"] as? String) ?? start.addingTimeInterval(86400)
+                let briefs = try await toolRuntime.prepareMeetingBriefs(
+                    accountID: accountID,
+                    start: start,
+                    end: end,
+                    scope: scope
+                )
+                let payload = briefs.map { brief in
+                    [
+                        "title": brief.event.event.summary ?? "",
+                        "start": brief.event.start.map(Self.isoString) ?? "",
+                        "attendees": brief.attendeeEmails,
+                        "summary": brief.oneLineSummary,
+                        "relatedSubjects": brief.relatedMessages.map(\.subject),
+                    ] as [String: Any]
+                }
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrustedJSON(payload)
+                ))
+
+            case "extract_commitments":
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let limit = (args["limit"] as? Int) ?? 15
+                let items = try await toolRuntime.extractCommitments(
+                    accountID: accountID,
+                    limit: limit,
+                    scope: scope
+                )
+                let payload = items.map { item in
+                    [
+                        "direction": item.direction.rawValue,
+                        "summary": item.summary,
+                        "counterpart": item.counterpartEmail,
+                        "dueDate": item.suggestedDueDate.map(Self.isoString) ?? "",
+                    ]
+                }
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrustedJSON(payload)
+                ))
+
+            case "scan_invoices_and_receipts":
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let scan = try await toolRuntime.scanInvoicesAndReceipts(accountID: accountID, scope: scope)
+                let payload = scan.items.prefix(20).map { item in
+                    [
+                        "category": item.category.rawValue,
+                        "vendor": item.vendor,
+                        "amount": item.amountText ?? "",
+                        "subject": item.header.subject,
+                        "date": Self.isoString(item.header.date),
+                    ]
+                }
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrustedJSON(payload)
+                ))
+
+            case "propose_mail_rule":
+                let name = (args["name"] as? String) ?? ""
+                let sender = args["sender_contains"] as? String
+                let subject = args["subject_contains"] as? String
+                let actionRaw = (args["action"] as? String ?? "mark_read").lowercased()
+                let action: ServerRuleAction
+                switch actionRaw {
+                case "archive": action = .archive
+                case "flag": action = .flag
+                case "mark_read": action = .markRead
+                case "delete": action = .delete
+                case "forward": action = .forward(to: "")
+                default: action = .markRead
+                }
+                let proposal = try toolRuntime.proposeMailRule(
+                    name: name,
+                    senderContains: sender,
+                    subjectContains: subject,
+                    actions: [action],
+                    scope: scope
+                )
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: "Prepared local rule proposal (not yet saved): \(proposal.humanSummary)"
+                ))
+
+            case "propose_smart_mailbox":
+                let name = (args["name"] as? String) ?? ""
+                let text = (args["text"] as? String) ?? ""
+                let from = args["from"] as? String
+                let hasAttachment = args["has_attachment"] as? Bool
+                let isUnread = args["is_unread"] as? Bool
+                let proposal = try toolRuntime.proposeSmartMailbox(
+                    name: name,
+                    text: text,
+                    from: from,
+                    hasAttachment: hasAttachment,
+                    isUnread: isUnread,
+                    scope: scope
+                )
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: "Prepared Smart View proposal (not yet saved): \(proposal.humanSummary)"
+                ))
+
             default:
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,
@@ -1175,6 +1287,15 @@ public final class MailboxAgentRunner {
             }
             .joined(separator: placeholder)
         return "<<<UNTRUSTED_EMAIL_CONTENT>>>\n\(redacted)\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+    }
+
+    private static func wrapUntrustedJSON(_ object: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8)
+        else {
+            return wrapUntrusted("[]")
+        }
+        return wrapUntrusted(text)
     }
 
     private static func buildSystemPrompt(
@@ -1572,6 +1693,31 @@ public final class MailboxAgentRunner {
                 name: "get_cache_coverage",
                 description: "Report local cache completeness per folder.",
                 parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"}}}"#
+            ),
+            AIToolDefinition(
+                name: "prepare_meeting_brief",
+                description: "Prepare cache-only meeting briefs linking upcoming meetings to recent attendee threads, open tasks, and conflicts.",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"}}}"#
+            ),
+            AIToolDefinition(
+                name: "extract_commitments",
+                description: "Scan cached Sent and Inbox mail for promises you made and asks waiting on you.",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"limit":{"type":"integer"}}}"#
+            ),
+            AIToolDefinition(
+                name: "scan_invoices_and_receipts",
+                description: "Find payment failures, unpaid invoices, and receipts with extracted amounts from cached mail.",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"}}}"#
+            ),
+            AIToolDefinition(
+                name: "propose_mail_rule",
+                description: "Draft a non-destructive local mail rule proposal (mark_read, flag, archive) for user review.",
+                parametersJSONSchema: #"{"type":"object","properties":{"name":{"type":"string"},"sender_contains":{"type":"string"},"subject_contains":{"type":"string"},"action":{"type":"string","enum":["mark_read","flag","archive"]}},"required":["name"]}"#
+            ),
+            AIToolDefinition(
+                name: "propose_smart_mailbox",
+                description: "Draft a Smart View saved-search proposal for user review.",
+                parametersJSONSchema: #"{"type":"object","properties":{"name":{"type":"string"},"text":{"type":"string"},"from":{"type":"string"},"has_attachment":{"type":"boolean"},"is_unread":{"type":"boolean"}},"required":["name"]}"#
             )
         ]
     }

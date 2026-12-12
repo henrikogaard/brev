@@ -14,15 +14,114 @@ import BrevAI
 import BrevBackend
 import Foundation
 
+/// Bounded voice-matching cues injected into Compose AI prompts from local encrypted
+/// `AgentMemoryStore` (`.identityAndStyle`) and up to 3 redacted recent Sent messages (Slice 7).
+public struct ComposeVoiceStyleContext: Equatable, Sendable {
+    public let styleFacts: [String]
+    public let recentSentSamples: [String]
+
+    /// Empty voice context when no memory or Sent samples are available.
+    public static let empty = Self(styleFacts: [], recentSentSamples: [])
+
+    /// Creates a bounded, redacted voice-matching context.
+    public init(styleFacts: [String], recentSentSamples: [String]) {
+        self.styleFacts = styleFacts
+            .map { MailboxToolRuntime.redactSignInCodes($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .prefix(5)
+            .map { String($0.prefix(160)) }
+        self.recentSentSamples = recentSentSamples
+            .compactMap { raw -> String? in
+                let redacted = MailboxToolRuntime.redactSignInCodes(raw)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !redacted.isEmpty, !redacted.hasPrefix("[Redacted:") else { return nil }
+                return String(redacted.prefix(320))
+            }
+            .prefix(3)
+            .map { $0 }
+    }
+
+    /// True when neither style facts nor Sent samples exist.
+    public var isEmpty: Bool {
+        styleFacts.isEmpty && recentSentSamples.isEmpty
+    }
+
+    /// Renders a compact prompt block guiding tone, language, and sign-off.
+    public func renderedPromptBlock() -> String? {
+        guard !isEmpty else { return nil }
+        var lines = ["Match the user's natural writing style, language, and sign-off based on these local cues:"]
+        for fact in styleFacts {
+            lines.append("- Style preference: \(fact)")
+        }
+        for (idx, sample) in recentSentSamples.enumerated() {
+            lines.append("- Recent sent sample \(idx + 1): \"\(sample)\"")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Loads voice-matching cues strictly from local memory and already-cached Sent headers/snippets (zero network).
+    public static func loadLocal(
+        recipientEmails: [String],
+        memoryStore: AgentMemoryStore?,
+        cachedSentHeaders: [MessageHeader]
+    ) async -> ComposeVoiceStyleContext {
+        let styleFacts: [String]
+        if let memoryStore,
+           let entries = try? await memoryStore.entries(category: .identityAndStyle, includeExpired: false) {
+            styleFacts = entries.map(\.fact)
+        } else {
+            styleFacts = []
+        }
+
+        let targetEmails = Set(recipientEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        let targetDomains = Set(targetEmails.compactMap { email -> String? in
+            guard let atIndex = email.lastIndex(of: "@") else { return nil }
+            let domain = String(email[email.index(after: atIndex)...])
+            return domain.isEmpty ? nil : domain
+        })
+
+        let rankedSent = cachedSentHeaders
+            .compactMap { header -> (rank: Int, header: MessageHeader)? in
+                let recipients = (header.to + header.cc).map { $0.email.lowercased() }
+                let exactMatch = !targetEmails.isEmpty && recipients.contains(where: { targetEmails.contains($0) })
+                let domainMatch = !targetDomains.isEmpty && recipients.contains(where: { addr in
+                    guard let atIdx = addr.lastIndex(of: "@") else { return false }
+                    return targetDomains.contains(String(addr[addr.index(after: atIdx)...]))
+                })
+                let rank = exactMatch ? 2 : (domainMatch ? 1 : 0)
+                let snippet = MailboxToolRuntime.redactSignInCodes(header.snippet)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !snippet.isEmpty, !snippet.hasPrefix("[Redacted:") else { return nil }
+                return (rank, header)
+            }
+            .sorted { lhs, rhs in
+                if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+                return lhs.header.date > rhs.header.date
+            }
+            .prefix(3)
+            .map(\.header.snippet)
+
+        return ComposeVoiceStyleContext(styleFacts: styleFacts, recentSentSamples: rankedSent)
+    }
+}
+
 struct ComposeAIGenerativeContext: Equatable, Sendable {
     let messages: [AIMessage]
     let instruction: String
 
-    static func promptDraft(prompt: String) -> Self? {
+    static func promptDraft(
+        prompt: String,
+        voiceStyle: ComposeVoiceStyleContext? = nil
+    ) -> Self? {
         let prompt = trimmed(prompt)
         guard !prompt.isEmpty else { return nil }
+        var messages: [AIMessage] = []
+        if let styleBlock = voiceStyle?.renderedPromptBlock() {
+            messages.append(AIMessage(role: .system, content: styleBlock))
+        }
+        messages.append(AIMessage(role: .user, content: prompt))
         return ComposeAIGenerativeContext(
-            messages: [AIMessage(role: .user, content: prompt)],
+            messages: messages,
             instruction: "Draft a new email from the user's prompt."
         )
     }
@@ -30,12 +129,15 @@ struct ComposeAIGenerativeContext: Equatable, Sendable {
     static func replyDraft(
         replyingTo: MessageHeader?,
         draftBody: String,
-        guidance: String? = nil
+        guidance: String? = nil,
+        voiceStyle: ComposeVoiceStyleContext? = nil
     ) -> Self? {
         guard let replyingTo else { return nil }
-        var messages = [
-            AIMessage(role: .user, content: replyContext(from: replyingTo))
-        ]
+        var messages: [AIMessage] = []
+        if let styleBlock = voiceStyle?.renderedPromptBlock() {
+            messages.append(AIMessage(role: .system, content: styleBlock))
+        }
+        messages.append(AIMessage(role: .user, content: replyContext(from: replyingTo)))
         let draftBody = trimmed(draftBody)
         if !draftBody.isEmpty {
             messages.append(AIMessage(role: .user, content: "Current draft: \(draftBody)"))

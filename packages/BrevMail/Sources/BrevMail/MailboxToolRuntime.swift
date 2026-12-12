@@ -1881,4 +1881,138 @@ public final class MailboxToolRuntime {
         }
         return (result + suffix, true)
     }
+
+    // MARK: - Smart Workflows (Slice 7: Meeting Prep, Commitments, Invoice Radar, Rule/Smart-View Proposals)
+
+    /// Builds cache-only preparation briefs for upcoming meetings within `[start, end]` (zero network).
+    public func prepareMeetingBriefs(
+        accountID: String,
+        start: Date,
+        end: Date,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MeetingPrepBrief] {
+        try requireCalendarReadPermission(scope)
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let snapshot = await calendarProvider()
+        let window = DateInterval(start: start, end: max(start, end))
+        let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
+        let report = CalendarConflictAnalyzer.analyze(
+            events: snapshot.events,
+            in: window,
+            userEmails: snapshot.userEmails
+        )
+        let folders = await (try? backend.folders()) ?? []
+        let excludedIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let eligibleFolders = folders.filter { $0.role != .trash && $0.role != .spam }
+        var cachedHeaders: [MessageHeader] = []
+        for folder in eligibleFolders {
+            if let page = try? await backend.search(SearchQuery(text: "", folderID: folder.id)) {
+                cachedHeaders.append(contentsOf: page)
+            }
+        }
+        return occurrences.prefix(8).map { occurrence in
+            MeetingPrepBriefBuilder.build(
+                for: occurrence,
+                cachedHeaders: cachedHeaders,
+                excludedFolderIDs: excludedIDs,
+                tasks: snapshot.tasks,
+                conflicts: report.allConflicts,
+                userEmails: snapshot.userEmails
+            )
+        }
+    }
+
+    /// Extracts recent self-commitments and incoming asks from cached mail (zero network).
+    public func extractCommitments(
+        accountID: String,
+        limit: Int = 20,
+        scope: MailboxToolCallerScope
+    ) async throws -> [ExtractedCommitment] {
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = await (try? backend.folders()) ?? []
+        let eligibleFolders = folders.filter { $0.role != .trash && $0.role != .spam }
+        let userEmail = backend.account.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+
+        var commitments: [ExtractedCommitment] = []
+        for folder in eligibleFolders {
+            let headers = await (try? backend.search(SearchQuery(text: "", folderID: folder.id))) ?? []
+            for header in headers.sorted(by: { $0.date > $1.date }).prefix(40) {
+                let isFromUser = folder.role == .sent
+                    || header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == userEmail
+                let found = CommitmentExtractor.extract(
+                    from: header,
+                    sourceID: sourceID,
+                    isFromUser: isFromUser
+                )
+                commitments.append(contentsOf: found)
+                if commitments.count >= max(1, min(limit, 50)) { break }
+            }
+            if commitments.count >= max(1, min(limit, 50)) { break }
+        }
+        return commitments
+    }
+
+    /// Scans locally cached mail for payment failures, due invoices, and receipts (zero network).
+    public func scanInvoicesAndReceipts(
+        accountID: String,
+        scope: MailboxToolCallerScope
+    ) async throws -> (items: [InvoiceRadarItem], filingProposal: ReceiptFilingProposal?) {
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = await (try? backend.folders()) ?? []
+        let excludedIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let eligibleFolders = folders.filter { $0.role != .trash && $0.role != .spam }
+        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+        var headers: [MessageHeader] = []
+        for folder in eligibleFolders {
+            if let page = try? await backend.search(SearchQuery(text: "", folderID: folder.id)) {
+                headers.append(contentsOf: page)
+            }
+        }
+        let items = InvoiceRadar.scan(headers: headers, excludedFolderIDs: excludedIDs, sourceID: sourceID)
+        let filing = InvoiceRadar.proposeReceiptFiling(items: items, folders: folders)
+        return (items, filing)
+    }
+
+    /// Proposes a validated non-destructive local mail rule (never saved until explicit user confirmation).
+    public func proposeMailRule(
+        name: String,
+        senderContains: String? = nil,
+        subjectContains: String? = nil,
+        hasAttachment: Bool = false,
+        isUnread: Bool = false,
+        actions: [ServerRuleAction],
+        scope: MailboxToolCallerScope
+    ) throws -> MailboxRuleProposal {
+        try requireBuiltInScope(scope, toolName: "propose_mail_rule")
+        return try MailboxAutomationProposalBuilder.buildRuleProposal(
+            name: name,
+            senderContains: senderContains,
+            subjectContains: subjectContains,
+            hasAttachment: hasAttachment,
+            isUnread: isUnread,
+            actions: actions
+        )
+    }
+
+    /// Proposes a validated Smart Mailbox view (never saved until explicit user confirmation).
+    public func proposeSmartMailbox(
+        name: String,
+        text: String = "",
+        from: String? = nil,
+        hasAttachment: Bool? = nil,
+        isUnread: Bool? = nil,
+        isStarred: Bool? = nil,
+        scope: MailboxToolCallerScope
+    ) throws -> MailboxSmartMailboxProposal {
+        try requireBuiltInScope(scope, toolName: "propose_smart_mailbox")
+        return try MailboxAutomationProposalBuilder.buildSmartMailboxProposal(
+            name: name,
+            text: text,
+            from: from,
+            hasAttachment: hasAttachment,
+            isUnread: isUnread,
+            isStarred: isStarred
+        )
+    }
 }
