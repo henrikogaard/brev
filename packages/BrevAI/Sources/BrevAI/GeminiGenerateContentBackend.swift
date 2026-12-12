@@ -32,9 +32,11 @@ public actor GeminiGenerateContentBackend: AIBackend {
         baseURL: URL = URL(string: "https://generativelanguage.googleapis.com/v1beta")!,
         apiKey: String,
         modelID: String = "gemini-2.5-flash",
+        profileID: String? = nil,
         urlSession: URLSession = .shared
     ) {
-        identifier = "gemini-\(baseURL.host ?? "generativelanguage.googleapis.com")"
+        let profilePart = profileID.map { "#\($0)" } ?? ""
+        identifier = "gemini-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
         self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
         self.baseURL = baseURL
@@ -257,8 +259,9 @@ public actor GeminiGenerateContentBackend: AIBackend {
                         }
                         callCounter += 1
                         let argsJSON: String
-                        if let rawArgs = fn["args"], !(rawArgs is NSNull) {
-                            guard let argsDict = rawArgs as? [String: Any],
+                        if let rawArgs = fn["args"] {
+                            guard !(rawArgs is NSNull),
+                                  let argsDict = rawArgs as? [String: Any],
                                   JSONSerialization.isValidJSONObject(argsDict),
                                   let encoded = try? JSONSerialization.data(withJSONObject: argsDict, options: [.sortedKeys]),
                                   let str = String(data: encoded, encoding: .utf8)

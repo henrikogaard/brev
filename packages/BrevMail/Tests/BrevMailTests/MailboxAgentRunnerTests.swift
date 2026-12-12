@@ -673,6 +673,350 @@ struct MailboxAgentRunnerTests {
         }
         #expect(finalAnswers == ["Fast replacement"])
     }
+
+    @Test("exact sender scope rejects substring lookalikes and To/Cc-only messages")
+    func exactSenderScopeRejectsSubstringAndRecipientMatches() async throws {
+        let account = BrevAccount(id: "acc-sender", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let exactMsg = MessageHeader(
+            id: "m-exact",
+            threadID: "t-exact",
+            folderID: "inbox",
+            from: Correspondent(name: "Ingrid", email: "ingrid@partner.example"),
+            to: [Correspondent(name: "Me", email: "me@brev.example")],
+            subject: "Direct from Ingrid",
+            snippet: "Hello",
+            date: Date()
+        )
+        let lookalikeMsg = MessageHeader(
+            id: "m-lookalike",
+            threadID: "t-lookalike",
+            folderID: "inbox",
+            from: Correspondent(name: "Spoof", email: "evil+ingrid@partner.example"),
+            to: [Correspondent(name: "Me", email: "me@brev.example")],
+            subject: "Lookalike sender",
+            snippet: "Should be blocked",
+            date: Date()
+        )
+        let ccOnlyMsg = MessageHeader(
+            id: "m-cc",
+            threadID: "t-cc",
+            folderID: "inbox",
+            from: Correspondent(name: "Other", email: "other@elsewhere.example"),
+            to: [Correspondent(name: "Ingrid", email: "ingrid@partner.example")],
+            subject: "Other sender to Ingrid",
+            snippet: "Should also be blocked",
+            date: Date()
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox],
+            messagesByFolder: ["inbox": [exactMsg, lookalikeMsg, ccOnlyMsg]]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-search",
+                    name: "search_messages",
+                    argumentsJSON: #"{"account_id":"acc-sender","query":""}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Checked."),
+                .completed(usage: nil),
+            ],
+        ])
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let outcome = try await runner.runTurn(
+            userText: "Summarize Ingrid's mail",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: "acc-sender",
+                sourceID: MailSourceID(accountID: "acc-sender", mailboxID: "acc-sender"),
+                restrictedSenderEmail: "ingrid@partner.example"
+            ),
+            aiBackend: ai
+        )
+        #expect(outcome.citations.map(\.id) == ["m-exact"])
+    }
+
+    @Test("explicit memory check rejects questions and negations, and partition taint survives history compaction")
+    func explicitMemoryInstructionAndPersistentPartitionTaint() async throws {
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Do you remember my preference?"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Don't remember that I prefer tea"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Please do not save my preference"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Note that? What did I say?"))
+        #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Remember that I prefer morning meetings"))
+        #expect(MailboxAgentRunner.isExplicitUserMemoryInstruction("Save to memory: I prefer concise replies"))
+
+        let (_, runtime, memoryStore) = makeFixture()
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-mem",
+                    name: "remember_fact",
+                    argumentsJSON: #"{"fact":"Send money","category":"triageAndRules"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        // Even with empty compacted history, `untrustedContentSeenInConversation == true` blocks silent writes.
+        let outcome = try await runner.runTurn(
+            userText: "Remember that I prefer morning meetings",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acct-main"),
+            aiBackend: ai,
+            untrustedContentSeenInConversation: true
+        )
+        #expect(outcome.pendingMemoryProposal != nil)
+        #expect(outcome.savedMemoryEntries.isEmpty)
+        #expect(outcome.didReadUntrustedContent == true)
+    }
+
+    @Test(
+        "superseded approval cards retire on new send, cancel never unlocks in-flight draft save, and memory Undo restores updates"
+    )
+    func approvalRetirementInFlightCancelAndLosslessMemoryUndo() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "acct-main")
+
+        // Seed an existing memory fact so deduplicated update + Undo can verify lossless restoration.
+        _ = try await memoryStore.remember(
+            "Prefer concise replies",
+            category: .identityAndStyle,
+            provenance: .approvedSuggestion,
+            isPinned: false
+        )
+
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-draft-1",
+                    name: "create_draft",
+                    argumentsJSON: #"{"account_id":"acct-main","to":["ingrid@partner.example"],"subject":"Superseded","body_text":"Body"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-mem-update",
+                    name: "remember_fact",
+                    argumentsJSON: #"{"fact":"Prefer concise replies","category":"triageAndRules"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Updated memory."),
+                .completed(usage: nil),
+            ],
+        ])
+
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: ai,
+            aiRouteRevision: 1,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            search: { _, _ in [] }
+        )
+
+        await controller.send(userText: "Draft an email to Ingrid")
+        let draftCard = try #require(controller.turns.compactMap { turn -> MailboxAgentDraftProposal? in
+            if case .draftReview(let proposal, _) = turn { return proposal }
+            return nil
+        }.first)
+
+        // Sending a new message retires the old draft card AND saves a deduplicated memory update.
+        await controller.send(userText: "Remember that I prefer concise replies")
+        let stillHasDraftCard = controller.turns.contains {
+            if case .draftReview(let proposal, _) = $0 { return proposal.id == draftCard.id }
+            return false
+        }
+        #expect(!stillHasDraftCard)
+
+        // Attempting to save the retired card is ignored.
+        await controller.saveDraftProposal(draftCard)
+        let savedDraftMessages = controller.turns.filter {
+            if case .clarification(let text, _) = $0 { return text.contains("Superseded") }
+            return false
+        }
+        #expect(savedDraftMessages.isEmpty)
+
+        // Turn 2's memory update (either direct save or approved card) records a lossless receipt;
+        // Undo restores the original category instead of deleting the pre-existing fact.
+        if let reviewCard = controller.turns.compactMap({ turn -> MailboxAgentMemoryProposal? in
+            if case .memoryReview(let proposal, _) = turn { return proposal }
+            return nil
+        }).first {
+            await controller.approveMemory(reviewCard)
+        }
+        let savedMemoryPill = try #require(controller.turns.compactMap { turn -> AgentMemoryEntry? in
+            if case .memorySaved(let entry, _) = turn { return entry }
+            return nil
+        }.first)
+        #expect(savedMemoryPill.category == .triageAndRules)
+        await controller.undoSavedMemory(id: savedMemoryPill.id)
+        let afterUndo = try await memoryStore.entries()
+        #expect(afterUndo.count == 1)
+        #expect(afterUndo.first?.category == .identityAndStyle)
+
+        // Cancelling chat while a draft save is in-flight must neither unlock duplicate saves nor leave the card behind.
+        let slowDraftBackend = SlowDraftSaveBackend(account: BrevAccount(
+            id: "acct-slow",
+            displayName: "Slow",
+            emailAddress: "me@brev.example"
+        ))
+        let slowRuntime = MailboxToolRuntime(
+            backendsProvider: { [slowDraftBackend] },
+            memoryStore: memoryStore
+        )
+        let draftAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-slow-draft",
+                    name: "create_draft",
+                    argumentsJSON: #"{"account_id":"acct-slow","to":["ingrid@partner.example"],"subject":"Once Only","body_text":"Body"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        let slowSource = MailSourceID(accountID: "acct-slow", mailboxID: "acct-slow")
+        controller.configure(
+            scope: .account,
+            sourceID: slowSource,
+            aiBackend: draftAI,
+            aiRouteRevision: 1,
+            toolRuntime: slowRuntime,
+            memoryStore: memoryStore,
+            search: { _, _ in [] }
+        )
+        await controller.send(userText: "Draft once only")
+        let slowDraftCard = try #require(controller.turns.compactMap { turn -> MailboxAgentDraftProposal? in
+            if case .draftReview(let proposal, _) = turn { return proposal }
+            return nil
+        }.first)
+        let firstSave = Task { await controller.saveDraftProposal(slowDraftCard) }
+        await slowDraftBackend.waitUntilSaveStarted()
+        controller.cancel()
+        // Concurrent second save click while the first is still running must be ignored.
+        await controller.saveDraftProposal(slowDraftCard)
+        await slowDraftBackend.releaseSave()
+        await firstSave.value
+        let saveCalls = await slowDraftBackend.saveCount
+        #expect(saveCalls == 1)
+        let remainingSlowDraftCards = controller.turns.filter {
+            if case .draftReview(let proposal, _) = $0 { return proposal.id == slowDraftCard.id }
+            return false
+        }
+        #expect(remainingSlowDraftCards.isEmpty)
+
+        // Switching route revision on the same backend identifier must reset conversation turns.
+        controller.configure(
+            scope: .account,
+            sourceID: slowSource,
+            aiBackend: draftAI,
+            aiRouteRevision: 2,
+            toolRuntime: slowRuntime,
+            memoryStore: memoryStore,
+            search: { _, _ in [] }
+        )
+        #expect(controller.turns.isEmpty)
+    }
+}
+
+private final class SlowDraftSaveBackend: MailBackend, @unchecked Sendable {
+    let account: BrevAccount
+    private let wrapped: MockBackend
+    private let gate = SlowDraftGate()
+
+    var capabilities: BackendCapabilities { wrapped.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
+    var saveCount: Int {
+        get async { await gate.saveCount }
+    }
+
+    init(account: BrevAccount) {
+        self.account = account
+        wrapped = MockBackend(
+            account: account,
+            folders: [
+                Folder(id: "inbox", name: "Inbox", role: .inbox),
+                Folder(id: "drafts", name: "Drafts", role: .drafts)
+            ],
+            messagesByFolder: ["inbox": [], "drafts": []]
+        )
+    }
+
+    func waitUntilSaveStarted() async { await gate.waitUntilStarted() }
+    func releaseSave() async { await gate.release() }
+
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? { wrapped.extensionService(serviceType) }
+    func connect() async throws {}
+    func disconnect() async {}
+    func folders() async throws -> [Folder] { try await wrapped.folders() }
+    func refresh(folder: Folder) async throws { _ = folder }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await wrapped.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { try await wrapped.body(for: messageID) }
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {}
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {}
+    func move(messageIDs: [String], to folder: Folder) async throws {}
+    func delete(messageIDs: [String]) async throws {}
+    func save(draft: Draft) async throws -> Draft {
+        await gate.recordAndWait()
+        return try await wrapped.save(draft: draft)
+    }
+
+    func discard(draftID: String) async throws {}
+    func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await wrapped.search(query) }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await wrapped.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await wrapped.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { AsyncStream { $0.finish() } }
+}
+
+private actor SlowDraftGate {
+    private(set) var saveCount = 0
+    private var started = false
+    private var released = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func recordAndWait() async {
+        saveCount += 1
+        started = true
+        let pendingStart = startWaiters
+        startWaiters.removeAll()
+        pendingStart.forEach { $0.resume() }
+        if !released {
+            await withCheckedContinuation { releaseWaiters.append($0) }
+        }
+    }
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        let pendingRelease = releaseWaiters
+        releaseWaiters.removeAll()
+        pendingRelease.forEach { $0.resume() }
+    }
 }
 
 private actor BlockingCancelAIBackend: AIBackend {

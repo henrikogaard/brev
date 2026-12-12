@@ -57,9 +57,11 @@ public actor OpenAICompatibleBackend: AIBackend {
         baseURL: URL,
         apiKey: String?,
         modelID: String,
+        profileID: String? = nil,
         urlSession: URLSession = .shared
     ) {
-        identifier = "openai-compatible-\(baseURL.host ?? "unknown")"
+        let profilePart = profileID.map { "#\($0)" } ?? ""
+        identifier = "openai-compatible-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
         displayName = providerName
         self.transparencyLabel = transparencyLabel ?? "Sent to: \(providerName)"
         self.baseURL = baseURL

@@ -1768,6 +1768,15 @@ public final class MailboxToolRuntime {
         throw MailboxToolError.invalidArgument("Provide a memory ID or matching text to forget.")
     }
 
+    /// Reverts a previous `rememberFactWithReceipt` call without deleting pre-existing updated facts.
+    public func undoRememberFact(
+        _ receipt: AgentMemoryMutationReceipt,
+        scope: MailboxToolCallerScope
+    ) async throws {
+        try requireBuiltInScope(scope, toolName: "forget_fact")
+        try await memoryStore.undoRemember(receipt)
+    }
+
     // MARK: - Shared Sanitization, Timestamp & Coverage Helpers
 
     /// Composes a human-readable explanation of incomplete calendar coverage when either
