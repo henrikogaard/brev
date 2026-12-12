@@ -122,6 +122,7 @@ public enum AgentMemoryWriteError: Error, LocalizedError, Equatable, Sendable {
     case untrustedTurnRequiresApproval
     case paused
     case entryNotFound
+    case staleUndo
 
     public var errorDescription: String? {
         switch self {
@@ -146,6 +147,11 @@ public enum AgentMemoryWriteError: Error, LocalizedError, Equatable, Sendable {
             String(localized: "Agent memory is currently paused in Settings.", bundle: .module)
         case .entryNotFound:
             String(localized: "That memory item could not be found.", bundle: .module)
+        case .staleUndo:
+            String(
+                localized: "This memory item changed after it was saved, so Undo was skipped to avoid overwriting newer edits.",
+                bundle: .module
+            )
         }
     }
 }
@@ -183,14 +189,17 @@ public enum AgentMemorySecretFilter {
 }
 
 /// Receipt returned when saving a memory fact so Undo can restore updates or delete inserts losslessly.
-public struct AgentMemoryMutationReceipt: Equatable, Sendable {
+public struct AgentMemoryMutationReceipt: Identifiable, Equatable, Sendable {
+    /// Unique identifier for this specific mutation so multiple updates to one entry never collide.
+    public let id: UUID
     /// Resulting persisted entry.
     public let entry: AgentMemoryEntry
     /// Prior entry overwritten by a deduplicated update, or `nil` when newly inserted.
     public let previousEntry: AgentMemoryEntry?
 
     /// Creates a memory mutation receipt.
-    public init(entry: AgentMemoryEntry, previousEntry: AgentMemoryEntry?) {
+    public init(id: UUID = UUID(), entry: AgentMemoryEntry, previousEntry: AgentMemoryEntry?) {
+        self.id = id
         self.entry = entry
         self.previousEntry = previousEntry
     }
@@ -349,22 +358,21 @@ public actor AgentMemoryStore {
         return AgentMemoryMutationReceipt(entry: entry, previousEntry: nil)
     }
 
-    /// Reverts a previous `rememberWithReceipt` mutation: restores `previousEntry` for updates or removes an insert.
+    /// Reverts a previous `rememberWithReceipt` mutation: restores `previousEntry` for updates or removes an insert,
+    /// rejecting stale Undo attempts when the stored entry has changed since `receipt` was recorded.
     public func undoRemember(_ receipt: AgentMemoryMutationReceipt) throws {
         var state = try loadState()
-        if let previous = receipt.previousEntry {
-            if let index = state.entries.firstIndex(where: { $0.id == previous.id }) {
-                state.entries[index] = previous
-            } else {
-                state.entries.append(previous)
-            }
-            try persist(state)
-        } else {
-            let before = state.entries.count
-            state.entries.removeAll { $0.id == receipt.entry.id }
-            guard state.entries.count != before else { return }
-            try persist(state)
+        guard let index = state.entries.firstIndex(where: { $0.id == receipt.entry.id }),
+              state.entries[index] == receipt.entry
+        else {
+            throw AgentMemoryWriteError.staleUndo
         }
+        if let previous = receipt.previousEntry {
+            state.entries[index] = previous
+        } else {
+            state.entries.remove(at: index)
+        }
+        try persist(state)
     }
 
     /// Stores or updates a persistent memory fact after enforcing pause, prompt-injection, and secret checks.

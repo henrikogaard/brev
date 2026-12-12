@@ -647,6 +647,44 @@ struct MailboxToolRuntimeTests {
         let inboxAfter = try await backend.messages(in: inbox, pageToken: nil).headers
         #expect(inboxAfter.map(\.id) == ["msg-trash-1"])
     }
+
+    @Test("R4-M10: olderThanDays validates bounds without trapping on Int.max or non-positive values")
+    func cleanupAgeValidatesBoundsWithoutOverflow() async throws {
+        let account = BrevAccount(id: "acct-age", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+        let backend = MockBackend(account: account, folders: [inbox, spam], messagesByFolder: ["inbox": [], "spam": []])
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.planCleanup(
+                accountID: account.id,
+                senderEmail: "promo@example.org",
+                olderThanDays: Int.max,
+                mode: .moveToSpam,
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.findSenderMessages(
+                accountID: account.id,
+                senderEmail: "promo@example.org",
+                olderThanDays: 0,
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.findSenderMessages(
+                accountID: account.id,
+                senderEmail: "promo@example.org",
+                olderThanDays: -5,
+                scope: .builtInAssistant()
+            )
+        }
+    }
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {

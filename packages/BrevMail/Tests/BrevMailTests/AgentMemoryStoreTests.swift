@@ -244,4 +244,52 @@ struct AgentMemoryStoreTests {
         let afterInsertUndo = try await store.entries(now: t2)
         #expect(afterInsertUndo.isEmpty)
     }
+
+    @Test("R4-M2: stale memory Undo rejects when the entry was edited after the receipt was issued")
+    func staleMemoryUndoDoesNotOverwriteSubsequentEdits() async throws {
+        let store = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let t1 = Date(timeIntervalSince1970: 1_765_000_000)
+        let t2 = t1.addingTimeInterval(60)
+        let t3 = t2.addingTimeInterval(60)
+
+        let firstReceipt = try await store.rememberWithReceipt(
+            "Prefer concise replies",
+            category: .identityAndStyle,
+            provenance: .userExplicit,
+            now: t1
+        )
+        let secondReceipt = try await store.rememberWithReceipt(
+            "Prefer concise replies",
+            category: .triageAndRules,
+            provenance: .userExplicit,
+            isPinned: true,
+            now: t2
+        )
+        #expect(firstReceipt.id != secondReceipt.id)
+
+        // Trying to undo the older receipt after a newer update must throw staleUndo and preserve the newer state.
+        await #expect(throws: AgentMemoryWriteError.staleUndo) {
+            try await store.undoRemember(firstReceipt)
+        }
+        let preserved = try await store.entries(now: t3)
+        #expect(preserved.count == 1)
+        #expect(preserved.first?.category == .triageAndRules)
+        #expect(preserved.first?.isPinned == true)
+
+        // Manual edit via Settings also invalidates secondReceipt so stale Undo cannot clobber user edits.
+        let entryID = try #require(preserved.first?.id)
+        _ = try await store.update(
+            id: entryID,
+            fact: "Prefer concise Norwegian replies",
+            category: .identityAndStyle,
+            isPinned: true,
+            expiresAt: nil,
+            now: t3
+        )
+        await #expect(throws: AgentMemoryWriteError.staleUndo) {
+            try await store.undoRemember(secondReceipt)
+        }
+        let afterManualEdit = try await store.entries(now: t3)
+        #expect(afterManualEdit.first?.fact == "Prefer concise Norwegian replies")
+    }
 }
