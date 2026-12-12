@@ -385,18 +385,122 @@ struct ACPClientAndBridgeTests {
             brevMCPServer: mcpSpec
         )
 
-        async let reply1 = backend.generateReply(to: [AIMessage(role: .user, content: "First")], instruction: nil)
-        async let reply2 = backend.generateReply(to: [AIMessage(role: .user, content: "Second")], instruction: nil)
+        let collectTurn: @Sendable (String) async throws -> String = { prompt in
+            var output = ""
+            for try await event in backend.streamTurn(AIAgentTurnRequest(
+                messages: [.user(prompt)],
+                sessionPartitionKey: "shared-thread",
+                sessionAccountID: "acct-shared"
+            )) {
+                if case .textDelta(let delta) = event {
+                    output += delta
+                }
+            }
+            return output
+        }
+
+        async let reply1 = collectTurn("First")
+        async let reply2 = collectTurn("Second")
         let (r1, r2) = try await (reply1, reply2)
 
-        // Both callers share exactly ONE initialize + session/new handshake.
+        // Both callers on the same (accountID, partitionKey) share ONE initialize + session/new handshake.
         let counts = transport.counts()
         #expect(counts.initialize == 1)
         #expect(counts.newSession == 1)
         #expect(counts.prompts == 2)
         // Each serialized turn receives strictly its own streamed deltas, never mixed or dropped.
-        #expect(Set([r1.text, r2.text]) == Set(["Reply-1", "Reply-2"]))
+        #expect(Set([r1, r2]) == Set(["Reply-1", "Reply-2"]))
 
+        await client.close()
+    }
+
+    @Test(
+        "ACPAgentBackend isolates generateReply/shortcut ephemerally and never aliases identical partition keys across accounts"
+    )
+    func ephemeralSingleShotAndTypedAccountPartitionIsolation() async throws {
+        let transport = SerializedConcurrencyTransport()
+        let client = ACPClient(transport: transport)
+        let backend = ACPAgentBackend(
+            identifier: "acp-ephemeral",
+            displayName: "Ephemeral Harness",
+            client: client,
+            sessionCWD: "/tmp/empty-scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+        )
+
+        // Two generateReply calls + one shortcut call MUST each use a fresh ephemeral ACP session (never shared "default").
+        _ = try await backend.generateReply(to: [AIMessage(role: .user, content: "Compose A")], instruction: nil)
+        _ = try await backend.generateReply(to: [AIMessage(role: .user, content: "Compose B")], instruction: nil)
+        _ = try await backend.shortcut(.shorten, on: "Thread summary text")
+        #expect(transport.counts().newSession == 3)
+
+        // Identical partition string across two different accounts MUST map to two distinct ACP sessions.
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Hello A")],
+            sessionPartitionKey: "same-partition-string",
+            sessionAccountID: "acct-a"
+        )) {}
+        for try await _ in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Hello B")],
+            sessionPartitionKey: "same-partition-string",
+            sessionAccountID: "acct-b"
+        )) {}
+        #expect(transport.counts().newSession == 5)
+        await client.close()
+    }
+
+    @Test("ACPAgentBackend rejects in-flight session/new completions when consent is invalidated mid-initialization")
+    func consentInvalidationDuringInFlightSessionInitRejectsObsoleteSession() async throws {
+        let transport = GatedSessionInitTransport()
+        let client = ACPClient(transport: transport)
+        let backend = ACPAgentBackend(
+            identifier: "acp-init-race",
+            displayName: "Init Race Harness",
+            client: client,
+            sessionCWD: "/tmp/empty-scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+        )
+
+        let turnTask = Task<String, Error> {
+            var collected = ""
+            for try await event in backend.streamTurn(AIAgentTurnRequest(
+                messages: [.user("Should be rejected")],
+                sessionPartitionKey: "acct-a-chat",
+                sessionAccountID: "acct-a"
+            )) {
+                if case .textDelta(let delta) = event {
+                    collected += delta
+                }
+            }
+            return collected
+        }
+
+        await transport.waitUntilFirstNewSessionStarted()
+        // Revoke consent for acct-a while session/new is still awaiting the subprocess.
+        await backend.invalidateSessions(forAccountID: "acct-a")
+        await transport.releaseFirstNewSession()
+
+        do {
+            _ = try await turnTask.value
+            Issue.record("Expected in-flight turn to fail closed after mid-init consent invalidation")
+        } catch {
+            // Expected ACPError.sessionNotInitialized or CancellationError.
+        }
+        #expect(transport.promptCount() == 0)
+
+        // A subsequent turn after consent is re-enabled MUST create a brand-new session rather than reusing the obsolete one.
+        var freshOutput = ""
+        for try await event in backend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Fresh turn")],
+            sessionPartitionKey: "acct-a-chat",
+            sessionAccountID: "acct-a"
+        )) {
+            if case .textDelta(let delta) = event {
+                freshOutput += delta
+            }
+        }
+        #expect(freshOutput == "FRESH-OK")
+        #expect(transport.newSessionCount() == 2)
         await client.close()
     }
 
@@ -585,6 +689,175 @@ struct ACPClientAndBridgeTests {
         let recordedAccounts = await mcpProviderCalled.accounts
         #expect(recordedAccounts == ["acc-a", "acc-b", "acc-a"])
         await client.close()
+    }
+
+    #if os(macOS)
+    @Test("ACPBridgeHost drops obsolete generation frames and isolates connection FD lifetime across reconnect")
+    func bridgeHostIsolatesConnectionLifetimeAcrossReconnect() async throws {
+        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpr-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: shortDir) }
+        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
+
+        let host = ACPBridgeHost(socketURL: socketURL, controlTimeoutNanoseconds: 2_000_000_000)
+        try await host.start()
+        defer { Task { await host.stop() } }
+
+        func connectClient() -> Int32 {
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            let pathBytes = Array(socketURL.path.utf8)
+            withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+                raw.initializeMemory(as: UInt8.self, repeating: 0)
+                for (index, byte) in pathBytes.enumerated() {
+                    raw[index] = byte
+                }
+            }
+            let result = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                    connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            #expect(result == 0)
+            return fd
+        }
+
+        let fd1 = connectClient()
+        try await Task.sleep(for: .milliseconds(40))
+        let hello1 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"1.0\",\"bridgePID\":101,\"protocolVersion\":1}}\n"
+        _ = hello1.utf8CString.withUnsafeBufferPointer { ptr in
+            write(fd1, ptr.baseAddress, hello1.utf8.count)
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(await host.connectedBridgeHello?.bridgePID == 101)
+
+        // Connect generation 2, immediately send a stale frame on fd1 and close fd1.
+        let fd2 = connectClient()
+        let staleHello = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"stale\",\"bridgePID\":999,\"protocolVersion\":1}}\n"
+        _ = staleHello.utf8CString.withUnsafeBufferPointer { ptr in
+            write(fd1, ptr.baseAddress, staleHello.utf8.count)
+        }
+        close(fd1)
+
+        try await Task.sleep(for: .milliseconds(50))
+        let hello2 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"2.0\",\"bridgePID\":202,\"protocolVersion\":1}}\n"
+        _ = hello2.utf8CString.withUnsafeBufferPointer { ptr in
+            write(fd2, ptr.baseAddress, hello2.utf8.count)
+        }
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(await host.isBridgeConnected == true)
+        #expect(await host.connectedBridgeHello?.bridgePID == 202)
+        close(fd2)
+        await host.stop()
+    }
+    #endif
+}
+
+private final class GatedSessionInitTransport: ACPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncStream<Data>.Continuation?
+    private let stream: AsyncStream<Data>
+    private var sessionCounter = 0
+    private var prompts = 0
+    private var firstInitStarted = false
+    private var firstInitReleased = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init() {
+        var captured: AsyncStream<Data>.Continuation?
+        stream = AsyncStream<Data> { continuation in
+            captured = continuation
+        }
+        continuation = captured
+    }
+
+    func newSessionCount() -> Int { lock.withLock { sessionCounter } }
+    func promptCount() -> Int { lock.withLock { prompts } }
+
+    func waitUntilFirstNewSessionStarted() async {
+        await withCheckedContinuation { waiter in
+            let already = lock.withLock { () -> Bool in
+                if firstInitStarted { return true }
+                startWaiters.append(waiter)
+                return false
+            }
+            if already { waiter.resume() }
+        }
+    }
+
+    func releaseFirstNewSession() async {
+        let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            firstInitReleased = true
+            let pending = releaseWaiters
+            releaseWaiters.removeAll()
+            return pending
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    func sendLine(_ data: Data) async throws {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let method = obj["method"] as? String
+        else { return }
+        let id = obj["id"]
+        switch method {
+        case "initialize":
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["protocolVersion": 1]])
+        case "session/new":
+            let (sessNum, waitersToResume, shouldWait) = lock.withLock { () -> (Int, [CheckedContinuation<Void, Never>], Bool) in
+                sessionCounter += 1
+                if sessionCounter == 1 {
+                    firstInitStarted = true
+                    let pending = startWaiters
+                    startWaiters.removeAll()
+                    return (1, pending, !firstInitReleased)
+                }
+                return (sessionCounter, [], false)
+            }
+            for waiter in waitersToResume {
+                waiter.resume()
+            }
+            if shouldWait {
+                await withCheckedContinuation { waiter in
+                    let already = lock.withLock { () -> Bool in
+                        if firstInitReleased { return true }
+                        releaseWaiters.append(waiter)
+                        return false
+                    }
+                    if already { waiter.resume() }
+                }
+            }
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["sessionId": "gated-sess-\(sessNum)"]])
+        case "session/prompt":
+            lock.withLock { prompts += 1 }
+            let targetSession = ((obj["params"] as? [String: Any])?["sessionId"] as? String) ?? "gated-sess-2"
+            emit([
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": [
+                    "sessionId": targetSession,
+                    "update": [
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": ["type": "text", "text": "FRESH-OK"],
+                    ],
+                ],
+            ])
+            emit(["jsonrpc": "2.0", "id": id as Any, "result": ["stopReason": "end_turn"]])
+        default:
+            break
+        }
+    }
+
+    func incomingLines() -> AsyncStream<Data> { stream }
+    func close() async { continuation?.finish() }
+
+    private func emit(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        continuation?.yield(data)
     }
 }
 

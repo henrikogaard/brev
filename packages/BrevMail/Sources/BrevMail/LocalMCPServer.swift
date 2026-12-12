@@ -399,17 +399,21 @@ public struct MCPClientContext: Equatable, Sendable {
     /// Optional session-scoped account allowlist bound to an internal ACP session token.
     /// Always intersected with current `AgentAccessSettings.enabledAccountIDs`; `nil` for standalone MCP clients.
     public let sessionAllowedAccountIDs: Set<String>?
+    /// Optional server-issued ACP session token re-resolved against live grants on every check.
+    public let sessionToken: String?
 
     public init(
         processName: String,
         pid: Int32? = nil,
         clientInfoName: String? = nil,
-        sessionAllowedAccountIDs: Set<String>? = nil
+        sessionAllowedAccountIDs: Set<String>? = nil,
+        sessionToken: String? = nil
     ) {
         self.processName = processName
         self.pid = pid
         self.clientInfoName = clientInfoName
         self.sessionAllowedAccountIDs = sessionAllowedAccountIDs
+        self.sessionToken = sessionToken
     }
 
     /// Display label recorded in the audit log and approval sheet.
@@ -537,13 +541,22 @@ public final class LocalMCPBroker {
             processName: client.processName,
             pid: client.pid,
             clientInfoName: client.clientInfoName,
-            sessionAllowedAccountIDs: combined
+            sessionAllowedAccountIDs: combined,
+            sessionToken: sessionToken
         )
     }
 
     private func effectiveSettings(for client: MCPClientContext) -> AgentAccessSettings {
         var settings = settingsProvider()
-        if let scopedAccounts = client.sessionAllowedAccountIDs {
+        var effectiveAllowedAccounts = client.sessionAllowedAccountIDs
+        if let token = client.sessionToken, !token.isEmpty {
+            // Re-resolve the live session token grant on every check so revoking the token
+            // mid-flight (during a search, read, calendar query, or approval wait) fails closed.
+            let liveTokenAccounts = sessionAllowedAccountsByToken[token] ?? []
+            effectiveAllowedAccounts = effectiveAllowedAccounts.map { $0.intersection(liveTokenAccounts) }
+                ?? liveTokenAccounts
+        }
+        if let scopedAccounts = effectiveAllowedAccounts {
             settings.enabledAccountIDs = settings.enabledAccountIDs.intersection(scopedAccounts)
             // When a session-scoped ACP client's account is no longer opted in (or its token was revoked),
             // fail closed on cross-account optional scopes (calendar/tasks and memory) as well.
@@ -751,6 +764,16 @@ public final class LocalMCPBroker {
 
         do {
             let folders = try await backend.folders()
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
+                recordAudit(
+                    client: client,
+                    toolName: "list_folders",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let serialized = folders.map { folder -> [String: Any] in
                 [
                     "folder_id": folder.id,
@@ -823,7 +846,7 @@ public final class LocalMCPBroker {
                 filter: filter,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "search_messages",
@@ -908,6 +931,16 @@ public final class LocalMCPBroker {
                 accountID: accountID,
                 scope: .externalAgent(settings: settings)
             )
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
+                recordAudit(
+                    client: client,
+                    toolName: "get_cache_coverage",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let folderPayloads: [[String: Any]] = coverage.folders.map { folder in
                 [
@@ -972,7 +1005,7 @@ public final class LocalMCPBroker {
                 messageID: messageID,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "read_thread",
@@ -1072,6 +1105,16 @@ public final class LocalMCPBroker {
                 end: end,
                 scope: .externalAgent(settings: settings)
             )
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "list_calendar_events",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = events.map { Self.serializedCalendarEvent($0, formatter: formatter) }
             recordAudit(
@@ -1120,6 +1163,16 @@ public final class LocalMCPBroker {
                 end: end,
                 scope: .externalAgent(settings: settings)
             )
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "find_scheduling_conflicts",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = conflicts.map { conflict in
                 [
@@ -1184,6 +1237,16 @@ public final class LocalMCPBroker {
                 maxSuggestions: maxSuggestions,
                 scope: .externalAgent(settings: settings)
             )
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "find_free_slots",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = slots.map { slot in
                 [
@@ -1232,6 +1295,16 @@ public final class LocalMCPBroker {
                 includeCompleted: includeCompleted,
                 scope: .externalAgent(settings: settings)
             )
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "list_tasks",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = tasks.map { task in
                 var dict: [String: Any] = [
@@ -1283,6 +1356,16 @@ public final class LocalMCPBroker {
                 category: category,
                 scope: .externalAgent(settings: settings)
             )
+            guard effectiveSettings(for: client).canReadAgentMemory else {
+                recordAudit(
+                    client: client,
+                    toolName: "read_user_memory",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let rows: [[String: Any]] = result.entries.map { entry in
                 [
                     "category": entry.category.rawValue,
@@ -1422,7 +1505,7 @@ public final class LocalMCPBroker {
                     message: "Message body is not in Brev's local cache."
                 )
             }
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "read_message",
@@ -1640,8 +1723,8 @@ public final class LocalMCPBroker {
 
         switch decision {
         case .approved:
-            // Re-verify opt-in before mutating in case Settings changed while waiting.
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            // Re-verify opt-in and live session grant before mutating in case Settings or ACP sessions changed while waiting.
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: toolName,
@@ -1975,8 +2058,8 @@ public final class LocalMCPBroker {
 
         switch decision {
         case .approved:
-            // Re-verify opt-in before saving in case Settings changed while waiting.
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            // Re-verify opt-in and live session grant before saving in case Settings or ACP sessions changed while waiting.
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: toolName,

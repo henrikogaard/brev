@@ -1256,6 +1256,43 @@ struct MailboxAgentRunnerTests {
         #expect(noRuntimeSent.isEmpty)
     }
 
+    @Test("Recreated MailboxChatController instances use distinct external ACP session partition keys")
+    @MainActor
+    func recreatedChatControllersUseDistinctExternalSessionPartitions() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "acct-main")
+        let externalAI = RecordingExternalSessionAIBackend()
+        let enabledSettings = AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acct-main"])
+
+        let firstController = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAI,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: { enabledSettings },
+            search: { _, _ in [] }
+        )
+        let secondController = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAI,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: { enabledSettings },
+            search: { _, _ in [] }
+        )
+
+        await firstController.send(userText: "First session question")
+        await secondController.send(userText: "Second session question")
+
+        let recorded = await externalAI.recordedRequests
+        #expect(recorded.count == 2)
+        let firstKey = try #require(recorded[0].sessionPartitionKey)
+        let secondKey = try #require(recorded[1].sessionPartitionKey)
+        #expect(firstKey != secondKey)
+    }
+
     @Test("LocalMCPBroker enforces server-side session token account restriction and fails closed on revocation")
     func localMCPBrokerEnforcesSessionAccountScopeAndRevocation() async throws {
         let inboxA = Folder(id: "inbox-a", name: "Inbox", role: .inbox)
@@ -1326,6 +1363,62 @@ struct MailboxAgentRunnerTests {
         let memRespData = try #require(await broker.handleJSONRPCData(memReq, client: client))
         let memRespStr = String(decoding: memRespData, as: UTF8.self)
         #expect(!memRespStr.contains("Secret user preference"))
+    }
+
+    @Test("LocalMCPBroker fails closed if a session scope token is revoked while an approval prompt is pending")
+    @MainActor
+    func localMCPBrokerRevokingSessionTokenMidApprovalFailsClosed() async throws {
+        let slowBackend = SlowDraftSaveBackend(
+            account: BrevAccount(id: "acct-a", displayName: "Account A", emailAddress: "a@example.org")
+        )
+        let approvalCoordinator = MCPApprovalCoordinator()
+        let broker = LocalMCPBroker(
+            backendsProvider: { [slowBackend] },
+            settingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-a"]
+                )
+            },
+            approvalCoordinator: approvalCoordinator
+        )
+        let tokenA = broker.registerSessionScope(allowedAccountIDs: ["acct-a"])
+        let client = MCPClientContext(processName: "brev-mcp", pid: 99)
+        let draftReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": [
+                "name": "create_draft",
+                "arguments": [
+                    "account_id": "acct-a",
+                    "to": ["recipient@example.org"],
+                    "subject": "Revoked Mid-Approval",
+                    "body_text": "Should never be saved."
+                ]
+            ],
+            "_brevSessionToken": tokenA
+        ])
+
+        let callTask = Task {
+            await broker.handleJSONRPCData(draftReq, client: client)
+        }
+        // Wait until the approval prompt is awaiting user decision.
+        for _ in 0 ..< 40 {
+            if approvalCoordinator.activeRequest != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(approvalCoordinator.activeRequest != nil)
+
+        // Revoke ONLY the session scope token while global AgentAccessSettings still keeps acct-a enabled.
+        broker.revokeSessionScope(token: tokenA)
+        approvalCoordinator.approveActiveRequest()
+
+        let responseData = try #require(await callTask.value)
+        let responseText = String(decoding: responseData, as: UTF8.self)
+        #expect(responseText.contains("-32001"))
+        #expect(responseText.contains("disabled before execution"))
+        #expect(await slowBackend.saveCount == 0)
     }
 }
 
