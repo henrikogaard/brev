@@ -71,6 +71,7 @@ final class MailboxChatController: ObservableObject {
     private var inFlightConfirmationCardIDs: Set<UUID> = []
     private var activeConfirmationTasks: [UUID: Task<Void, Never>] = [:]
     private var memoryUndoReceiptsByMutationID: [UUID: AgentMemoryMutationReceipt] = [:]
+    private let controllerInstanceID = UUID()
     private var sessionPartitionKey: String
     private var conversationResetEpoch: UInt64 = 0
     private var activeRequestGeneration: UInt64 = 0
@@ -691,7 +692,7 @@ final class MailboxChatController: ObservableObject {
         let currentHistory = agentHistory
         let context = activeContext
         let untrustedSeen = hasReadUntrustedContentInPartition
-        let externalPartitionKey = "\(sessionPartitionKey)#\(conversationResetEpoch)"
+        let externalPartitionKey = "\(controllerInstanceID.uuidString)::\(sessionPartitionKey)#\(conversationResetEpoch)"
 
         let task = Task<MailboxChatTurnKind?, Never> { [weak self] in
             guard let self else { return nil }

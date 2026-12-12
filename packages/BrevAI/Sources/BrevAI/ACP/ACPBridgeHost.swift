@@ -26,8 +26,7 @@ public actor ACPBridgeHost {
 
     private var listenFD: Int32 = -1
     private var acceptQueue: DispatchQueue?
-    private let writeQueue = DispatchQueue(label: "eu.brevmail.acp-bridge-write", qos: .userInitiated)
-    private var activeClientFD: Int32 = -1
+    private var activeConnection: BridgeConnection?
     private var connectionGeneration: UInt64 = 0
     private var clientConsumerTask: Task<Void, Never>?
     private var nextControlID = 1
@@ -170,7 +169,7 @@ public actor ACPBridgeHost {
 
     /// Sends one raw ACP JSON-RPC line to a spawned session via `acp/send`.
     func forwardACPLine(_ lineData: Data, sessionID: String) async throws {
-        guard activeClientFD >= 0 else { throw ACPError.bridgeNotConnected }
+        guard activeConnection != nil else { throw ACPError.bridgeNotConnected }
         let lineString = String(decoding: lineData, as: UTF8.self)
         let envelope: [String: Any] = [
             "jsonrpc": "2.0",
@@ -246,44 +245,44 @@ public actor ACPBridgeHost {
         disconnectCurrentBridge()
         connectionGeneration &+= 1
         let generation = connectionGeneration
-        activeClientFD = fd
+        let connection = BridgeConnection(fd: fd, generation: generation)
+        activeConnection = connection
         isBridgeConnected = true
 
         var capturedContinuation: AsyncStream<Data>.Continuation?
         let frameStream = AsyncStream<Data> { continuation in
             capturedContinuation = continuation
         }
-        guard let frameContinuation = capturedContinuation else { return }
+        guard let frameContinuation = capturedContinuation else {
+            connection.shutdownAndCloseWhenIdle(readerWasStarted: false)
+            activeConnection = nil
+            isBridgeConnected = false
+            return
+        }
 
         // Drain every parsed frame strictly FIFO in a single actor consumer before running disconnect teardown.
         clientConsumerTask = Task { [weak self] in
             for await lineData in frameStream {
                 guard let self else { break }
-                await handleBridgeFrame(lineData)
+                await handleBridgeFrame(lineData, generation: generation)
             }
-            await self?.handleClientDisconnected(fd: fd, generation: generation)
+            await self?.handleClientDisconnected(generation: generation)
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            var buffer = Data()
-            var chunk = [UInt8](repeating: 0, count: 4096)
-            while true {
-                let count = read(fd, &chunk, chunk.count)
-                if count <= 0 { break }
-                buffer.append(contentsOf: chunk[0 ..< count])
-                while let newlineIndex = buffer.firstIndex(of: 0x0A) {
-                    let lineData = buffer.subdata(in: 0 ..< newlineIndex)
-                    buffer.removeSubrange(0 ... newlineIndex)
-                    guard !lineData.isEmpty else { continue }
+            connection.runReadLoop(
+                yield: { lineData in
                     frameContinuation.yield(lineData)
+                },
+                finish: {
+                    frameContinuation.finish()
                 }
-            }
-            frameContinuation.finish()
+            )
         }
     }
 
-    private func handleClientDisconnected(fd: Int32, generation: UInt64) {
-        guard activeClientFD == fd, connectionGeneration == generation else { return }
+    private func handleClientDisconnected(generation: UInt64) {
+        guard connectionGeneration == generation, activeConnection?.generation == generation else { return }
         disconnectCurrentBridge(ifGenerationMatches: generation)
     }
 
@@ -293,11 +292,9 @@ public actor ACPBridgeHost {
         }
         clientConsumerTask?.cancel()
         clientConsumerTask = nil
-        if activeClientFD >= 0 {
-            let fd = activeClientFD
-            activeClientFD = -1
-            shutdown(fd, SHUT_RDWR)
-            close(fd)
+        if let connection = activeConnection {
+            activeConnection = nil
+            connection.shutdownAndCloseWhenIdle()
         }
         isBridgeConnected = false
         connectedBridgeHello = nil
@@ -336,11 +333,10 @@ public actor ACPBridgeHost {
 
     private func sendControlRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
         try Task.checkCancellation()
-        let fd = activeClientFD
-        let generation = connectionGeneration
-        guard fd >= 0 else {
+        guard let connection = activeConnection else {
             throw ACPError.bridgeNotConnected
         }
+        let generation = connection.generation
         let id = nextControlID
         nextControlID += 1
         let frame: [String: Any] = [
@@ -354,7 +350,6 @@ public actor ACPBridgeHost {
         let payload = encoded
         let timeoutNanos = controlTimeoutNanoseconds
         let writeTimeoutMs = Self.pollTimeoutMilliseconds(from: timeoutNanos)
-        let queue = writeQueue
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -374,10 +369,9 @@ public actor ACPBridgeHost {
                         )
                     }
                 }
-                // Perform bounded non-blocking socket writes off the actor so a stalled peer
-                // can never block timeout or cancellation handlers from executing.
-                queue.async { [weak self] in
-                    let ok = Self.writeDataNonBlocking(payload, to: fd, timeoutMilliseconds: writeTimeoutMs)
+                // Perform bounded non-blocking writes via the connection-owned serial queue so
+                // disconnects never close or recycle `fd` underneath queued I/O.
+                connection.enqueueWrite(payload, timeoutMilliseconds: writeTimeoutMs) { [weak self] ok in
                     if !ok {
                         Task {
                             await self?.failPendingControl(
@@ -398,17 +392,14 @@ public actor ACPBridgeHost {
     }
 
     private func writeFrameOffActor(_ frame: [String: Any]) async throws {
-        let fd = activeClientFD
-        let generation = connectionGeneration
-        guard fd >= 0 else { throw ACPError.bridgeNotConnected }
+        guard let connection = activeConnection else { throw ACPError.bridgeNotConnected }
+        let generation = connection.generation
         var data = try JSONSerialization.data(withJSONObject: frame)
         data.append(0x0A)
         let payload = data
         let timeoutMs = Self.pollTimeoutMilliseconds(from: controlTimeoutNanoseconds)
-        let queue = writeQueue
         let ok: Bool = await withCheckedContinuation { continuation in
-            queue.async {
-                let wrote = Self.writeDataNonBlocking(payload, to: fd, timeoutMilliseconds: timeoutMs)
+            connection.enqueueWrite(payload, timeoutMilliseconds: timeoutMs) { wrote in
                 continuation.resume(returning: wrote)
             }
         }
@@ -424,46 +415,11 @@ public actor ACPBridgeHost {
         return Int32(ms)
     }
 
-    private nonisolated static func writeDataNonBlocking(
-        _ data: Data,
-        to fd: Int32,
-        timeoutMilliseconds: Int32
-    ) -> Bool {
-        let deadline = Date().addingTimeInterval(TimeInterval(timeoutMilliseconds) / 1000.0)
-        return data.withUnsafeBytes { rawPtr -> Bool in
-            guard let base = rawPtr.baseAddress else { return false }
-            var writtenTotal = 0
-            while writtenTotal < data.count {
-                if deadline.timeIntervalSinceNow <= 0 {
-                    return false
-                }
-                let remainingMs = Int32(max(1, min(Double(Int32.max), deadline.timeIntervalSinceNow * 1000.0)))
-                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                let ready = Darwin.poll(&pfd, 1, remainingMs)
-                if ready < 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                if ready == 0 {
-                    return false
-                }
-                if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
-                    return false
-                }
-                let sent = Darwin.send(fd, base.advanced(by: writtenTotal), data.count - writtenTotal, MSG_DONTWAIT)
-                if sent > 0 {
-                    writtenTotal += sent
-                } else if sent < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK {
-                    continue
-                } else {
-                    return false
-                }
-            }
-            return true
+    private func handleBridgeFrame(_ data: Data, generation: UInt64) {
+        // Reject frames from superseded connection generations before JSON parsing or dispatch.
+        guard generation == connectionGeneration, activeConnection?.generation == generation else {
+            return
         }
-    }
-
-    private func handleBridgeFrame(_ data: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return
         }
@@ -501,6 +457,162 @@ public actor ACPBridgeHost {
             }
         default:
             break
+        }
+    }
+}
+
+private final class BridgeConnection: @unchecked Sendable {
+    let generation: UInt64
+    private let fd: Int32
+    private let writeQueue: DispatchQueue
+    private let lock = NSLock()
+    private var isShutDown = false
+    private var readerActive = true
+    private var pendingWrites = 0
+    private var didCloseFD = false
+
+    init(fd: Int32, generation: UInt64) {
+        self.fd = fd
+        self.generation = generation
+        writeQueue = DispatchQueue(
+            label: "eu.brevmail.acp-bridge-write-\(generation)",
+            qos: .userInitiated
+        )
+    }
+
+    func shutdownAndCloseWhenIdle(readerWasStarted: Bool = true) {
+        let shouldShutdown: Bool = lock.withLock {
+            if !readerWasStarted {
+                readerActive = false
+            }
+            if isShutDown { return false }
+            isShutDown = true
+            return true
+        }
+        if shouldShutdown {
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
+        }
+        closeFDIfIdle()
+    }
+
+    func runReadLoop(
+        yield: @escaping @Sendable (Data) -> Void,
+        finish: @escaping @Sendable () -> Void
+    ) {
+        defer {
+            lock.withLock {
+                readerActive = false
+            }
+            closeFDIfIdle()
+            finish()
+        }
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            if lock.withLock({ isShutDown }) { break }
+            let count = Darwin.read(fd, &chunk, chunk.count)
+            if count <= 0 { break }
+            buffer.append(contentsOf: chunk[0 ..< count])
+            while let newlineIndex = buffer.firstIndex(of: 0x0A) {
+                let lineData = buffer.subdata(in: 0 ..< newlineIndex)
+                buffer.removeSubrange(0 ... newlineIndex)
+                guard !lineData.isEmpty else { continue }
+                if lock.withLock({ isShutDown }) { return }
+                yield(lineData)
+            }
+        }
+    }
+
+    func enqueueWrite(
+        _ payload: Data,
+        timeoutMilliseconds: Int32,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
+        let accepted: Bool = lock.withLock {
+            guard !isShutDown else { return false }
+            pendingWrites += 1
+            return true
+        }
+        guard accepted else {
+            completion(false)
+            return
+        }
+        writeQueue.async { [self] in
+            defer {
+                lock.withLock {
+                    pendingWrites -= 1
+                }
+                closeFDIfIdle()
+            }
+            guard !lock.withLock({ isShutDown }) else {
+                completion(false)
+                return
+            }
+            let wrote = Self.writeDataNonBlocking(
+                payload,
+                to: fd,
+                timeoutMilliseconds: timeoutMilliseconds,
+                shouldAbort: {
+                    lock.withLock { isShutDown }
+                }
+            )
+            completion(wrote)
+        }
+    }
+
+    private func closeFDIfIdle() {
+        let shouldClose: Bool = lock.withLock {
+            guard isShutDown, !readerActive, pendingWrites == 0, !didCloseFD else {
+                return false
+            }
+            didCloseFD = true
+            return true
+        }
+        if shouldClose {
+            Darwin.close(fd)
+        }
+    }
+
+    private static func writeDataNonBlocking(
+        _ data: Data,
+        to fd: Int32,
+        timeoutMilliseconds: Int32,
+        shouldAbort: () -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(TimeInterval(timeoutMilliseconds) / 1000.0)
+        return data.withUnsafeBytes { rawPtr -> Bool in
+            guard let base = rawPtr.baseAddress else { return false }
+            var writtenTotal = 0
+            while writtenTotal < data.count {
+                if shouldAbort() || deadline.timeIntervalSinceNow <= 0 {
+                    return false
+                }
+                let remainingMs = Int32(max(1, min(Double(Int32.max), deadline.timeIntervalSinceNow * 1000.0)))
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let ready = Darwin.poll(&pfd, 1, remainingMs)
+                if shouldAbort() {
+                    return false
+                }
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                if ready == 0 {
+                    return false
+                }
+                if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                    return false
+                }
+                let sent = Darwin.send(fd, base.advanced(by: writtenTotal), data.count - writtenTotal, MSG_DONTWAIT)
+                if sent > 0 {
+                    writtenTotal += sent
+                } else if sent < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
         }
     }
 }

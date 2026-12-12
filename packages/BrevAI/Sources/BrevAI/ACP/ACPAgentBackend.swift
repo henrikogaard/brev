@@ -52,14 +52,15 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     /// Streams one conversational turn through an account- and scope-partitioned external ACP session.
     public func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
         let promptText = Self.composePrompt(from: request)
-        let partitionKey = request.sessionPartitionKey ?? request.sessionAccountID ?? "default"
-        let accountID = request.sessionAccountID
+        let key = ACPSessionKey(
+            accountID: request.sessionAccountID,
+            partitionKey: request.sessionPartitionKey ?? request.sessionAccountID ?? "default"
+        )
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     try await streamPromptWithSessionRecovery(
-                        partitionKey: partitionKey,
-                        accountID: accountID,
+                        key: key,
                         promptText: promptText
                     ) { event in
                         continuation.yield(event)
@@ -85,21 +86,17 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         for message in messages {
             promptParts.append("[\(message.role.rawValue)] \(message.content)")
         }
-        let text = try await collectStreamText(
-            partitionKey: "default",
-            accountID: nil,
-            prompt: promptParts.joined(separator: "\n\n")
-        )
+        // Single-shot reply generation (Compose) MUST run in an isolated ephemeral ACP session
+        // that is never cached or shared across accounts or subsequent turns.
+        let text = try await collectEphemeralStreamText(prompt: promptParts.joined(separator: "\n\n"))
         return AIResponse(text: text)
     }
 
     public func shortcut(_ action: AIShortcutAction, on text: String) async throws -> AIResponse {
         let prompt = "\(AIShortcutPromptText.systemPrompt(for: action))\n\n\(text)"
-        let output = try await collectStreamText(
-            partitionKey: "default",
-            accountID: nil,
-            prompt: prompt
-        )
+        // Single-shot shortcuts (e.g., Thread Summaries, rewrites) MUST run in an isolated
+        // ephemeral ACP session so context never leaks between accounts or threads.
+        let output = try await collectEphemeralStreamText(prompt: prompt)
         return AIResponse(text: output)
     }
 
@@ -108,31 +105,28 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         await client.isConnected
     }
 
-    /// Invalidates all cached external ACP sessions associated with `accountID` (e.g. when consent changes).
+    /// Invalidates all cached and in-flight external ACP sessions associated with `accountID`
+    /// (e.g. when per-account consent changes).
     public func invalidateSessions(forAccountID accountID: String) async {
         await sessionCoordinator.invalidateSessions(forAccountID: accountID)
     }
 
-    /// Invalidates every cached external ACP session across all partitions (e.g. when master consent changes).
+    /// Invalidates every cached and in-flight external ACP session across all partitions
+    /// (e.g. when master consent changes).
     public func invalidateAllSessions() async {
         await sessionCoordinator.invalidateAll()
     }
 
-    private func ensureSession(partitionKey: String, accountID: String?) async throws -> String {
-        try await sessionCoordinator.ensureSession(partitionKey: partitionKey, accountID: accountID)
-    }
-
-    private func collectStreamText(
-        partitionKey: String,
-        accountID: String?,
-        prompt: String
-    ) async throws -> String {
+    private func collectEphemeralStreamText(prompt: String) async throws -> String {
+        let sessionID = try await sessionCoordinator.createEphemeralSession()
+        defer {
+            let client = client
+            Task {
+                await client.invalidateSession(sessionID)
+            }
+        }
         var collected = ""
-        try await streamPromptWithSessionRecovery(
-            partitionKey: partitionKey,
-            accountID: accountID,
-            promptText: prompt
-        ) { event in
+        for try await event in client.prompt(sessionID: sessionID, text: prompt) {
             if case .textDelta(let delta) = event {
                 collected += delta
             }
@@ -141,12 +135,12 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     }
 
     private func streamPromptWithSessionRecovery(
-        partitionKey: String,
-        accountID: String?,
+        key: ACPSessionKey,
         promptText: String,
         onEvent: (AIStreamEvent) -> Void
     ) async throws {
-        var sessionID = try await ensureSession(partitionKey: partitionKey, accountID: accountID)
+        let invalidationEpoch = await sessionCoordinator.invalidationEpoch(for: key)
+        var sessionID = try await sessionCoordinator.ensureSession(for: key)
         var didEmitAnyEvent = false
         do {
             for try await event in client.prompt(sessionID: sessionID, text: promptText) {
@@ -154,10 +148,14 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
                 onEvent(event)
             }
         } catch ACPError.sessionNotInitialized where !didEmitAnyEvent {
-            // Prior cancelled prompt or consent change invalidated the session while this turn waited;
+            // If consent was invalidated while this turn waited, fail closed without recreating a session.
+            guard await sessionCoordinator.invalidationEpoch(for: key) == invalidationEpoch else {
+                throw ACPError.sessionNotInitialized
+            }
+            // Prior cancelled prompt invalidated the session while this turn waited;
             // replace with a clean ACP session once so stale updates can never contaminate this turn.
-            await sessionCoordinator.invalidateIfMatching(sessionID, partitionKey: partitionKey)
-            sessionID = try await ensureSession(partitionKey: partitionKey, accountID: accountID)
+            await sessionCoordinator.invalidateIfMatching(sessionID, for: key)
+            sessionID = try await sessionCoordinator.ensureSession(for: key)
             for try await event in client.prompt(sessionID: sessionID, text: promptText) {
                 onEvent(event)
             }
@@ -183,15 +181,42 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
     }
 }
 
-/// Coalesces concurrent ACP session initialization per `(accountID, scope)` partition so external
-/// conversations never leak context across accounts, scopes, or history resets.
+/// Typed `(accountID, partitionKey)` session isolation key so identical partition strings
+/// from different accounts can never alias the same external ACP session.
+private struct ACPSessionKey: Hashable, Sendable {
+    let accountID: String?
+    let partitionKey: String
+
+    init(accountID: String?, partitionKey: String) {
+        let trimmedAccount = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.accountID = trimmedAccount?.isEmpty == false ? trimmedAccount : nil
+        self.partitionKey = partitionKey
+    }
+}
+
+private struct ACPInvalidationEpoch: Equatable, Sendable {
+    let global: UInt64
+    let account: UInt64
+}
+
+/// Coalesces concurrent ACP session initialization per `(accountID, partitionKey)` so external
+/// conversations never leak context across accounts, scopes, or history resets, and invalidation
+/// cancels/rejects in-flight `session/new` initializations deterministically.
 private actor ACPSessionCoordinator {
+    private struct InFlightInitialization {
+        let generation: UInt64
+        let capturedEpoch: ACPInvalidationEpoch
+        let task: Task<String, Error>
+    }
+
     private let client: ACPClient
     private let sessionCWD: String
     private let mcpServerProvider: @Sendable (String?) async -> ACPMCPServerSpec
-    private var cachedSessionsByPartition: [String: String] = [:]
-    private var accountIDByPartition: [String: String] = [:]
-    private var inFlightTasksByPartition: [String: Task<String, Error>] = [:]
+    private var cachedSessions: [ACPSessionKey: String] = [:]
+    private var inFlightInitializations: [ACPSessionKey: InFlightInitialization] = [:]
+    private var globalInvalidationEpoch: UInt64 = 0
+    private var accountInvalidationEpoch: [String: UInt64] = [:]
+    private var nextInitGeneration: UInt64 = 0
 
     init(
         client: ACPClient,
@@ -203,62 +228,133 @@ private actor ACPSessionCoordinator {
         self.mcpServerProvider = mcpServerProvider
     }
 
-    func invalidateIfMatching(_ sessionID: String, partitionKey: String) {
-        if cachedSessionsByPartition[partitionKey] == sessionID {
-            cachedSessionsByPartition.removeValue(forKey: partitionKey)
+    func invalidationEpoch(for key: ACPSessionKey) -> ACPInvalidationEpoch {
+        let accountEpoch = key.accountID.map { accountInvalidationEpoch[$0] ?? 0 } ?? 0
+        return ACPInvalidationEpoch(global: globalInvalidationEpoch, account: accountEpoch)
+    }
+
+    func invalidateIfMatching(_ sessionID: String, for key: ACPSessionKey) {
+        if cachedSessions[key] == sessionID {
+            cachedSessions.removeValue(forKey: key)
         }
     }
 
     func invalidateSessions(forAccountID accountID: String) async {
-        let affectedPartitions = accountIDByPartition.compactMap { key, mappedAccount in
-            mappedAccount == accountID ? key : nil
+        let normalized = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        accountInvalidationEpoch[normalized, default: 0] &+= 1
+
+        let affectedInFlight = inFlightInitializations.keys.filter { $0.accountID == normalized }
+        for key in affectedInFlight {
+            if let pending = inFlightInitializations.removeValue(forKey: key) {
+                pending.task.cancel()
+            }
         }
-        for key in affectedPartitions {
-            if let sessionID = cachedSessionsByPartition.removeValue(forKey: key) {
+
+        let affectedCached = cachedSessions.keys.filter { $0.accountID == normalized }
+        for key in affectedCached {
+            if let sessionID = cachedSessions.removeValue(forKey: key) {
                 await client.invalidateSession(sessionID)
             }
-            accountIDByPartition.removeValue(forKey: key)
         }
     }
 
     func invalidateAll() async {
-        let allSessions = Array(cachedSessionsByPartition.values)
-        cachedSessionsByPartition.removeAll()
-        accountIDByPartition.removeAll()
+        globalInvalidationEpoch &+= 1
+
+        let pendingTasks = Array(inFlightInitializations.values)
+        inFlightInitializations.removeAll()
+        for pending in pendingTasks {
+            pending.task.cancel()
+        }
+
+        let allSessions = Array(cachedSessions.values)
+        cachedSessions.removeAll()
         for sessionID in allSessions {
             await client.invalidateSession(sessionID)
         }
     }
 
-    func ensureSession(partitionKey: String, accountID: String?) async throws -> String {
-        if let cachedSessionID = cachedSessionsByPartition[partitionKey] {
-            if await client.isSessionUsable(cachedSessionID) {
-                return cachedSessionID
-            }
-            cachedSessionsByPartition.removeValue(forKey: partitionKey)
-        }
-        if let inFlight = inFlightTasksByPartition[partitionKey] {
-            return try await inFlight.value
-        }
+    /// Creates a one-shot ephemeral ACP session that is never cached or shared across calls.
+    func createEphemeralSession() async throws -> String {
+        let capturedGlobalEpoch = globalInvalidationEpoch
         let client = client
         let cwd = sessionCWD
         let provider = mcpServerProvider
+        _ = try await client.initialize()
+        let mcpSpec = await provider(nil)
+        let sessionID = try await client.newSession(cwd: cwd, brevMCPServer: mcpSpec)
+        if globalInvalidationEpoch != capturedGlobalEpoch || Task.isCancelled {
+            await client.invalidateSession(sessionID)
+            throw ACPError.sessionNotInitialized
+        }
+        return sessionID
+    }
+
+    func ensureSession(for key: ACPSessionKey) async throws -> String {
+        let startEpoch = invalidationEpoch(for: key)
+        if let cachedSessionID = cachedSessions[key] {
+            if await client.isSessionUsable(cachedSessionID),
+               invalidationEpoch(for: key) == startEpoch {
+                return cachedSessionID
+            }
+            if cachedSessions[key] == cachedSessionID {
+                cachedSessions.removeValue(forKey: key)
+            }
+        }
+        if let inFlight = inFlightInitializations[key] {
+            let sessionID = try await inFlight.task.value
+            guard invalidationEpoch(for: key) == inFlight.capturedEpoch, !Task.isCancelled else {
+                await client.invalidateSession(sessionID)
+                throw ACPError.sessionNotInitialized
+            }
+            if cachedSessions[key] == nil {
+                cachedSessions[key] = sessionID
+            }
+            return sessionID
+        }
+
+        let capturedEpoch = invalidationEpoch(for: key)
+        nextInitGeneration &+= 1
+        let initGeneration = nextInitGeneration
+        let client = client
+        let cwd = sessionCWD
+        let provider = mcpServerProvider
+        let accountID = key.accountID
         let task = Task<String, Error> {
             _ = try await client.initialize()
+            try Task.checkCancellation()
             let mcpSpec = await provider(accountID)
+            try Task.checkCancellation()
             return try await client.newSession(cwd: cwd, brevMCPServer: mcpSpec)
         }
-        inFlightTasksByPartition[partitionKey] = task
+        // Register ownership synchronously BEFORE any suspension so concurrent invalidation
+        // always observes and cancels this initialization task.
+        inFlightInitializations[key] = InFlightInitialization(
+            generation: initGeneration,
+            capturedEpoch: capturedEpoch,
+            task: task
+        )
+
         do {
             let sessionID = try await task.value
-            cachedSessionsByPartition[partitionKey] = sessionID
-            if let accountID, !accountID.isEmpty {
-                accountIDByPartition[partitionKey] = accountID
+            if inFlightInitializations[key]?.generation == initGeneration {
+                inFlightInitializations.removeValue(forKey: key)
             }
-            inFlightTasksByPartition.removeValue(forKey: partitionKey)
+            // Reject obsolete completions if global or per-account consent was invalidated mid-flight.
+            guard invalidationEpoch(for: key) == capturedEpoch, !Task.isCancelled else {
+                await client.invalidateSession(sessionID)
+                throw ACPError.sessionNotInitialized
+            }
+            cachedSessions[key] = sessionID
             return sessionID
         } catch {
-            inFlightTasksByPartition.removeValue(forKey: partitionKey)
+            if inFlightInitializations[key]?.generation == initGeneration {
+                inFlightInitializations.removeValue(forKey: key)
+            }
+            if error is CancellationError, invalidationEpoch(for: key) != capturedEpoch {
+                throw ACPError.sessionNotInitialized
+            }
             throw error
         }
     }
