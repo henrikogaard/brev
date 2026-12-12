@@ -624,13 +624,11 @@ final class MailboxChatController: ObservableObject {
         let currentHistory = agentHistory
         let context = activeContext
         let untrustedSeen = hasReadUntrustedContentInPartition
-        let startPartition = sessionPartitionKey
 
         let task = Task<MailboxChatTurnKind?, Never> { [weak self] in
             guard let self else { return nil }
             var streamedText = ""
             var latestStatus: String?
-            var deliveredReceiptIDs: Set<UUID> = []
             do {
                 let outcome = try await runner.runTurn(
                     userText: message,
@@ -638,13 +636,6 @@ final class MailboxChatController: ObservableObject {
                     activeContext: context,
                     aiBackend: aiBackend,
                     untrustedContentSeenInConversation: untrustedSeen,
-                    onMemorySaved: { [weak self] receipt in
-                        guard let self, sessionPartitionKey == startPartition else { return }
-                        if deliveredReceiptIDs.insert(receipt.id).inserted {
-                            memoryUndoReceiptsByMutationID[receipt.id] = receipt
-                            appendMemorySavedTurn(receipt: receipt, providerLabel: providerLabel)
-                        }
-                    },
                     onProgress: { [weak self] event in
                         guard let self, activeRequestGeneration == generation else { return }
                         switch event {
@@ -665,16 +656,6 @@ final class MailboxChatController: ObservableObject {
                 agentHistory = outcome.updatedHistory
                 if outcome.didReadUntrustedContent {
                     hasReadUntrustedContentInPartition = true
-                }
-                if !outcome.savedMemoryReceipts.isEmpty {
-                    for receipt in outcome.savedMemoryReceipts where deliveredReceiptIDs.insert(receipt.id).inserted {
-                        memoryUndoReceiptsByMutationID[receipt.id] = receipt
-                        turns.append(.memorySaved(receipt.entry, receiptID: receipt.id, providerLabel: providerLabel))
-                    }
-                } else if deliveredReceiptIDs.isEmpty {
-                    for saved in outcome.savedMemoryEntries {
-                        turns.append(.memorySaved(saved, receiptID: nil, providerLabel: providerLabel))
-                    }
                 }
                 if let plan = outcome.pendingCleanupPlan {
                     if let pendingCall = outcome.pendingApprovalToolCall {
@@ -760,18 +741,6 @@ final class MailboxChatController: ObservableObject {
             return false
         }) {
             turns[idx] = .streaming(text: text, status: status, providerLabel: providerLabel)
-        }
-    }
-
-    private func appendMemorySavedTurn(receipt: AgentMemoryMutationReceipt, providerLabel: String) {
-        let pill = MailboxChatTurnKind.memorySaved(receipt.entry, receiptID: receipt.id, providerLabel: providerLabel)
-        if let streamingIdx = turns.lastIndex(where: {
-            if case .streaming = $0 { return true }
-            return false
-        }) {
-            turns.insert(pill, at: streamingIdx)
-        } else {
-            turns.append(pill)
         }
     }
 
@@ -861,7 +830,7 @@ final class MailboxChatController: ObservableObject {
         )
     }
 
-    /// Explicitly approves and persists a memory update proposed after untrusted content was read.
+    /// Explicitly approves and persists a proposed memory update.
     func approveMemory(_ proposal: MailboxAgentMemoryProposal) async {
         guard let toolRuntime else { return }
         guard hasPendingMemoryCard(id: proposal.id), !inFlightConfirmationCardIDs.contains(proposal.id) else { return }

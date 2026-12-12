@@ -832,7 +832,7 @@ summaries, and your bounded local Agent Memory summary up to 2 KiB), strips
 sign-in codes and verification links, wraps received email text in
 `<<<UNTRUSTED_EMAIL_CONTENT>>>` untrusted-input boundaries, streams the answer
 with the active destination label, and pauses before any mailbox cleanup,
-draft creation, or post-email memory update with an inline confirmation card.
+draft creation, or memory update with an inline confirmation card.
 Brev does not run cloud mailbox chat in the background, widen searches to the
 mail server implicitly, persist chat answers as mailbox metadata, send mail
 automatically, or send transcripts to a Brev service.
