@@ -22,6 +22,8 @@ public struct AIWriterSettings: Equatable, Sendable {
         public static let isEnabled = "ai.enabled"
         public static let consentGiven = "ai.consentGiven"
         public static let proactiveOnDeviceTriageEnabled = "ai.proactiveOnDeviceTriageEnabled"
+        public static let composeVoiceMatchingEnabled = "ai.composeVoiceMatchingEnabled.v1"
+        public static let threadSummaryCalendarContextEnabled = "ai.threadSummaryCalendarContextEnabled.v1"
     }
 
     public var isEnabled: Bool
@@ -29,6 +31,12 @@ public struct AIWriterSettings: Equatable, Sendable {
     /// Opt-in flag allowing automatic local thread summaries and priority triage
     /// strictly when the active backend is zero-network on-device. Always defaults to `false`.
     public var proactiveOnDeviceTriageEnabled: Bool
+    /// Opt-in flag allowing Compose AI prompts to include local style preferences and up to 3 redacted
+    /// recipient/domain-matched Sent snippets. Always defaults to `false`.
+    public var composeVoiceMatchingEnabled: Bool
+    /// Opt-in flag allowing manual thread summaries to include thread-relevant cached upcoming meetings
+    /// and anonymized overlap notes. Always defaults to `false`.
+    public var threadSummaryCalendarContextEnabled: Bool
 
     public var isAvailable: Bool {
         isEnabled && consentGiven
@@ -39,20 +47,36 @@ public struct AIWriterSettings: Equatable, Sendable {
         isAvailable && proactiveOnDeviceTriageEnabled
     }
 
+    /// Whether Compose AI may enrich prompts with local style preferences and recipient/domain-matched Sent snippets.
+    public var isComposeVoiceMatchingAvailable: Bool {
+        isAvailable && composeVoiceMatchingEnabled
+    }
+
+    /// Whether manual thread summaries may include thread-relevant cached calendar context and anonymized conflicts.
+    public var isThreadSummaryCalendarContextAvailable: Bool {
+        isAvailable && threadSummaryCalendarContextEnabled
+    }
+
     public static let defaults = AIWriterSettings(
         isEnabled: false,
         consentGiven: false,
-        proactiveOnDeviceTriageEnabled: false
+        proactiveOnDeviceTriageEnabled: false,
+        composeVoiceMatchingEnabled: false,
+        threadSummaryCalendarContextEnabled: false
     )
 
     public init(
         isEnabled: Bool,
         consentGiven: Bool,
-        proactiveOnDeviceTriageEnabled: Bool = false
+        proactiveOnDeviceTriageEnabled: Bool = false,
+        composeVoiceMatchingEnabled: Bool = false,
+        threadSummaryCalendarContextEnabled: Bool = false
     ) {
         self.isEnabled = isEnabled
         self.consentGiven = consentGiven
         self.proactiveOnDeviceTriageEnabled = proactiveOnDeviceTriageEnabled
+        self.composeVoiceMatchingEnabled = composeVoiceMatchingEnabled
+        self.threadSummaryCalendarContextEnabled = threadSummaryCalendarContextEnabled
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> AIWriterSettings {
@@ -71,6 +95,16 @@ public struct AIWriterSettings: Equatable, Sendable {
                 for: Key.proactiveOnDeviceTriageEnabled,
                 defaultValue: Self.defaults.proactiveOnDeviceTriageEnabled,
                 defaults: defaults
+            ),
+            composeVoiceMatchingEnabled: bool(
+                for: Key.composeVoiceMatchingEnabled,
+                defaultValue: Self.defaults.composeVoiceMatchingEnabled,
+                defaults: defaults
+            ),
+            threadSummaryCalendarContextEnabled: bool(
+                for: Key.threadSummaryCalendarContextEnabled,
+                defaultValue: Self.defaults.threadSummaryCalendarContextEnabled,
+                defaults: defaults
             )
         )
     }
@@ -79,6 +113,8 @@ public struct AIWriterSettings: Equatable, Sendable {
         defaults.set(isEnabled, forKey: Key.isEnabled)
         defaults.set(consentGiven, forKey: Key.consentGiven)
         defaults.set(proactiveOnDeviceTriageEnabled, forKey: Key.proactiveOnDeviceTriageEnabled)
+        defaults.set(composeVoiceMatchingEnabled, forKey: Key.composeVoiceMatchingEnabled)
+        defaults.set(threadSummaryCalendarContextEnabled, forKey: Key.threadSummaryCalendarContextEnabled)
     }
 
     public mutating func setAvailable(_ isAvailable: Bool) {
@@ -92,6 +128,8 @@ public struct AIWriterSettings: Equatable, Sendable {
         isEnabled = false
         consentGiven = false
         proactiveOnDeviceTriageEnabled = false
+        composeVoiceMatchingEnabled = false
+        threadSummaryCalendarContextEnabled = false
     }
 
     private static func bool(

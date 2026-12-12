@@ -1881,4 +1881,269 @@ public final class MailboxToolRuntime {
         }
         return (result + suffix, true)
     }
+
+    // MARK: - Smart Workflows (Slice 7: Meeting Prep, Commitments, Invoice Radar, Rule/Smart-View Proposals)
+
+    /// Collects deduplicated locally cached headers across non-Trash, non-Spam folders strictly using
+    /// `SearchExecution.cacheOnly` and excluding multi-label messages that also carry Trash or Spam.
+    /// Fails closed if Trash/Spam exclusion lookup throws so multi-label Trash/Spam messages never leak.
+    private func collectCachedEligibleHeaders(
+        in backend: any MailBackend,
+        folders: [Folder],
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil
+    ) async throws -> (headers: [MessageHeader], excludedFolderIDs: Set<Folder.ID>, sourceID: MailSourceID) {
+        let excludedFolders = folders.filter { $0.role == .trash || $0.role == .spam }
+        let excludedFolderIDs = Set(excludedFolders.map(\.id))
+        let resolvedSourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
+            ?? MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+
+        let eligibleFolders: [Folder]
+        if let restrictedFolderID {
+            guard let target = folders.first(where: { $0.id == restrictedFolderID }),
+                  target.role != .trash,
+                  target.role != .spam
+            else {
+                return ([], excludedFolderIDs, resolvedSourceID)
+            }
+            eligibleFolders = [target]
+        } else {
+            eligibleFolders = folders.filter { $0.role != .trash && $0.role != .spam }
+        }
+
+        let excludedMessageIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
+        let normalizedRestrictedSender = restrictedSenderEmail?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+
+        var seenMessageIDs = Set<MessageHeader.ID>()
+        var cachedHeaders: [MessageHeader] = []
+        for folder in eligibleFolders {
+            let page = try await backend.search(
+                SearchQuery(text: "", folderID: folder.id, execution: .cacheOnly)
+            )
+            for header in page {
+                guard !excludedFolderIDs.contains(header.folderID),
+                      !excludedMessageIDs.contains(header.id),
+                      seenMessageIDs.insert(header.id).inserted
+                else { continue }
+                if let restrictedFolderID, header.folderID != restrictedFolderID {
+                    continue
+                }
+                if let normalizedRestrictedSender, !normalizedRestrictedSender.isEmpty {
+                    let fromEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    guard fromEmail == normalizedRestrictedSender else { continue }
+                }
+                cachedHeaders.append(header)
+            }
+        }
+        return (cachedHeaders, excludedFolderIDs, resolvedSourceID)
+    }
+
+    /// Builds cache-only preparation briefs for upcoming meetings within `[start, end]` (zero network).
+    public func prepareMeetingBriefs(
+        accountID: String,
+        start: Date,
+        end: Date,
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MeetingPrepBrief] {
+        try requireCalendarReadPermission(scope)
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let snapshot = await calendarProvider()
+        let window = DateInterval(start: start, end: max(start, end))
+        let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
+        let report = CalendarConflictAnalyzer.analyze(
+            events: snapshot.events,
+            in: window,
+            userEmails: snapshot.userEmails
+        )
+        let folders = try await backend.folders()
+        let collected = try await collectCachedEligibleHeaders(
+            in: backend,
+            folders: folders,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail
+        )
+        return occurrences.prefix(8).map { occurrence in
+            MeetingPrepBriefBuilder.build(
+                for: occurrence,
+                cachedHeaders: collected.headers,
+                excludedFolderIDs: collected.excludedFolderIDs,
+                tasks: snapshot.tasks,
+                conflicts: report.allConflicts,
+                userEmails: snapshot.userEmails
+            )
+        }
+    }
+
+    /// Extracts recent self-commitments and incoming asks from cached mail (zero network).
+    public func extractCommitments(
+        accountID: String,
+        limit: Int = 20,
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> [ExtractedCommitment] {
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let sentFolderIDs = Set(folders.filter { $0.role == .sent }.map(\.id))
+        let userEmail = backend.account.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let collected = try await collectCachedEligibleHeaders(
+            in: backend,
+            folders: folders,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail
+        )
+        let cappedLimit = max(1, min(limit, 50))
+
+        var commitments: [ExtractedCommitment] = []
+        for header in collected.headers.sorted(by: { $0.date > $1.date }).prefix(80) {
+            let isFromUser = sentFolderIDs.contains(header.folderID)
+                || header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == userEmail
+            let found = CommitmentExtractor.extract(
+                from: header,
+                sourceID: collected.sourceID,
+                isFromUser: isFromUser
+            )
+            commitments.append(contentsOf: found)
+            if commitments.count >= cappedLimit { break }
+        }
+        return Array(commitments.prefix(cappedLimit))
+    }
+
+    /// Scans locally cached mail for payment failures, due invoices, and receipts (zero network).
+    public func scanInvoicesAndReceipts(
+        accountID: String,
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> (items: [InvoiceRadarItem], filingProposal: ReceiptFilingProposal?) {
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let collected = try await collectCachedEligibleHeaders(
+            in: backend,
+            folders: folders,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail
+        )
+        let items = InvoiceRadar.scan(
+            headers: collected.headers,
+            excludedFolderIDs: collected.excludedFolderIDs,
+            sourceID: collected.sourceID
+        )
+        let filing = InvoiceRadar.proposeReceiptFiling(items: items, folders: folders)
+        return (items, filing)
+    }
+
+    /// Executes a user-confirmed reversible receipt-filing proposal, recording completed moves on `UndoQueue`
+    /// only when every moved batch returned a concrete provider undo receipt.
+    public func executeReceiptFiling(
+        accountID: String,
+        proposal: ReceiptFilingProposal,
+        undoQueue: UndoQueue?,
+        scope: MailboxToolCallerScope
+    ) async throws -> (movedCount: Int, failedCount: Int, undoRegistered: Bool) {
+        try requireBuiltInScope(scope, toolName: "file_receipts")
+        let backend = try resolveBackend(accountID: accountID, scope: scope)
+        let folders = try await backend.folders()
+        let foldersByID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
+        let sourceID = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
+            ?? MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+        let label = String(localized: "Filed receipts to \(proposal.targetFolder.name)", bundle: .module)
+
+        var movedCount = 0
+        var failedCount = 0
+        var undoRegistered = false
+        let grouped = Dictionary(grouping: proposal.items, by: \.header.folderID)
+        let movableFolderIDs = grouped.keys.sorted().filter { $0 != proposal.targetFolder.id }
+
+        if let undoQueue {
+            var receipts: [MailMoveUndo] = []
+            var missingUndoCount = 0
+            let lease = undoQueue.beginMutation()
+            defer {
+                if !receipts.isEmpty, missingUndoCount == 0 {
+                    undoQueue.registerMoves(receipts.map(Optional.some), description: label, lease: lease)
+                }
+                undoQueue.endMutation(lease)
+            }
+            for folderID in movableFolderIDs {
+                let ids = grouped[folderID, default: []].map(\.header.id)
+                guard !ids.isEmpty else { continue }
+                let sourceFolder = foldersByID[folderID] ?? Folder(id: folderID, name: folderID, role: .custom)
+                do {
+                    if let receipt = try await backend.moveWithUndo(
+                        messageIDs: ids,
+                        from: sourceFolder,
+                        to: proposal.targetFolder,
+                        sourceID: sourceID
+                    ) {
+                        receipts.append(receipt)
+                    } else {
+                        missingUndoCount += ids.count
+                    }
+                    movedCount += ids.count
+                } catch {
+                    failedCount += ids.count
+                }
+            }
+            undoRegistered = !receipts.isEmpty && missingUndoCount == 0
+        } else {
+            for folderID in movableFolderIDs {
+                let ids = grouped[folderID, default: []].map(\.header.id)
+                guard !ids.isEmpty else { continue }
+                do {
+                    try await backend.move(messageIDs: ids, to: proposal.targetFolder)
+                    movedCount += ids.count
+                } catch {
+                    failedCount += ids.count
+                }
+            }
+        }
+        return (movedCount, failedCount, undoRegistered)
+    }
+
+    /// Proposes a validated non-destructive local mail rule (never saved until explicit user confirmation).
+    public func proposeMailRule(
+        name: String,
+        senderContains: String? = nil,
+        subjectContains: String? = nil,
+        hasAttachment: Bool = false,
+        isUnread: Bool = false,
+        actions: [ServerRuleAction],
+        scope: MailboxToolCallerScope
+    ) throws -> MailboxRuleProposal {
+        try requireBuiltInScope(scope, toolName: "propose_mail_rule")
+        return try MailboxAutomationProposalBuilder.buildRuleProposal(
+            name: name,
+            senderContains: senderContains,
+            subjectContains: subjectContains,
+            hasAttachment: hasAttachment,
+            isUnread: isUnread,
+            actions: actions
+        )
+    }
+
+    /// Proposes a validated Smart Mailbox view (never saved until explicit user confirmation).
+    public func proposeSmartMailbox(
+        name: String,
+        text: String = "",
+        from: String? = nil,
+        hasAttachment: Bool? = nil,
+        isUnread: Bool? = nil,
+        isStarred: Bool? = nil,
+        scope: MailboxToolCallerScope
+    ) throws -> MailboxSmartMailboxProposal {
+        try requireBuiltInScope(scope, toolName: "propose_smart_mailbox")
+        return try MailboxAutomationProposalBuilder.buildSmartMailboxProposal(
+            name: name,
+            text: text,
+            from: from,
+            hasAttachment: hasAttachment,
+            isUnread: isUnread,
+            isStarred: isStarred
+        )
+    }
 }

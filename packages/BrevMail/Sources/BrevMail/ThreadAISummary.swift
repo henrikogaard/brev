@@ -12,6 +12,7 @@
 
 import BrevAI
 import BrevBackend
+import BrevCalendar
 import Foundation
 
 struct ThreadAISummaryAvailabilityState: Equatable, Sendable {
@@ -62,6 +63,235 @@ enum ThreadAISummaryAvailability {
     }
 }
 
+/// Optional cache-only calendar & commitment context enriching a thread "Catch Me Up + Next Step" summary (Slice 7).
+public struct ThreadCalendarSummaryContext: Equatable, Sendable {
+    public let upcomingMeetingLines: [String]
+    public let conflictNotes: [String]
+    public let commitmentSummaries: [String]
+
+    /// Creates calendar/commitment enrichment context for a thread summary.
+    public init(
+        upcomingMeetingLines: [String] = [],
+        conflictNotes: [String] = [],
+        commitmentSummaries: [String] = []
+    ) {
+        self.upcomingMeetingLines = upcomingMeetingLines
+        self.conflictNotes = conflictNotes
+        self.commitmentSummaries = commitmentSummaries
+    }
+
+    /// True when no calendar or commitment notes are present.
+    public var isEmpty: Bool {
+        upcomingMeetingLines.isEmpty && conflictNotes.isEmpty && commitmentSummaries.isEmpty
+    }
+
+    /// Formats a compact, redacted context block appended to the thread summary prompt.
+    public func renderedBlock() -> String? {
+        guard !isEmpty else { return nil }
+        var lines = ["Related local calendar & commitment context:"]
+        for meeting in upcomingMeetingLines.prefix(3) {
+            lines.append("- Upcoming meeting: \(MailboxToolRuntime.redactSignInCodes(meeting))")
+        }
+        for conflict in conflictNotes.prefix(2) {
+            lines.append("- Scheduling conflict: \(MailboxToolRuntime.redactSignInCodes(conflict))")
+        }
+        for commitment in commitmentSummaries.prefix(3) {
+            lines.append("- Open commitment: \(MailboxToolRuntime.redactSignInCodes(commitment))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Builds bounded thread-summary calendar and commitment context strictly honoring consent
+    /// and anonymizing any unrelated overlapping calendar event titles (Hard Rule 5).
+    public static func build(
+        headers: [MessageHeader],
+        bodies: [MessageHeader.ID: MessageBody],
+        userEmail: String,
+        calendarSnapshot: MailboxToolCalendarSnapshot?,
+        allowCalendarContext: Bool,
+        sourceID: MailSourceID?,
+        now: Date = Date()
+    ) -> ThreadCalendarSummaryContext {
+        var normalizedUserEmails = Set(
+            (calendarSnapshot?.userEmails ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        let normalizedPrimaryUserEmail = userEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normalizedPrimaryUserEmail.isEmpty {
+            normalizedUserEmails.insert(normalizedPrimaryUserEmail)
+        }
+        let participantEmails = Set(
+            headers.flatMap { [$0.from.email] + $0.to.map(\.email) + $0.cc.map(\.email) }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty && !normalizedUserEmails.contains($0) }
+        )
+        let distinctiveSubjectTokens = Set(
+            headers.flatMap { Self.distinctiveTitleTokens(from: $0.subject) }
+        )
+
+        var meetingLines: [String] = []
+        var conflictNotes: [String] = []
+        if allowCalendarContext, let snapshot = calendarSnapshot, !snapshot.events.isEmpty {
+            let window = DateInterval(start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(7 * 86400))
+            let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
+            let report = CalendarConflictAnalyzer.analyze(
+                events: snapshot.events,
+                in: window,
+                userEmails: snapshot.userEmails
+            )
+            let formatter = DateFormatter()
+            formatter.dateStyle = .short
+            formatter.timeStyle = .short
+
+            func isRelevantToThread(_ occurrence: PIMEventOccurrence) -> Bool {
+                let externalAttendees = Set(
+                    occurrence.event.attendees
+                        .map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                        .filter { !$0.isEmpty && !normalizedUserEmails.contains($0) }
+                )
+                if !participantEmails.isEmpty, !externalAttendees.isDisjoint(with: participantEmails) {
+                    return true
+                }
+                // If the event explicitly lists external attendees and none overlap this thread,
+                // never disclose its private title based on subject-token similarity alone.
+                guard externalAttendees.isEmpty else { return false }
+                // Without direct attendee overlap, require at least two distinctive (non-generic,
+                // non-temporal) shared title tokens so generic subjects like "Monday morning meeting"
+                // never disclose unrelated private calendar appointments like "Monday morning therapy".
+                guard distinctiveSubjectTokens.count >= 2 else { return false }
+                let titleTokens = Self.distinctiveTitleTokens(from: occurrence.event.summary ?? "")
+                return titleTokens.intersection(distinctiveSubjectTokens).count >= 2
+            }
+
+            var relevantOccurrenceIDs: Set<String> = []
+            for occurrence in occurrences where isRelevantToThread(occurrence) {
+                relevantOccurrenceIDs.insert(occurrence.id)
+                let title = occurrence.event.summary ?? String(localized: "Untitled event", bundle: .module)
+                if let start = occurrence.start {
+                    meetingLines.append("\(title) (\(formatter.string(from: start)))")
+                } else {
+                    meetingLines.append(title)
+                }
+                if meetingLines.count >= 3 { break }
+            }
+
+            let anonymousOverlapTitle = String(localized: "another calendar commitment", bundle: .module)
+            let untitledEventTitle = String(localized: "Untitled event", bundle: .module)
+            for conflict in report.allConflicts {
+                let primaryRelevant = relevantOccurrenceIDs.contains(conflict.primary.id)
+                    || isRelevantToThread(conflict.primary)
+                let secondaryRelevant = relevantOccurrenceIDs.contains(conflict.secondary.id)
+                    || isRelevantToThread(conflict.secondary)
+                guard primaryRelevant || secondaryRelevant else { continue }
+                let firstTitle = primaryRelevant
+                    ? (conflict.primary.event.summary ?? untitledEventTitle)
+                    : anonymousOverlapTitle
+                let secondTitle = secondaryRelevant
+                    ? (conflict.secondary.event.summary ?? untitledEventTitle)
+                    : anonymousOverlapTitle
+                conflictNotes.append("\(firstTitle) overlaps \(secondTitle)")
+                if conflictNotes.count >= 2 { break }
+            }
+        }
+
+        var commitmentSummaries: [String] = []
+        for header in headers.suffix(4) {
+            let senderEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isFromUser = normalizedUserEmails.contains(senderEmail)
+            let extracted = CommitmentExtractor.extract(
+                from: header,
+                bodyText: bodies[header.id]?.plainText,
+                sourceID: sourceID,
+                isFromUser: isFromUser
+            )
+            commitmentSummaries.append(contentsOf: extracted.map(\.summary))
+            if commitmentSummaries.count >= 3 { break }
+        }
+
+        return ThreadCalendarSummaryContext(
+            upcomingMeetingLines: meetingLines,
+            conflictNotes: conflictNotes,
+            commitmentSummaries: Array(commitmentSummaries.prefix(3))
+        )
+    }
+
+    private static let genericSubjectStopWords: Set<String> = [
+        // Generic meeting & office vocabulary (EN + NB)
+        "meeting", "meetings", "sync", "call", "calls", "weekly", "daily", "monthly",
+        "standup", "review", "update", "updates", "chat", "check", "checkin", "status",
+        "agenda", "follow", "followup", "notes", "invite", "invitation", "reminder",
+        "session", "catch", "catchup", "quick", "team", "project", "discussion",
+        "planning", "briefing", "lunch", "dinner", "coffee", "breakfast", "appointment",
+        "schedule", "calendar", "event", "events", "time", "general", "private", "personal",
+        "office", "work", "home", "room", "zoom", "teams", "meet", "video", "phone",
+        "online", "virtual", "hybrid", "group", "block", "hold", "busy", "focus",
+        "mote", "møte", "moter", "møter", "ukentlig", "daglig", "månedlig", "manedlig",
+        "oppdatering", "samtale", "statusmøte", "statusmote", "avtale", "avtaler",
+        "planlegging", "invitasjon", "påminnelse", "paminnelse", "lunsj", "middag",
+        "frokost", "kaffe", "kontor", "jobb", "hjemme", "telefon", "gruppe", "kalender",
+        "hendelse", "gjennomgang", "oppfølging", "oppfolging",
+        // Weekdays (EN + NB)
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
+        "weekday", "weekdays", "weekend", "weekends",
+        "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "lordag", "søndag", "sondag",
+        "mandager", "tirsdager", "onsdager", "torsdager", "fredager", "lørdager", "søndager",
+        "ukedag", "ukedager", "helg", "helgen",
+        // Months & seasons (EN + NB)
+        "january", "february", "march", "april", "june", "july", "august", "september",
+        "october", "november", "december",
+        "januar", "februar", "mars", "juni", "juli", "oktober", "desember",
+        "spring", "summer", "autumn", "fall", "winter", "sommer", "høst", "host", "vinter",
+        // Time-of-day, relative dates & recurrence (EN + NB)
+        "morning", "mornings", "afternoon", "afternoons", "evening", "evenings",
+        "night", "nights", "noon", "midday", "midnight", "tonight", "today", "tomorrow",
+        "yesterday", "early", "late", "hour", "hours", "minute", "minutes", "week", "weeks",
+        "month", "months", "year", "years", "quarter", "quarterly", "biweekly", "annual",
+        "yearly", "recurring", "regular", "routine", "next", "this", "last", "first",
+        "second", "third", "fourth",
+        "morgen", "morgenen", "formiddag", "formiddagen", "ettermiddag", "ettermiddagen",
+        "kveld", "kvelden", "natt", "natten", "midnatt", "ikveld", "idag", "imorgen",
+        "igår", "igar", "tidlig", "sent", "timer", "minutt", "minutter", "uken", "uker",
+        "måned", "måneden", "maned", "maneden", "kvartal", "neste", "denne", "forrige",
+        "første", "forste", "andre", "tredje", "årlig", "arlig", "fast", "faste", "vanlig",
+        // Common filler / prepositions / pronouns (EN + NB)
+        "with", "from", "about", "regarding", "your", "their", "ours", "have", "will",
+        "would", "could", "should", "just", "some", "more", "very", "also", "then", "than",
+        "that", "them", "they", "into", "onto", "over", "under", "after", "before", "during",
+        "between", "other", "another", "each", "every", "both", "still", "here", "there",
+        "where", "when", "what", "which", "while",
+        "angående", "angaende", "vedrørende", "vedrorende", "omkring", "etter", "mellom",
+        "hver", "begge", "bare", "også", "ogsa", "dette", "disse", "deres", "våre", "vare",
+    ]
+
+    private static func isTemporalOrNumericToken(_ token: String) -> Bool {
+        if token.allSatisfy(\.isNumber) {
+            return true
+        }
+        if token.hasPrefix("kl"), token.count > 2, token.dropFirst(2).allSatisfy(\.isNumber) {
+            return true
+        }
+        let digitPrefixCount = token.prefix(while: \.isNumber).count
+        if digitPrefixCount > 0 {
+            let suffix = String(token.dropFirst(digitPrefixCount))
+            if ["am", "pm", "st", "nd", "rd", "th", "h", "m", "hr", "hrs", "min", "mins"].contains(suffix) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func distinctiveTitleTokens(from text: String) -> Set<String> {
+        Set(
+            text
+                .lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 4 && !genericSubjectStopWords.contains($0) && !isTemporalOrNumericToken($0) }
+        )
+    }
+}
+
 struct ThreadAISummaryContext: Equatable, Sendable {
     let messages: [AIMessage]
     let instruction: String
@@ -87,6 +317,7 @@ enum ThreadAISummaryContextBuilder {
     static func context(
         headers: [MessageHeader],
         bodies: [MessageHeader.ID: MessageBody],
+        calendarContext: ThreadCalendarSummaryContext? = nil,
         maxMessages: Int = defaultMaxMessages,
         maxCharacters: Int = defaultMaxCharacters,
         maxUTF8Bytes: Int? = nil
@@ -106,6 +337,9 @@ enum ThreadAISummaryContextBuilder {
                 body: bodies[header.id]
             ))
         }
+        if let calendarBlock = calendarContext?.renderedBlock() {
+            parts.append(calendarBlock)
+        }
 
         let joined = parts.joined(separator: "\n\n")
         let charBounded = truncated(joined, maxCharacters: maxCharacters)
@@ -121,14 +355,20 @@ enum ThreadAISummaryContextBuilder {
             content = charBounded
             byteTruncated = false
         }
+        let hasCalendarContext = calendarContext?.isEmpty == false
+        var instructionParts = [
+            "Summarize the provided email thread for the user.",
+            "Return a concise 'Summary' section with bullets and a separate 'Next actions' section.",
+        ]
+        if hasCalendarContext {
+            instructionParts
+                .append("Highlight any relevant upcoming meeting, scheduling conflict, or open commitment in Next actions.")
+        }
+        instructionParts.append("If there are no clear next actions, write 'None' under Next actions.")
+        instructionParts.append("Do not invent facts or commitments.")
         return ThreadAISummaryContext(
             messages: [AIMessage(role: .user, content: content)],
-            instruction: [
-                "Summarize the provided email thread for the user.",
-                "Return a concise 'Summary' section with bullets and a separate 'Next actions' section.",
-                "If there are no clear next actions, write 'None' under Next actions.",
-                "Do not invent facts or commitments."
-            ].joined(separator: " "),
+            instruction: instructionParts.joined(separator: " "),
             includedMessageCount: includedHeaders.count,
             totalMessageCount: headers.count,
             wasTruncated: omittedCount > 0 || byteTruncated || content.hasSuffix("...")

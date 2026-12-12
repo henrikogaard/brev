@@ -787,14 +787,28 @@ Defaults to off.
 
 If enabled: when you invoke AI Writer (compose helper), the text of
 your draft or selected message is sent to the configured AI
-provider.
+provider. If you also explicitly turn on **Match my writing voice in
+Compose** in Settings → Writing → AI Writer → Privacy and consent (off
+by default, device-local), Brev additionally includes up to 5 local
+`identityAndStyle` Agent Memory preferences and up to 3 redacted Sent
+message snippets matched strictly to the draft's recipients or recipient
+domains (never unrelated Sent correspondence, and with sign-in codes
+stripped).
 
 Manual thread summaries use the same AI consent and destination label.
 When you explicitly choose **Summarize Thread** in a loaded conversation,
-Brev sends only that bounded thread context and the summary prompt to the
-configured AI provider. Brev does not summarize mail in the background with
-cloud or BYOK providers, send notification content to AI, persist summaries as
-mailbox metadata, or use summaries for training.
+Brev sends only that bounded thread context (plus any open commitments
+extracted from that thread itself) and the summary prompt to the
+configured AI provider. If you also explicitly turn on **Include
+thread-relevant calendar context in summaries** in Settings → Writing →
+AI Writer → Privacy and consent (off by default, device-local), Brev
+additionally includes up to 3 thread-relevant cached upcoming meetings
+and up to 2 overlap warnings where any unrelated conflicting appointment
+is anonymized as `"another calendar commitment"` (never disclosing
+unrelated private event titles). Brev does not summarize mail in the
+background with cloud or BYOK providers, send notification content to
+AI, persist summaries as mailbox metadata, or use summaries for
+training.
 
 **Proactive on-device summaries & priority triage (opt-in)**
 

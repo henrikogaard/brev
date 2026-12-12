@@ -13,6 +13,7 @@
 import BrevAI
 import BrevAvatars
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 import BrevSettings
 import BrevThemes
@@ -121,6 +122,7 @@ public struct ThreadConversationView: View {
     private let aiBackend: (any AIBackend)?
     private let triageStore: OnDeviceThreadTriageStore?
     private let initialProactiveTriageInsight: ThreadTriageInsight?
+    private let calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)?
     /// Shared-calendar RSVP reconciliation (#10); nil leaves the
     /// mail-only confirmation unchanged.
     let inviteReconciler: CalendarInviteReconciler?
@@ -176,6 +178,7 @@ public struct ThreadConversationView: View {
         aiBackend: (any AIBackend)? = nil,
         triageStore: OnDeviceThreadTriageStore? = nil,
         initialProactiveTriageInsight: ThreadTriageInsight? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         preloadedBodies: [MessageHeader.ID: RenderedBody] = [:],
         showsAvatars: Bool = true,
         autoScrollsToExpandedMessage: Bool = true,
@@ -194,6 +197,7 @@ public struct ThreadConversationView: View {
         self.aiBackend = aiBackend
         self.triageStore = triageStore
         self.initialProactiveTriageInsight = initialProactiveTriageInsight
+        self.calendarSnapshotProvider = calendarSnapshotProvider
         self.preloadedBodies = preloadedBodies
         self.showsAvatars = showsAvatars
         self.autoScrollsToExpandedMessage = autoScrollsToExpandedMessage
@@ -224,6 +228,7 @@ public struct ThreadConversationView: View {
         aiBackend: (any AIBackend)? = nil,
         triageStore: OnDeviceThreadTriageStore? = nil,
         initialProactiveTriageInsight: ThreadTriageInsight? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         preloadedBodies: [MessageHeader.ID: RenderedBody] = [:],
         showsAvatars: Bool = true,
         autoScrollsToExpandedMessage: Bool = true,
@@ -242,6 +247,7 @@ public struct ThreadConversationView: View {
         self.aiBackend = aiBackend
         self.triageStore = triageStore
         self.initialProactiveTriageInsight = initialProactiveTriageInsight
+        self.calendarSnapshotProvider = calendarSnapshotProvider
         self.preloadedBodies = preloadedBodies
         self.showsAvatars = showsAvatars
         self.autoScrollsToExpandedMessage = autoScrollsToExpandedMessage
@@ -977,9 +983,15 @@ public struct ThreadConversationView: View {
             guard aiSummarySession.isActive(request) else {
                 return
             }
+            let calendarContext = await buildThreadCalendarSummaryContext(
+                headers: includedHeaders,
+                bodies: bodies,
+                aiBackend: aiBackend
+            )
             guard let context = ThreadAISummaryContextBuilder.context(
                 headers: threadHeaders,
                 bodies: bodies,
+                calendarContext: calendarContext.isEmpty ? nil : calendarContext,
                 maxMessages: budget.maxSourceMessages,
                 maxCharacters: budget.maxTotalContextBytes,
                 maxUTF8Bytes: budget.maxTotalContextBytes
@@ -1016,6 +1028,32 @@ public struct ThreadConversationView: View {
                 )
             )
         }
+    }
+
+    private func buildThreadCalendarSummaryContext(
+        headers: [MessageHeader],
+        bodies: [MessageHeader.ID: MessageBody],
+        aiBackend: any AIBackend
+    ) async -> ThreadCalendarSummaryContext {
+        let aiSettings = AIWriterSettings.load(from: .standard)
+        var allowCalendarForBackend = aiSettings.isThreadSummaryCalendarContextAvailable
+        if allowCalendarForBackend, aiBackend.capabilities.contains(.externalAgentSession) {
+            let access = AgentAccessSettings.load(from: .standard)
+            allowCalendarForBackend = access.isEnabled
+                && access.isAccountEnabled(backend.account.id)
+                && access.canReadCalendarAndTasks
+        }
+        let snapshot: MailboxToolCalendarSnapshot? = allowCalendarForBackend
+            ? await calendarSnapshotProvider?()
+            : nil
+        return ThreadCalendarSummaryContext.build(
+            headers: headers,
+            bodies: bodies,
+            userEmail: backend.account.emailAddress,
+            calendarSnapshot: snapshot,
+            allowCalendarContext: allowCalendarForBackend,
+            sourceID: sourceID
+        )
     }
 
     private func body(for messageID: String) async throws -> MessageBody {
