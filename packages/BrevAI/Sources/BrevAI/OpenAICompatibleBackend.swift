@@ -58,7 +58,7 @@ public actor OpenAICompatibleBackend: AIBackend {
         apiKey: String?,
         modelID: String,
         profileID: String? = nil,
-        urlSession: URLSession = .shared
+        urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "openai-compatible-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
@@ -229,6 +229,9 @@ public actor OpenAICompatibleBackend: AIBackend {
                 ]
             }
         }
+        guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
+            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+        }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         do {
@@ -380,6 +383,9 @@ public actor OpenAICompatibleBackend: AIBackend {
             maxTokens: 2048,
             temperature: 0.7
         )
+        guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
+            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+        }
         request.httpBody = try JSONEncoder().encode(body)
 
         do {

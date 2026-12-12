@@ -191,13 +191,38 @@ public enum AIProviderModelDiscovery {
         host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
-    /// Creates an ephemeral URLSession that blocks cross-origin redirects so API keys are never forwarded.
+    /// Shared ephemeral URLSession for AI inference and discovery that blocks cross-origin and
+    /// insecure remote HTTP redirects so credentials and mail content never leave the configured origin.
+    public static let sharedInferenceSession: URLSession = makeNoRedirectSession()
+
+    /// Creates an ephemeral URLSession that blocks cross-origin and insecure HTTP redirects
+    /// so API keys, OAuth tokens, and mail content are never forwarded off-origin.
     public static func makeNoRedirectSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
         return URLSession(configuration: config, delegate: CrossOriginRedirectBlocker(), delegateQueue: nil)
+    }
+
+    /// Returns `true` only when redirecting from `originalURL` to `nextURL` stays on the exact
+    /// same scheme, host, and effective port AND satisfies `AIProviderConfiguration.isAllowedEndpointURL`.
+    public static func shouldAllowRedirect(from originalURL: URL?, to nextURL: URL?) -> Bool {
+        guard let originalURL,
+              let nextURL,
+              AIProviderConfiguration.isAllowedEndpointURL(nextURL),
+              let originalScheme = originalURL.scheme?.lowercased(),
+              let nextScheme = nextURL.scheme?.lowercased(),
+              let originalHost = originalURL.host?.lowercased(),
+              let nextHost = nextURL.host?.lowercased(),
+              originalScheme == nextScheme,
+              originalHost == nextHost
+        else {
+            return false
+        }
+        let originalPort = originalURL.port ?? (originalScheme == "https" ? 443 : 80)
+        let nextPort = nextURL.port ?? (nextScheme == "https" ? 443 : 80)
+        return originalPort == nextPort
     }
 }
 
@@ -209,13 +234,11 @@ private final class CrossOriginRedirectBlocker: NSObject, URLSessionTaskDelegate
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard let originalURL = task.originalRequest?.url,
-              let nextURL = request.url,
-              originalURL.scheme?.lowercased() == nextURL.scheme?.lowercased(),
-              originalURL.host?.lowercased() == nextURL.host?.lowercased(),
-              originalURL.port == nextURL.port
-        else {
-            // Fail closed on cross-origin redirect to prevent leaking auth headers.
+        guard AIProviderModelDiscovery.shouldAllowRedirect(
+            from: task.originalRequest?.url,
+            to: request.url
+        ) else {
+            // Fail closed on cross-origin or insecure HTTP redirect to prevent leaking auth headers or mail content.
             completionHandler(nil)
             return
         }

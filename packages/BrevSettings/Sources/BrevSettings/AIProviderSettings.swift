@@ -104,6 +104,47 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         return boundOrigin == currentOrigin
     }
 
+    /// Captures the initiating provider identity, kind, and permitted endpoint origin before
+    /// launching an interactive OAuth flow so mid-flight edits or rebases cannot redirect the
+    /// returned credential to another provider or endpoint.
+    struct OAuthInitiationBinding: Equatable, Sendable {
+        let providerID: AIProviderID
+        let kind: AIProviderKind
+        let expectedOrigin: String
+    }
+
+    /// Returns a validated initiation binding for `expectedKind` only when the draft matches
+    /// that OAuth kind AND its configured endpoint matches the provider's permitted origin.
+    func oauthInitiationBinding(for expectedKind: AIProviderKind) -> OAuthInitiationBinding? {
+        guard kind == expectedKind,
+              let permittedOrigin = Self.normalizedOrigin(from: expectedKind.defaultEndpointString),
+              let currentOrigin = Self.normalizedOrigin(from: endpointURLString),
+              currentOrigin == permittedOrigin
+        else {
+            return nil
+        }
+        return OAuthInitiationBinding(
+            providerID: id,
+            kind: kind,
+            expectedOrigin: permittedOrigin
+        )
+    }
+
+    /// Applies an OAuth credential only if this draft still matches the initiating `binding`'s
+    /// identity, kind, and permitted origin; otherwise discards the credential and returns `false`.
+    @discardableResult
+    mutating func applyOAuthCredential(_ rawSecret: String, matching binding: OAuthInitiationBinding) -> Bool {
+        guard id == binding.providerID,
+              kind == binding.kind,
+              let currentOrigin = Self.normalizedOrigin(from: endpointURLString),
+              currentOrigin == binding.expectedOrigin
+        else {
+            return false
+        }
+        setPendingAPIKey(rawSecret)
+        return true
+    }
+
     /// Records a newly entered API key or acquired OAuth credential bound to the current kind & origin.
     mutating func setPendingAPIKey(_ rawKey: String) {
         pendingAPIKey = rawKey

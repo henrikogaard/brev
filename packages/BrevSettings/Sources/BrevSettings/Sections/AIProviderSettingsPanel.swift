@@ -824,12 +824,33 @@ struct AIProviderSettingsPanel: View {
 
     @MainActor
     private func signInWithOpenRouter() async {
+        guard isEditingProvider,
+              let binding = draft.oauthInitiationBinding(for: .openRouter)
+        else {
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    localized: "OpenRouter sign-in requires the official OpenRouter endpoint (https://openrouter.ai).",
+                    bundle: .module
+                ),
+                tone: .warning
+            )
+            return
+        }
         isWorking = true
         defer { isWorking = false }
         do {
             let flow = OpenRouterOAuthFlow()
             let apiKey = try await flow.signIn()
-            draft.setPendingAPIKey(apiKey)
+            guard isEditingProvider, draft.applyOAuthCredential(apiKey, matching: binding) else {
+                statusMessage = ProviderStatusMessage(
+                    message: String(
+                        localized: "Provider settings changed while signing in. The returned OpenRouter key was discarded — retry sign-in for this provider.",
+                        bundle: .module
+                    ),
+                    tone: .warning
+                )
+                return
+            }
             statusMessage = ProviderStatusMessage(
                 message: String(
                     localized: "Signed in with OpenRouter. Click Save provider to store the key in Keychain and enable it.",
@@ -849,12 +870,34 @@ struct AIProviderSettingsPanel: View {
 
     @MainActor
     private func signInWithChatGPT() async {
+        guard isEditingProvider,
+              let binding = draft.oauthInitiationBinding(for: .chatGPTOAuth)
+        else {
+            statusMessage = ProviderStatusMessage(
+                message: String(
+                    localized: "ChatGPT sign-in requires the official OpenAI endpoint (https://api.openai.com).",
+                    bundle: .module
+                ),
+                tone: .warning
+            )
+            return
+        }
         isWorking = true
         defer { isWorking = false }
         do {
             let flow = ChatGPTOAuthFlow()
             let bundle = try await flow.signIn()
-            try draft.setPendingAPIKey(bundle.encodeStoredSecret())
+            let encoded = try bundle.encodeStoredSecret()
+            guard isEditingProvider, draft.applyOAuthCredential(encoded, matching: binding) else {
+                statusMessage = ProviderStatusMessage(
+                    message: String(
+                        localized: "Provider settings changed while signing in. The returned ChatGPT session was discarded — retry sign-in for this provider.",
+                        bundle: .module
+                    ),
+                    tone: .warning
+                )
+                return
+            }
             statusMessage = ProviderStatusMessage(
                 message: String(
                     localized: "Signed in with ChatGPT. Click Save provider to store the session in Keychain on this device.",
