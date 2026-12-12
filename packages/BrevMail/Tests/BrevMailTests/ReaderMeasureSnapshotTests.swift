@@ -103,15 +103,15 @@ struct ReaderMeasureSnapshotTests {
         #expect(find.press())
         let done = try await MailHostedControl.element(in: window, containing: "Done", role: .button)
         #expect(navigation.isFindingInMessage)
-        // Use the field editor and the accessible buttons in the narrow layout.
+        // Exercise the field and accessible buttons without requiring a key window.
         func findField(in view: NSView) -> NSTextField? {
             if let field = view as? NSTextField, field.isEditable { return field }
             return view.subviews.lazy.compactMap { findField(in: $0) }.first
         }
         let field = try #require(findField(in: host.view))
-        try #require(window.makeFirstResponder(field))
-        let editor = try #require(field.currentEditor() as? NSTextView)
-        editor.insertText("earlier", replacementRange: NSRange(location: 0, length: 0))
+        field.stringValue = "earlier"
+        let delegate = try #require(field.delegate)
+        delegate.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
         let count = try await MailHostedControl.element(in: window, containing: "1 of 8")
         let next = try await MailHostedControl.element(in: window, containing: "Next match", role: .button)
         let previous = try await MailHostedControl.element(in: window, containing: "Previous match", role: .button)

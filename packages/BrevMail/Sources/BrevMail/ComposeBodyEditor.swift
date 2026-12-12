@@ -1981,11 +1981,15 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             let richHTMLBinding = $richHTML
             DispatchQueue.main.async { richHTMLBinding.wrappedValue = nil }
         }
-        if restyle || replaced, let composeTextView = textView as? ComposeBodyTextView {
+        // A rich replacement can already match the binding while its runs
+        // still lack the editor's colors. Keep selection-only updates cheap.
+        let needsColors = isRichText && textView.textStorage.length > 0
+            && textView.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) == nil
+        if restyle || replaced || needsColors, let composeTextView = textView as? ComposeBodyTextView {
             coordinator.applyAppearance(to: composeTextView)
         }
         applyTextChecking(to: textView)
-        if restyle || replaced || quoteChanged || coordinator.quoteLengthChanged(in: textView) {
+        if restyle || replaced || needsColors || quoteChanged || coordinator.quoteLengthChanged(in: textView) {
             coordinator.applyQuoteStyling(to: textView)
         }
         context.coordinator.isUpdatingFromSwiftUI = false
