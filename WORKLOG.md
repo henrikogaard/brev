@@ -9929,3 +9929,9 @@ buttons, and package-aware localization.
 - Run 48952946143 on macOS 26 verified the native query value but could not locate the first count even with a 25-second deadline. All 27 image recordings were accepted. The same 24 verification tests passed before the change on macOS 27, so the exact macOS 26 cause remains unconfirmed.
 - Expose the count as a single, explicitly labelled accessibility element and disable autocorrection in the search field. Exercise the reader inside a scroll view, wait for the actual search results before querying accessibility, and assert the body and quoted match counts separately. Preserve the navigation, positioning and dismissal checks. Removed the longer accessibility timeout.
 - The full 24-test verification set passed again on the Mac mini using Xcode 27.2 with the workflow’s English locale and serial test settings. Formatting, strict lint, iOS baseline inventory and whitespace checks passed. The macOS 26 check remains with CI. No workflow, baseline, privacy or architecture changes.
+
+## 2026-12-12 — Agent — PR #434 ordered Find results
+
+- Run 48954534244 accepted all 27 recordings on macOS 26. The reader showed the query but reported no search sections where the test expected zero body hits and eight quoted hits.
+- Moved query handling to the reader and publish one ordered result for plain text and quoted sections outside the selectable text. Added a hosted test that changes the query and checks replacement counts across four sections. Kept the accessibility and navigation assertions.
+- All 72 focused tests across seven suites passed on the Mac mini with Xcode 27.2 and macOS 27.0, including the image verification tests. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI covers macOS 26 and iOS. No changes to workflows, baselines or privacy boundaries.

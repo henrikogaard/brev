@@ -119,6 +119,7 @@ struct ReaderMeasureSnapshotTests {
         // accessibility tree. Check the body and the toolbar independently.
         let deadline = ContinuousClock.now + .seconds(5)
         while ReaderMatchList(query: "earlier", groups: reported) == nil, ContinuousClock.now < deadline {
+            window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(25))
         }
         try #require(reported.map(\.count) == [0, 8])

@@ -93,6 +93,37 @@ struct MessageBodyStyleTests {
     }
 
     #if os(macOS)
+    @Test("Changing Find text replaces the entire ordered result, including quoted sections")
+    func replacePlainQuery() async throws {
+        let style = MessageBodyStyle.resolve(theme: .brevMonoDark, fontFamily: .system, textSize: .medium,
+                                             renderingMode: .dark, bodyInsetPoints: 0)
+        let text = "First\n> Second\nFirst again\n> Second and second"
+        var groups: [ReaderMatchGroup] = []
+        func content(_ query: String) -> some View {
+            PlainReaderBody(text: text, revision: 1, style: style)
+                .environment(\.readerFindQuery, query)
+                .onPreferenceChange(ReaderMatchPreference.self) { groups = $0 }
+                .frame(width: 380, height: 240)
+        }
+        let host = NSHostingController(rootView: content("First"))
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        for (query, counts) in [("First", [1, 0, 1, 0]), ("Second", [0, 1, 0, 2])] {
+            if query == "Second" { host.rootView = content(query) }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ReaderMatchList(query: query, groups: groups) == nil, ContinuousClock.now < deadline {
+                window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let results = try #require(ReaderMatchList(query: query, groups: groups))
+            #expect(results.groups.compactMap(\.count) == counts)
+            #expect(Set(results.groups.map(\.id)).count == counts.count)
+        }
+    }
+
     @Test("Find scrolls to a match within a long native run and returns to the first match")
     func navigateLongMessage() async throws {
         let text = "First target\n" + String(repeating: "An ordinary paragraph.\n", count: 120) + "Last target"
