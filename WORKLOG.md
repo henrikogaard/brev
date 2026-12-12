@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-20 task-write date-only findings on PR #439 (Astra 6.3 v20)
+
+- Goal: Fix all 3 remaining Round-20 findings on PR `#439` (`TasksEditingModel.update` retaining the old `dueIsDateOnly` flag when a deadline is changed, `PIMTaskICSWriter` ignoring the legacy `isDueDateOnly` fallback, and `PIMTaskWriteService` ignoring Google's canonical midnight-UTC `due` on insert/patch), cascade-rebase `#440`–`#445`, verify all gates/suites, push atomically, and launch Round-21 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `TaskDraft.swift` & `TasksEditingModel.swift`: added `TaskDraft.resolvedDueIsDateOnly` (`due != nil && due == originalDue && dueIsDateOnly`) and applied it in `TasksEditingModel.update` so changing a floating task's deadline to a timed deadline clears `dueIsDateOnly`, while title/notes edits on legacy or modern floating tasks preserve floating status.
+    - `PIMTaskICSWriter.swift`: switched serialization check from `task.dueIsDateOnly` to `task.isDueDateOnly` so renaming a legacy cached floating task emits `DUE;VALUE=DATE:yyyyMMdd`.
+    - `PIMTaskWriteService.swift`: added `applyGoogleCanonicalDue(from:to:)` + `encodeGoogleRawPayload(_:)` so Google Tasks insert/patch adopt Google's canonical midnight-UTC `due`, set `dueIsDateOnly = true` (or `false` when cleared), and update `rawPayload`; also normalized offline optimistic Google writes and resolved `isDueDateOnly` across CalDAV create/update/move paths.
+    - Added regressions in `PIMTaskWriteTests.swift` (legacy CalDAV rename + Google insert/patch/clear canonical due) and `TasksEditingModelTests.swift` (deadline edit clearing `dueIsDateOnly`, legacy rename preserving `VALUE=DATE`, and end-to-end Google insert via `TasksEditingModel` + `PIMTaskWriteService` into `ProactiveAssistantEngine.buildBriefing` at 15:00 Oslo).
+  - PR `#440`–`#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (329/329), and 12-suite `BrevMail` sweep (137/137).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push updated branches `#439`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-21 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-19 floating all-day event and date-only task timezone findings on PR #439 (Astra 6.3 v19)
 
 - Goal: Fix both remaining Round-19 Medium findings on PR `#439` (floating `VALUE=DATE` all-day events and floating date-only tasks from `DUE;VALUE=DATE:...` / Google Tasks compared against local `dayInterval` / `now` in non-UTC time zones), cascade-rebase `#440`–`#445`, run full verification gates and suites, push atomically, and launch Round-20 review (`gpt-6.3-astra`).
