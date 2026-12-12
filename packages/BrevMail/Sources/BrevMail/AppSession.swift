@@ -1377,6 +1377,199 @@ public final class AppSession {
         }
     }
 
+    #if os(macOS)
+    /// Builds the macOS Settings controller bridging `ACPBridgeHost`, detected local CLI harnesses,
+    /// ACP authentication (`authenticate`), and direct loopback server attach (`127.0.0.1`).
+    public func localCLIAgentsController() -> LocalCLIAgentsSettingsController {
+        LocalCLIAgentsSettingsController(
+            load: { [weak self] in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            setBridgeListenerEnabled: { [weak self] enabled in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                var settings = LocalACPAgentSettings.load()
+                settings.isBridgeListenerEnabled = enabled
+                settings.save()
+                if enabled {
+                    try await acpBridgeHost.start()
+                } else {
+                    await acpBridgeHost.stop()
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            refreshAgents: { [weak self] in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            probeLocalServers: { [weak self] in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: true)
+            },
+            activateHarness: { [weak self] harnessID in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return try await activateLocalACPHarness(harnessID)
+            },
+            authenticateHarness: { [weak self] harnessID in
+                guard let self else { throw ACPError.bridgeNotConnected }
+                return try await authenticateLocalACPHarness(harnessID)
+            },
+            updateSettings: { [weak self] updated in
+                updated.save()
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false, settings: updated)
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            attachLocalServer: { [weak self] server in
+                guard let self else { throw ACPError.bridgeNotConnected }
+                return try await attachDirectLoopbackServer(server)
+            }
+        )
+    }
+
+    private func buildLocalCLIAgentsSnapshot(probeServers: Bool) async -> LocalCLIAgentsSettingsSnapshot {
+        let settings = LocalACPAgentSettings.load()
+        if settings.isBridgeListenerEnabled {
+            try? await acpBridgeHost.start()
+        }
+        let connected = await acpBridgeHost.isBridgeConnected
+        let hello = await acpBridgeHost.connectedBridgeHello
+        let detected = await connected ? ((try? acpBridgeHost.detectAgents()) ?? []) : []
+        let localServers = probeServers ? await ACPLocalServerProbe.probeKnownLocalServers() : []
+        let socketPath = await acpBridgeHost.socketURL.path
+        return LocalCLIAgentsSettingsSnapshot(
+            isBridgeConnected: connected,
+            bridgePID: hello?.bridgePID,
+            installCommand: ACPBridgeSocketConfiguration.installCommand(
+                socketPath: socketPath
+            ),
+            uninstallCommand: ACPBridgeSocketConfiguration.uninstallCommand(),
+            detectedAgents: detected,
+            localServers: localServers,
+            settings: settings
+        )
+    }
+
+    private func activateLocalACPHarness(_ harnessID: String) async throws -> LocalCLIAgentsSettingsSnapshot {
+        var settings = LocalACPAgentSettings.load()
+        let detected = await (try? acpBridgeHost.detectAgents()) ?? []
+        let match = detected.first { $0.id == harnessID }
+        let sessionID = "chat-\(UUID().uuidString.prefix(8))"
+        guard let spec = ACPHarnessCatalog.spawnSpec(
+            sessionID: sessionID,
+            harnessID: harnessID,
+            detectedAgent: match,
+            settings: settings
+        ) else {
+            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not configured or installed.")
+        }
+        let (transport, scratchCWD) = try await acpBridgeHost.spawnAgent(spec)
+        let client = ACPClient(transport: transport)
+        let displayName = match?.displayName
+            ?? ACPHarnessCatalog.descriptor(for: harnessID)?.displayName
+            ?? spec.command
+        let mcpSpec = ACPMCPServerSpec.brevMCP(
+            helperPath: AgentAccessSocketConfiguration.defaultHelperPath(),
+            socketPath: AgentAccessSocketConfiguration.defaultSocketURL().path
+        )
+        let acpBackend = ACPAgentBackend(
+            identifier: "acp-\(harnessID)",
+            displayName: displayName,
+            client: client,
+            sessionCWD: scratchCWD,
+            brevMCPServer: mcpSpec
+        )
+        settings.activeHarnessID = harnessID
+        settings.save()
+
+        var updated = aiBackends
+        for accountID in backends.keys {
+            updated[accountID] = acpBackend
+        }
+        aiBackends = updated
+        aiBackend = acpBackend
+        return await buildLocalCLIAgentsSnapshot(probeServers: false)
+    }
+
+    private func authenticateLocalACPHarness(_ harnessID: String) async throws -> String {
+        let settings = LocalACPAgentSettings.load()
+        let detected = await (try? acpBridgeHost.detectAgents()) ?? []
+        let match = detected.first { $0.id == harnessID }
+        let sessionID = "auth-\(UUID().uuidString.prefix(8))"
+        guard let spec = ACPHarnessCatalog.spawnSpec(
+            sessionID: sessionID,
+            harnessID: harnessID,
+            detectedAgent: match,
+            settings: settings
+        ) else {
+            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not installed.")
+        }
+        let (transport, _) = try await acpBridgeHost.spawnAgent(spec)
+        let client = ACPClient(transport: transport)
+        defer { Task { await client.close() } }
+
+        let initResult = try await client.initialize()
+        guard let firstMethod = initResult.authMethods.first else {
+            return String(
+                localized: "This CLI agent is already authenticated or manages sign-in in Terminal.",
+                bundle: .module
+            )
+        }
+        try await client.authenticate(methodID: firstMethod.id)
+        return String(
+            localized: "Authenticated via \(firstMethod.name).",
+            bundle: .module
+        )
+    }
+
+    private func attachDirectLoopbackServer(_ server: ACPLocalServerDetection) async throws -> String {
+        let store = AIProviderConfigurationStore()
+        var configs = (try? store.load()) ?? []
+        let id = AIProviderID("local-server-\(server.id)")
+        configs.removeAll { $0.id == id }
+        let modelID = await (try? AIProviderModelDiscovery.fetchModels(
+            kind: .openCodeLocalServer,
+            baseURL: server.baseURL,
+            apiKey: nil
+        ).first?.id) ?? "default"
+        guard let config = AIProviderConfiguration(
+            id: id,
+            kind: .openCodeLocalServer,
+            displayName: server.displayName,
+            endpointURL: server.baseURL,
+            modelID: modelID,
+            isEnabled: true,
+            isDefault: true,
+            assignedAccountID: nil
+        ) else {
+            throw ACPError.invalidJSONRPC("Invalid loopback server URL.")
+        }
+        configs = configs.map { item in
+            var copy = item
+            copy.isDefault = false
+            return copy
+        }
+        configs.append(config)
+        try store.save(configs)
+        await reloadConfiguredAIBackends()
+        return String(
+            localized: "Attached \(server.displayName) directly on \(server.baseURL.absoluteString).",
+            bundle: .module
+        )
+    }
+    #endif
+
     public func signIn(requestInitialMailboxSelection: Bool = true) async {
         guard let loginCoordinator,
               !isSigningIn,

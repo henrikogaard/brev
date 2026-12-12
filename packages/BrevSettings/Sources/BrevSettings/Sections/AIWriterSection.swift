@@ -34,6 +34,9 @@ struct AIWriterSection: View {
     private let isLocalModelPlatformSupported: Bool
     private let isLocalInferenceRuntimeInstalled: Bool
     private let agentMemoryController: AgentMemorySettingsController?
+    #if os(macOS)
+    private let localCLIAgentsController: LocalCLIAgentsSettingsController?
+    #endif
     private let onProviderConfigurationChanged: () async -> Void
 
     init(
@@ -45,6 +48,7 @@ struct AIWriterSection: View {
         isLocalModelPlatformSupported: Bool = DefaultLocalModelInferenceRuntime.isPlatformSupported,
         isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled,
         agentMemoryController: AgentMemorySettingsController? = nil,
+        localCLIAgentsController: Any? = nil,
         onProviderConfigurationChanged: @escaping () async -> Void = {}
     ) {
         self.settingsStore = settingsStore
@@ -55,6 +59,11 @@ struct AIWriterSection: View {
         self.isLocalModelPlatformSupported = isLocalModelPlatformSupported
         self.isLocalInferenceRuntimeInstalled = isLocalInferenceRuntimeInstalled
         self.agentMemoryController = agentMemoryController
+        #if os(macOS)
+        self.localCLIAgentsController = localCLIAgentsController as? LocalCLIAgentsSettingsController
+        #else
+        _ = localCLIAgentsController
+        #endif
         self.onProviderConfigurationChanged = onProviderConfigurationChanged
         _settings = State(initialValue: settingsStore.aiWriterSettings())
         _providerSummary = State(
@@ -154,6 +163,12 @@ struct AIWriterSection: View {
                 if let agentMemoryController {
                     AgentMemorySettingsGroup(controller: agentMemoryController)
                 }
+
+                #if os(macOS)
+                if let localCLIAgentsController {
+                    LocalCLIAgentsSettingsGroup(controller: localCLIAgentsController)
+                }
+                #endif
 
                 #if os(macOS)
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {

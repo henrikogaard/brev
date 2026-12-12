@@ -202,6 +202,89 @@ struct AIOnDeviceSettingsSnapshotTests {
         )
     }
 
+    @Test(
+        "LocalCLIAgentsSettingsGroup renders connected bridge with detected harnesses and Vibe toggle",
+        arguments: ["light", "dark"]
+    )
+    func localCLIAgentsSettingsGroupRenders(_ mode: String) {
+        guard #available(macOS 26.0, *) else { return }
+
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let snapshot = LocalCLIAgentsSettingsSnapshot(
+            isBridgeConnected: true,
+            bridgePID: 4242,
+            detectedAgents: [
+                ACPBridgeDetectedAgent(
+                    id: "opencode",
+                    displayName: "OpenCode",
+                    command: "opencode",
+                    arguments: ["acp"],
+                    resolvedPath: "/opt/homebrew/bin/opencode",
+                    isInstalled: true
+                ),
+                ACPBridgeDetectedAgent(
+                    id: "mistral-vibe",
+                    displayName: "Mistral Vibe",
+                    command: "vibe-acp",
+                    arguments: [],
+                    resolvedPath: "/Users/demo/.local/bin/vibe-acp",
+                    isInstalled: true
+                ),
+                ACPBridgeDetectedAgent(
+                    id: "claude-code",
+                    displayName: "Claude Code",
+                    command: "claude-agent-acp",
+                    arguments: [],
+                    resolvedPath: nil,
+                    isInstalled: false,
+                    installHint: "npm install -g @agentclientprotocol/claude-agent-acp"
+                ),
+            ],
+            localServers: [
+                ACPLocalServerDetection(
+                    id: "opencode-serve",
+                    displayName: "OpenCode Server (opencode serve)",
+                    baseURL: ACPLocalServerProbe.openCodeServeURL,
+                    isReachable: true,
+                    modelCount: 4
+                ),
+            ],
+            settings: LocalACPAgentSettings(
+                isBridgeListenerEnabled: true,
+                activeHarnessID: "mistral-vibe",
+                mistralVibePreferSubscriptionAuth: true
+            )
+        )
+        let controller = LocalCLIAgentsSettingsController(
+            load: { snapshot },
+            setBridgeListenerEnabled: { _ in snapshot },
+            refreshAgents: { snapshot },
+            probeLocalServers: { snapshot },
+            activateHarness: { _ in snapshot },
+            authenticateHarness: { _ in "Authenticated" },
+            updateSettings: { _ in snapshot },
+            attachLocalServer: { _ in "Attached" }
+        )
+
+        let view = LocalCLIAgentsSettingsGroup(controller: controller)
+            .padding(16)
+            .frame(width: 680, height: 760, alignment: .topLeading)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .tint(theme.accent.color)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+            .environment(\.locale, Locale(identifier: "en_US"))
+
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 760)),
+            as: .image(precision: 0.99),
+            named: "local-cli-agents-settings-\(mode)",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     private static func retinaImage<Content: View>(
         of host: NSHostingController<Content>,
         size: CGSize
