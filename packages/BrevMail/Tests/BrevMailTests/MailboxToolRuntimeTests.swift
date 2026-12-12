@@ -417,6 +417,194 @@ struct MailboxToolRuntimeTests {
         #expect(!sentPrompt.contains("849201"))
         #expect(!sentPrompt.contains("topsecret999"))
     }
+
+    @Test("partial cleanup failure preserves undo receipts for completed batches, counts actual moves, and surfaces warnings")
+    func partialCleanupFailurePreservesUndoAndCounts() async throws {
+        let account = BrevAccount(id: "acct-partial", displayName: "Work", emailAddress: "me@brev.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let archive = Folder(id: "archive", name: "Archive", role: .archive)
+        let spam = Folder(id: "spam", name: "Spam", role: .spam)
+
+        let msgInbox = MessageHeader(
+            id: "m-inbox",
+            threadID: "t1",
+            folderID: "inbox",
+            from: Correspondent(name: "Spammer", email: "spam@bad.example"),
+            subject: "Offer 1",
+            snippet: "Buy now",
+            date: baseDate
+        )
+        let msgArchive = MessageHeader(
+            id: "m-archive",
+            threadID: "t2",
+            folderID: "archive",
+            from: Correspondent(name: "Spammer", email: "spam@bad.example"),
+            subject: "Offer 2",
+            snippet: "Buy again",
+            date: baseDate
+        )
+        let msgAlreadySpam = MessageHeader(
+            id: "m-spam",
+            threadID: "t3",
+            folderID: "spam",
+            from: Correspondent(name: "Spammer", email: "spam@bad.example"),
+            subject: "Already in spam",
+            snippet: "Old",
+            date: baseDate
+        )
+
+        let backend = PartialFailureCleanupBackend(
+            wrapped: MockBackend(
+                account: account,
+                folders: [inbox, archive, spam],
+                messagesByFolder: [
+                    "inbox": [msgInbox],
+                    "archive": [msgArchive],
+                    "spam": [msgAlreadySpam]
+                ]
+            ),
+            failingMessageIDs: ["m-inbox"],
+            failBlockSender: true
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let plan = MailboxToolCleanupPlan(
+            id: UUID(),
+            accountID: account.id,
+            mode: .moveToSpam,
+            senderEmail: "spam@bad.example",
+            senderDomain: "bad.example",
+            targetFolder: spam,
+            matchedStates: [
+                MailboxToolMatchedMessageState(header: msgArchive),
+                MailboxToolMatchedMessageState(header: msgInbox),
+                MailboxToolMatchedMessageState(header: msgAlreadySpam)
+            ],
+            folderCounts: ["Archive": 1, "Inbox": 1, "Spam": 1],
+            sampleMessages: [],
+            alsoBlockSender: true,
+            canBlockSender: true,
+            requiredConfirmationPhrase: nil
+        )
+        let undoQueue = UndoQueue()
+        let outcome = try await runtime.executeCleanup(
+            plan,
+            alsoBlockSender: true,
+            undoQueue: undoQueue,
+            scope: .builtInAssistant()
+        )
+        // Archive batch succeeded (1 moved), Inbox batch failed (1 failed), Spam item skipped (not counted).
+        #expect(outcome.affectedCount == 1)
+        #expect(outcome.failedCount == 1)
+        #expect(outcome.blockedSenderEmail == nil)
+        #expect(outcome.undoDescription != nil)
+        #expect(outcome.warnings.count == 2)
+        #expect(undoQueue.current != nil)
+    }
+
+    #if DEBUG
+    @Test("AppSessionFactory demo mode and isolated mock use isolated ephemeral AgentMemoryStores")
+    func demoFactoryUsesEphemeralMemoryStore() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-demo-mem-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let demoSession = AppSessionFactory.makeDefault(
+            configuration: AppSessionFactory.Configuration(
+                applicationSupportURL: dir,
+                oauthPresentationAnchor: { fatalError("OAuth anchor unused in test") },
+                isDemoModeRequested: { true }
+            )
+        )
+        #expect(demoSession.agentMemoryStore !== AgentMemoryStore.shared)
+        _ = try await demoSession.agentMemoryStore.remember("Demo preference only", category: .identityAndStyle)
+        #expect(try await demoSession.agentMemoryStore.entries().count == 1)
+
+        let isolatedSession = AppSessionFactory.makeIsolatedMock()
+        #expect(isolatedSession.agentMemoryStore !== AgentMemoryStore.shared)
+        #expect(isolatedSession.agentMemoryStore !== demoSession.agentMemoryStore)
+        #expect(try await isolatedSession.agentMemoryStore.entries().isEmpty)
+    }
+    #endif
+}
+
+private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {
+    private let wrapped: MockBackend
+    private let failingMessageIDs: Set<String>
+    private let failBlockSender: Bool
+
+    init(wrapped: MockBackend, failingMessageIDs: Set<String>, failBlockSender: Bool) {
+        self.wrapped = wrapped
+        self.failingMessageIDs = failingMessageIDs
+        self.failBlockSender = failBlockSender
+    }
+
+    var account: BrevAccount { wrapped.account }
+    var capabilities: BackendCapabilities { wrapped.capabilities.union([.blockSender]) }
+    var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? { wrapped.extensionService(serviceType) }
+    func connect() async throws { try await wrapped.connect() }
+    func disconnect() async { await wrapped.disconnect() }
+    func folders() async throws -> [Folder] { try await wrapped.folders() }
+    func refresh(folder: Folder) async throws { try await wrapped.refresh(folder: folder) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await wrapped.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { try await wrapped.body(for: messageID) }
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws { try await wrapped.setRead(isRead, for: messageIDs) }
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
+        try await wrapped.setFlagged(isFlagged, for: messageIDs)
+    }
+
+    func move(messageIDs: [String], to folder: Folder) async throws {
+        if !failingMessageIDs.isDisjoint(with: messageIDs) {
+            throw MailBackendError.network(underlying: "Simulated folder move failure")
+        }
+        try await wrapped.move(messageIDs: messageIDs, to: folder)
+    }
+
+    func moveWithUndo(
+        messageIDs: [String],
+        from source: Folder,
+        to destination: Folder,
+        sourceID: MailSourceID
+    ) async throws -> MailMoveUndo? {
+        if !failingMessageIDs.isDisjoint(with: messageIDs) {
+            throw MailBackendError.network(underlying: "Simulated folder move failure")
+        }
+        try await wrapped.move(messageIDs: messageIDs, to: destination)
+        return MailMoveUndo(
+            sourceID: sourceID,
+            originalFolder: source,
+            action: { [wrapped] in
+                try await wrapped.move(messageIDs: messageIDs, to: source)
+                return Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, $0) })
+            }
+        )
+    }
+
+    func delete(messageIDs: [String]) async throws { try await wrapped.delete(messageIDs: messageIDs) }
+    func save(draft: Draft) async throws -> Draft { try await wrapped.save(draft: draft) }
+    func discard(draftID: String) async throws { try await wrapped.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await wrapped.search(query) }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        try await wrapped.calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await wrapped.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func blockSender(email: String) async throws {
+        if failBlockSender {
+            throw MailBackendError.network(underlying: "Simulated blockSender failure")
+        }
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { wrapped.subscribeToChanges() }
 }
 
 private actor CapturingAIBackend: AIBackend {
