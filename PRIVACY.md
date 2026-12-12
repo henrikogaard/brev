@@ -1194,13 +1194,19 @@ Brev on macOS includes an optional local Model Context Protocol (MCP) server
 (`brev-mcp` + a user-private `0600` Unix domain socket, ADR-0095). It opens no
 TCP or UDP ports and makes no network requests of its own.
 
-- **Off by default:** Both the master switch and every per-account switch under
+- **Off by default:** The master switch, every per-account switch, and separate
+  read-only toggles for cached Calendar & Tasks and shared Agent Memory under
   **Settings → Privacy & Security → Agent access** default to off, stay on this
   Mac only, and are excluded from `.brevbackup` exports and iCloud preference
   sync.
-- **Bounded scope:** Read tools return only already-cached mail for enabled
-  accounts (capped at 50 search results, excluding Trash and Spam, with detected
-  sign-in codes and sign-in links redacted). `archive_messages`,
+- **Bounded scope:** Mail read tools (`list_accounts`, `list_folders`,
+  `get_cache_coverage`, `search_messages`, `read_message`, `read_thread`) return
+  only already-cached mail for enabled accounts (capped at 50 search results,
+  excluding Trash and Spam, with detected sign-in codes and sign-in links
+  redacted). Optional read-only Calendar & Tasks tools (`list_calendar_events`,
+  `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and shared Agent
+  Memory (`read_user_memory`) stay hidden and fail closed unless you separately
+  opt them in. `archive_messages`,
   `label_messages` (at most 25 messages per request), and `create_draft`
   (plain-text draft up to 64 KiB, saved as a Draft for your manual review and
   never sent) require explicit per-call confirmation in Brev with a 60-second
@@ -1210,8 +1216,14 @@ TCP or UDP ports and makes no network requests of its own.
   which uploads or appends the draft to that mail provider's Drafts folder (for
   example Gmail Drafts via `gmail.googleapis.com` or IMAP Drafts on your
   configured IMAP server), just like saving a draft in Brev's composer. Sending
-  mail, deleting or trashing mail, emptying Trash, and changing credentials or
-  settings are not exposed.
+  mail, deleting or trashing mail, emptying Trash, bulk spam cleanup, writing to
+  Agent Memory, and changing credentials or settings are not exposed.
+- **Encrypted local Agent Memory:** Facts remembered for Brev's built-in
+  assistant are stored exclusively inside Brev's local sandboxed storage
+  (`agent-memory.brv1`), encrypted at rest with AES-256-GCM using this device's
+  Keychain-backed local store key, excluded from iCloud sync and `.brevbackup`
+  exports, filtered to reject secrets/OTPs/card numbers, and guarded against
+  silent writes triggered by untrusted email content.
 - **External client boundary:** When you enable Agent access and connect a local
   tool such as Claude Code or Codex CLI, mail returned by Brev leaves Brev to
   that local tool and may then be sent to that tool's configured model provider

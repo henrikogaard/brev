@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 import BrevSettings
 import BrevThemes
@@ -454,6 +455,7 @@ public final class LocalMCPBroker {
     private let approvalCoordinator: MCPApprovalCoordinator
     private let approvalTimeoutSeconds: TimeInterval
     private let now: @Sendable () -> Date
+    private let toolRuntime: MailboxToolRuntime
 
     /// Creates a local MCP broker operating strictly on Brev's in-memory `MailBackend` instances.
     @MainActor
@@ -463,6 +465,8 @@ public final class LocalMCPBroker {
         auditStore: AgentAccessAuditLogStore = .shared,
         approvalCoordinator: MCPApprovalCoordinator? = nil,
         approvalTimeoutSeconds: TimeInterval = 60,
+        calendarProvider: @escaping @Sendable () async -> MailboxToolCalendarSnapshot = { .empty },
+        memoryStore: AgentMemoryStore = .shared,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.backendsProvider = backendsProvider
@@ -471,6 +475,12 @@ public final class LocalMCPBroker {
         self.approvalCoordinator = approvalCoordinator ?? MCPApprovalCoordinator()
         self.approvalTimeoutSeconds = approvalTimeoutSeconds
         self.now = now
+        toolRuntime = MailboxToolRuntime(
+            backendsProvider: backendsProvider,
+            calendarProvider: calendarProvider,
+            memoryStore: memoryStore,
+            now: now
+        )
     }
 
     /// Handles one JSON-RPC 2.0 MCP payload and returns the serialized JSON-RPC response,
@@ -514,7 +524,8 @@ public final class LocalMCPBroker {
 
         case "tools/list":
             guard let id else { return nil }
-            return encodeJSON(successResponse(id: id, result: ["tools": Self.toolDefinitions()]))
+            let tools = Self.toolDefinitions(for: settingsProvider())
+            return encodeJSON(successResponse(id: id, result: ["tools": tools]))
 
         case "tools/call":
             guard let id else { return nil }
@@ -561,10 +572,24 @@ public final class LocalMCPBroker {
             return handleListAccounts(id: id, settings: settings, client: client)
         case "list_folders":
             return await handleListFolders(id: id, arguments: arguments, settings: settings, client: client)
+        case "get_cache_coverage":
+            return await handleGetCacheCoverage(id: id, arguments: arguments, settings: settings, client: client)
         case "search_messages":
             return await handleSearchMessages(id: id, arguments: arguments, settings: settings, client: client)
         case "read_message":
             return await handleReadMessage(id: id, arguments: arguments, settings: settings, client: client)
+        case "read_thread":
+            return await handleReadThread(id: id, arguments: arguments, settings: settings, client: client)
+        case "list_calendar_events":
+            return await handleListCalendarEvents(id: id, arguments: arguments, settings: settings, client: client)
+        case "find_scheduling_conflicts":
+            return await handleFindSchedulingConflicts(id: id, arguments: arguments, settings: settings, client: client)
+        case "find_free_slots":
+            return await handleFindFreeSlots(id: id, arguments: arguments, settings: settings, client: client)
+        case "list_tasks":
+            return await handleListTasks(id: id, arguments: arguments, settings: settings, client: client)
+        case "read_user_memory":
+            return await handleReadUserMemory(id: id, arguments: arguments, settings: settings, client: client)
         case "archive_messages":
             return await handleChangeMessages(
                 id: id,
@@ -688,7 +713,7 @@ public final class LocalMCPBroker {
             )
             return errorResponse(id: id, code: -32602, message: "Missing required argument 'account_id'.")
         }
-        guard let backend = resolveOptedInBackend(accountID: accountID, settings: settings) else {
+        guard resolveOptedInBackend(accountID: accountID, settings: settings) != nil else {
             recordAudit(
                 client: client,
                 toolName: "search_messages",
@@ -703,32 +728,26 @@ public final class LocalMCPBroker {
         let folderID = (arguments["folder_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let requestedLimit = arguments["limit"] as? Int ?? 20
         let limit = min(max(1, requestedLimit), Self.maxSearchResults)
-
-        let query = SearchQuery(
-            text: rawQuery,
+        let filter = MailboxToolSearchFilter(
+            query: rawQuery,
+            from: arguments["from"] as? String,
+            to: arguments["to"] as? String,
+            subject: arguments["subject"] as? String,
             folderID: folderID?.isEmpty == false ? folderID : nil,
-            execution: .cacheOnly
+            after: Self.parseISO8601Date(arguments["after"] as? String),
+            before: Self.parseISO8601Date(arguments["before"] as? String),
+            isUnread: arguments["is_unread"] as? Bool,
+            isFlagged: arguments["is_flagged"] as? Bool,
+            hasAttachments: arguments["has_attachments"] as? Bool,
+            limit: limit
         )
 
         do {
-            let folders = try await backend.folders()
-            let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
-            if let folderID, !folderID.isEmpty, excludedFolderIDs.contains(folderID) {
-                recordAudit(
-                    client: client,
-                    toolName: "search_messages",
-                    accountID: accountID,
-                    parameterSummary: "blocked_trash_or_spam folder=\(folderID)",
-                    outcome: .denied
-                )
-                return errorResponse(
-                    id: id,
-                    code: -32602,
-                    message: "Searching Trash or Spam is permanently excluded from MCP."
-                )
-            }
-            let excludedMessageIDs = await excludedMessageIDs(in: folders, backend: backend)
-            let headers = try await backend.search(query)
+            let searchResult = try await toolRuntime.searchMessages(
+                accountID: accountID,
+                filter: filter,
+                scope: .externalAgent(settings: settings)
+            )
             guard settingsProvider().isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
@@ -739,23 +758,19 @@ public final class LocalMCPBroker {
                 )
                 return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
             }
-            let allowedHeaders = headers.filter {
-                !excludedFolderIDs.contains($0.folderID) && !excludedMessageIDs.contains($0.id)
-            }
             let formatter = ISO8601DateFormatter()
-            let boundedHeaders = Array(allowedHeaders.prefix(limit))
-            let results = boundedHeaders.map { header -> [String: Any] in
-                let safeSubject = Self.redactedForSignInCodes(header.subject)
-                let safeSnippet = Self.redactedForSignInCodes(header.snippet)
-                return [
-                    "message_id": header.id,
-                    "folder_id": header.folderID,
-                    "from": Self.formatCorrespondent(header.from),
-                    "subject": safeSubject,
-                    "date": formatter.string(from: header.date),
-                    "snippet": safeSnippet,
-                    "is_read": header.isRead,
-                    "is_flagged": header.isFlagged
+            let results = searchResult.messages.map { item -> [String: Any] in
+                [
+                    "message_id": item.id,
+                    "thread_id": item.threadID,
+                    "folder_id": item.folderID,
+                    "from": item.from,
+                    "subject": item.subject,
+                    "date": formatter.string(from: item.date),
+                    "snippet": item.snippet,
+                    "is_read": item.isRead,
+                    "is_flagged": item.isFlagged,
+                    "has_attachments": item.hasAttachments
                 ]
             }
             recordAudit(
@@ -767,8 +782,21 @@ public final class LocalMCPBroker {
             )
             return toolSuccessResponse(id: id, payload: [
                 "messages": results,
-                "truncated": allowedHeaders.count > limit
+                "truncated": searchResult.truncated
             ])
+        } catch MailboxToolError.excludedFolder {
+            recordAudit(
+                client: client,
+                toolName: "search_messages",
+                accountID: accountID,
+                parameterSummary: "blocked_trash_or_spam folder=\(folderID ?? "")",
+                outcome: .denied
+            )
+            return errorResponse(
+                id: id,
+                code: -32602,
+                message: "Searching Trash or Spam is permanently excluded from MCP."
+            )
         } catch {
             recordAudit(
                 client: client,
@@ -779,6 +807,456 @@ public final class LocalMCPBroker {
             )
             return errorResponse(id: id, code: -32003, message: "Local search failed.")
         }
+    }
+
+    private func handleGetCacheCoverage(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard let accountID = arguments["account_id"] as? String, !accountID.isEmpty else {
+            return errorResponse(id: id, code: -32602, message: "Missing required argument 'account_id'.")
+        }
+        guard resolveOptedInBackend(accountID: accountID, settings: settings) != nil else {
+            recordAudit(
+                client: client,
+                toolName: "get_cache_coverage",
+                accountID: "none",
+                parameterSummary: "account_unavailable",
+                outcome: .blockedAccount
+            )
+            return errorResponse(id: id, code: -32002, message: "Account not found.")
+        }
+        do {
+            let coverage = try await toolRuntime.getCacheCoverage(
+                accountID: accountID,
+                scope: .externalAgent(settings: settings)
+            )
+            let formatter = ISO8601DateFormatter()
+            let folderPayloads: [[String: Any]] = coverage.folders.map { folder in
+                [
+                    "folder_id": folder.id,
+                    "name": folder.name,
+                    "role": folder.role.rawValue,
+                    "is_incomplete": folder.isIncomplete
+                ]
+            }
+            var payload: [String: Any] = [
+                "account_id": coverage.accountID,
+                "has_incomplete_folders": coverage.hasIncompleteFolders,
+                "folders": folderPayloads
+            ]
+            if let retryAt = coverage.retryAvailableAt {
+                payload["retry_available_at"] = formatter.string(from: retryAt)
+            }
+            recordAudit(
+                client: client,
+                toolName: "get_cache_coverage",
+                accountID: accountID,
+                parameterSummary: "folders=\(folderPayloads.count) incomplete=\(coverage.hasIncompleteFolders)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: payload)
+        } catch {
+            return errorResponse(id: id, code: -32003, message: "Couldn't inspect local cache coverage.")
+        }
+    }
+
+    private func handleReadThread(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard let accountID = arguments["account_id"] as? String, !accountID.isEmpty,
+              let messageID = arguments["message_id"] as? String, !messageID.isEmpty
+        else {
+            recordAudit(
+                client: client,
+                toolName: "read_thread",
+                accountID: "none",
+                parameterSummary: "missing_arguments",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32602, message: "Missing required arguments 'account_id' and 'message_id'.")
+        }
+        guard resolveOptedInBackend(accountID: accountID, settings: settings) != nil else {
+            recordAudit(
+                client: client,
+                toolName: "read_thread",
+                accountID: "none",
+                parameterSummary: "account_unavailable",
+                outcome: .blockedAccount
+            )
+            return errorResponse(id: id, code: -32002, message: "Account not found.")
+        }
+        do {
+            let thread = try await toolRuntime.readThread(
+                accountID: accountID,
+                messageID: messageID,
+                scope: .externalAgent(settings: settings)
+            )
+            guard settingsProvider().isAccountEnabled(accountID) else {
+                recordAudit(
+                    client: client,
+                    toolName: "read_thread",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
+            let formatter = ISO8601DateFormatter()
+            let serializedMessages: [[String: Any]] = thread.messages.map { item in
+                [
+                    "message_id": item.id,
+                    "folder_id": item.folderID,
+                    "from": item.from,
+                    "to": item.to,
+                    "cc": item.cc,
+                    "subject": item.subject,
+                    "date": formatter.string(from: item.date),
+                    "body_text": item.bodyText,
+                    "is_body_truncated": item.isBodyTruncated,
+                    "attachments": item.attachments.map { attachment -> [String: Any] in
+                        [
+                            "name": attachment.name,
+                            "mime_type": attachment.mimeType,
+                            "size_bytes": attachment.sizeBytes
+                        ]
+                    }
+                ]
+            }
+            recordAudit(
+                client: client,
+                toolName: "read_thread",
+                accountID: accountID,
+                parameterSummary: "message_id=\(thread.anchorMessageID) count=\(serializedMessages.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: [
+                "account_id": thread.accountID,
+                "anchor_message_id": thread.anchorMessageID,
+                "messages": serializedMessages,
+                "omitted_message_count": thread.omittedMessageCount
+            ])
+        } catch MailboxToolError.excludedFolder {
+            recordAudit(
+                client: client,
+                toolName: "read_thread",
+                accountID: accountID,
+                parameterSummary: "blocked_trash_or_spam",
+                outcome: .denied
+            )
+            return errorResponse(
+                id: id,
+                code: -32602,
+                message: "Reading messages in Trash or Spam is permanently excluded from MCP."
+            )
+        } catch {
+            recordAudit(
+                client: client,
+                toolName: "read_thread",
+                accountID: accountID,
+                parameterSummary: "thread_not_found",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32004, message: "Thread not found in local cache.")
+        }
+    }
+
+    private func handleListCalendarEvents(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard settings.canReadCalendarAndTasks else {
+            recordAudit(
+                client: client,
+                toolName: "list_calendar_events",
+                accountID: "none",
+                parameterSummary: "calendar_access_disabled",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(
+                id: id,
+                code: -32001,
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+            )
+        }
+        guard let start = Self.parseISO8601Date(arguments["start"] as? String),
+              let end = Self.parseISO8601Date(arguments["end"] as? String)
+        else {
+            return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
+        }
+        do {
+            let events = try await toolRuntime.listCalendarEvents(
+                start: start,
+                end: end,
+                scope: .externalAgent(settings: settings)
+            )
+            let formatter = ISO8601DateFormatter()
+            let rows: [[String: Any]] = events.map { Self.serializedCalendarEvent($0, formatter: formatter) }
+            recordAudit(
+                client: client,
+                toolName: "list_calendar_events",
+                accountID: "calendar",
+                parameterSummary: "events=\(rows.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: ["events": rows])
+        } catch let error as MailboxToolError {
+            return errorResponse(id: id, code: -32602, message: error.localizedDescription)
+        } catch {
+            return errorResponse(id: id, code: -32003, message: "Couldn't read cached calendar events.")
+        }
+    }
+
+    private func handleFindSchedulingConflicts(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard settings.canReadCalendarAndTasks else {
+            recordAudit(
+                client: client,
+                toolName: "find_scheduling_conflicts",
+                accountID: "none",
+                parameterSummary: "calendar_access_disabled",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(
+                id: id,
+                code: -32001,
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+            )
+        }
+        guard let start = Self.parseISO8601Date(arguments["start"] as? String),
+              let end = Self.parseISO8601Date(arguments["end"] as? String)
+        else {
+            return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
+        }
+        do {
+            let conflicts = try await toolRuntime.findSchedulingConflicts(
+                start: start,
+                end: end,
+                scope: .externalAgent(settings: settings)
+            )
+            let formatter = ISO8601DateFormatter()
+            let rows: [[String: Any]] = conflicts.map { conflict in
+                [
+                    "id": conflict.id,
+                    "kind": conflict.kind.rawValue,
+                    "is_cross_calendar": conflict.isCrossCalendar,
+                    "overlap_start": formatter.string(from: conflict.overlapStart),
+                    "overlap_end": formatter.string(from: conflict.overlapEnd),
+                    "primary": Self.serializedCalendarEvent(conflict.primary, formatter: formatter),
+                    "secondary": Self.serializedCalendarEvent(conflict.secondary, formatter: formatter)
+                ]
+            }
+            recordAudit(
+                client: client,
+                toolName: "find_scheduling_conflicts",
+                accountID: "calendar",
+                parameterSummary: "conflicts=\(rows.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: ["conflicts": rows])
+        } catch let error as MailboxToolError {
+            return errorResponse(id: id, code: -32602, message: error.localizedDescription)
+        } catch {
+            return errorResponse(id: id, code: -32003, message: "Couldn't inspect cached calendar conflicts.")
+        }
+    }
+
+    private func handleFindFreeSlots(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard settings.canReadCalendarAndTasks else {
+            recordAudit(
+                client: client,
+                toolName: "find_free_slots",
+                accountID: "none",
+                parameterSummary: "calendar_access_disabled",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(
+                id: id,
+                code: -32001,
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+            )
+        }
+        guard let start = Self.parseISO8601Date(arguments["start"] as? String),
+              let end = Self.parseISO8601Date(arguments["end"] as? String)
+        else {
+            return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
+        }
+        let durationMinutes = arguments["duration_minutes"] as? Int ?? 30
+        let bufferMinutes = arguments["buffer_minutes"] as? Int ?? 0
+        let maxSuggestions = arguments["max_suggestions"] as? Int ?? 5
+        do {
+            let slots = try await toolRuntime.findFreeSlots(
+                start: start,
+                end: end,
+                durationMinutes: durationMinutes,
+                bufferMinutes: bufferMinutes,
+                maxSuggestions: maxSuggestions,
+                scope: .externalAgent(settings: settings)
+            )
+            let formatter = ISO8601DateFormatter()
+            let rows: [[String: Any]] = slots.map { slot in
+                [
+                    "start": formatter.string(from: slot.start),
+                    "end": formatter.string(from: slot.end)
+                ]
+            }
+            recordAudit(
+                client: client,
+                toolName: "find_free_slots",
+                accountID: "calendar",
+                parameterSummary: "duration=\(durationMinutes)m slots=\(rows.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: ["slots": rows])
+        } catch let error as MailboxToolError {
+            return errorResponse(id: id, code: -32602, message: error.localizedDescription)
+        } catch {
+            return errorResponse(id: id, code: -32003, message: "Couldn't compute free calendar slots.")
+        }
+    }
+
+    private func handleListTasks(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard settings.canReadCalendarAndTasks else {
+            recordAudit(
+                client: client,
+                toolName: "list_tasks",
+                accountID: "none",
+                parameterSummary: "calendar_access_disabled",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(
+                id: id,
+                code: -32001,
+                message: "Calendar & Tasks access for external agents is turned off in Brev Settings → Agent access."
+            )
+        }
+        let includeCompleted = arguments["include_completed"] as? Bool ?? false
+        do {
+            let tasks = try await toolRuntime.listTasks(
+                includeCompleted: includeCompleted,
+                scope: .externalAgent(settings: settings)
+            )
+            let formatter = ISO8601DateFormatter()
+            let rows: [[String: Any]] = tasks.map { task in
+                var dict: [String: Any] = [
+                    "task_id": task.id,
+                    "title": task.title,
+                    "status": task.status.rawValue
+                ]
+                if let listName = task.listName { dict["list_name"] = listName }
+                if let notes = task.notes { dict["notes"] = notes }
+                if let due = task.due { dict["due"] = formatter.string(from: due) }
+                return dict
+            }
+            recordAudit(
+                client: client,
+                toolName: "list_tasks",
+                accountID: "tasks",
+                parameterSummary: "tasks=\(rows.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: ["tasks": rows])
+        } catch {
+            return errorResponse(id: id, code: -32003, message: "Couldn't read cached tasks.")
+        }
+    }
+
+    private func handleReadUserMemory(
+        id: Any,
+        arguments: [String: Any],
+        settings: AgentAccessSettings,
+        client: MCPClientContext
+    ) async -> [String: Any] {
+        guard settings.canReadAgentMemory else {
+            recordAudit(
+                client: client,
+                toolName: "read_user_memory",
+                accountID: "none",
+                parameterSummary: "memory_access_disabled",
+                outcome: .blockedDisabled
+            )
+            return errorResponse(
+                id: id,
+                code: -32001,
+                message: "Agent memory sharing for external agents is turned off in Brev Settings → Agent access."
+            )
+        }
+        let category = (arguments["category"] as? String).flatMap(AgentMemoryCategory.init(rawValue:))
+        do {
+            let result = try await toolRuntime.readUserMemory(
+                category: category,
+                scope: .externalAgent(settings: settings)
+            )
+            let rows: [[String: Any]] = result.entries.map { entry in
+                [
+                    "category": entry.category.rawValue,
+                    "fact": entry.fact,
+                    "pinned": entry.isPinned
+                ]
+            }
+            recordAudit(
+                client: client,
+                toolName: "read_user_memory",
+                accountID: "memory",
+                parameterSummary: "entries=\(rows.count)",
+                outcome: .allowed
+            )
+            return toolSuccessResponse(id: id, payload: [
+                "summary": result.summary,
+                "entries": rows
+            ])
+        } catch {
+            return errorResponse(id: id, code: -32003, message: "Couldn't read shared agent memory.")
+        }
+    }
+
+    private static func serializedCalendarEvent(
+        _ event: MailboxToolCalendarEventSummary,
+        formatter: ISO8601DateFormatter
+    ) -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": event.id,
+            "event_id": event.eventID,
+            "collection_id": event.collectionID,
+            "title": event.title,
+            "is_all_day": event.isAllDay,
+            "status": event.status.rawValue,
+            "attendees": event.attendees
+        ]
+        if let calendarName = event.calendarName { dict["calendar_name"] = calendarName }
+        if let start = event.start { dict["start"] = formatter.string(from: start) }
+        if let end = event.end { dict["end"] = formatter.string(from: end) }
+        if let location = event.location { dict["location"] = location }
+        return dict
+    }
+
+    private static func parseISO8601Date(_ raw: String?) -> Date? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = fractional.date(from: raw) { return parsed }
+        return ISO8601DateFormatter().date(from: raw)
     }
 
     private func handleReadMessage(
@@ -1694,51 +2172,21 @@ public final class LocalMCPBroker {
         ))
     }
 
-    /// ADR-0088 / ADR-0095 fail-closed credential guard: redact text matching `SignInCodeDetector`
-    /// OR conservative OTP / magic-link patterns (including messages with unsubscribe footers,
-    /// multiple candidates, markup, or > 64 KB payloads that the UI extractor intentionally skips).
+    /// ADR-0088 / ADR-0095 fail-closed credential guard delegating to the shared `MailboxToolRuntime` redactor.
     static func redactedForSignInCodes(_ text: String) -> String {
-        guard !text.isEmpty else { return text }
-        if SignInCodeDetector.detect(in: text) != nil || containsPotentialSignInCredential(text) {
-            return "[Redacted: sign-in code or verification link hidden per ADR-0088]"
-        }
-        return text
-    }
-
-    private static let fallbackCredentialPatterns: [String] = [
-        #"(?i)\b(?:verification|verify|sign[- ]?in|log[- ]?in|one[- ]?time|passcode|otp|2fa|two[- ]factor|security|auth(?:entication)?|bekreftelses|engangs|innloggings)\s*(?:code|pin|token|kode)\b.{0,48}\b[A-Z0-9]{4,8}\b"#,
-        #"(?i)\b\d{4,8}\b.{0,32}\b(?:verification|verify|sign[- ]?in|log[- ]?in|one[- ]?time|passcode|otp|bekreftelseskode|engangskode)\b"#,
-        #"(?i)https?://\S*(?:magic[-_]?link|sign[-_]?in|log[-_]?in|verify|verification|auth|token=|code=|otp=|reset[-_]?password)\S*"#
-    ]
-
-    private static func containsPotentialSignInCredential(_ text: String) -> Bool {
-        fallbackCredentialPatterns.contains { pattern in
-            text.range(of: pattern, options: .regularExpression) != nil
-        }
+        MailboxToolRuntime.redactSignInCodes(text)
     }
 
     private static func sanitizedPlainText(from body: MessageBody) -> String {
-        if let plain = body.plainText?.trimmingCharacters(in: .whitespacesAndNewlines), !plain.isEmpty {
-            return plain
-        }
-        guard let html = body.html else { return "" }
-        let withoutScripts = html
-            .replacingOccurrences(of: #"(?is)<(script|style)[^>]*>.*?</\1>"#, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"(?s)<[^>]+>"#, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return withoutScripts
+        MailboxToolRuntime.sanitizedPlainText(from: body)
     }
 
     private static func formatCorrespondent(_ correspondent: Correspondent) -> String {
-        if let name = correspondent.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            return "\(name) <\(correspondent.email)>"
-        }
-        return correspondent.email
+        MailboxToolRuntime.formatCorrespondent(correspondent)
     }
 
-    private static func toolDefinitions() -> [[String: Any]] {
-        [
+    private static func toolDefinitions(for settings: AgentAccessSettings) -> [[String: Any]] {
+        var tools: [[String: Any]] = [
             [
                 "name": "list_accounts",
                 "description": "List opaque account IDs and labels for accounts opted in to local agent access.",
@@ -1755,6 +2203,16 @@ public final class LocalMCPBroker {
                 ]
             ],
             [
+                "name": "get_cache_coverage",
+                "description": "Report per-folder local cache completeness for an opted-in account without contacting the server.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": ["account_id": ["type": "string"]],
+                    "required": ["account_id"],
+                    "additionalProperties": false
+                ]
+            ],
+            [
                 "name": "search_messages",
                 "description": "Search locally cached messages on an opted-in account (cache-only, max 50 results).",
                 "inputSchema": [
@@ -1762,7 +2220,15 @@ public final class LocalMCPBroker {
                     "properties": [
                         "account_id": ["type": "string"],
                         "query": ["type": "string"],
+                        "from": ["type": "string"],
+                        "to": ["type": "string"],
+                        "subject": ["type": "string"],
                         "folder_id": ["type": "string"],
+                        "after": ["type": "string"],
+                        "before": ["type": "string"],
+                        "is_unread": ["type": "boolean"],
+                        "is_flagged": ["type": "boolean"],
+                        "has_attachments": ["type": "boolean"],
                         "limit": ["type": "integer", "minimum": 1, "maximum": maxSearchResults]
                     ],
                     "required": ["account_id"],
@@ -1782,6 +2248,94 @@ public final class LocalMCPBroker {
                     "additionalProperties": false
                 ]
             ],
+            [
+                "name": "read_thread",
+                "description": "Read the chronological locally cached conversation around one message (Trash/Spam excluded).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "account_id": ["type": "string"],
+                        "message_id": ["type": "string"]
+                    ],
+                    "required": ["account_id", "message_id"],
+                    "additionalProperties": false
+                ]
+            ]
+        ]
+
+        if settings.canReadCalendarAndTasks {
+            tools.append(contentsOf: [
+                [
+                    "name": "list_calendar_events",
+                    "description": "List locally cached calendar events in an ISO-8601 date range.",
+                    "inputSchema": [
+                        "type": "object",
+                        "properties": [
+                            "start": ["type": "string"],
+                            "end": ["type": "string"]
+                        ],
+                        "required": ["start", "end"],
+                        "additionalProperties": false
+                    ]
+                ],
+                [
+                    "name": "find_scheduling_conflicts",
+                    "description": "Find overlapping meetings and duplicate bookings across cached calendars.",
+                    "inputSchema": [
+                        "type": "object",
+                        "properties": [
+                            "start": ["type": "string"],
+                            "end": ["type": "string"]
+                        ],
+                        "required": ["start", "end"],
+                        "additionalProperties": false
+                    ]
+                ],
+                [
+                    "name": "find_free_slots",
+                    "description": "Suggest open meeting slots from cached calendars.",
+                    "inputSchema": [
+                        "type": "object",
+                        "properties": [
+                            "start": ["type": "string"],
+                            "end": ["type": "string"],
+                            "duration_minutes": ["type": "integer", "minimum": 1, "maximum": 480],
+                            "buffer_minutes": ["type": "integer", "minimum": 0, "maximum": 120],
+                            "max_suggestions": ["type": "integer", "minimum": 1, "maximum": 15]
+                        ],
+                        "required": ["start", "end"],
+                        "additionalProperties": false
+                    ]
+                ],
+                [
+                    "name": "list_tasks",
+                    "description": "List locally cached tasks.",
+                    "inputSchema": [
+                        "type": "object",
+                        "properties": [
+                            "include_completed": ["type": "boolean"]
+                        ],
+                        "additionalProperties": false
+                    ]
+                ]
+            ])
+        }
+
+        if settings.canReadAgentMemory {
+            tools.append([
+                "name": "read_user_memory",
+                "description": "Read Brev's shared user memory summary.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "category": ["type": "string"]
+                    ],
+                    "additionalProperties": false
+                ]
+            ])
+        }
+
+        tools.append(contentsOf: [
             [
                 "name": "archive_messages",
                 "description": "Archive up to 25 messages after explicit in-app user approval in Brev.",
@@ -1843,7 +2397,9 @@ public final class LocalMCPBroker {
                     "additionalProperties": false
                 ]
             ]
-        ]
+        ])
+
+        return tools
     }
 
     private func toolSuccessResponse(id: Any, payload: [String: Any]) -> [String: Any] {
