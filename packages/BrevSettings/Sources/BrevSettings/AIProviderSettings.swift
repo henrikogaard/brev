@@ -39,7 +39,9 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         isDefault: Bool,
         assignedAccountID: String?,
         pendingAPIKey: String = "",
-        hasSavedAPIKey: Bool = false
+        hasSavedAPIKey: Bool = false,
+        savedCredentialKind: AIProviderKind? = nil,
+        savedCredentialOrigin: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -51,8 +53,10 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         self.assignedAccountID = assignedAccountID
         self.pendingAPIKey = pendingAPIKey
         self.hasSavedAPIKey = hasSavedAPIKey
-        savedCredentialKind = hasSavedAPIKey ? kind : nil
-        savedCredentialOrigin = hasSavedAPIKey ? Self.normalizedOrigin(from: endpointURLString) : nil
+        self.savedCredentialKind = hasSavedAPIKey ? (savedCredentialKind ?? kind) : nil
+        self.savedCredentialOrigin = hasSavedAPIKey
+            ? (savedCredentialOrigin ?? Self.normalizedOrigin(from: endpointURLString))
+            : nil
     }
 
     /// Returns `true` only when a Keychain credential exists AND still matches the active provider kind
@@ -311,6 +315,23 @@ enum AIProviderSettingsPersistence {
             throw AIProviderSettingsError.credentialRequiredAfterOriginChange
         }
 
+        let originalConfigurations = configurations
+        let previousSecret: String? = if configuration.requiresAPIKey, !pendingKey.isEmpty {
+            try? await secretStore.apiKey(for: configuration.id)
+        } else {
+            nil
+        }
+
+        // Persist or remove the Keychain secret BEFORE committing updated provider metadata so a
+        // failed Keychain write can never associate an old credential with a new provider/origin.
+        if configuration.requiresAPIKey {
+            if !pendingKey.isEmpty {
+                try await secretStore.setAPIKey(pendingKey, for: configuration.id)
+            }
+        } else {
+            try await secretStore.deleteAPIKey(for: configuration.id)
+        }
+
         configurations.removeAll { $0.id == configuration.id }
         configurations.append(configuration)
         if configuration.isDefault {
@@ -320,19 +341,24 @@ enum AIProviderSettingsPersistence {
                 return updated
             }
         }
-        try settingsStore.saveAIProviderConfigurations(configurations)
-        try saveAssignment(
-            for: configuration,
-            previousConfiguration: previousConfiguration,
-            settingsStore: settingsStore
-        )
-
-        if configuration.requiresAPIKey {
-            if !pendingKey.isEmpty {
-                try await secretStore.setAPIKey(pendingKey, for: configuration.id)
+        do {
+            try settingsStore.saveAIProviderConfigurations(configurations)
+            try saveAssignment(
+                for: configuration,
+                previousConfiguration: previousConfiguration,
+                settingsStore: settingsStore
+            )
+        } catch {
+            // Roll back persisted metadata & Keychain secret on partial failure.
+            try? settingsStore.saveAIProviderConfigurations(originalConfigurations)
+            if configuration.requiresAPIKey, !pendingKey.isEmpty {
+                if let previousSecret {
+                    try? await secretStore.setAPIKey(previousSecret, for: configuration.id)
+                } else {
+                    try? await secretStore.deleteAPIKey(for: configuration.id)
+                }
             }
-        } else {
-            try await secretStore.deleteAPIKey(for: configuration.id)
+            throw error
         }
         return configuration
     }

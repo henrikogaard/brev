@@ -183,7 +183,8 @@ public actor AIProviderBackendResolver {
                 transparencyLabel: configuration.transparencyLabel,
                 baseURL: configuration.endpointURL,
                 apiKey: apiKey,
-                modelID: configuration.modelID
+                modelID: configuration.modelID,
+                profileID: configuration.id.rawValue
             )
         case .openAIResponses:
             guard let apiKey = resolvedSecret else { return nil }
@@ -193,6 +194,7 @@ public actor AIProviderBackendResolver {
                 baseURL: configuration.endpointURL,
                 apiKey: apiKey,
                 modelID: configuration.modelID,
+                profileID: configuration.id.rawValue,
                 urlSession: responsesURLSession
             )
         case .chatGPTOAuth:
@@ -218,6 +220,7 @@ public actor AIProviderBackendResolver {
                     )
                 },
                 modelID: configuration.modelID,
+                profileID: configuration.id.rawValue,
                 urlSession: responsesURLSession
             )
         case .gemini:
@@ -227,7 +230,8 @@ public actor AIProviderBackendResolver {
                 transparencyLabel: configuration.transparencyLabel,
                 baseURL: configuration.endpointURL,
                 apiKey: apiKey,
-                modelID: configuration.modelID
+                modelID: configuration.modelID,
+                profileID: configuration.id.rawValue
             )
         case .openAICompatible, .openRouter, .openCode, .mistral,
              .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
@@ -236,7 +240,8 @@ public actor AIProviderBackendResolver {
                 transparencyLabel: configuration.transparencyLabel,
                 baseURL: configuration.endpointURL,
                 apiKey: resolvedSecret,
-                modelID: configuration.modelID
+                modelID: configuration.modelID,
+                profileID: configuration.id.rawValue
             )
         case .appleIntelligence, .onDeviceDownloadedModel:
             return nil
@@ -256,7 +261,8 @@ public actor ChatGPTOAuthTokenCoordinator {
     /// Creates an isolated token refresh coordinator (tests can instantiate a fresh coordinator).
     public init() {}
 
-    /// Returns a non-expired access token for `providerID`, coalescing concurrent refresh attempts.
+    /// Returns a non-expired access token for `providerID`, coalescing secret reads, expiry checks,
+    /// token rotation, and persistence into a single in-flight task per provider.
     public func validAccessToken(
         providerID: AIProviderID,
         secretStore: any AIProviderSecretStore,
@@ -268,32 +274,30 @@ public actor ChatGPTOAuthTokenCoordinator {
             return try await existingTask.value
         }
 
-        guard let stored = try await secretStore.apiKey(for: providerID),
-              !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
-            throw AIBackendError.serverError(
-                statusCode: 401,
-                message: "ChatGPT session is missing. Sign in again in Settings."
-            )
-        }
-        guard let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(stored) else {
-            return stored
-        }
-        let currentNow = now()
-        if !bundle.isExpired(now: currentNow) {
-            return bundle.accessToken
-        }
-        if let existingTask = inFlightRefreshes[providerID] {
-            return try await existingTask.value
-        }
-        guard let refreshToken = bundle.refreshToken, !refreshToken.isEmpty else {
-            throw AIBackendError.serverError(
-                statusCode: 401,
-                message: "ChatGPT session expired. Sign in again in Settings."
-            )
-        }
-
+        // Register the single-flight task synchronously BEFORE any `await` (including the initial
+        // secret read) so concurrent callers cannot both observe a stale expired token bundle.
         let refreshTask = Task<String, Error> {
+            guard let stored = try await secretStore.apiKey(for: providerID),
+                  !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw AIBackendError.serverError(
+                    statusCode: 401,
+                    message: "ChatGPT session is missing. Sign in again in Settings."
+                )
+            }
+            guard let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(stored) else {
+                return stored
+            }
+            let currentNow = now()
+            if !bundle.isExpired(now: currentNow) {
+                return bundle.accessToken
+            }
+            guard let refreshToken = bundle.refreshToken, !refreshToken.isEmpty else {
+                throw AIBackendError.serverError(
+                    statusCode: 401,
+                    message: "ChatGPT session expired. Sign in again in Settings."
+                )
+            }
             do {
                 let refreshed = try await ChatGPTOAuthFlow.refreshAccessToken(
                     refreshToken: refreshToken,
