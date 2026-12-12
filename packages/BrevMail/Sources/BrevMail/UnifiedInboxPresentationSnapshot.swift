@@ -86,7 +86,7 @@ struct UnifiedInboxPresentationSnapshot {
     /// deriving them here keeps that O(n) pass inside the cached build.
     let unreadItemCount: Int
     let pinnedItemCount: Int
-    /// All source items grouped by `UnifiedInboxThreadGrouping.key(for:)`,
+    /// Eligible items grouped by `UnifiedInboxThreadGrouping.key(for:)`,
     /// each bucket sorted oldest → newest. An expanded row reads its children
     /// from the bucket in O(thread size) instead of filtering every item.
     let itemsByThreadKey: [String: [UnifiedInboxItem]]
@@ -129,6 +129,7 @@ struct UnifiedInboxPresentationSnapshot {
         calendar: Calendar = .current,
         threadCounts: [String: Int] = [:],
         sourceItems: [UnifiedInboxItem]? = nil,
+        eligibleItems: [UnifiedInboxItem]? = nil,
         effectiveDateOverrides: [SourceMessageID: Date] = [:],
         displayDateOverrides: [SourceMessageID: Date]? = nil
     ) {
@@ -142,8 +143,9 @@ struct UnifiedInboxPresentationSnapshot {
         pinnedItemCount = sourceItems.reduce(into: 0) { count, item in
             count += pinnedMessageIDs.contains(item.pinID) ? 1 : 0
         }
+        let eligibleItems = eligibleItems ?? sourceItems
         itemsByThreadKey = Dictionary(
-            grouping: sourceItems,
+            grouping: eligibleItems,
             by: UnifiedInboxThreadGrouping.key(for:)
         ).mapValues { $0.sorted { $0.header.date < $1.header.date } }
         visibleIndexesByItemID = Dictionary(
@@ -160,7 +162,7 @@ struct UnifiedInboxPresentationSnapshot {
             )
             : []
         selectionProjection = MessageListSelectionProjection(
-            sourceRows: sourceItems,
+            sourceRows: eligibleItems,
             visibleRows: groupByDate ? dateSections.flatMap(\.visibleItems) : visibleItems,
             id: { SourceMessageID(sourceID: $0.sourceID, messageID: $0.header.id) },
             threadKey: {
@@ -170,6 +172,30 @@ struct UnifiedInboxPresentationSnapshot {
             canExpand: { (threadCounts[$0] ?? 1) > 1 }
         )
     }
+
+    #if os(macOS)
+    // One cache belongs to one immutable presentation. Any new filter,
+    // grouping, sort or item buffer creates a new presentation automatically.
+    private final class KeyboardCache {
+        var keys = Set<String>()
+        var order: UnifiedInboxKeyboardOrder?
+    }
+
+    private let keyboard = KeyboardCache()
+
+    @MainActor
+    func keyboardOrder(expandedThreadKeys: Set<String>) -> UnifiedInboxKeyboardOrder {
+        if let order = keyboard.order, keyboard.keys == expandedThreadKeys { return order }
+        let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
+        let expanded = expandedThreadKeys.filter { (threadCounts[$0] ?? 1) > 1 }
+        let order = UnifiedInboxKeyboardOrder(items: UnifiedInboxListView.keyboardNavigableSequence(
+            parents: parents, itemsByThreadKey: itemsByThreadKey, expandedThreadKeys: expanded
+        ))
+        keyboard.keys = expandedThreadKeys
+        keyboard.order = order
+        return order
+    }
+    #endif
 
     func selectedRowID(
         selectedMessageID: MessageHeader.ID?, selectedSourceID: MailSourceID?,
@@ -256,3 +282,27 @@ struct UnifiedInboxPresentationSnapshot {
         groups.append((title: title, items: items))
     }
 }
+
+#if os(macOS)
+/// Row IDs include the account and mailbox, just like ScrollViewReader.
+final class UnifiedInboxKeyboardOrder {
+    private let items: [UnifiedInboxItem]
+    private let positions: [UnifiedInboxItem.ID: Int]
+
+    init(items: [UnifiedInboxItem]) {
+        self.items = items
+        positions = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }) { first, _ in first }
+    }
+
+    func item(for id: UnifiedInboxItem.ID?) -> UnifiedInboxItem? {
+        guard let id, let index = positions[id] else { return nil }
+        return items[index]
+    }
+
+    func adjacent(to id: UnifiedInboxItem.ID?, forward: Bool) -> UnifiedInboxItem? {
+        guard let id, let index = positions[id] else { return forward ? items.first : items.last }
+        let next = index + (forward ? 1 : -1)
+        return items.indices.contains(next) ? items[next] : nil
+    }
+}
+#endif

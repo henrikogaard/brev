@@ -670,6 +670,9 @@ public extension GmailAPIClient {
 }
 
 extension GmailAPIClient: GmailAPITransporting {
+    /// Current account-wide provider pause, shared with direct transport requests.
+    public var retryAvailableAt: Date? { transport.retryAvailableAt }
+
     /// Returns the authenticated mailbox profile for the read backend.
     public func profile() async throws -> GmailProfile {
         try await getProfile()

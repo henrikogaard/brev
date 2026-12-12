@@ -39,7 +39,8 @@ public enum GmailAccountIdentity {
 /// connect and refresh while the typed client handles native mutations,
 /// drafts, MIME send, aliases, and signatures.
 public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, MessageLabelManaging, ProviderLabelCatalogManaging,
-    ServerSearchSyntaxProviding, MailboxBackgroundRefreshing, SyncHealthReporting, PushWatchManaging,
+    ServerSearchSyntaxProviding, MailboxBackgroundRefreshing, MailboxAvailabilityProviding, SyncHealthReporting,
+    PushWatchManaging,
     MutationApplying, OutboxManaging, SyncConflictManaging, ScheduledSendEditing, ProgressiveMailSearching,
     CachedMessageHeaderProviding, BoundedCachedHeaderProviding, CachedConversationProviding, RelatedConversationLoading,
     @unchecked Sendable {
@@ -92,7 +93,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private var lastSuccessfulSyncAt: Date?
     private var sendAsAliases: [GmailSendAs]?
     private var sendAsProbeCompleted = false
-    private var replayConflictCount = 0
+    private var replayInProgress = false
+    private var completedFolders = Set<Folder.ID>()
+    private var completeSnapshot = false
+    private var listingGeneration = UUID()
+    // In a sparse label, discoveries can sort ahead of the cached prefix.
+    // Windows advance independently, so remember the IDs for each consumed
+    // continuation until disconnect or snapshot replacement, never whole messages.
+    private struct ListingReplay {
+        let ids: [String]
+        let next: String?
+    }
+
+    private var listingReplays: [Folder.ID: [String: ListingReplay]] = [:]
     private var refreshedCachedFolders: [Folder.ID: Date] = [:]
     private var cachedFolderRefreshTasks: [Folder.ID: Task<Void, Never>] = [:]
     /// The single in-flight reconcile; concurrent refresh callers join it
@@ -707,6 +720,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             () -> ([AsyncStream<MailEvent>.Continuation], Task<Void, Never>?) in
             isConnected = false
             connectionGeneration = UUID()
+            completedFolders.removeAll()
+            listingReplays.removeAll()
+            completeSnapshot = false
+            listingGeneration = UUID()
             freshDeliveryRegistry.removeAll()
             scheduledPollTask?.cancel()
             scheduledPollTask = nil
@@ -830,32 +847,106 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
+    /// Earliest instant a provider request may resume for this account.
+    public var retryAvailableAt: Date? { transport.retryAvailableAt }
+
+    /// A timestamp on the bounded account snapshot does not prove label coverage.
+    public func hasIncompleteCache(in folder: Folder) -> Bool {
+        lock.withLock { !completeSnapshot && !completedFolders.contains(folder.id) }
+    }
+
     public func messages(in folder: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
         try requireConnected()
-        let cacheOffset = pageToken.flatMap { token in
-            token.hasPrefix("cached:") ? Int(token.dropFirst("cached:".count)) : nil
+        // Every continuation includes a local offset. A cancelled caller or
+        // another window may already have committed the next provider page.
+        let parts = pageToken?.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false) ?? []
+        let generation = lock.withLock { listingGeneration }
+        let offset: Int
+        if parts.first == "cached", parts.count >= 2, let index = Int(parts[1]), index >= 0, index <= Int.max - Self.pageSize {
+            offset = index
+        } else if let pageToken, pageToken != "remote:" {
+            // Support opaque provider cursors issued before local replay.
+            return try await remoteMessages(in: folder, pageToken: pageToken)
+        } else {
+            offset = 0
         }
-        if pageToken == nil || cacheOffset != nil {
-            let offset = max(0, cacheOffset ?? 0)
-            let queryLabelID = (folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL")
-                ? "ALL_MAIL"
-                : folder.id
-            let cached = try await store.messages(accountID: account.id, labelID: queryLabelID,
-                                                  offset: offset, limit: Self.pageSize + 1)
-            let complete = try await store.accountState(accountID: account.id)?.lastFullSyncAt != nil
-            if !cached.isEmpty || complete {
-                let labels = lock.withLock { labelCatalog }
-                let labelNameByID = Self.labelNameMap(from: labels)
-                let headers = cached.prefix(Self.pageSize).map {
-                    Self.header(from: $0, folderID: folder.id, labelNameByID: labelNameByID)
-                }
-                let next = cached.count > Self.pageSize ? "cached:\(offset + Self.pageSize)" : (complete ? nil : "remote:")
-                if pageToken == nil { refreshCachedFolderInBackground(folder) }
-                return (headers, next)
+        let labelID = folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL" ? "ALL_MAIL" : folder.id
+        if let pageToken, let replay = lock.withLock({ listingReplays[folder.id]?[pageToken] }) {
+            return try await replayListing(replay, in: folder, generation: generation)
+        }
+        let cached = try await store.messages(
+            accountID: account.id, labelID: labelID, offset: offset, limit: Self.pageSize + 1
+        )
+        let complete = !hasIncompleteCache(in: folder)
+        if !cached.isEmpty || complete {
+            let labels = lock.withLock { labelCatalog }
+            let labelNameByID = Self.labelNameMap(from: labels)
+            let headers = cached.prefix(Self.pageSize).map {
+                Self.header(from: $0, folderID: folder.id, labelNameByID: labelNameByID)
             }
+            // Distinguish a cache boundary from an ordinary local offset.
+            // After expansion, a new window can cross that offset locally.
+            let local = "cached:\(offset + headers.count)"
+            let next = cached.count > Self.pageSize ? local : (complete ? nil : local + ":\(generation.uuidString):")
+            if pageToken == nil { refreshCachedFolderInBackground(folder) }
+            return (headers, next)
         }
-        return try await remoteMessages(in: folder, pageToken: pageToken == "remote:" ? nil : pageToken)
+        // Gmail's account-wide initial cursor cannot be used for a filtered
+        // label. Start a label scan on demand, skipping the cached prefix.
+        var cursor = parts.count == 4 && parts[2] == generation.uuidString && !parts[3].isEmpty ? String(parts[3]) : nil
+        func continuation(_ token: String, appended: Int) -> String {
+            "cached:\(offset + appended):\(generation.uuidString):\(token)"
+        }
+        var visited = Set<String>()
+        // The default 250-row seed can fill five 50-row pages. Bound the
+        // overlap work per request even for much larger warm caches.
+        for _ in 0 ..< 6 {
+            if let cursor { visited.insert(cursor) }
+            let page = try await remoteMessages(in: folder, pageToken: cursor, skippingCached: pageToken != nil)
+            // A concurrent window may have filled this boundary while the
+            // provider request was in flight, making every result look cached.
+            if let pageToken, let replay = lock.withLock({ listingReplays[folder.id]?[pageToken] }) {
+                return try await replayListing(replay, in: folder, generation: generation)
+            }
+            if let next = page.nextPageToken {
+                guard !next.isEmpty, !visited.contains(next) else { throw GmailAPIError.malformedResponse }
+                cursor = next
+                if page.headers.isEmpty { continue }
+            }
+            let next = page.nextPageToken.map { continuation($0, appended: page.headers.count) }
+            try lock.withLock {
+                guard generation == listingGeneration else { throw CancellationError() }
+                if let pageToken, !page.headers.isEmpty {
+                    listingReplays[folder.id, default: [:]][pageToken] = ListingReplay(ids: page.headers.map(\.id), next: next)
+                }
+                if next == nil {
+                    completedFolders.insert(folder.id)
+                    if syncReconciler == nil, cachedFolderRefreshTasks[folder.id] == nil {
+                        refreshedCachedFolders[folder.id] = Date()
+                    }
+                }
+            }
+            return (page.headers, next)
+        }
+        // If the server returned only empty pages there is no visible row
+        // from which the view can trigger a continuation. Surface retry.
+        guard pageToken != nil else { throw GmailAPIError.malformedResponse }
+        return ([], cursor.map { continuation($0, appended: 0) })
+    }
+
+    private func replayListing(_ replay: ListingReplay, in folder: Folder, generation: UUID) async throws
+        -> (headers: [MessageHeader], nextPageToken: String?) {
+        let local = try await cachedListingMessages(replay.ids)
+        let labels = try lock.withLock {
+            guard generation == listingGeneration else { throw CancellationError() }
+            return labelCatalog
+        }
+        let headers = replay.ids.compactMap { id -> MessageHeader? in
+            guard let message = local[id], Self.belongs(message, to: folder) else { return nil }
+            return Self.header(from: message, folderID: folder.id, labels: labels)
+        }
+        return (headers, replay.next)
     }
 
     private func refreshCachedFolderInBackground(_ folder: Folder) {
@@ -880,7 +971,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
-    private func remoteMessages(in folder: Folder, pageToken: String?) async throws
+    private func remoteMessages(in folder: Folder, pageToken: String?, skippingCached: Bool = false) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
         try requireConnected()
         let requestLabelID: String? = (folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL")
@@ -894,28 +985,77 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             includeSpamTrash: folder.role == .spam || folder.role == .trash
         )
         var seen = Set<MessageHeader.ID>()
-        let references = page.messages.filter { seen.insert($0.id).inserted }
+        let ids = page.messages.map(\.id).filter { seen.insert($0).inserted }
+        let cached = try await cachedListingMessages(ids)
+        // A cached message may have entered this label since the last delta.
+        // Refresh its membership before marking even the first page complete.
+        let missing = ids.filter { id in
+            guard let local = cached[id] else { return true }
+            return !Self.belongs(local, to: folder)
+        }
+        let loaded = try await listingMetadata(missing)
         let labels = lock.withLock { labelCatalog }
-        let headers = try await withThrowingTaskGroup(of: (Int, MessageHeader).self) { group in
-            var next = 0
-            var results: [Int: MessageHeader] = [:]
-            func enqueue(_ index: Int) {
-                group.addTask { [self] in
-                    let message = try await message(references[index].id)
-                    return (index, Self.header(from: message, folderID: folder.id, labels: labels))
-                }
-            }
-            while next < min(4, references.count) {
-                enqueue(next); next += 1
-            }
-            while let (index, header) = try await group.next() {
-                try Task.checkCancellation()
-                results[index] = header
-                if next < references.count { enqueue(next); next += 1 }
-            }
-            return references.indices.compactMap { results[$0] }
+        let headers = (skippingCached ? missing : ids).compactMap { id -> MessageHeader? in
+            guard let message = loaded[id] ?? (skippingCached ? nil : cached[id]),
+                  Self.belongs(message, to: folder) else { return nil }
+            return Self.header(from: message, folderID: folder.id, labels: labels)
         }
         return (headers, page.nextPageToken)
+    }
+
+    private static func belongs(_ message: GmailMessage, to folder: Folder) -> Bool {
+        if folder.role == .allMail || folder.id.uppercased() == "ALL_MAIL" {
+            return !message.labelIDs.contains("SPAM") && !message.labelIDs.contains("TRASH")
+        }
+        return message.labelIDs.contains(folder.id)
+    }
+
+    private func cachedListingMessages(_ ids: [String]) async throws -> [String: GmailMessage] {
+        if let reader = store as? any GmailStoreAcceleratedRead {
+            return try await reader.messages(accountID: account.id, messageIDs: ids)
+        }
+        var found: [String: GmailMessage] = [:]
+        for id in ids {
+            found[id] = try await store.message(accountID: account.id, messageID: id)
+        }
+        return found
+    }
+
+    /// Commit a listing page as one batch so retrying an interrupted load
+    /// never skips rows written by a partially successful group.
+    private func listingMetadata(_ ids: [String]) async throws -> [String: GmailMessage] {
+        guard !ids.isEmpty else { return [:] }
+        let generation = lock.withLock { listingGeneration }
+        let loaded = try await withThrowingTaskGroup(of: GmailMessage?.self) { group in
+            var next = 0
+            var results: [String: GmailMessage] = [:]
+            func enqueue(_ id: String) {
+                group.addTask { [transport] in
+                    do {
+                        return try await transport.getMessage(
+                            messageID: id, format: .metadata, metadataHeaders: GmailAPIClient.requiredMetadataHeaders
+                        )
+                    } catch GmailAPIError.httpFailure(statusCode: 404) {
+                        return nil // Deleted between list and get.
+                    }
+                }
+            }
+            while next < min(4, ids.count) {
+                enqueue(ids[next]); next += 1
+            }
+            while let result = try await group.next() {
+                try Task.checkCancellation()
+                if let result { results[result.id] = result }
+                if next < ids.count { enqueue(ids[next]); next += 1 }
+            }
+            return results
+        }
+        try Task.checkCancellation()
+        guard lock.withLock({ listingGeneration == generation && isConnected }) else { throw CancellationError() }
+        if !loaded.isEmpty {
+            try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: Array(loaded.values)))
+        }
+        return loaded
     }
 
     public func enumerateMessages(in folder: Folder, pageToken: String?) async throws
@@ -1303,7 +1443,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
         let labelNameByID = Self.labelNameMap(from: labels)
         try requireConnectionGeneration(generation)
-        let localOnly = query.execution == .cacheOnly || (query.execution == .cacheThenServer && !lock.withLock { isConnected })
+        let localOnly = query.execution == .cacheOnly
+            || (query.execution == .cacheThenServer && (retryAvailableAt != nil || !lock.withLock { isConnected }))
         if localOnly {
             let cached = try await cachedSearch(
                 query,
@@ -1648,7 +1789,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     private static func searchCanUseCache(_ error: Error) -> Bool {
-        if let error = error as? GmailAPIError { return error == .transportFailure }
+        if let error = error as? GmailAPIError {
+            switch error {
+            case .transportFailure, .quotaExceeded, .retryable(statusCode: 429, retryAfter: _): return true
+            default: return false
+            }
+        }
         guard let error = error as? URLError else { return false }
         return [
             .notConnectedToInternet,
@@ -3121,13 +3267,17 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 if requiresReauth { break }
                 let baseInterval = currentBaseInterval()
                 currentDelay = min(currentDelay * 2, max(baseInterval, config.maxBackoffInterval))
+                if let retryAvailableAt {
+                    currentDelay = max(currentDelay, min(3600, retryAvailableAt.timeIntervalSinceNow))
+                }
             }
         }
     }
 
     public func extensionService<Service>(_ type: Service.Type) -> Service? {
         switch ObjectIdentifier(type) {
-        case ObjectIdentifier(SourceRetentionApplying.self), ObjectIdentifier(CachedMessageHeaderProviding.self),
+        case ObjectIdentifier(MailboxAvailabilityProviding.self),
+             ObjectIdentifier(SourceRetentionApplying.self), ObjectIdentifier(CachedMessageHeaderProviding.self),
              ObjectIdentifier(BoundedCachedHeaderProviding.self),
              ObjectIdentifier(CachedMessageBodyProviding.self),
              ObjectIdentifier(CachedListUnsubscribeProviding.self),
@@ -3200,7 +3350,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let pendingCount = await (try? offlineMutationQueue?.pending().count) ?? 0
         let conflicts = await (try? offlineMutationConflictStore?.conflicts().count) ?? 0
         let requiresReauthentication = lock.withLock { lastSyncRequiresReauthentication }
-        let healthState: SyncHealthState = if error == nil {
+        let healthState: SyncHealthState = if error == nil, retryAvailableAt == nil {
             .healthy
         } else if requiresReauthentication {
             .authenticationRequired
@@ -3221,25 +3371,38 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     public func replayOfflineMutations() async {
         guard let queue = offlineMutationQueue else { return }
-        guard let items = try? await queue.pending() else { return }
-        for mutation in items {
-            do {
-                try await apply(mutation)
-                try await queue.remove(id: mutation.id)
-            } catch let error as MailBackendError {
-                if isPermanentReplayError(error) {
-                    await recordConflict(mutation, message: error.localizedDescription)
-                    try? await queue.remove(id: mutation.id)
-                    continue
+        // Claim the snapshot before the first suspension so a wake and a
+        // manual Retry cannot both apply the same queued changes.
+        let generation = lock.withLock { () -> UUID? in
+            guard isConnected, !replayInProgress else { return nil }
+            replayInProgress = true
+            return connectionGeneration
+        }
+        guard let generation else { return }
+        defer { lock.withLock { replayInProgress = false } }
+        do {
+            let items = try await queue.pending()
+            guard !items.isEmpty else { return }
+            // A previous attempt may have persisted a conflict and then
+            // failed to remove its queued item. Only finish the removal.
+            let recorded = try await Set(offlineMutationConflictStore?.conflicts().map(\.mutation.id) ?? [])
+            for mutation in items {
+                try Task.checkCancellation()
+                try requireConnectionGeneration(generation)
+                if !recorded.contains(mutation.id) {
+                    do {
+                        try await apply(mutation)
+                    } catch let error as MailBackendError where isPermanentReplayError(error) {
+                        try await recordConflict(mutation, message: error.localizedDescription)
+                    } catch let error as GmailAPIError where isPermanentReplayError(error) {
+                        try await recordConflict(mutation, message: error.localizedDescription)
+                    }
                 }
-                break
-            } catch let error as GmailAPIError {
-                guard isPermanentReplayError(error) else { break }
-                await recordConflict(mutation, message: error.localizedDescription)
-                try? await queue.remove(id: mutation.id)
-            } catch {
-                break
+                try await queue.remove(id: mutation.id)
             }
+        } catch {
+            // Leave this item and all following items in insertion order.
+            if !(error is CancellationError) { recordSyncFailure(error, generation: generation) }
         }
     }
 
@@ -3444,6 +3607,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func shouldQueue(_ error: Error) -> Bool {
         if let error = error as? GmailAPIError {
+            if case .quotaExceeded = error { return true }
             return error == .transportFailure || error.isRetryable
         }
         guard let error = error as? MailBackendError else { return false }
@@ -3469,10 +3633,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
-    private func recordConflict(_ mutation: PendingMutation, message: String) async {
+    private func recordConflict(_ mutation: PendingMutation, message: String) async throws {
+        guard let offlineMutationConflictStore else { throw unsupported() }
         let conflict = MutationConflict(mutation: mutation, reason: .rejectedByServer, message: message)
-        try? await offlineMutationConflictStore?.append([conflict])
-        lock.withLock { replayConflictCount += 1 }
+        try await offlineMutationConflictStore.append([conflict])
     }
 
     /// Runs at most one reconcile at a time. Callers arriving while a pass
@@ -3529,7 +3693,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             case .missingHistoryCursor, .fullSyncRequired:
                 before = try await messageSummaries(ids: nil)
                 try Task.checkCancellation()
-                state = try await reconciler.fullSync()
+                let snapshot = try await reconciler.fullSyncWithCoverage()
+                state = snapshot.state
+                lock.withLock {
+                    guard connectionGeneration == generation else { return }
+                    completedFolders.removeAll()
+                    listingReplays.removeAll()
+                    completeSnapshot = snapshot.complete
+                    listingGeneration = UUID()
+                }
             default:
                 throw error
             }
@@ -3537,17 +3709,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try Task.checkCancellation()
         let after = try await messageSummaries(ids: changedIDs)
         let labels = try await store.labels(accountID: account.id)
-        let events = Self.diff(before: before, after: after, labels: labels)
+        var events = Self.diff(before: before, after: after, labels: labels)
         // An archived message's update is routed to its new label.
         let archivedInboxIDs = before.compactMap { id, prior in
             prior.labelIDs.contains("INBOX") && after[id]?.labelIDs.contains("INBOX") == false ? id : nil
+        }.sorted()
+        for ids in archivedInboxIDs.chunked(maxCount: 1000) {
+            events.append(.messagesRemoved(folderID: "INBOX", messageIDs: ids))
         }
         let continuations = try lock.withLock {
             guard connectionGeneration == generation, !Task.isCancelled else { throw CancellationError() }
             for event in events {
                 mutationRevisions.record(event)
             }
-            mutationRevisions.record(.messagesRemoved(folderID: "INBOX", messageIDs: archivedInboxIDs))
             if allowsFreshDeliveries, isConnected {
                 freshDeliveryRegistry.record(freshDeliveryIDs)
             }
@@ -3556,6 +3730,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             lastSyncError = nil
             lastSyncRequiresReauthentication = false
             lastSuccessfulSyncAt = Date()
+            if cachedFolderRefreshTasks["__account__"] == nil {
+                refreshedCachedFolders["__account__"] = lastSuccessfulSyncAt
+            }
             return Array(subscribers.values)
         }
         for event in events {
@@ -3777,24 +3954,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 labelCatalog.append(label)
             }
         }
-    }
-
-    private func message(_ messageID: String) async throws -> GmailMessage {
-        if let cached = try await store.message(accountID: account.id, messageID: messageID) {
-            return cached
-        }
-        // Listing pages only need headers; bodies and MIME upgrade on demand
-        // in `body(for:)`/`rawMessageData(for:)`, like the label-sync path.
-        let fetched = try await transport.getMessage(
-            messageID: messageID,
-            format: .metadata,
-            metadataHeaders: GmailAPIClient.requiredMetadataHeaders
-        )
-        try Task.checkCancellation()
-        if try await store.accountState(accountID: account.id) != nil {
-            try await applyStoreDelta(GmailStoreDelta(accountID: account.id, upsertedMessages: [fetched]))
-        }
-        return fetched
     }
 
     private func downloadAttachment(messageID: String, attachmentID: String, cacheID: String) async throws -> Data {

@@ -47,6 +47,8 @@ func performDirectMessageActionFeedback(
 public struct MessageListView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.undoQueue) private var undoQueue
+    @Environment(\.networkMonitor) private var networkMonitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
@@ -1252,9 +1254,23 @@ public struct MessageListView: View {
     }
     #endif
 
+    private var unavailableStatus: MessageListStatus? {
+        guard headers.isEmpty, trimmedSearchText.isEmpty, let folder else { return nil }
+        let provider = backend.extensionService(MailboxAvailabilityProviding.self)
+        let paused = provider?.retryAvailableAt != nil
+        guard !networkMonitor.isOnline || paused || errorMessage == nil else { return nil }
+        return MessageListPresentation.unavailableStatus(
+            isOnline: networkMonitor.isOnline, incomplete: provider?.hasIncompleteCache(in: folder) == true, paused: paused
+        )
+    }
+
     @ViewBuilder
     private func listContent(presentation: MessageListPresentationSnapshot) -> some View {
-        if let errorMessage {
+        if !isLoading, let unavailableStatus {
+            MessageListEmptyStateView(status: unavailableStatus) {
+                Task { await reloadVisibleMessages() }
+            }
+        } else if let errorMessage {
             let status = MessageListPresentation.errorStatus(errorMessage)
             MessageListEmptyStateView(status: status) {
                 Task { await reloadVisibleMessages() }
@@ -1387,12 +1403,11 @@ public struct MessageListView: View {
             // focus machinery lives on this wrapping container instead:
             // focusSection + focusable make it a Tab-reachable group, and
             // arrow input on the focused region claims `listKeyboardFocus`
-            // so the list owns the keyboard session (no visible ring —
-            // Apple Mail implies the focused pane by selection tint only).
+            // so keyboard focus remains visible even without a selected row.
             .focusSection()
             .focusable()
             .focused($listKeyboardFocus)
-            .focusEffectDisabled()
+            .mailPaneFocus(listKeyboardFocus)
             .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus) { shortcut in
                 performSingleKeyShortcut(shortcut, presentation: presentation)
             })
@@ -1676,7 +1691,7 @@ public struct MessageListView: View {
                   backend.groupsMessagesIntoThreads,
                   rowThreadCount > 1
             else { return }
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                 MessageListInlineExpansion.toggle(
                     threadID: header.threadID,
                     in: &expandedThreadIDs
@@ -3053,7 +3068,7 @@ public struct MessageListView: View {
         guard allowsInlineThreadDisclosure,
               backend.groupsMessagesIntoThreads,
               threadCount(for: header) > 1 else { return }
-        withAnimation(.easeInOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             MessageListInlineExpansion.toggle(
                 threadID: header.threadID,
                 in: &expandedThreadIDs
@@ -6375,6 +6390,7 @@ struct MessageListDateSectionHeader: View {
 }
 
 struct MessageListEmptyStateView: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.brevTheme) private var theme
     let status: MessageListStatus
     var onAction: (() -> Void)?
@@ -6413,13 +6429,13 @@ struct MessageListEmptyStateView: View {
         VStack(spacing: BrevSpacing.md) {
             Image(systemName: status.icon)
                 .font(.system(size: 40, weight: .light))
-                .foregroundStyle(theme.textTertiary.color.opacity(0.6))
+                .foregroundStyle(contrast == .increased ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.6))
             Text(status.title)
                 .brevFont(.title)
                 .foregroundStyle(theme.textSecondary.color)
             Text(status.subtitle)
                 .brevFont(.footnote)
-                .foregroundStyle(theme.textTertiary.color)
+                .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
                 .multilineTextAlignment(.center)
             if let actionTitle = status.actionTitle,
                let onAction {

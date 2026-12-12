@@ -13,6 +13,7 @@
 import BrevBackend
 import BrevDesign
 import BrevSettings
+import BrevThemes
 import Observation
 import SwiftUI
 
@@ -25,6 +26,7 @@ import SwiftUI
 final class MailRootStatusBannerState {
     private(set) var rootStatus: MailRootStatus?
     private(set) var importSyncHealth: AccountSyncHealth?
+    private(set) var retryAvailableAt: Date?
     private(set) var syncProgress: MailSyncProgress?
 
     func setRootStatus(_ status: MailRootStatus?) {
@@ -36,9 +38,9 @@ final class MailRootStatusBannerState {
         setRootStatus(nil)
     }
 
-    func setImportSyncHealth(_ health: AccountSyncHealth?) {
-        guard importSyncHealth != health else { return }
-        importSyncHealth = health
+    func setImportSyncHealth(_ health: AccountSyncHealth?, retryAt: Date? = nil) {
+        if retryAvailableAt != retryAt { retryAvailableAt = retryAt }
+        if importSyncHealth != health { importSyncHealth = health }
     }
 
     func setSyncProgress(_ progress: MailSyncProgress?) {
@@ -148,6 +150,7 @@ final class MailRootWatchdogStateBox {
 /// `syncProgress`, `importSyncHealth`, `rootStatus`, or `monitor.isOnline`
 /// re-evaluate only this banner strip rather than `BrevMailRootView`.
 struct MailRootTopChromeStatusRail: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var accountName: String?
     var placesRetryInSidebar = false
     let statusBannerState: MailRootStatusBannerState
@@ -159,10 +162,10 @@ struct MailRootTopChromeStatusRail: View {
 
     var body: some View {
         railContent
-            .animation(.default, value: statusBannerState.importSyncHealth)
-            .animation(.default, value: statusBannerState.syncProgress)
-            .animation(.default, value: statusBannerState.rootStatus)
-            .animation(.default, value: monitor.isOnline)
+            .animation(reduceMotion ? nil : .default, value: statusBannerState.importSyncHealth)
+            .animation(reduceMotion ? nil : .default, value: statusBannerState.syncProgress)
+            .animation(reduceMotion ? nil : .default, value: statusBannerState.rootStatus)
+            .animation(reduceMotion ? nil : .default, value: monitor.isOnline)
     }
 
     @ViewBuilder
@@ -200,6 +203,12 @@ struct MailRootTopChromeStatusRail: View {
                 onDismiss: nil,
                 inset: isInsetBanner
             )
+        case .importProgress(let notice) where notice.action == .retry && statusBannerState.retryAvailableAt != nil:
+            if !placesRetryInSidebar, let until = statusBannerState.retryAvailableAt {
+                MailSyncPauseLabel(until: until, accountName: accountName)
+                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.vertical, BrevSpacing.xs)
+            }
         case .importProgress(let notice) where !isInsetBanner && notice.action == .retry:
             if !placesRetryInSidebar {
                 MailSyncRetryNotice(notice: notice, accountName: accountName) { onImportBannerAction(.retry) }
@@ -218,6 +227,30 @@ struct MailRootTopChromeStatusRail: View {
         case nil:
             EmptyView()
         }
+    }
+}
+
+/// Use the actual provider deadline, including the day for a longer pause.
+struct MailSyncPauseLabel: View {
+    @Environment(\.locale) private var locale
+    @Environment(\.brevTheme) private var theme
+    let until: Date
+    let accountName: String?
+
+    var body: some View {
+        let deadline = until.formatted(Date.FormatStyle(
+            date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated,
+            time: .shortened, locale: locale
+        ))
+        let title = String(localized: LocalizedStringResource(
+            "Retry after \(deadline)", locale: locale, bundle: .atURL(Bundle.module.bundleURL)
+        ))
+        Label(title, systemImage: "clock")
+            .brevFont(.caption)
+            .foregroundStyle(theme.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHint(Text(accountName ?? ""))
+            .help([accountName, title].compactMap { $0 }.joined(separator: " — "))
     }
 }
 

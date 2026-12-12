@@ -43,12 +43,12 @@ struct UnifiedInboxPaginationTests {
             nextPageToken: "next-1"
         )
 
-        #expect(cursor?.sourceID == section.id)
-        #expect(cursor?.inbox == inbox)
-        #expect(cursor?.sourceTitle == "Personal")
-        #expect(cursor?.sourceSubtitle == "ada@example.org")
-        #expect(cursor?.archiveFolder == archive)
-        #expect(cursor?.nextPageToken == "next-1")
+        #expect(cursor.sourceID == section.id)
+        #expect(cursor.inbox == inbox)
+        #expect(cursor.sourceTitle == "Personal")
+        #expect(cursor.sourceSubtitle == "ada@example.org")
+        #expect(cursor.archiveFolder == archive)
+        #expect(cursor.nextPageToken == "next-1")
     }
 
     @Test("appending a page de-duplicates by source and message and keeps newest first")
@@ -101,16 +101,16 @@ struct UnifiedInboxPaginationTests {
     }
 
     @Test("a concurrent wake append survives first-page publication without changing its cursor")
-    func concurrentWakeAppendPreservesFirstPageCursor() throws {
+    func concurrentWakeAppendPreservesFirstPageCursor() {
         let sourceA = Self.sourceID(account: "account-a", mailbox: "mailbox-a")
         let sourceB = Self.sourceID(account: "account-b", mailbox: "mailbox-b")
         let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
         let section = Self.section(account: "account-a", mailbox: "mailbox-a", folders: [inbox])
-        let cursor = try #require(UnifiedInboxPageCursor(
+        let cursor = UnifiedInboxPageCursor(
             section: section,
             inbox: inbox,
             nextPageToken: "next-page"
-        ))
+        )
         let pageItems = cursor.items(from: [Self.header(id: "newest", folderID: inbox.id)])
         let staleLoaded = Self.item(
             sourceID: sourceA,
@@ -648,6 +648,145 @@ struct UnifiedInboxPaginationTests {
             return ownership.accepts(loadRequest)
         }
         #expect(await cancelled.value == false)
+    }
+
+    @Test("an arrival preserves page three, the displaced edge and an independent failed source")
+    @MainActor
+    func refreshedPages() async throws {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let one = Self.section(account: "one", mailbox: "primary", folders: [inbox])
+        let two = Self.section(account: "two", mailbox: "primary", folders: [inbox])
+        func headers(_ ids: [String]) -> [MessageHeader] {
+            ids.map { Self.header(id: $0, folderID: inbox.id) }
+        }
+        let initial = UnifiedInboxPageCursor(section: one, inbox: inbox, nextPageToken: "p2", firstHeaders: headers(["a", "b"]))
+        let previous = initial.advanced(to: "p4", lastStart: "p3", visited: ["p2", "p3"])
+        let other = UnifiedInboxPageCursor(section: two, inbox: inbox, nextPageToken: "retry")
+        var cursors = [one.id: previous, two.id: other]
+        let loaded = headers(["a", "b", "c", "d", "e", "f"])
+        let navigation = MailNavigationState()
+        navigation.selectUnifiedInbox()
+        navigation.selectMessage(loaded[5], in: one.id, headers: loaded)
+        let fresh = headers(["new", "a"])
+        let refreshed = UnifiedInboxPageCursor(section: one, inbox: inbox, nextPageToken: "p2", firstHeaders: fresh)
+        let page = try await refreshed.merging(fresh, with: previous, loaded: loaded) { token in
+            #expect(token == "p2")
+            return (headers(["b", "c"]), "p3")
+        }
+        cursors[one.id] = page.cursor
+        #expect(cursors[two.id] == other)
+        #expect(page.headers.map(\.id) == ["new", "a", "b", "c", "d", "e", "f"])
+        navigation.replaceCurrentFolderHeaders(page.headers)
+        #expect(navigation.selectedMessageID == "f")
+        #expect(page.cursor.nextPageToken == "p3")
+        let older = try await MessageListRefreshMerge.olderPage(
+            start: #require(page.cursor.nextPageToken), knownIDs: Set(page.headers.map(\.id)), visited: page.cursor.visited,
+            fallbackStart: page.cursor.fallback
+        ) { token in
+            token == "p3" ? (headers(["d", "e"]), "p4") : (headers(["f", "g"]), nil)
+        }
+        #expect(older.headers.map(\.id) == ["g"])
+        #expect(older.next == nil)
+    }
+
+    @Test("failed boundary leaves the prior cursor reusable, unchanged refresh preserves progress")
+    func interruptedRefresh() async throws {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let one = Self.section(account: "one", mailbox: "primary", folders: [inbox])
+        let loaded = ["a", "b", "c"].map { Self.header(id: $0, folderID: inbox.id) }
+        let first = Array(loaded.prefix(2))
+        let previous = UnifiedInboxPageCursor(section: one, inbox: inbox, nextPageToken: "two", firstHeaders: first)
+            .advanced(to: "three", lastStart: "two", visited: ["two"])
+        let changed = [loaded[0], loaded[2]]
+        let fresh = UnifiedInboxPageCursor(section: one, inbox: inbox, nextPageToken: "two", firstHeaders: changed)
+        do {
+            _ = try await fresh.merging(changed, with: previous, loaded: loaded) { _ in throw CancellationError() }
+            Issue.record("Unexpected publication after a failed boundary")
+        } catch is CancellationError {}
+        let repeated = UnifiedInboxPageCursor(section: one, inbox: inbox, nextPageToken: "two", firstHeaders: first)
+        let result = try await repeated.merging(first, with: previous, loaded: loaded) { _ in throw CancellationError() }
+        #expect(result.cursor.nextPageToken == "three")
+        #expect(result.headers == loaded)
+        #expect(result.headers.sharesRetainedBuffer(with: loaded))
+        var updated = first
+        updated[0].isRead.toggle()
+        let changedFlag = try await repeated.merging(updated, with: previous, loaded: loaded) { _ in throw CancellationError() }
+        #expect(changedFlag.headers[0].isRead == updated[0].isRead)
+        #expect(!changedFlag.headers.sharesRetainedBuffer(with: loaded))
+        let deleted = try await fresh.merging(changed, with: previous, loaded: loaded) { _ in ([], nil) }
+        #expect(deleted.headers == changed)
+        #expect(deleted.cursor.nextPageToken == nil)
+    }
+
+    @Test("an offline folder refresh retains the same source only")
+    func offlineSourceOwnership() {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let one = Self.section(account: "one", mailbox: "primary", folders: [inbox])
+        let backend = MockBackend(capabilities: [], folders: [inbox], messagesByFolder: [:])
+        let cursor = UnifiedInboxPageCursor(
+            section: one, inbox: inbox, nextPageToken: "p3", backendIdentity: ObjectIdentifier(backend)
+        )
+        let offline = MailSourceSection(
+            id: one.id, account: one.account, mailbox: one.mailbox, folders: [],
+            loadError: FolderLoadError(message: "Offline", isNetworkError: true)
+        )
+        #expect(cursor.belongs(to: offline, backend: backend))
+        let other = Self.section(account: "two", mailbox: "primary", folders: [inbox])
+        #expect(!cursor.belongs(to: other, backend: backend))
+        let replacement = MockBackend(capabilities: [], folders: [inbox], messagesByFolder: [:])
+        #expect(!cursor.belongs(to: one, backend: replacement))
+        let empty = Self.section(account: "one", mailbox: "primary", folders: [])
+        #expect(!cursor.belongs(to: empty, backend: backend))
+    }
+
+    @Test("confirmed removals and flags persist across unchanged refreshes only in the owning inbox")
+    func retainedWindowChanges() async throws {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let one = Self.section(account: "one", mailbox: "primary", folders: [inbox])
+        let two = Self.section(account: "two", mailbox: "primary", folders: [inbox])
+        let backend = MockBackend(capabilities: [], folders: [inbox], messagesByFolder: [:])
+        let identity = ObjectIdentifier(backend)
+        let loaded = ["a", "b", "c"].map { Self.header(id: $0, folderID: inbox.id) }
+        let first = Array(loaded.prefix(1))
+        let cursor = UnifiedInboxPageCursor(
+            section: one, inbox: inbox, nextPageToken: "two", backendIdentity: identity, firstHeaders: first
+        )
+        let previous = cursor.advanced(to: "four", lastStart: "three", visited: ["two", "three"])
+        let other = UnifiedInboxPageCursor(section: two, inbox: inbox, nextPageToken: nil)
+        let cursors = [one.id: previous, two.id: other]
+        let rows = cursor.items(from: loaded) + other.items(from: loaded)
+        let archive = UnifiedInboxWindowChange(origin: .source(one.id), folderID: inbox.id, removed: ["c"])
+        let remaining = try #require(archive.applying(to: rows, cursors: cursors))
+        #expect(archive.applying(to: remaining.items, cursors: cursors) == nil)
+        var starred = loaded[1]
+        starred.isFlagged.toggle()
+        let change = UnifiedInboxWindowChange(origin: .backend(identity), folderID: inbox.id, updated: ["b": starred])
+        let amended = try #require(change.applying(to: remaining.items, cursors: cursors))
+        #expect(amended.items.filter { $0.sourceID == two.id }.map(\.header) == loaded)
+        let headers = amended.items.filter { $0.sourceID == one.id }.map(\.header)
+        let page = try await cursor.merging(first, with: previous, loaded: headers) { _ in throw CancellationError() }
+        #expect(page.headers == [loaded[0], starred])
+        #expect(page.cursor.nextPageToken == "four")
+        let wrongFolder = UnifiedInboxWindowChange(origin: .source(one.id), folderID: "sent", removed: ["a"])
+        #expect(wrongFolder.applying(to: rows, cursors: cursors) == nil)
+        let ambiguous = UnifiedInboxPageCursor(section: two, inbox: inbox, nextPageToken: nil, backendIdentity: identity)
+        #expect(change.applying(to: rows, cursors: [one.id: previous, two.id: ambiguous]) == nil)
+    }
+
+    @Test("bulk undo keeps original headers and sends one refresh per source and folder")
+    func mutationGroups() {
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let sent = Folder(id: "sent", name: "Sent", role: .sent)
+        let one = Self.sourceID(account: "one", mailbox: "primary")
+        let two = Self.sourceID(account: "two", mailbox: "primary")
+        let items = [(one, inbox, "a"), (two, inbox, "a"), (one, sent, "b"), (one, inbox, "c")].map {
+            Self.item(sourceID: $0.0, folder: $0.1, messageID: $0.2, date: .distantPast)
+        }
+        let groups = UnifiedInboxMutationGroup.ordered(items)
+        #expect(groups.map(\.headers) == [[items[0].header, items[3].header], [items[1].header], [items[2].header]])
+        #expect(groups.map(\.sourceID) == [one, two, one])
+        #expect(groups.first?.event(removing: true) == .messagesRemoved(folderID: "inbox", messageIDs: ["a", "c"]))
+        #expect(groups.last?.event(removing: false) == .messagesUpdated(folderID: "sent", messageIDs: ["b"]))
     }
 
     private static func sourceID(account: String, mailbox: String) -> MailSourceID {

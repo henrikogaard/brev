@@ -2200,6 +2200,7 @@ public struct BrevMailRootView: View {
                 identity: FolderSidebarFooterIdentity(accounts: backends.map(\.account)),
                 status: sidebarSyncStatus,
                 retryNotice: sidebarRetryNotice,
+                retryAvailableAt: statusBannerState.retryAvailableAt,
                 accountName: selectedSourceSection?.mailbox.email,
                 onRetry: { Task { await runImportBannerAction(.retry) } },
                 onOpenSettings: onOpenSettings
@@ -3426,7 +3427,7 @@ public struct BrevMailRootView: View {
         let isHidden = isMailSidebarHidden
         let title = MailRootSidebarTogglePolicy.title(isSidebarHidden: isHidden)
         return Button {
-            withAnimation {
+            withAnimation(reduceMotion ? nil : .default) {
                 if navigation.isReadingFocused {
                     navigation.isReadingFocused = false
                     return
@@ -6281,6 +6282,7 @@ public struct BrevMailRootView: View {
             return
         }
         await refreshImportSyncHealth(sourceID: sourceID, backend: activeBackend)
+        guard !Task.isCancelled, sourceID == visibleSelectedSourceID else { return }
         startImportSyncHealthPolling(sourceID: sourceID, backend: activeBackend)
     }
 
@@ -6292,7 +6294,13 @@ public struct BrevMailRootView: View {
             importSyncHealth = nil
             return
         }
-        importSyncHealth = await reporter.syncHealth(for: sourceID)
+        let health = await reporter.syncHealth(for: sourceID)
+        guard !Task.isCancelled, sourceID == visibleSelectedSourceID else { return }
+        let retryAt = backend.extensionService(MailboxAvailabilityProviding.self)?.retryAvailableAt
+        let resumed = importSyncHealth?.sourceID == sourceID && statusBannerState.retryAvailableAt != nil && retryAt == nil
+        statusBannerState.setImportSyncHealth(health, retryAt: retryAt)
+        // A cache-only empty folder has no row to trigger another page load.
+        if resumed { navigation.requestReload() }
     }
 
     private func loadSelectedSearchSyntax() async {
@@ -6345,11 +6353,14 @@ public struct BrevMailRootView: View {
         watchdogState.cancelImportSyncHealthPolling()
         watchdogState.importSyncHealthPollingTask = Task {
             while !Task.isCancelled {
-                guard let intervalNanoseconds = ImportProgressPresentation.pollingIntervalNanoseconds(
-                    health: importSyncHealth
-                ) else { break }
                 do {
-                    try await Task.sleep(nanoseconds: intervalNanoseconds)
+                    if let retryAt = statusBannerState.retryAvailableAt {
+                        try await Task.sleep(for: .seconds(min(60, max(0.5, retryAt.timeIntervalSinceNow))))
+                    } else if let interval = ImportProgressPresentation.pollingIntervalNanoseconds(health: importSyncHealth) {
+                        try await Task.sleep(nanoseconds: interval)
+                    } else {
+                        break
+                    }
                 } catch {
                     break
                 }
@@ -6376,11 +6387,19 @@ public struct BrevMailRootView: View {
     private func retryImportSync() async {
         guard let sourceID = visibleSelectedSourceID else { return }
         let activeBackend = backend(for: sourceID)
-        guard let repair = activeBackend.extensionService(SyncHealthRepairing.self) else { return }
         do {
-            try await repair.retrySync(for: sourceID)
+            if let repair = activeBackend.extensionService(SyncHealthRepairing.self) {
+                try await repair.retrySync(for: sourceID)
+            } else if let refresher = activeBackend.extensionService(MailboxBackgroundRefreshing.self) {
+                try await refresher.refreshMailbox(for: sourceID)
+                guard sourceID == visibleSelectedSourceID else { return }
+                navigation.requestReload()
+            } else { return }
             await refreshImportSyncHealth(sourceID: sourceID, backend: activeBackend)
         } catch {
+            guard sourceID == visibleSelectedSourceID, !Task.isCancelled else { return }
+            await refreshImportSyncHealth(sourceID: sourceID, backend: activeBackend)
+            guard statusBannerState.retryAvailableAt == nil else { return }
             rootStatus = MailRootStatus(
                 message: error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                     .isEmpty ? String(localized: "Couldn't retry sync.", bundle: .module) : error.localizedDescription,
@@ -7695,9 +7714,7 @@ public struct BrevMailRootView: View {
             // Blocked messages are treated like junk: drop the header from the
             // visible list and refresh so the sender's mail disappears (#262).
             navigation.removeHeaders(ids: [target.header.id])
-            navigation.requestReloadIfVisibleFolderChanged(
-                MessageCommandRefreshPolicy.removed(target.header)
-            )
+            confirmReaderRemoval(target.header, sourceID: request.sourceID)
             await loadFolders()
         } catch {
             guard canApplyCommandMutationResponse(request) else { return }
@@ -7907,6 +7924,11 @@ public struct BrevMailRootView: View {
     private func finishMoveFromCompactReader(ids: [String], destination: Folder) {
         guard let shown = compactReaderHeader, ids.contains(shown.id) else { return }
         navigation.removeHeaders(ids: Set(ids))
+        if let sourceID = navigation.selectedSourceID {
+            navigation.unifiedInboxChange.send(.init(
+                origin: .source(sourceID), folderID: shown.folderID, removed: Set(ids)
+            ))
+        }
         settleCompactReaderAfterRemoval(of: Set(ids), selection: navigation.selectedMessageID)
         presentEphemeralToast(MailRootEphemeralToast(
             message: String(localized: "Moved to \(destination.name)", bundle: .module),
@@ -8266,6 +8288,13 @@ public struct BrevMailRootView: View {
                 finishCommandMutation(request)
                 return
             }
+            if let capturedSourceID {
+                var updated = header
+                updated.isFlagged = newValue
+                navigation.unifiedInboxChange.send(.init(
+                    origin: .source(capturedSourceID), folderID: header.folderID, updated: [header.id: updated]
+                ))
+            }
             navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.updated(header))
             await loadFolders()
             finishCommandMutation(request)
@@ -8332,6 +8361,15 @@ public struct BrevMailRootView: View {
         }
     }
 
+    private func confirmReaderRemoval(_ header: MessageHeader, sourceID: MailSourceID?) {
+        if let sourceID {
+            navigation.unifiedInboxChange.send(.init(
+                origin: .source(sourceID), folderID: header.folderID, removed: [header.id]
+            ))
+        }
+        navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.removed(header))
+    }
+
     private func archive(header: MessageHeader) async {
         guard canStartCommandMutation(),
               let archive = folder(role: .archive), header.folderID != archive.id else { return }
@@ -8353,7 +8391,7 @@ public struct BrevMailRootView: View {
                 finishCommandMutation(request)
                 return
             }
-            navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.removed(header))
+            confirmReaderRemoval(header, sourceID: request.sourceID)
             await loadFolders()
             finishCommandMutation(request)
 
@@ -8397,7 +8435,7 @@ public struct BrevMailRootView: View {
                 finishCommandMutation(request)
                 return
             }
-            navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.removed(header))
+            confirmReaderRemoval(header, sourceID: request.sourceID)
             await loadFolders()
             finishCommandMutation(request)
 
@@ -8444,7 +8482,7 @@ public struct BrevMailRootView: View {
                 finishCommandMutation(request)
                 return
             }
-            navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.removed(header))
+            confirmReaderRemoval(header, sourceID: request.sourceID)
             await loadFolders()
             finishCommandMutation(request)
 
@@ -8522,7 +8560,7 @@ public struct BrevMailRootView: View {
                     finishCommandMutation(request)
                     return
                 }
-                navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.removed(header))
+                confirmReaderRemoval(header, sourceID: request.sourceID)
                 await loadFolders()
                 finishCommandMutation(request)
             } catch {
@@ -9176,6 +9214,9 @@ public struct BrevMailRootView: View {
                 finishCommandMutation(request)
                 return
             }
+            navigation.unifiedInboxChange.send(.init(
+                origin: .source(source), folderID: sourceFolder.id, removed: Set(messageIDs)
+            ))
             for event in events {
                 navigation.requestReloadIfVisibleFolderChanged(event)
             }
@@ -10069,6 +10110,9 @@ public struct BrevMailRootView: View {
             await refreshOutboxCount()
         case .folderRefreshed, .messagesAdded, .messagesRemoved, .messagesUpdated:
             if case .messagesRemoved(let folderID, let messageIDs) = event {
+                navigation.unifiedInboxChange.send(.init(
+                    origin: .backend(ObjectIdentifier(backend)), folderID: folderID, removed: Set(messageIDs)
+                ))
                 removeFromSpotlight(
                     accountID: backend.account.id,
                     folderID: folderID,
@@ -10086,13 +10130,20 @@ public struct BrevMailRootView: View {
                backend.extendedCapabilities.contains(.cachedMessageHeaders),
                let provider = backend.extensionService(CachedMessageHeaderProviding.self) {
                 var readIDs: [String] = []
+                var updates: [MessageHeader.ID: MessageHeader] = [:]
                 for messageID in updatedIDs {
                     if let cached = await provider.cachedMessageHeader(
                         messageID: messageID,
                         folderID: updatedFolderID
-                    ), cached.isRead {
-                        readIDs.append(messageID)
+                    ) {
+                        if cached.isRead { readIDs.append(messageID) }
+                        updates[messageID] = cached
                     }
+                }
+                if !updates.isEmpty {
+                    navigation.unifiedInboxChange.send(.init(
+                        origin: .backend(ObjectIdentifier(backend)), folderID: updatedFolderID, updated: updates
+                    ))
                 }
                 if !readIDs.isEmpty {
                     notificationCenter.dismissDeliveredNewMailNotifications(

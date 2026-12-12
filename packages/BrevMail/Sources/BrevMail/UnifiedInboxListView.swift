@@ -28,9 +28,9 @@ import UIKit
 private enum UnifiedInboxInitialLoadResult: Sendable {
     case page(
         section: MailSourceSection,
-        inbox: Folder,
-        headers: [MessageHeader],
-        nextPageToken: String?
+        cursor: UnifiedInboxPageCursor,
+        first: [MessageHeader],
+        headers: [MessageHeader]
     )
     case failure(message: String)
     case skipped
@@ -44,7 +44,7 @@ private enum UnifiedInboxSearchLoadResult: Sendable {
 }
 
 private enum UnifiedInboxMoreLoadResult: Sendable {
-    case page(sourceID: MailSourceID, headers: [MessageHeader], nextPageToken: String?)
+    case page(cursor: UnifiedInboxPageCursor, headers: [MessageHeader])
     case failure(String)
     case missing(String)
 }
@@ -55,6 +55,8 @@ struct UnifiedInboxListView: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.networkMonitor) private var networkMonitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -113,6 +115,7 @@ struct UnifiedInboxListView: View {
     @State private var errorMessage: String?
     @State private var pageCursors: [MailSourceID: UnifiedInboxPageCursor] = [:]
     @State private var isLoadingMore = false
+
     @State private var activeSearchRequest: UnifiedInboxSearchRequest?
     @State private var loadedSavedQuery: SmartMailbox.SavedQuery?
     @State private var activeAttachmentSearchQueries: [SearchQuery] = []
@@ -540,7 +543,10 @@ struct UnifiedInboxListView: View {
             }
             #endif
             Group {
-                if let errorMessage {
+                if items.isEmpty, !isLoading, !networkMonitor.isOnline, navigation.searchText.isEmpty,
+                   let offline = MessageListPresentation.unavailableStatus(isOnline: false, incomplete: true, paused: false) {
+                    MessageListEmptyStateView(status: offline)
+                } else if let errorMessage {
                     MessageListEmptyStateView(status: MessageListPresentation.errorStatus(errorMessage)) {
                         Task { await reloadVisibleItems() }
                     }
@@ -588,6 +594,19 @@ struct UnifiedInboxListView: View {
                                         .padding(BrevSpacing.md)
                                         .listRowSeparator(.hidden)
                                         .messageListThemedRowBackground()
+                                } else if hasMorePages, loadMoreErrorStatus == nil, trimmedSearchText.isEmpty {
+                                    // Keep a manual path when the next page entirely overlaps
+                                    // the loaded window and no new row can fire onAppear.
+                                    Button(String(localized: "Load older messages", bundle: .module)) {
+                                        Task { await loadMore() }
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .brevFont(.caption)
+                                    .foregroundStyle(theme.accent.color)
+                                    .frame(maxWidth: .infinity)
+                                    .disabled(isLoading || isMutating)
+                                    .listRowSeparator(.hidden)
+                                    .messageListThemedRowBackground()
                                 } else if let loadMoreErrorStatus {
                                     MessageListFooterStatusView(status: loadMoreErrorStatus) {
                                         Task { await loadMore() }
@@ -631,12 +650,11 @@ struct UnifiedInboxListView: View {
                     // The List's AppKit backing never joins the key loop, so
                     // the focus machinery lives on this wrapping container —
                     // the same contract MessageListView uses: Tab-reachable,
-                    // arrow input claims the keyboard session, and the
-                    // focused pane is implied by selection tint (no ring).
+                    // with arrow input claiming the keyboard session.
                     .focusSection()
                     .focusable()
                     .focused($listKeyboardFocus)
-                    .focusEffectDisabled()
+                    .mailPaneFocus(listKeyboardFocus)
                     .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus, perform: performSingleKeyShortcut))
                     .onKeyPress(.upArrow) {
                         listKeyboardFocus = true
@@ -686,6 +704,7 @@ struct UnifiedInboxListView: View {
             }
             #endif
         }
+        .onReceive(navigation.unifiedInboxChange) { applyWindowChange($0) }
         .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
             applyLocalReadStateMutation(mutation)
         }
@@ -694,19 +713,18 @@ struct UnifiedInboxListView: View {
             invalidatePendingSnoozeLookup()
         }
         .task(id: loadKey) {
-            let scope = "\(reloadKey)|\(navigation.searchText)|\(navigation.searchExecution)|\(effectiveSearchScope.rawValue)"
-            if requestedScope != scope {
-                loadOwnership.invalidate()
-                requestedScope = scope
-            }
+            let scope = "\(listScope)|\(navigation.searchText)|\(navigation.searchExecution)|\(effectiveSearchScope.rawValue)"
+            let changedScope = requestedScope != scope
+            if changedScope { loadOwnership.invalidate() }
             guard !isWorkBlocked, !isMutating else { return }
             let request = loadOwnership.begin()
-            // A reload that finds a selection means an action (or a refresh) consumed it, so
-            // selection mode ends with it; an empty selection means the mode was just entered.
-            if !selectedItemIDs.isEmpty || !navigation.bulkSelection.isEmpty {
-                navigation.endSelection()
+            if changedScope {
+                requestedScope = scope
+                if !selectedItemIDs.isEmpty || !navigation.bulkSelection.isEmpty {
+                    navigation.endSelection()
+                }
+                selectedItemIDs.removeAll()
             }
-            selectedItemIDs.removeAll()
             reconcileSearchExecutionWithVisibleSources()
             followUpReminderIndex = FollowUpReminderIndex(settings: .load())
             if !trimmedSearchText.isEmpty {
@@ -732,7 +750,7 @@ struct UnifiedInboxListView: View {
                 isLoading = false
                 isLoadingMore = false
             }
-            .onChange(of: reloadKey) {
+            .onChange(of: listScope) {
                 expandedThreadKeys.removeAll()
                 isSearchOptionsExpanded = false
             }
@@ -894,14 +912,13 @@ struct UnifiedInboxListView: View {
     /// capability, so the menu only surfaces this when advertised). On success
     /// the item leaves the list like a junk move.
     private func blockSender(for item: UnifiedInboxItem) async {
-        await performMutation([item], removeFromList: true) { sourceID, _ in
+        await performMutation([item], removeFromList: true) { group in
+            let sourceID = group.sourceID
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
             try await backend.blockSender(email: item.header.from.email, sourceID: sourceID)
-        } optimisticUpdate: { _ in } event: {
-            MessageCommandRefreshPolicy.removed($0.header)
-        }
+        } optimisticUpdate: { _ in }
     }
 
     private struct LoadKey: Equatable {
@@ -925,12 +942,15 @@ struct UnifiedInboxListView: View {
         )
     }
 
-    private var reloadKey: String {
+    // A mailbox count refresh must reload data without changing the visible scope.
+    private var reloadKey: String { "\(listScope):\(sourceSectionsRevision)" }
+
+    private var listScope: String {
         let sourceKey = sourceSections
             .map { "\($0.id.accountID):\($0.id.mailboxID)" }
             .joined(separator: "|")
         let surface = isCrossAccountFolderSearch ? "cross-account-search" : (savedSearchID ?? smartView?.id ?? "unified")
-        return "\(surface):\(sourceSectionsRevision):\(sourceKey)"
+        return "\(surface):\(sourceKey)"
     }
 
     private var searchCapabilityKey: String {
@@ -996,6 +1016,7 @@ struct UnifiedInboxListView: View {
                 calendar: calendar,
                 threadCounts: listed.threadCounts,
                 sourceItems: items,
+                eligibleItems: listed.ungroupedItems,
                 effectiveDateOverrides: listed.dateOverrides,
                 displayDateOverrides: listed.rowDateOverrides
             )
@@ -1945,7 +1966,7 @@ struct UnifiedInboxListView: View {
             toggleSelection(for: item)
         } onToggleThread: {
             guard threadCount > 1 else { return }
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                 MessageListInlineExpansion.toggle(
                     threadID: threadKey,
                     in: &expandedThreadKeys
@@ -2500,18 +2521,36 @@ struct UnifiedInboxListView: View {
         defer { if loadOwnership.current == loadRequest { isLoading = false } }
         activeSearchRequest = nil
         activeAttachmentSearchQueries = []
-        let contentKey = "folder:\(reloadKey)"
-        if loadedContentKey != contentKey { items = [] }
+        let contentKey = "folder:\(listScope)"
+        let backendsByAccountID = Dictionary(backends.map { ($0.account.id, $0) }) { _, latest in latest }
+        if loadedContentKey != contentKey {
+            items = []
+            pageCursors = [:]
+        } else {
+            // Do not expose a prior account's data after a reconnect or inbox replacement.
+            let retained = Set(sourceSections.compactMap { section -> MailSourceID? in
+                guard let cursor = pageCursors[section.id],
+                      let backend = backendsByAccountID[section.id.accountID],
+                      cursor.belongs(to: section, backend: backend) else { return nil }
+                return section.id
+            })
+            if retained.count != pageCursors.count {
+                pageCursors = pageCursors.filter { retained.contains($0.key) }
+                items.removeAll { !retained.contains($0.sourceID) }
+            }
+        }
         loadedContentKey = contentKey
+        let previousCursors = pageCursors
+        let previousHeaders = items.reduce(into: [MailSourceID: [MessageHeader]]()) { headers, item in
+            headers[item.sourceID, default: []].append(item.header)
+        }
         let itemIDsAtLoadStart = Set(items.map(\.id))
         isLoading = true
         isLoadingMore = false
         errorMessage = nil
-        pageCursors = [:]
         partialLoadErrorStatus = nil
         loadMoreErrorStatus = nil
         var loadedItems = items
-        var nextCursors: [MailSourceID: UnifiedInboxPageCursor] = [:]
         var firstError: (any Error)?
         if smartView?.workflowMode == .snoozed {
             await reloadCachedSnoozedItems(request: loadRequest)
@@ -2520,14 +2559,13 @@ struct UnifiedInboxListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Unified Inbox Reload")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
 
-        let backendsByAccountID = backends.reduce(into: [BrevAccount.ID: any MailBackend]()) {
-            $0[$1.account.id] = $1
-        }
         var loadedInboxSourceIDs = Set<MailSourceID>()
+        let activeSources = Set(sourceSections.map(\.id))
         await MailConcurrentWork.forEachResult(sourceSections) { section -> UnifiedInboxInitialLoadResult in
             guard let inbox = section.folders.first(where: { $0.role == .inbox }),
                   let backend = backendsByAccountID[section.account.id]
             else {
+                if let error = section.loadError { return .failure(message: error.message) }
                 return .skipped
             }
             do {
@@ -2536,19 +2574,28 @@ struct UnifiedInboxListView: View {
                     sourceID: section.id,
                     pageToken: nil
                 )
-                return .page(
+                try Task.checkCancellation()
+                let cursor = UnifiedInboxPageCursor(
                     section: section,
                     inbox: inbox,
-                    headers: page.headers,
-                    nextPageToken: page.nextPageToken
+                    nextPageToken: page.nextPageToken,
+                    supportsAllMailArchive: backend.capabilities.contains(.labels),
+                    backendIdentity: ObjectIdentifier(backend),
+                    firstHeaders: page.headers
                 )
+                let merged = try await cursor.merging(
+                    page.headers, with: previousCursors[section.id], loaded: previousHeaders[section.id] ?? []
+                ) { token in
+                    try await backend.messages(in: inbox, sourceID: section.id, pageToken: token)
+                }
+                return .page(section: section, cursor: merged.cursor, first: page.headers, headers: merged.headers)
             } catch {
                 return .failure(message: error.localizedDescription)
             }
         } receive: { _, result in
             guard loadOwnership.accepts(loadRequest) else { return }
             switch result {
-            case .page(let section, let inbox, let headers, let nextPageToken):
+            case .page(let section, let cursor, let first, let headers):
                 guard !Task.isCancelled,
                       let backend = backendsByAccountID[section.id.accountID],
                       acceptsInboxPageLoad(
@@ -2559,42 +2606,22 @@ struct UnifiedInboxListView: View {
                           sourceRevision: loadSourceRevision
                       ) else { return }
                 loadedInboxSourceIDs.insert(section.id)
-                recordRecentRecipients(headers, account: section.account)
+                recordRecentRecipients(first, account: section.account)
+                if let previous = previousHeaders[section.id], headers.sharesRetainedBuffer(with: previous),
+                   previousCursors[section.id] == cursor { return }
+                pageCursors[section.id] = cursor
                 loadedItems.removeAll { $0.sourceID == section.id }
-                loadedItems.append(contentsOf: headers.map {
-                    UnifiedInboxItem(
-                        sourceID: section.id,
-                        folder: inbox,
-                        header: $0,
-                        sourceTitle: section.title,
-                        sourceSubtitle: section.subtitle,
-                        archiveFolder: MailArchiveFolderPolicy.resolve(
-                            in: section.folders,
-                            capabilities: backend.capabilities
-                        )
-                    )
-                })
-                if let cursor = UnifiedInboxPageCursor(
-                    section: section,
-                    inbox: inbox,
-                    nextPageToken: nextPageToken,
-                    supportsAllMailArchive: backend.capabilities.contains(.labels)
-                ) {
-                    nextCursors[section.id] = cursor
-                }
+                loadedItems.append(contentsOf: cursor.items(from: headers))
                 loadedItems = UnifiedInboxPagination.preservingConcurrentItems(
-                    items,
-                    in: loadedItems,
-                    from: Set(sourceSections.map(\.id)),
-                    baselineItemIDs: itemIDsAtLoadStart
+                    items, in: loadedItems, from: activeSources, baselineItemIDs: itemIDsAtLoadStart
                 )
+                items = loadedItems
+                if navigation.selectedSourceID == section.id { reconcileNavigationAfterItemsChanged() }
             case .failure(let message):
                 firstError = firstError ?? MailBackendError.backendSpecific(message: message)
             case .skipped:
                 break
             }
-            items = UnifiedInboxPagination.sortedItems(loadedItems)
-            reconcileNavigationAfterItemsChanged()
         }
 
         let wakeState = freshWorkflowState()
@@ -2602,6 +2629,7 @@ struct UnifiedInboxListView: View {
         let wakeRevision = snoozeWakeScheduleRevision
         for section in sourceSections {
             guard loadOwnership.accepts(loadRequest) else { return }
+            guard snoozeWakePromotionEligible, !wakeState.snoozes.isEmpty else { break }
             guard loadedInboxSourceIDs.contains(section.id) else { continue }
             guard let inbox = section.folders.first(where: { $0.role == .inbox }),
                   let backend = backendsByAccountID[section.account.id] else { continue }
@@ -2699,15 +2727,13 @@ struct UnifiedInboxListView: View {
             isLoading = false
             return
         }
-        loadedItems = UnifiedInboxPagination.preservingConcurrentItems(
-            items,
-            in: loadedItems,
-            from: loadedInboxSourceIDs,
-            baselineItemIDs: itemIDsAtLoadStart
-        )
-        items = UnifiedInboxPagination.sortedItems(loadedItems)
+        if !items.sharesRetainedBuffer(with: loadedItems) {
+            items = UnifiedInboxPagination.preservingConcurrentItems(
+                items, in: loadedItems, from: activeSources, baselineItemIDs: itemIDsAtLoadStart
+            )
+        }
+        if !selectedItemIDs.isEmpty { selectedItemIDs.formIntersection(items.map(\.id)) }
         reconcileNavigationAfterItemsChanged()
-        pageCursors = nextCursors
         if items.isEmpty, let firstError {
             errorMessage = MessageListPresentation.loadErrorMessage(for: firstError)
             MailUIPerformanceDiagnostics.logListFailed(
@@ -2724,7 +2750,7 @@ struct UnifiedInboxListView: View {
                 surface: .unifiedInbox,
                 path: .reload,
                 resultCount: items.count,
-                hasMore: !pageCursors.isEmpty,
+                hasMore: hasMorePages,
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
         } else {
@@ -2732,7 +2758,7 @@ struct UnifiedInboxListView: View {
                 surface: .unifiedInbox,
                 path: .reload,
                 resultCount: items.count,
-                hasMore: !pageCursors.isEmpty,
+                hasMore: hasMorePages,
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
         }
@@ -3353,9 +3379,11 @@ struct UnifiedInboxListView: View {
         isLoading = false
     }
 
+    private var hasMorePages: Bool { pageCursors.values.contains { $0.nextPageToken != nil } }
+
     private func loadMore() async {
-        guard !isWorkBlocked,
-              !pageCursors.isEmpty,
+        guard !isWorkBlocked, !isMutating,
+              hasMorePages,
               !isLoadingMore,
               !isLoading,
               MessageListReloadPolicy.operation(forSearchText: navigation.searchText) == .folder
@@ -3364,6 +3392,7 @@ struct UnifiedInboxListView: View {
         defer { if loadOwnership.current == loadRequest { isLoadingMore = false } }
         isLoadingMore = true
         loadMoreErrorStatus = nil
+        let revision = sourceSectionsRevisionProvider?()
         var updatedCursors = pageCursors
         var loadedItems: [UnifiedInboxItem] = []
         var didLoadAnyPage = false
@@ -3371,41 +3400,42 @@ struct UnifiedInboxListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Unified Inbox Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
 
-        let orderedCursors = sourceSections.compactMap { pageCursors[$0.id] }
+        let orderedCursors = sourceSections.compactMap { pageCursors[$0.id] }.filter { $0.nextPageToken != nil }
+        let known = items.reduce(into: [MailSourceID: Set<MessageHeader.ID>]()) { ids, item in
+            ids[item.sourceID, default: []].insert(item.header.id)
+        }
         let backendsByAccountID = Dictionary(backends.map { ($0.account.id, $0) }) { _, latest in latest }
         let results = await MailConcurrentWork.map(orderedCursors) { cursor in
-            guard let backend = backendsByAccountID[cursor.sourceID.accountID] else {
+            guard let backend = backendsByAccountID[cursor.sourceID.accountID],
+                  ObjectIdentifier(backend) == cursor.backendIdentity, let token = cursor.nextPageToken else {
                 return UnifiedInboxMoreLoadResult.missing(cursor.sourceID.accountID)
             }
             do {
-                let page = try await backend.messages(
-                    in: cursor.inbox,
-                    sourceID: cursor.sourceID,
-                    pageToken: cursor.nextPageToken
-                )
-                return UnifiedInboxMoreLoadResult.page(
-                    sourceID: cursor.sourceID,
-                    headers: page.headers,
-                    nextPageToken: page.nextPageToken
-                )
+                let page = try await MessageListRefreshMerge.olderPage(
+                    start: token, knownIDs: known[cursor.sourceID] ?? [], visited: cursor.visited,
+                    fallbackStart: cursor.fallback
+                ) { token in
+                    try await backend.messages(in: cursor.inbox, sourceID: cursor.sourceID, pageToken: token)
+                }
+                let updated = cursor.advanced(to: page.next, lastStart: page.lastStart, visited: page.visited)
+                return UnifiedInboxMoreLoadResult.page(cursor: updated, headers: page.headers)
             } catch {
                 return UnifiedInboxMoreLoadResult.failure(error.localizedDescription)
             }
         }
         guard loadOwnership.accepts(loadRequest) else { return }
-        for (cursor, result) in zip(orderedCursors, results) {
+        for result in results {
             switch result {
-            case .page(let sourceID, let headers, let nextPageToken):
+            case .page(let cursor, let headers):
+                let sourceID = cursor.sourceID
+                guard let section = sourceSections.first(where: { $0.id == sourceID }),
+                      let identity = cursor.backendIdentity,
+                      acceptsInboxPageLoad(request: loadRequest, sourceID: sourceID, backendIdentity: identity,
+                                           folderIDs: Set(section.folders.map(\.id)), sourceRevision: revision) else { return }
                 didLoadAnyPage = true
-                if let backend = backendsByAccountID[sourceID.accountID] {
-                    recordRecentRecipients(headers, account: backend.account)
-                }
+                recordRecentRecipients(headers, account: section.account)
                 loadedItems.append(contentsOf: cursor.items(from: headers))
-                if let nextPageToken {
-                    updatedCursors[sourceID] = cursor.advanced(to: nextPageToken)
-                } else {
-                    updatedCursors.removeValue(forKey: sourceID)
-                }
+                updatedCursors[sourceID] = cursor
             case .failure(let message):
                 firstError = firstError ?? MailBackendError.backendSpecific(message: message)
             case .missing(let accountID):
@@ -3434,7 +3464,7 @@ struct UnifiedInboxListView: View {
                 surface: .unifiedInbox,
                 path: .loadMore,
                 resultCount: loadedItems.count,
-                hasMore: !pageCursors.isEmpty,
+                hasMore: hasMorePages,
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
         }
@@ -3448,7 +3478,7 @@ struct UnifiedInboxListView: View {
         UnifiedInboxPagination.shouldLoadMore(
             visibleIndex: visibleIndex,
             visibleCount: visibleCount,
-            hasMore: !pageCursors.isEmpty,
+            hasMore: hasMorePages,
             isLoadingMore: isLoadingMore,
             searchText: navigation.searchText
         )
@@ -3480,25 +3510,16 @@ struct UnifiedInboxListView: View {
             sourceItems: [UnifiedInboxItem],
             fallback: () -> [UnifiedInboxItem]
         ) -> [MessageHeader] {
-            if self.key == key, let storedItems,
-               sourceItems.sharesRetainedBuffer(with: storedItems),
-               let ungroupedItems {
-                if let cached = headersBySourceID[sourceID] {
-                    return cached
-                }
-                let headers = ungroupedItems
-                    .filter { $0.sourceID == sourceID }
-                    .map(\.header)
-                headersBySourceID[sourceID] = headers
-                return headers
+            if self.key != key || storedItems.map({ sourceItems.sharesRetainedBuffer(with: $0) }) != true {
+                store(fallback(), for: key, sourceItems: sourceItems)
             }
-            let computed = fallback()
-            store(computed, for: key, sourceItems: sourceItems)
-            let headers = computed
-                .filter { $0.sourceID == sourceID }
-                .map(\.header)
-            headersBySourceID[sourceID] = headers
-            return headers
+            if let ungroupedItems {
+                for item in ungroupedItems {
+                    headersBySourceID[item.sourceID, default: []].append(item.header)
+                }
+                self.ungroupedItems = nil
+            }
+            return headersBySourceID[sourceID] ?? []
         }
     }
 
@@ -3517,20 +3538,42 @@ struct UnifiedInboxListView: View {
         }
     }
 
+    private func applyWindowChange(_ change: UnifiedInboxWindowChange) {
+        guard let amended = change.applying(to: items, cursors: pageCursors) else { return }
+        // An in-flight merge captured the old rows before this event.
+        if !isMutating, isLoading || isLoadingMore {
+            loadOwnership.invalidate()
+            isLoading = false
+            isLoadingMore = false
+            navigation.requestReload()
+        }
+        items = amended.items
+        if !selectedItemIDs.isEmpty, !change.removed.isEmpty {
+            subtractSelection(selectedItemIDs.subtracting(items.map(\.id)))
+        }
+        if navigation.selectedSourceID == amended.sourceID {
+            reconcileNavigationAfterItemsChanged()
+        }
+    }
+
     private func applyLocalReadStateMutation(_ mutation: MailNavigationState.LocalReadStateMutation?) {
         guard let mutation else { return }
         let updatedIDs = Set(mutation.messageIDs)
-        for index in items.indices {
-            guard items[index].folder.id == mutation.folderID,
-                  updatedIDs.contains(items[index].header.id)
+        var rows = items
+        var changed = false
+        for index in rows.indices {
+            guard rows[index].folder.id == mutation.folderID,
+                  updatedIDs.contains(rows[index].header.id)
             else { continue }
-            if let sourceID = mutation.sourceID, items[index].sourceID != sourceID {
+            if let sourceID = mutation.sourceID, rows[index].sourceID != sourceID {
                 continue
             }
-            if items[index].header.isRead != mutation.isRead {
-                items[index].header.isRead = mutation.isRead
+            if rows[index].header.isRead != mutation.isRead {
+                rows[index].header.isRead = mutation.isRead
+                changed = true
             }
         }
+        if changed { items = rows }
     }
 
     func openInNewWindow(_ item: UnifiedInboxItem) {
@@ -3580,21 +3623,13 @@ struct UnifiedInboxListView: View {
     }
 
     #if os(macOS)
-    /// Items in displayed order — parent rows plus expanded thread
-    /// children — the sequence arrow-key selection walks. Unlike
-    /// `currentFolderHeaders` (per-source), this follows the merged
-    /// timeline the user actually sees. When date grouping is on, the
-    /// sequence comes from the sections' `visibleItems` so rows hidden by
-    /// a collapsed section can't receive keyboard selection.
-    private var keyboardNavigableItems: [UnifiedInboxItem] {
-        let parents = groupByDate
-            ? presentationSnapshot.dateSections.flatMap(\.visibleItems)
-            : presentationSnapshot.visibleItems
-        return Self.keyboardNavigableSequence(
-            parents: parents,
-            itemsByThreadKey: presentationSnapshot.itemsByThreadKey,
-            expandedThreadKeys: expandedThreadKeys
+    private var keyboardSelection: (order: UnifiedInboxKeyboardOrder, row: UnifiedInboxItem.ID?) {
+        let snapshot = presentationSnapshot
+        let row = snapshot.selectedRowID(
+            selectedMessageID: navigation.selectedMessageID, selectedSourceID: navigation.selectedSourceID,
+            expandedThreadIDs: expandedThreadKeys
         )
+        return (snapshot.keyboardOrder(expandedThreadKeys: expandedThreadKeys), row)
     }
 
     /// Parents in displayed order with expanded thread children spliced
@@ -3604,6 +3639,7 @@ struct UnifiedInboxListView: View {
         itemsByThreadKey: [String: [UnifiedInboxItem]],
         expandedThreadKeys: Set<String>
     ) -> [UnifiedInboxItem] {
+        guard !expandedThreadKeys.isEmpty else { return parents }
         var flattened: [UnifiedInboxItem] = []
         for item in parents {
             flattened.append(item)
@@ -3621,20 +3657,10 @@ struct UnifiedInboxListView: View {
     /// preserved (MessageListView's contract) so Return can keep toggling
     /// rows into a selection after moving.
     private func selectAdjacentItem(forward: Bool, claimsKeyboardFocus: Bool = true) {
-        if let item = Self.adjacentItem(in: keyboardNavigableItems, navigation: navigation, forward: forward) {
+        let selection = keyboardSelection
+        if let item = selection.order.adjacent(to: selection.row, forward: forward) {
             selectMessage(item, claimsKeyboardFocus: claimsKeyboardFocus, clearsBulkSelection: false)
         }
-    }
-
-    static func adjacentItem(in items: [UnifiedInboxItem], navigation: MailNavigationState, forward: Bool) -> UnifiedInboxItem? {
-        guard let index = items.firstIndex(where: {
-            $0.header.id == navigation.selectedMessageID
-                && $0.sourceID == navigation.selectedSourceID
-        }) else {
-            return forward ? items.first : items.last
-        }
-        let nextIndex = index + (forward ? 1 : -1)
-        return items.indices.contains(nextIndex) ? items[nextIndex] : nil
     }
 
     /// Single-key mail actions with the list focused (#300).
@@ -3657,10 +3683,8 @@ struct UnifiedInboxListView: View {
     /// Return activates the selected row like a click: drafts reopen in
     /// the composer, multi-message threads expand, bulk mode toggles.
     private func activateSelectedItemFromKeyboard() {
-        guard let item = keyboardNavigableItems.first(where: {
-            $0.header.id == navigation.selectedMessageID
-                && $0.sourceID == navigation.selectedSourceID
-        }) else { return }
+        let selection = keyboardSelection
+        guard let item = selection.order.item(for: selection.row) else { return }
         if !selectedItemIDs.isEmpty {
             toggleSelection(for: item)
             return
@@ -3671,7 +3695,7 @@ struct UnifiedInboxListView: View {
         }
         let threadKey = UnifiedInboxThreadGrouping.key(for: item)
         guard (presentationSnapshot.threadCounts[threadKey] ?? 1) > 1 else { return }
-        withAnimation(.easeInOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             MessageListInlineExpansion.toggle(
                 threadID: threadKey,
                 in: &expandedThreadKeys
@@ -3782,14 +3806,15 @@ struct UnifiedInboxListView: View {
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var actions: [UndoableMutation?] = []
-        await performMutation(targetItems) { sourceID, messageIDs in
+        await performMutation(targetItems) { group in
+            let sourceID = group.sourceID
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            try await backend.setRead(isRead, for: messageIDs, sourceID: sourceID)
+            try await backend.setRead(isRead, for: group.messageIDs, sourceID: sourceID)
             actions.append(MailFlagUndo.action(
                 .read,
-                originals: targetItems.filter { $0.sourceID == sourceID && messageIDs.contains($0.header.id) }.map(\.header),
+                originals: group.headers,
                 newValue: isRead,
                 sourceID: sourceID,
                 backend: backend,
@@ -3797,8 +3822,6 @@ struct UnifiedInboxListView: View {
             ))
         } optimisticUpdate: { item in
             item.header.isRead = isRead
-        } event: {
-            MessageCommandRefreshPolicy.updated($0.header)
         }
         undoQueue?.registerBatch(actions, description: MailFlagUndo.description(.read, value: isRead), lease: undoLease)
     }
@@ -3809,14 +3832,15 @@ struct UnifiedInboxListView: View {
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var actions: [UndoableMutation?] = []
-        await performMutation(targetItems) { sourceID, messageIDs in
+        await performMutation(targetItems) { group in
+            let sourceID = group.sourceID
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            try await backend.setFlagged(isFlagged, for: messageIDs, sourceID: sourceID)
+            try await backend.setFlagged(isFlagged, for: group.messageIDs, sourceID: sourceID)
             actions.append(MailFlagUndo.action(
                 .flagged,
-                originals: targetItems.filter { $0.sourceID == sourceID && messageIDs.contains($0.header.id) }.map(\.header),
+                originals: group.headers,
                 newValue: isFlagged,
                 sourceID: sourceID,
                 backend: backend,
@@ -3824,8 +3848,6 @@ struct UnifiedInboxListView: View {
             ))
         } optimisticUpdate: { item in
             item.header.isFlagged = isFlagged
-        } event: {
-            MessageCommandRefreshPolicy.updated($0.header)
         }
         undoQueue?.registerBatch(actions, description: MailFlagUndo.description(.flagged, value: isFlagged), lease: undoLease)
     }
@@ -3873,23 +3895,15 @@ struct UnifiedInboxListView: View {
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var receipts: [MailMoveUndo?] = []
-        await performMutation(targetItems, removeFromList: true) { sourceID, messageIDs in
+        await performMutation(targetItems, removeFromList: true) { group in
+            let sourceID = group.sourceID
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            let sourceItems = targetItems.filter { $0.sourceID == sourceID && messageIDs.contains($0.header.id) }
-            for (_, group) in Dictionary(grouping: sourceItems, by: \.folder.id).sorted(by: { $0.key < $1.key }) {
-                guard let first = group.first, first.folder.id != destination.id else { continue }
-                try await receipts.append(backend.moveWithUndo(
-                    messageIDs: group.map(\.header.id),
-                    from: first.folder,
-                    to: destination,
-                    sourceID: sourceID
-                ))
-            }
-        } optimisticUpdate: { _ in } event: {
-            MessageCommandRefreshPolicy.removed($0.header)
-        }
+            try await receipts.append(backend.moveWithUndo(
+                messageIDs: group.messageIDs, from: group.folder, to: destination, sourceID: sourceID
+            ))
+        } optimisticUpdate: { _ in }
         undoQueue?.registerMoves(
             receipts,
             description: String(localized: "Moved to \(destination.name)", bundle: .module),
@@ -3907,26 +3921,14 @@ struct UnifiedInboxListView: View {
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var receipts: [MailMoveUndo?] = []
-        await performMutation(targetItems, removeFromList: true) { sourceID, messageIDs in
-            guard let firstItem = targetItems.first(where: { $0.sourceID == sourceID }),
-                  let archiveFolder = firstItem.archiveFolder,
-                  let backend = backend(for: sourceID)
-            else {
-                throw MailBackendError.notFound(id: sourceID.mailboxID)
+        await performMutation(targetItems, removeFromList: true) { group in
+            guard let archiveFolder = group.archiveFolder, let backend = backend(for: group.sourceID) else {
+                throw MailBackendError.notFound(id: group.sourceID.mailboxID)
             }
-            let sourceItems = targetItems.filter { $0.sourceID == sourceID && messageIDs.contains($0.header.id) }
-            for (_, group) in Dictionary(grouping: sourceItems, by: \.folder.id).sorted(by: { $0.key < $1.key }) {
-                guard let first = group.first, first.folder.id != archiveFolder.id else { continue }
-                try await receipts.append(backend.moveWithUndo(
-                    messageIDs: group.map(\.header.id),
-                    from: first.folder,
-                    to: archiveFolder,
-                    sourceID: sourceID
-                ))
-            }
-        } optimisticUpdate: { _ in } event: {
-            MessageCommandRefreshPolicy.removed($0.header)
-        }
+            try await receipts.append(backend.moveWithUndo(
+                messageIDs: group.messageIDs, from: group.folder, to: archiveFolder, sourceID: group.sourceID
+            ))
+        } optimisticUpdate: { _ in }
         undoQueue?.registerMoves(receipts, description: String(localized: "Archived", bundle: .module), lease: undoLease)
     }
 
@@ -3934,16 +3936,15 @@ struct UnifiedInboxListView: View {
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var actions: [UndoableMutation?] = []
-        await performMutation([item], removeFromList: true) { sourceID, _ in
+        await performMutation([item], removeFromList: true) { group in
+            let sourceID = group.sourceID
             guard let backend = backend(for: sourceID),
                   let section = sourceSections.first(where: { $0.id == sourceID }) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
             try await actions.append(MailJunkUndo.perform(isJunk, header: item.header, folders: section.folders,
                                                           sourceID: sourceID, backend: backend, lease: undoLease))
-        } optimisticUpdate: { _ in } event: {
-            MessageCommandRefreshPolicy.removed($0.header)
-        }
+        } optimisticUpdate: { _ in }
         undoQueue?.registerBatch(actions, description: MailJunkUndo.description(isJunk), lease: undoLease)
     }
 
@@ -3973,21 +3974,16 @@ struct UnifiedInboxListView: View {
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var receipts: [MailMoveUndo?] = []
-        await performMutation(targetItems, removeFromList: true) { sourceID, messageIDs in
+        await performMutation(targetItems, removeFromList: true) { group in
+            let sourceID = group.sourceID
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            let sourceItems = targetItems.filter { $0.sourceID == sourceID && messageIDs.contains($0.header.id) }
-            for (_, group) in Dictionary(grouping: sourceItems, by: \.folder.id).sorted(by: { $0.key < $1.key }) {
-                guard let first = group.first else { continue }
-                try await receipts.append(MailUndoableDelete.perform(messageIDs: group.map(\.header.id), from: first.folder,
-                                                                     folders: sourceSections.first { $0.id == sourceID }?
-                                                                         .folders ?? [],
-                                                                     sourceID: sourceID, backend: backend))
-            }
-        } optimisticUpdate: { _ in } event: {
-            MessageCommandRefreshPolicy.removed($0.header)
-        }
+            let folders = sourceSections.first { $0.id == sourceID }?.folders ?? []
+            try await receipts.append(MailUndoableDelete.perform(
+                messageIDs: group.messageIDs, from: group.folder, folders: folders, sourceID: sourceID, backend: backend
+            ))
+        } optimisticUpdate: { _ in }
         undoQueue?.registerMoves(receipts, description: String(localized: "Deleted", bundle: .module), lease: undoLease)
     }
 
@@ -4320,17 +4316,11 @@ struct UnifiedInboxListView: View {
         })
     }
 
-    private struct SourceFolderKey: Hashable {
-        let sourceID: MailSourceID
-        let folderID: Folder.ID
-    }
-
     private func performMutation(
         _ targetItems: [UnifiedInboxItem],
         removeFromList: Bool = false,
-        operation: (MailSourceID, [MessageHeader.ID]) async throws -> Void,
-        optimisticUpdate: (inout UnifiedInboxItem) -> Void,
-        event: (UnifiedInboxItem) -> MailEvent
+        operation: (UnifiedInboxMutationGroup) async throws -> Void,
+        optimisticUpdate: (inout UnifiedInboxItem) -> Void
     ) async {
         guard !targetItems.isEmpty, !isMutationActionBlocked else { return }
         let rollback = UnifiedInboxMutationRollback(
@@ -4349,13 +4339,15 @@ struct UnifiedInboxListView: View {
             items.removeAll { targetIDs.contains($0.id) }
             reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: removedSelectedMessage)
         } else {
+            var rows = items
             var replacements: [MessageHeader.ID: MessageHeader] = [:]
-            for index in items.indices where targetIDs.contains(items[index].id) {
-                optimisticUpdate(&items[index])
-                if items[index].sourceID == navigation.selectedSourceID {
-                    replacements[items[index].header.id] = items[index].header
+            for index in rows.indices where targetIDs.contains(rows[index].id) {
+                optimisticUpdate(&rows[index])
+                if rows[index].sourceID == navigation.selectedSourceID {
+                    replacements[rows[index].header.id] = rows[index].header
                 }
             }
+            items = rows
             navigation.updateHeaders(ids: Set(replacements.keys)) { header in
                 if let updated = replacements[header.id] { header = updated }
             }
@@ -4366,25 +4358,16 @@ struct UnifiedInboxListView: View {
         let request = loadOwnership.begin()
         isLoading = false
         isLoadingMore = false
-        let grouped = Dictionary(grouping: targetItems, by: { SourceFolderKey(sourceID: $0.sourceID, folderID: $0.folder.id) })
         var failedItemIDs: Set<UnifiedInboxItem.ID> = []
         var firstError: (any Error)?
         var successfulCount = 0
-        let orderedGroups = targetItems.map { SourceFolderKey(sourceID: $0.sourceID, folderID: $0.folder.id) }
-            .reduce(into: [SourceFolderKey]()) { keys, key in
-                if !keys.contains(key) { keys.append(key) }
-            }
-        for key in orderedGroups {
-            let sourceID = key.sourceID
-            guard let sourceItems = grouped[key] else { continue }
+        for group in UnifiedInboxMutationGroup.ordered(targetItems) {
             do {
-                try await operation(sourceID, sourceItems.map(\.header.id))
-                successfulCount += sourceItems.count
-                for item in sourceItems {
-                    await onMutation(event(item))
-                }
+                try await operation(group)
+                successfulCount += group.items.count
+                await onMutation(group.event(removing: removeFromList))
             } catch {
-                failedItemIDs.formUnion(sourceItems.map(\.id))
+                failedItemIDs.formUnion(group.items.map(\.id))
                 firstError = firstError ?? error
             }
         }

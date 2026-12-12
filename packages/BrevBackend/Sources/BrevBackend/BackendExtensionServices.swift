@@ -153,6 +153,14 @@ public protocol MailImporting: BackendExtensionService {
     func importMessages(_ messages: [ImportedMessage], into folder: Folder) async throws -> MailImportSummary
 }
 
+/// Read-only availability information for an account's cached mailbox.
+public protocol MailboxAvailabilityProviding: BackendExtensionService {
+    /// Earliest instant a remote operation may be attempted again, or nil when unrestricted.
+    var retryAvailableAt: Date? { get }
+    /// True until the provider has confirmed that the local folder contains every page.
+    func hasIncompleteCache(in folder: Folder) -> Bool
+}
+
 public protocol SyncHealthReporting: BackendExtensionService {
     func syncHealth(for sourceID: MailSourceID) async -> AccountSyncHealth
 }

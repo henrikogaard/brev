@@ -10859,6 +10859,17 @@
         }
       }
     },
+    "No cached messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen lokalt lagrede meldinger"
+          }
+        }
+      }
+    },
     "No contact selected": {
       "extractionState": "manual",
       "localizations": {
@@ -11064,6 +11075,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ingen meldinger"
+          }
+        }
+      }
+    },
+    "No messages are available here offline. Reconnect to refresh.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen meldinger er tilgjengelige her uten nett. Koble til for å oppdatere."
           }
         }
       }
@@ -12694,6 +12716,17 @@
         }
       }
     },
+    "Refresh to check for mail that hasn’t downloaded yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdater for å se etter e-post som ennå ikke er lastet ned."
+          }
+        }
+      }
+    },
     "Region": {
       "extractionState": "manual",
       "localizations": {
@@ -13164,6 +13197,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prøv å angre på nytt"
+          }
+        }
+      }
+    },
+    "Retry after %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøv igjen etter %@"
           }
         }
       }
@@ -16348,6 +16392,17 @@
         }
       }
     },
+    "This folder will refresh when syncing resumes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappen oppdateres når synkroniseringen fortsetter."
+          }
+        }
+      }
+    },
     "This is a repeating event. Choose whether to delete only this occurrence, this and future events, or all events.": {
       "extractionState": "manual",
       "localizations": {
@@ -17807,6 +17862,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Svaret ditt er lagret i Utkast. Åpne Brev for å prøve igjen."
+          }
+        }
+      }
+    },
+    "You’re offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er frakoblet"
           }
         }
       }

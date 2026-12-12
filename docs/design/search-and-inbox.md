@@ -4,6 +4,9 @@
 
 ## Conversation View
 
+- Unified Inbox tracks a page cursor per source, inbox and backend instance. Refresh checks the page boundary before dropping displaced rows. A failed source keeps its loaded window, while a disconnected source loses it. Scene-local changes update retained rows by source and message ID.
+- The visible snapshot indexes keyboard targets in order, rebuilding the index when thread expansion or the snapshot changes. Multi-message actions group by source and folder and reuse those groups for Undo.
+
 - Threads group related messages into a stacked conversation in the reading pane (`ThreadConversationView`), auto-expanding unread/newest messages and collapsing read history with clear count indicators.
 - Collapsed conversations in the message list preserve logical selection when an older child message is selected and restore child highlight cleanly on re-expansion.
 - HTML bodies render through the shared sandboxed `WKWebView` pipeline with consistent typography, centered reading measure, attachment cards, and inline reply dock.

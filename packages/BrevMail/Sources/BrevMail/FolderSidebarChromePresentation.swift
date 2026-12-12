@@ -478,6 +478,7 @@ struct FolderSidebarFooter {
     let identity: FolderSidebarFooterIdentity?
     let status: FolderSidebarSyncStatus
     var retryNotice: ImportProgressBannerPresentation?
+    var retryAvailableAt: Date?
     var accountName: String?
     var onRetry: (() -> Void)?
     let onOpenSettings: (() -> Void)?
@@ -485,6 +486,11 @@ struct FolderSidebarFooter {
 
 #if os(macOS)
 extension View {
+    /// Indicate the focused pane without shifting list content or swallowing clicks.
+    func mailPaneFocus(_ focused: Bool) -> some View {
+        focusEffectDisabled().overlay { MailPaneFocusOutline(focused: focused) }
+    }
+
     /// Applies the macOS sidebar backing surface: lets macOS 26's native
     /// floating Liquid Glass column shine cleanly unless Reduce Transparency
     /// or macOS < 26 requires the themed surface fallback.
@@ -585,6 +591,24 @@ private struct MacSidebarScrollEdgeChromeModifier: ViewModifier {
         #else
         content.brevMailPaneScrollEdgeBlur()
         #endif
+    }
+}
+#endif
+
+#if os(macOS)
+private struct MailPaneFocusOutline: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.controlActiveState) private var active
+    @Environment(\.colorSchemeContrast) private var contrast
+    let focused: Bool
+
+    var body: some View {
+        if focused, active != .inactive {
+            RoundedRectangle(cornerRadius: BrevRadius.sm)
+                .strokeBorder(theme.accent.color, lineWidth: contrast == .increased ? 3 : 1.5)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 #endif

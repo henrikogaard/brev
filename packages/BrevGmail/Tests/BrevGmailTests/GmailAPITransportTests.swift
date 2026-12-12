@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 @testable import BrevGmail
 import Foundation
 import Testing
@@ -150,7 +151,6 @@ struct GmailAPITransportTests {
     @Test("retries idempotent Gmail quota-shaped 403 responses")
     func retriesQuotaShapedForbiddenResponses() async throws {
         for reason in [
-            "dailyLimitExceeded",
             "rateLimitExceeded",
             "userRateLimitExceeded",
             "quotaExceeded",
@@ -176,6 +176,86 @@ struct GmailAPITransportTests {
             #expect(profile.emailAddress == "a@example.com")
             #expect(await executor.requestCount == 2)
         }
+    }
+
+    @Test("a long Retry-After pauses only this account, including requests to other endpoints")
+    func accountPauseHonorsProviderDeadline() async throws {
+        let clock = RetryClock()
+        let executor = SequenceHTTPExecutor(responses: [
+            .init(statusCode: 429, body: Data(), retryAfter: "120"),
+            .response(statusCode: 200, body: Data(#"{"labels":[]}"#.utf8))
+        ])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor, now: { clock.now },
+            sleep: { _ in Issue.record("Long provider waits must return control to the caller") }
+        )
+        await #expect(throws: GmailAPIError.retryable(statusCode: 429, retryAfter: 120)) {
+            _ = try await transport.profile()
+        }
+        #expect(transport.retryAvailableAt == clock.now.addingTimeInterval(120))
+        clock.advance(seconds: 119)
+        await #expect(throws: GmailAPIError.self) { _ = try await transport.listLabels() }
+        #expect(await executor.requestCount == 1)
+        let sibling = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "other"),
+            httpExecutor: RecordingHTTPExecutor(response: .json(#"{"labels":[]}"#))
+        )
+        #expect(try await sibling.listLabels().isEmpty)
+        clock.advance(seconds: 1)
+        #expect(transport.retryAvailableAt == nil)
+        #expect(try await transport.listLabels().isEmpty)
+        #expect(await executor.requestCount == 2)
+    }
+
+    @Test("a rate-limited search immediately pauses sync and body retrieval for the same account")
+    func quotaPauseReachesBackend() async throws {
+        let clock = RetryClock()
+        let body = #"{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}"#
+        let executor = SequenceHTTPExecutor(responses: [
+            .init(statusCode: 403, body: Data(body.utf8), retryAfter: "120"),
+            .response(statusCode: 200, body: Data(#"{"labels":[]}"#.utf8))
+        ])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor, now: { clock.now }
+        )
+        let account = BrevAccount(
+            id: "gmail-api:pause", displayName: "Example", emailAddress: "sample@example.com",
+            backendIdentifier: "gmail-api", backendDisplayName: "Gmail"
+        )
+        let backend = GmailAPIBackend(account: account, transport: transport, store: InMemoryGmailAccountStore())
+        let service = try #require(backend.extensionService(MailboxAvailabilityProviding.self))
+        let source = MailSourceID(accountID: account.id, mailboxID: account.id)
+        await #expect(throws: GmailAPIError.self) {
+            _ = try await transport.listMessages(labelID: nil, query: "test", pageToken: nil, maxResults: 10)
+        }
+        #expect(service.retryAvailableAt == clock.now.addingTimeInterval(120))
+        #expect(await backend.syncHealth(for: source).state == .providerError)
+        await #expect(throws: GmailAPIError.self) { _ = try await transport.getMessage(messageID: "m", format: .full) }
+        #expect(await executor.requestCount == 1)
+        clock.advance(seconds: 120)
+        #expect(service.retryAvailableAt == nil)
+        #expect(await backend.syncHealth(for: source).state == .healthy)
+        #expect(try await transport.listLabels().isEmpty)
+    }
+
+    @Test("daily quota exhaustion does not retry or spin on the next sync trigger")
+    func dailyLimitStopsRetries() async {
+        let body = #"{"error":{"errors":[{"reason":"dailyLimitExceeded"}]}}"#
+        let executor = SequenceHTTPExecutor(responses: [.response(statusCode: 403, body: Data(body.utf8))])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor,
+            sleep: { _ in Issue.record("Daily quota failures must not auto-retry") }
+        )
+        for _ in 0 ..< 2 {
+            await #expect(throws: GmailAPIError.quotaExceeded(reason: .dailyLimitExceeded, retryAfter: nil)) {
+                _ = try await transport.profile()
+            }
+        }
+        #expect(transport.retryAvailableAt != nil)
+        #expect(await executor.requestCount == 1)
     }
 
     @Test("retains only an allowlisted Gmail quota reason after retries exhaust")
@@ -456,11 +536,19 @@ private enum TestSupportError: Error {
     case invalidRequest
 }
 
+private final class RetryClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_800_000_000)
+    var now: Date { lock.withLock { date } }
+    func advance(seconds: TimeInterval) { lock.withLock { date.addTimeInterval(seconds) } }
+}
+
 private actor SequenceHTTPExecutor: GmailAPIHTTPExecutor {
     struct Result: Sendable {
         let statusCode: Int
         let body: Data
 
+        var retryAfter: String?
         static func response(statusCode: Int, body: Data) -> Result {
             Result(statusCode: statusCode, body: body)
         }
@@ -479,7 +567,7 @@ private actor SequenceHTTPExecutor: GmailAPIHTTPExecutor {
                   url: url,
                   statusCode: result.statusCode,
                   httpVersion: nil,
-                  headerFields: nil
+                  headerFields: result.retryAfter.map { ["Retry-After": $0] }
               ) else { throw TestSupportError.invalidRequest }
         return (result.body, response)
     }

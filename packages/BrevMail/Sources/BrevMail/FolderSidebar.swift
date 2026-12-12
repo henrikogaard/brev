@@ -499,7 +499,7 @@ public struct FolderSidebar: View {
                 .focusSection()
                 .focusable()
                 .focused($sidebarKeyboardFocus)
-                .focusEffectDisabled()
+                .mailPaneFocus(sidebarKeyboardFocus)
                 .onKeyPress(.upArrow) {
                     // Arrow input may arrive via a focused child — claim
                     // container focus so the ring reflects keyboard use.
@@ -582,7 +582,9 @@ public struct FolderSidebar: View {
     private func sidebarFooter(_ footer: FolderSidebarFooter) -> some View {
         let statusHelp = footer.identity.map { "\($0.name) — \(footer.status.title)" } ?? footer.status.title
         return HStack(spacing: BrevSpacing.xs) {
-            if let notice = footer.retryNotice, let retry = footer.onRetry {
+            if let until = footer.retryAvailableAt, footer.retryNotice != nil {
+                MailSyncPauseLabel(until: until, accountName: footer.accountName)
+            } else if let notice = footer.retryNotice, let retry = footer.onRetry {
                 MailSyncRetryNotice(notice: notice, accountName: footer.accountName, onRetry: retry)
             } else {
                 HStack(spacing: BrevSpacing.xs) {
