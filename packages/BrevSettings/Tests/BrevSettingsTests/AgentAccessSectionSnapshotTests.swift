@@ -66,7 +66,7 @@ struct AgentAccessSectionSnapshotTests {
             helperPath: "/Applications/Brev.app/Contents/Helpers/brev-mcp",
             socketPath: "/Users/demo/Library/Group Containers/group.eu.brevmail.brev/mcp.sock"
         )
-        .frame(width: 700, height: 1240)
+        .frame(width: 700, height: 1440)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .tint(theme.accent.color)
@@ -78,7 +78,7 @@ struct AgentAccessSectionSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: Self.retinaImage(of: host, size: CGSize(width: 700, height: 1240)),
+            of: Self.retinaImage(of: host, size: CGSize(width: 700, height: 1440)),
             as: .image(precision: 0.99),
             named: "agent-access-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

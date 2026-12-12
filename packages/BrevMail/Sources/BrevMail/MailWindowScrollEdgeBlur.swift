@@ -191,7 +191,7 @@ struct MailListTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(verbatim: title)
-                .brevFont(.title, desktopSize: 20)
+                .brevFont(.title, desktopSize: 23)
                 .fontWeight(.bold)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)

@@ -254,6 +254,19 @@ import Testing
 @Suite("AI Writer macOS snapshots")
 @MainActor
 struct AIWriterSectionMacSnapshotTests {
+    @Test("Settings tabs use a full control height and fit both account destinations")
+    func accountTabs() {
+        let picker = SettingsChipPicker(
+            label: SettingsCategory.accountsConnections.title,
+            options: [SettingsSection.accounts, .calendarContacts],
+            title: \.title,
+            selection: .constant(.accounts)
+        )
+        let size = NSHostingView(rootView: picker).fittingSize
+        #expect(size.height >= 30)
+        #expect(size.width <= 500)
+    }
+
     @Test("reorganised settings preserve compact task navigation", arguments: ["light", "dark"])
     func navigationPolish(_ mode: String) throws {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
@@ -369,6 +382,19 @@ struct AIWriterSectionMacSnapshotTests {
             name: "accounts-" + mode,
             size: CGSize(width: 700, height: 540)
         )
+
+        let personal = BrevAccount(id: "personal", displayName: "Personal", emailAddress: "alex@example.org")
+        let work = BrevAccount(id: "work", displayName: "Work", emailAddress: "alex@work.example.org")
+        let accounts = [personal, work]
+        let view = SettingsView(
+            accountStore: InMemoryAccountStore(accounts: accounts, current: personal),
+            activeTheme: .constant(theme),
+            sectionAvailability: .allVisible,
+            initialAccounts: accounts,
+            initialCurrentAccountID: personal.id,
+            settingsStore: SettingsPersistenceStore(defaults: defaults)
+        )
+        capture(view, theme: theme, name: "account-mailboxes-" + mode, size: CGSize(width: 960, height: 640))
     }
 
     /// ADR-0078: the Folder Sync "Search inside attachments" toggle only

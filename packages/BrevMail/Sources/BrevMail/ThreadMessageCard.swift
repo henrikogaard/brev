@@ -454,7 +454,7 @@ struct ThreadMessageCard: View {
                 BrevAvatarView(
                     email: header.from.email,
                     displayName: header.from.name,
-                    size: isExpanded ? 44 : 32
+                    size: isExpanded ? 48 : 32
                 )
             }
 
@@ -466,18 +466,20 @@ struct ThreadMessageCard: View {
                     if isExpanded {
                         Text(header.from.displayName)
                             .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.bodyPointSize,
+                                size: mailboxTextSize.bodyPointSize + 2,
                                 weight: .semibold
                             ))
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
                         Text(verbatim: "<\(header.from.email)>")
-                            .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                            .truncationMode(.middle)
+                            .help(header.from.email)
+                            .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
                             .foregroundStyle(theme.textTertiary.color)
                             .lineLimit(1)
                     } else {
                         Text(header.from.name ?? header.from.email)
-                            .brevFont(.subheadline, desktopSize: 14)
+                            .brevFont(.subheadline, desktopSize: 15)
                             .fontWeight(.semibold)
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
@@ -487,18 +489,18 @@ struct ThreadMessageCard: View {
 
                     if let dateTextOverride {
                         Text(dateTextOverride)
-                            .brevFont(.callout)
+                            .brevFont(.callout, desktopSize: 13)
                             .foregroundStyle(theme.textTertiary.color)
                     } else {
                         Text(MessageListDatePresentation.label(for: header.date, showsAbsoluteArrivalTime: true))
-                            .brevFont(.callout)
+                            .brevFont(.callout, desktopSize: 13)
                             .foregroundStyle(theme.textTertiary.color)
                     }
                 }
 
                 if !isExpanded {
                     Text(header.snippet)
-                        .brevFont(.callout)
+                        .brevFont(.callout, desktopSize: 13)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 } else {
@@ -528,7 +530,7 @@ struct ThreadMessageCard: View {
             #if os(iOS)
                 .font(.subheadline)
             #else
-                .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
                 .lineLimit(1)
             #endif
                 .foregroundStyle(theme.textSecondary.color)

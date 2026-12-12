@@ -298,7 +298,7 @@ public struct ThreadConversationView: View {
                     // Thread subject header
                     if let subject = threadHeaders.last?.subject {
                         Text(subject)
-                            .brevFont(.title, desktopSize: 23)
+                            .brevFont(.title, desktopSize: 26)
                             .foregroundStyle(theme.textPrimary.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, BrevSpacing.md)

@@ -26,6 +26,35 @@ struct PIMNoSourcesView: View {
 
     var body: some View {
         let copy = PIMNoSourcesPresentation.copy(for: kind)
+        #if os(macOS)
+        VStack(spacing: BrevSpacing.xl) {
+            Image(systemName: symbol)
+                .font(.system(size: 48, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(theme.semanticAccent.color)
+                .accessibilityHidden(true)
+            VStack(spacing: BrevSpacing.sm) {
+                Text(copy.title)
+                    .brevFont(.title, desktopSize: 24)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+                Text(copy.message)
+                    .brevFont(.body, desktopSize: 15)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            if let onOpenSettings {
+                BrevButton(verbatim: copy.actionTitle) {
+                    onOpenSettings(PIMNoSourcesPresentation.settingsSection)
+                }
+                .brevTheme(theme.withAccent(theme.semanticAccent))
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 420)
+        .padding(BrevSpacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+        #else
         ContentUnavailableView {
             Label {
                 Text(copy.title)
@@ -42,19 +71,15 @@ struct PIMNoSourcesView: View {
                 Button(copy.actionTitle) {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
                 }
-                #if os(iOS)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .frame(minHeight: 44)
                 .tint(theme.accent.color)
                 .foregroundStyle(theme.bgPrimary.color)
-                #else
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                #endif
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.bgPrimary.color)
+        #endif
     }
 }

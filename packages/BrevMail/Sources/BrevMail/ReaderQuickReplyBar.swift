@@ -283,10 +283,20 @@ struct ReaderQuickReplyBar: View {
             BrevGlassContainer(spacing: BrevSpacing.sm) {
                 HStack(alignment: .bottom, spacing: BrevSpacing.sm) {
                     HStack(alignment: .bottom, spacing: BrevSpacing.xs) {
+                        #if os(macOS)
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .foregroundStyle(theme.textSecondary.color)
+                            .frame(height: Self.sendButtonSize)
+                            .padding(.leading, BrevSpacing.md)
+                            .accessibilityHidden(true)
+                        #endif
                         quickReplyField
-                            .lineLimit(1 ... 5)
-                            .textFieldStyle(.plain)
-                            .foregroundStyle(theme.textPrimary.color)
+                        #if os(macOS)
+                        .brevFont(.body, desktopSize: 15)
+                        #endif
+                        .lineLimit(1 ... 5)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(theme.textPrimary.color)
                         #if os(iOS)
                             // Return sends, as the keyboard's label says; longer replies
                             // go through "Open in Composer".
@@ -318,7 +328,7 @@ struct ReaderQuickReplyBar: View {
                     }
                     .frame(minHeight: Self.sendButtonSize)
                     .brevGlassSurface(
-                        cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius,
+                        cornerRadius: Self.isTouchPlatform ? ReaderQuickReplyLayoutPolicy.inputCornerRadius : BrevRadius.lg,
                         interactive: true
                     )
 

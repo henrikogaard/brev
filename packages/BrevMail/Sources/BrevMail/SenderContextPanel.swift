@@ -51,8 +51,12 @@ struct SenderContextPanel: View {
     /// the contact section.
     var contactActions: MailSenderContactActions?
 
+    var onOpenCalendar: (() -> Void)?
+    var onOpenContacts: (() -> Void)?
+
     @State private var hoveredRecentItemID: SenderContextRecentItem.ID?
     @State private var hoveredActionID: String?
+    @State private var showsSenderDetails = false
     @State private var contactSheet: ContactSheet?
 
     /// The sheet the contact actions present.
@@ -84,7 +88,7 @@ struct SenderContextPanel: View {
                     senderCard(for: header, snapshot: snapshot)
                     let recent = SenderContextRecentPolicy.visible(snapshot.recent, openMessageID: header.id)
                     if !recent.isEmpty {
-                        recentSection(recent)
+                        recentSection(recent, sender: header.from.email)
                     }
                 case .failed(let header, let message):
                     senderCard(for: header, snapshot: nil)
@@ -98,7 +102,10 @@ struct SenderContextPanel: View {
         .sheet(item: $contactSheet) { sheet in
             contactSheetContent(sheet)
         }
-        .task(id: state.header?.id) {
+        .onChange(of: state.header?.from.email) { _, _ in
+            showsSenderDetails = false
+        }
+        .task(id: state.header?.from.email) {
             guard let header = state.header else { return }
             await contactActions?.resolve(email: header.from.email)
         }
@@ -214,86 +221,97 @@ struct SenderContextPanel: View {
         }
     }
 
-    private func identitySection(
-        displayName: String,
-        contactDisplayName: String?,
-        email: String
-    ) -> some View {
-        HStack(alignment: .center, spacing: BrevSpacing.md) {
-            BrevAvatarView(
-                email: email,
-                displayName: contactDisplayName ?? displayName,
-                size: 54
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(contactDisplayName ?? displayName)
-                    .brevFont(.headline, desktopSize: 17)
+    private func senderCard(for header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
+        let name = snapshot?.identity.displayName ?? header.from.displayName
+        let contact = snapshot?.identity.contactDisplayName
+        let email = snapshot?.identity.email ?? header.from.email
+        return HStack(alignment: .top, spacing: BrevSpacing.md) {
+            BrevAvatarView(email: email, displayName: contact ?? name, size: 58)
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                Text(contact ?? name)
+                    .brevFont(.headline, desktopSize: 18)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-
-                if let contactDisplayName,
-                   contactDisplayName != displayName {
-                    Text(displayName)
-                        .brevFont(.callout)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                if let contact, contact != name {
+                    Text(name)
+                        .brevFont(.callout, desktopSize: 13)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
-
-                // Middle truncation keeps the domain, which is what tells
-                // senders apart; the tooltip has the whole address (#405).
                 Text(email)
-                    .brevFont(.body)
+                    .brevFont(.body, desktopSize: 14)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                     .help(email)
-            }
 
-            Spacer(minLength: 0)
-        }
-    }
-
-    /// The sender as one card (#405): who they are, when you first and last
-    /// heard from them, and what you can do next. The cached-message count is
-    /// gone: it counted what this Mac happens to hold, which read as a fact
-    /// about the sender.
-    private func senderCard(for header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            identitySection(
-                displayName: snapshot?.identity.displayName ?? header.from.displayName,
-                contactDisplayName: snapshot?.identity.contactDisplayName,
-                email: snapshot?.identity.email ?? header.from.email
-            )
-            if let snapshot {
-                // One fact per line: joined on one line, the narrow column
-                // broke the second date in the middle ("4." / "des. 2026").
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    ForEach(relationshipLines(for: snapshot), id: \.self) { line in
-                        Text(verbatim: line)
+                HStack(spacing: 6) {
+                    inspectorAction(
+                        title: String(localized: "Reply", bundle: .module),
+                        systemImage: "envelope"
+                    ) {
+                        composeActions.reply(header, sourceID: sourceID)
+                    }
+                    .disabled(!composeActions.isAvailable)
+                    if let onOpenCalendar {
+                        inspectorAction(title: String(localized: "Calendar", bundle: .module),
+                                        systemImage: "calendar", action: onOpenCalendar)
+                    }
+                    contactAction(for: header)
+                    inspectorAction(title: String(localized: "Sender details", bundle: .module),
+                                    systemImage: "ellipsis") {
+                        showsSenderDetails.toggle()
+                    }
+                    .popover(isPresented: $showsSenderDetails) {
+                        senderDetails(header, snapshot: snapshot)
                     }
                 }
-                .brevFont(.callout)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(1)
-                .accessibilityElement(children: .combine)
+                .padding(.top, BrevSpacing.sm)
             }
-            // Actions are the card's footer, set off by a rule and in the
-            // accent, so they read as controls rather than one more line of
-            // facts (Canary's "Show Emails" row).
-            MailContextDivider()
-            actionsSection(for: header)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, BrevSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, BrevSpacing.md)
+    }
+
+    private func senderDetails(_ header: MessageHeader, snapshot: SenderContextSnapshot?) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            Text(header.from.email)
+                .brevFont(.headline)
+                .textSelection(.enabled)
+            if let snapshot {
+                ForEach(relationshipLines(for: snapshot), id: \.self) { line in
+                    Text(verbatim: line).foregroundStyle(theme.textSecondary.color)
+                }
+            }
+            Button {
+                showsSenderDetails = false
+                onShowAllFromSender(header.from.email)
+            } label: {
+                Label(String(localized: "Show all from sender", bundle: .module), systemImage: "magnifyingglass")
+            }
+        }
+        .foregroundStyle(theme.textPrimary.color)
+        .padding(BrevSpacing.lg)
+        .frame(maxWidth: 320, alignment: .leading)
+        .background(BrevWindowSurfaceBackground(role: .content))
     }
 
     /// Recent mail from this sender.
-    private func recentSection(_ recent: [SenderContextRecentItem]) -> some View {
+    private func recentSection(_ recent: [SenderContextRecentItem], sender: String) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            MailContextSectionHeader(title: String(localized: "Recent mail", bundle: .module))
-                .padding(.bottom, BrevSpacing.xxs)
+            MailContextDivider()
+                .padding(.bottom, BrevSpacing.md)
+            HStack {
+                MailContextSectionHeader(title: String(localized: "Recent mail", bundle: .module))
+                BrevIconButton(
+                    systemName: "magnifyingglass",
+                    verbatimLabel: String(localized: "Show all from sender", bundle: .module),
+                    macHitSize: 26
+                ) { onShowAllFromSender(sender) }
+            }
+            .padding(.bottom, BrevSpacing.xs)
 
             ForEach(recent) { item in
                 let isHovered = hoveredRecentItemID == item.id
@@ -358,92 +376,43 @@ struct SenderContextPanel: View {
         }
     }
 
-    private func actionsSection(for header: MessageHeader) -> some View {
-        // Reply, Reply All, and Forward already live in the reader toolbar
-        // directly above; repeating them here as prominent bordered pills
-        // cluttered the inspector. Keep only sender-scoped rows styled calmly
-        // to match `recentSection`.
-        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-            inspectorActionRow(
-                id: "show-all",
-                title: String(localized: "Show all from sender", bundle: .module),
-                systemImage: "magnifyingglass"
-            ) {
-                onShowAllFromSender(header.from.email)
-            }
-
-            contactActionRow(for: header)
-        }
-    }
-
-    private func inspectorActionRow(
-        id: String,
+    private func inspectorAction(
         title: String,
         systemImage: String,
         action: @escaping () -> Void
     ) -> some View {
-        let isHovered = hoveredActionID == id
-        return Button(action: action) {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: systemImage)
-                    .brevFont(.body)
-                    .frame(width: 18, alignment: .center)
-                Text(title)
-                    .brevFont(.body)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            // The accent is for things you can act on (see MailContextChrome);
-            // monochrome themes take their semantic info accent instead (#398).
-            .foregroundStyle(MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color)
-            .padding(.vertical, BrevSpacing.xs)
-            .padding(.horizontal, BrevSpacing.sm)
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                    .fill(
-                        theme.textPrimary.color
-                            .opacity(isHovered ? MailContextSeparator.rowHoverOpacity : 0)
-                    )
-            )
-            .contentShape(Rectangle())
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .brevFont(.body, desktopSize: 15)
+                .foregroundStyle(theme.textPrimary.color)
+                .frame(width: 31, height: 31)
+                .background(theme.textPrimary.color.opacity(hoveredActionID == systemImage ? 0.17 : 0.08), in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, -BrevSpacing.sm)
-        .onHover { isHovering in
-            hoveredActionID = isHovering ? id : nil
-        }
+        .accessibilityLabel(title)
+        .help(title)
+        .onHover { hoveredActionID = $0 ? systemImage : nil }
     }
 
-    /// Open Contact / Add to Contacts for the sender (#10). Hidden
-    /// while resolving or when the session has no contacts sources.
+    /// Prefer the resolved contact and its editing capabilities. Otherwise
+    /// offer the Contacts window, including its connection setup.
     @ViewBuilder
-    private func contactActionRow(for header: MessageHeader) -> some View {
-        if let actions = contactActions, actions.isAvailable {
-            switch actions.state {
-            case .existing(let contact):
-                inspectorActionRow(
-                    id: "open-contact",
-                    title: String(localized: "Open Contact", bundle: .module),
-                    systemImage: "person.crop.circle"
-                ) {
-                    contactSheet = .detail(contact)
-                }
-            case .missing where actions.canAdd:
-                inspectorActionRow(
-                    id: "add-contact",
-                    title: String(localized: "Add to Contacts", bundle: .module),
-                    systemImage: "person.crop.circle.badge.plus"
-                ) {
-                    contactSheet = .create(
-                        actions.draftForNewContact(
-                            email: header.from.email,
-                            displayName: header.from.name
-                        )
-                    )
-                }
-            case .resolving, .missing, .unavailable:
-                EmptyView()
+    private func contactAction(for header: MessageHeader) -> some View {
+        let email = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = contactActions?.resolvedEmail == email ? contactActions : nil
+        if let actions = resolved, actions.isAvailable,
+           case .existing(let contact) = actions.state {
+            inspectorAction(title: String(localized: "Open Contact", bundle: .module), systemImage: "person") {
+                contactSheet = .detail(contact)
             }
+        } else if let actions = resolved, actions.isAvailable, actions.canAdd,
+                  case .missing = actions.state {
+            inspectorAction(title: String(localized: "Add to Contacts", bundle: .module), systemImage: "person.badge.plus") {
+                contactSheet = .create(actions.draftForNewContact(email: header.from.email, displayName: header.from.name))
+            }
+        } else if let onOpenContacts {
+            inspectorAction(title: String(localized: "Contacts", bundle: .module), systemImage: "person", action: onOpenContacts)
         }
     }
 

@@ -521,10 +521,10 @@ public struct BrevMailRootView: View {
     /// "Sign in again" action.
     private let onRequestReauthentication: ((BrevAccount) -> Void)?
     /// Opens the Calendar browsing surface (ADR-0072). Nil hides the
-    /// iOS sidebar entry; macOS reaches the surface via the Window menu.
+    /// iOS sidebar entry and the corresponding Mac sender action.
     private let onOpenCalendar: (() -> Void)?
     /// Opens the Contacts browsing surface (ADR-0072). Nil hides the
-    /// iOS sidebar entry; macOS reaches the surface via the Window menu.
+    /// iOS sidebar entry and the corresponding Mac sender action.
     private let onOpenContacts: (() -> Void)?
     /// Opens the Tasks browsing surface (ADR-0072 #12). Nil hides the
     /// iOS sidebar entry; macOS reaches the surface via the Window menu.
@@ -2088,7 +2088,9 @@ public struct BrevMailRootView: View {
                         onOpenMessage: openMailContextMessage,
                         onShowAllFromSender: showAllMailFromSender,
                         onOpenSettings: onOpenSettings,
-                        contactActions: senderContactActions
+                        contactActions: senderContactActions,
+                        onOpenCalendar: onOpenCalendar,
+                        onOpenContacts: onOpenContacts
                     ))
                     .environment(\.openReaderSender, OpenReaderSenderAction {
                         mailContextTab = .sender
@@ -3523,7 +3525,7 @@ public struct BrevMailRootView: View {
         // the column, the way Mimestream's "Inbox: Primary" does.
         return VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: selectedMessageDestinationTitle)
-                .brevFont(.title, desktopSize: 20)
+                .brevFont(.title, desktopSize: 23)
                 .fontWeight(.bold)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -3634,8 +3636,9 @@ public struct BrevMailRootView: View {
 
     #if os(iOS)
     /// What the system search field offers for the list on screen.
-    private var listSearchConfiguration: MailListSearchConfiguration {
-        if navigation.isAllAttachmentsSelected || navigation.isSubscriptionsSelected {
+    private var listSearchConfiguration: MailListSearchConfiguration? {
+        guard showsMailSearch else { return nil }
+        if navigation.isSubscriptionsSelected {
             return MailListSearchConfiguration(
                 showsMailboxScope: false,
                 offersFieldTokens: false,
@@ -3727,12 +3730,17 @@ public struct BrevMailRootView: View {
         .help(String(localized: "Refresh", bundle: .module))
     }
 
+    private var showsMailSearch: Bool {
+        MessageListSearchFieldPolicy.showsMailSearch(
+            isAllAttachments: navigation.isAllAttachmentsSelected,
+            savedSearchKind: selectedSavedSearch?.kind
+        )
+    }
+
     #if os(macOS)
     /// Whether the visible list column accepts the message-list search bar.
     private var showsMailboxSearchControl: Bool {
-        !navigation.isSubscriptionsSelected
-            && !navigation.isAllAttachmentsSelected
-            && selectedSavedSearch?.kind != .attachmentSearch
+        showsMailSearch && !navigation.isSubscriptionsSelected
     }
 
     private var isSearchBarVisible: Bool {
@@ -3849,9 +3857,7 @@ public struct BrevMailRootView: View {
     /// Attachment and Subscriptions surfaces are not standard message lists, so
     /// quick filters would be inert there.
     private var showsMailboxFilterControl: Bool {
-        !navigation.isAllAttachmentsSelected
-            && !navigation.isSubscriptionsSelected
-            && selectedSavedSearch?.kind != .attachmentSearch
+        showsMailSearch && !navigation.isSubscriptionsSelected
     }
 
     private var mailboxSortOrderBinding: Binding<MailboxSortOrder> {
@@ -5040,6 +5046,7 @@ public struct BrevMailRootView: View {
             sidebarPane
                 .navigationDestination(isPresented: $showsUnfoldedList) {
                     messageListPane
+                        .environment(\.mailListHasUnfoldedReader, true)
                 }
         }
     }

@@ -39,18 +39,33 @@ struct MailSearchOptionsBar: View {
     @ViewBuilder
     private var controls: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                mailboxScope
-                filters
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            stackedControls
         } else {
+            #if os(macOS)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: BrevSpacing.xs) {
+                    mailboxScope.fixedSize()
+                    Spacer(minLength: 0)
+                    filters.fixedSize()
+                }
+                stackedControls
+            }
+            #else
             HStack(spacing: BrevSpacing.sm) {
                 mailboxScope
                 Spacer(minLength: BrevSpacing.sm)
                 filters
             }
+            #endif
         }
+    }
+
+    private var stackedControls: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            mailboxScope
+            filters
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder

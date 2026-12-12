@@ -81,21 +81,21 @@ private struct MailCommandPaletteView: View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.sm) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(theme.textSecondary.color)
                     .accessibilityHidden(true)
                 TextField(text: $query) {
                     Text("Search commands, mailboxes, accounts and settings", bundle: .module)
                 }
                 .textFieldStyle(.plain)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 15)
                 .focused($searching)
                 .onSubmit { if matches.indices.contains(cursor) { choose(matches[cursor]) } }
                 .onKeyPress(.downArrow) { cursor = min(max(0, matches.count - 1), cursor + 1); return .handled }
                 .onKeyPress(.upArrow) { cursor = max(0, cursor - 1); return .handled }
             }
             .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, 7)
+            .padding(.vertical, BrevSpacing.sm)
             .background(
                 RoundedRectangle(cornerRadius: BrevRadius.md)
                     .fill(theme.bgSecondary.color)
@@ -107,7 +107,7 @@ private struct MailCommandPaletteView: View {
 
             if matches.isEmpty {
                 Text("No matching commands or destinations", bundle: .module)
-                    .brevFont(.callout)
+                    .brevFont(.callout, desktopSize: 14)
                     .foregroundStyle(theme.textSecondary.color)
                     .padding(.horizontal, BrevSpacing.xs)
                     .padding(.top, BrevSpacing.xs)
@@ -119,9 +119,9 @@ private struct MailCommandPaletteView: View {
                             if !sections.isEmpty {
                                 ForEach(Array(sections.enumerated()), id: \.element.id) { sectionOffset, section in
                                     Text(verbatim: section.title)
-                                        .brevFont(.caption)
+                                        .brevFont(.caption, desktopSize: 12)
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(theme.textTertiary.color)
+                                        .foregroundStyle(theme.textSecondary.color)
                                         .padding(.horizontal, BrevSpacing.sm)
                                         .padding(.top, sectionOffset == 0 ? BrevSpacing.xs : BrevSpacing.sm)
                                         .padding(.bottom, 2)
@@ -162,12 +162,12 @@ private struct MailCommandPaletteView: View {
         } label: {
             HStack(spacing: BrevSpacing.sm) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(isSelected ? theme.accent.color : Color.clear)
+                    .fill(isSelected ? theme.semanticAccent.color : Color.clear)
                     .frame(width: 2.5, height: 14)
                     .accessibilityHidden(true)
 
                 Text(verbatim: row.title)
-                    .brevFont(.callout)
+                    .brevFont(.callout, desktopSize: 14)
                     .fontWeight(isSelected ? .medium : .regular)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
@@ -176,7 +176,7 @@ private struct MailCommandPaletteView: View {
 
                 if !row.detail.isEmpty {
                     Text(verbatim: row.detail)
-                        .brevFont(.caption)
+                        .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(isSelected ? theme.textPrimary.color.opacity(0.72) : theme.textSecondary.color)
                         .lineLimit(1)
                 }
@@ -185,7 +185,7 @@ private struct MailCommandPaletteView: View {
                     HStack(spacing: 3) {
                         ForEach(Array(row.shortcutKeycaps.enumerated()), id: \.offset) { _, cap in
                             Text(verbatim: cap)
-                                .brevFont(.caption)
+                                .brevFont(.caption, desktopSize: 12)
                                 .fontWeight(.medium)
                                 .monospacedDigit()
                                 .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)

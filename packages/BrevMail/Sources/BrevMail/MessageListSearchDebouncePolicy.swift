@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevSettings
 import CoreGraphics
 import Foundation
 
@@ -32,6 +33,11 @@ struct MessageListSearchFieldConfiguration: Equatable, Sendable {
 }
 
 enum MessageListSearchFieldPolicy {
+    /// Both attachment destinations own a local query and file-type filter.
+    static func showsMailSearch(isAllAttachments: Bool, savedSearchKind: SmartMailboxKind?) -> Bool {
+        !isAllAttachments && savedSearchKind != .attachmentSearch
+    }
+
     /// Search placeholder copy for each platform.
     ///
     /// Compact iPhone widths truncate the longer desktop example phrase inside

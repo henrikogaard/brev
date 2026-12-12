@@ -383,7 +383,7 @@ struct AccountsSection: View {
             HStack(spacing: BrevSpacing.md) {
                 Text(verbatim: title)
                     .id(title)
-                    .brevFont(.title)
+                    .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
                     .foregroundStyle(theme.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -403,7 +403,7 @@ struct AccountsSection: View {
             } label: {
                 Label(addAccountPresentation.title, systemImage: "plus.circle.fill")
             }
-            .foregroundStyle((addAccountPresentation.isDisabled ? theme.textSecondary : theme.accent).color)
+            .foregroundStyle((addAccountPresentation.isDisabled ? theme.textSecondary : theme.semanticAccent).color)
             .disabled(addAccountPresentation.isDisabled)
             #else
             SettingsButton(addAccountPresentation.title, systemImage: SettingsButton.addSymbol, style: .primary) {
@@ -1165,7 +1165,7 @@ private struct AccountRow: View {
         }
     }
 
-    private static let badgeDiameter: CGFloat = 44
+    private static let badgeDiameter: CGFloat = 36
 
     private func conflictBanner(title: String) -> some View {
         HStack(spacing: BrevSpacing.sm) {
@@ -1241,7 +1241,7 @@ private struct AccountRow: View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             HStack(spacing: BrevSpacing.xs) {
                 Text(AccountsSectionPresentation.title(for: account))
-                    .brevFont(.headline, desktopSize: 15)
+                    .brevFont(.headline, desktopSize: 16)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1341,10 +1341,10 @@ private struct AccountRow: View {
         } else {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 Text("Mailboxes", bundle: .module)
-                    .brevFont(.caption)
+                    .brevFont(.headline, desktopSize: 13)
                     .foregroundStyle(theme.textSecondary.color)
-
-                ForEach(mailboxes) { mailbox in
+                    .accessibilityAddTraits(.isHeader)
+                SettingsList(mailboxes) { mailbox in
                     mailboxRow(mailbox)
                 }
             }
@@ -1382,11 +1382,10 @@ private struct AccountRow: View {
 
                     Spacer(minLength: BrevSpacing.sm)
 
-                    mailboxToggle(presentation: presentation, mailbox: mailbox)
-
                     mailboxDefaultControl(presentation: presentation, mailbox: mailbox)
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(minWidth: 122, minHeight: 28, alignment: .leading)
+                    mailboxToggle(presentation: presentation, mailbox: mailbox)
                 }
             }
         }
@@ -1405,15 +1404,18 @@ private struct AccountRow: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(mailbox.displayName)
-                    .brevFont(.body)
+                Text(mailbox.displayName.isEmpty ? mailbox.email : mailbox.displayName)
+                    .brevFont(.subheadline, desktopSize: 14)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
-                Text(mailbox.email)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
                     .truncationMode(.middle)
+                if !mailbox.displayName.isEmpty, mailbox.displayName != mailbox.email {
+                    Text(mailbox.email)
+                        .brevFont(.callout, desktopSize: 13)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
         }
     }
@@ -1449,7 +1451,7 @@ private struct AccountRow: View {
             .accessibilityLabel(String(localized: "Make default mailbox \(mailbox.email)", bundle: .module))
             .shown(!presentation.isDefault)
         }
-        .brevFont(.footnote)
+        .brevFont(.footnote, desktopSize: 12)
     }
 }
 

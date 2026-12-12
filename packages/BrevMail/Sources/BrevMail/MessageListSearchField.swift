@@ -23,7 +23,7 @@ struct MailListSearchConfiguration: Equatable {
     var showsMailboxScope: Bool
     /// "From" and "Subject" field tokens, which the folder list's field scope implements.
     var offersFieldTokens: Bool
-    /// Quick filters, senders and recents. Off for the attachments pane, which has its own query.
+    /// Quick filters, senders and recents.
     var offersSuggestions: Bool
     /// Search locations the backend supports (local, automatic, server).
     var availableExecutions: [SearchExecution]
@@ -31,11 +31,16 @@ struct MailListSearchConfiguration: Equatable {
 
 extension View {
     /// Gives a mail list the system search field: scopes, tokens and local suggestions.
+    @ViewBuilder
     func mailListSearch(
         navigation: MailNavigationState,
-        configuration: MailListSearchConfiguration
+        configuration: MailListSearchConfiguration?
     ) -> some View {
-        modifier(MailListSearchModifier(navigation: navigation, configuration: configuration))
+        if let configuration {
+            modifier(MailListSearchModifier(navigation: navigation, configuration: configuration))
+        } else {
+            self
+        }
     }
 }
 
