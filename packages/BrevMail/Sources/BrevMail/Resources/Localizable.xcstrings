@@ -1,6 +1,50 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "OAuth2 sign-in is unavailable. Choose Password or App Password only if your provider supports it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth2-pålogging er ikke tilgjengelig. Velg Passord eller App-passord bare hvis leverandøren din støtter det."
+          }
+        }
+      }
+    },
+    "Add by email": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til med e-postadresse"
+          }
+        }
+      }
+    },
+    "Username": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brukernavn"
+          }
+        }
+      }
+    },
+    "Preview only. Testing and adding accounts are unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun forhåndsvisning. Du kan ikke teste tilkoblingen eller legge til kontoer."
+          }
+        }
+      }
+    },
     "Microsoft sign-in isn’t available in this build. You can set up IMAP manually if your provider allows it.": {
       "extractionState": "manual",
       "localizations": {

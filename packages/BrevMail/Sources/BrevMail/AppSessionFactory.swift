@@ -242,6 +242,13 @@ public enum AppSessionFactory {
     }
 
     #if DEBUG
+    // Demo sessions may preview settings without DNS, autoconfig or a live mail provider.
+    @MainActor
+    private static let offlineDiscovery: AppSession.IMAPAccountDiscoveryCoordinator = { emailAddress in
+        MailAccountAutodiscovery.profile(forEmailAddress: emailAddress)
+            ?? MailAccountAutodiscovery.manualFallback(forEmailAddress: emailAddress)
+    }
+
     /// Creates synthetic mail without production credentials, stores or provider coordinators.
     /// - Parameters:
     ///   - themeDefaults: Isolated defaults suite for test-only appearance settings.
@@ -276,6 +283,7 @@ public enum AppSessionFactory {
             themeDefaults: themeDefaults,
             loginCoordinator: { try await registry.login(makeMock) },
             googleOAuthIsConfigured: false,
+            imapAccountDiscoveryCoordinator: offlineDiscovery,
             demoLoginCoordinator: { try await registry.login(makeMock) },
             signOutCoordinator: { account in _ = try await registry.purge(accountID: account.id) },
             aiProviderAssignmentCleanup: { _ in },
@@ -461,17 +469,7 @@ public enum AppSessionFactory {
                 accountStore: store,
                 tokenStore: KeychainTokenStore(),
                 loginCoordinator: { try await mockRegistry.login(configuration.makeDemoBackend) },
-                imapAccountDiscoveryCoordinator: { emailAddress in
-                    // Offline discovery only: the built-in profile table
-                    // and manual fallback need no DNS/autoconfig calls, so
-                    // the demo session keeps Brev's zero-network default
-                    // while still exercising the Find-settings flow.
-                    MailAccountAutodiscovery.profile(
-                        forEmailAddress: emailAddress
-                    ) ?? MailAccountAutodiscovery.manualFallback(
-                        forEmailAddress: emailAddress
-                    )
-                },
+                imapAccountDiscoveryCoordinator: offlineDiscovery,
                 signOutCoordinator: { account in
                     _ = try await mockRegistry.purge(accountID: account.id)
                 },

@@ -318,8 +318,8 @@ struct SenderContextPanel: View {
                 Button {
                     onOpenMessage(item)
                 } label: {
-                    HStack(alignment: .top, spacing: BrevSpacing.sm) {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    HStack(spacing: BrevSpacing.sm) {
+                        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                             Text(item.subject)
                                 .brevFont(.body, desktopSize: 14)
                                 .fontWeight(item.isUnread ? .semibold : .regular)
@@ -334,13 +334,17 @@ struct SenderContextPanel: View {
                                         .frame(width: 6, height: 6)
                                         .accessibilityHidden(true)
                                 }
-                                Text(formattedDate(item.date))
+                                if item.header?.hasAttachments == true {
+                                    Image(systemName: "paperclip")
+                                        .accessibilityLabel(String(localized: "Has attachments", bundle: .module))
+                                }
+                                Text(formattedDate(item.date)).layoutPriority(1)
                                 if let folderName = item.folderName {
                                     Text(verbatim: "•")
                                     Text(folderName)
                                 }
                             }
-                            .brevFont(.callout)
+                            .brevFont(.callout, desktopSize: 13)
                             .foregroundStyle(theme.textSecondary.color)
                             .lineLimit(1)
                         }
@@ -352,7 +356,7 @@ struct SenderContextPanel: View {
                             .foregroundStyle(theme.textTertiary.color)
                             .accessibilityHidden(true)
                     }
-                    .padding(.vertical, BrevSpacing.sm)
+                    .padding(.vertical, BrevSpacing.md)
                     .padding(.horizontal, BrevSpacing.sm)
                     .background(
                         RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
@@ -372,6 +376,9 @@ struct SenderContextPanel: View {
                 }
                 .accessibilityValue(item.isUnread ? String(localized: "Unread", bundle: .module) : "")
                 .accessibilityHint(String(localized: "Opens this message.", bundle: .module))
+                if item.id != recent.last?.id {
+                    MailContextDivider()
+                }
             }
         }
     }

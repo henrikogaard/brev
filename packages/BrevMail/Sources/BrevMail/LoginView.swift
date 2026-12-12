@@ -113,8 +113,19 @@ public struct LoginView: View {
         .brevWindowTranslucency(windowRole: .mainWindow)
     }
 
+    private var offersEmailSetup: Bool {
+        if session.canUseIMAPAccountSetup { return true }
+        // A signed-out demo still has its own sample-mail action. Keep JMAP-only hosts on their native form.
+        return !session.canUseJMAPAccountSetup && session.canDiscoverIMAPSettings
+            && (onAddAccount != nil || session.canUseDemoAccount)
+    }
+
     private var offersOtherAccount: Bool {
-        session.canUseIMAPAccountSetup || session.canUseJMAPAccountSetup || session.canUseInteractiveSignIn
+        offersEmailSetup || session.canUseJMAPAccountSetup || session.canUseInteractiveSignIn
+    }
+
+    private var emailOnly: Bool {
+        offersEmailSetup && !session.canStartGoogleSignIn && !session.canStartMicrosoftSignIn
     }
 
     private var providerPicker: some View {
@@ -124,9 +135,15 @@ public struct LoginView: View {
                 Text(closePicker == nil ? "Welcome to Brev" : "Add mail account", bundle: .module)
                     .brevFont(.largeTitle)
                     .foregroundStyle(theme.textPrimary.color)
-                Text("Choose your email provider to get started.", bundle: .module)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textSecondary.color)
+                Group {
+                    if emailOnly {
+                        Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
+                    } else {
+                        Text("Choose your email provider to get started.", bundle: .module)
+                    }
+                }
+                .brevFont(.body)
+                .foregroundStyle(theme.textSecondary.color)
             }
             .multilineTextAlignment(.center)
             restoreFailureStatus
@@ -146,7 +163,10 @@ public struct LoginView: View {
                     }
                     if offersOtherAccount {
                         if session.canStartGoogleSignIn || session.canStartMicrosoftSignIn { Divider() }
-                        providerRow("Other mail account", icon: Image(systemName: "envelope")) {
+                        providerRow(
+                            emailOnly ? "Add by email" : "Other mail account",
+                            icon: Image(systemName: "envelope")
+                        ) {
                             if session.canUseJMAPAccountSetup && !session.canUseIMAPAccountSetup {
                                 isShowingJMAPSetup = true
                             } else {
@@ -169,7 +189,7 @@ public struct LoginView: View {
                 .brevFont(supportingFont)
                 .foregroundStyle(theme.textSecondary.color)
             }
-            if LoginViewPresentation.showsGoogleUnavailableNotice(
+            if session.canUseIMAPAccountSetup, LoginViewPresentation.showsGoogleUnavailableNotice(
                 googleConfigIsInvalid: session.googleOAuthConfigIsInvalid,
                 hasSignInError: session.signInError != nil
             ) {
@@ -231,11 +251,11 @@ public struct LoginView: View {
     }
 
     private func startAccountSetup() {
-        if let onAddAccount, session.canUseIMAPAccountSetup || session.canDiscoverIMAPSettings {
+        if let onAddAccount, offersEmailSetup {
             // Offline preview sessions can discover settings without a live
             // provisioning coordinator. Keep the manual form reachable there.
             onAddAccount()
-        } else if session.canUseIMAPAccountSetup {
+        } else if offersEmailSetup {
             isShowingIMAPSetup = true
         } else if session.canUseInteractiveSignIn {
             startAuthentication {

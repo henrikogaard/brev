@@ -214,7 +214,11 @@ struct MailContextColumnSnapshotTests {
                     subject: "Newest",
                     date: Self.date(day: 5),
                     folderName: "Inbox",
-                    sourceID: MailSourceID(accountID: "acct", mailboxID: "primary")
+                    sourceID: MailSourceID(accountID: "acct", mailboxID: "primary"),
+                    header: MessageHeader(
+                        id: "inbox-1", threadID: "newest", folderID: "inbox", from: header.from,
+                        subject: "Newest", snippet: "", date: Self.date(day: 5), hasAttachments: true
+                    )
                 ),
                 SenderContextRecentItem(
                     id: "archive-1",

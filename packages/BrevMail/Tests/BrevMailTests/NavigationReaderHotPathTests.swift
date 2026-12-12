@@ -30,6 +30,7 @@ final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProvid
     let capabilities: BackendCapabilities = []
     let extendedCapabilities: BackendExtendedCapabilities = [.cachedMessageHeaders]
 
+    private let scopedBody: @Sendable (String, MailSourceID) async throws -> MessageBody
     private let lock = NSLock()
     private var headersByFolderID: [Folder.ID: [MessageHeader]]
     private var mutations = CachedFolderMutationRevisions()
@@ -69,7 +70,14 @@ final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProvid
     var unboundedCallCount: Int { lock.withLock { unboundedCallCountStorage } }
     var boundedRequests: [(folderID: Folder.ID, limit: Int, since: Date?)] { lock.withLock { boundedRequestsStorage } }
 
-    init(account: BrevAccount, headersByFolderID: [Folder.ID: [MessageHeader]]) {
+    init(
+        account: BrevAccount,
+        headersByFolderID: [Folder.ID: [MessageHeader]],
+        scopedBody: @escaping @Sendable (String, MailSourceID) async throws -> MessageBody = { messageID, _ in
+            MessageBody(messageID: messageID, plainText: "Body")
+        }
+    ) {
+        self.scopedBody = scopedBody
         self.account = account
         self.headersByFolderID = headersByFolderID
     }
@@ -156,7 +164,7 @@ final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProvid
     }
 
     func body(for messageID: String, sourceID: MailSourceID) async throws -> MessageBody {
-        MessageBody(messageID: messageID, plainText: "Body")
+        try await scopedBody(messageID, sourceID)
     }
 
     func rawSource(for messageID: String, sourceID: MailSourceID) async throws -> String { "" }

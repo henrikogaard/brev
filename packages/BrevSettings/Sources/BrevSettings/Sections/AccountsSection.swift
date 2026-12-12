@@ -1114,7 +1114,7 @@ struct AccountsSection: View {
     }
 }
 
-private struct AccountRow: View {
+struct AccountRow: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsAccountSources) private var orderedSourceIDs
     #if os(iOS)
@@ -1384,7 +1384,7 @@ private struct AccountRow: View {
 
                     mailboxDefaultControl(presentation: presentation, mailbox: mailbox)
                         .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: 122, minHeight: 28, alignment: .leading)
+                        .frame(minWidth: 122, minHeight: 28, alignment: mailboxDefaultAlignment)
                     mailboxToggle(presentation: presentation, mailbox: mailbox)
                 }
             }
@@ -1434,14 +1434,26 @@ private struct AccountRow: View {
         .disabled(!presentation.canToggle)
     }
 
+    private var mailboxDefaultAlignment: Alignment {
+        #if os(macOS)
+        .trailing
+        #else
+        .leading
+        #endif
+    }
+
     private func mailboxDefaultControl(
         presentation: AccountMailboxRowPresentation,
         mailbox: Mailbox
     ) -> some View {
         // Every row lays out both and shows one, so the column is as wide as
         // the wider of the two in any language and the switches line up.
-        ZStack(alignment: .leading) {
+        ZStack(alignment: mailboxDefaultAlignment) {
             Label(String(localized: "Default mailbox", bundle: .module), systemImage: "checkmark.circle.fill")
+            #if os(macOS)
+                // Match the compact button’s text inset so both labels end the same distance from the switch.
+                .padding(.trailing, BrevSpacing.md)
+            #endif
                 .foregroundStyle(theme.textSecondary.color)
                 .shown(presentation.isDefault)
             SettingsButton(String(localized: "Make default", bundle: .module), style: .tertiary) {

@@ -940,11 +940,18 @@ public struct MessageDetailView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let quickReplyFooter {
                     quickReplyFooter
-                        .padding(.leading, readerHingeInsets.leading)
-                        .padding(.trailing, readerHingeInsets.trailing)
-                        .background {
-                            ReaderQuickReplyBottomFade()
-                        }
+                    #if os(macOS)
+                    // The bar already supplies one standard horizontal inset.
+                    .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
+                    .frame(maxWidth: readerLayout.maximumContentWidth)
+                    .padding(.horizontal, readerLayout.outerHorizontalPadding)
+                    .frame(maxWidth: .infinity)
+                    #endif
+                    .padding(.leading, readerHingeInsets.leading)
+                    .padding(.trailing, readerHingeInsets.trailing)
+                    .background {
+                        ReaderQuickReplyBottomFade()
+                    }
                 } else if let readerFooter {
                     readerFooter
                         .padding(.leading, readerHingeInsets.leading)

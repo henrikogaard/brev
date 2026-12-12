@@ -5265,7 +5265,20 @@ extension View {
     @ViewBuilder
     func brevBottomBarScrollInset() -> some View {
         #if os(iOS)
-        safeAreaInset(edge: .bottom, spacing: 0) {
+        // Stacking the system blur with our dock fade obscures an entire
+        // message in the short pane above a horizontal hinge.
+        Group {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                scrollEdgeEffectHidden(true, for: .bottom)
+            } else {
+                self
+            }
+            #else
+            self
+            #endif
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             MessageListBottomBarFade()
         }
         #else
@@ -5286,9 +5299,8 @@ private struct MessageListBottomBarFade: View {
                 LinearGradient(
                     stops: [
                         .init(color: Color.clear, location: 0.0),
-                        .init(color: theme.bgPrimary.color.opacity(0.75), location: 0.45),
-                        .init(color: theme.bgPrimary.color, location: 0.78),
-                        .init(color: theme.bgPrimary.color, location: 1.0)
+                        .init(color: theme.bgPrimary.color.opacity(0.08), location: 0.55),
+                        .init(color: theme.bgPrimary.color.opacity(0.55), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
