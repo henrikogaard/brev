@@ -1846,6 +1846,185 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(!renderedTurns2.contains("950000"))
         #expect(!renderedTurns2.contains("250000"))
         #expect(!renderedTurns2.contains("Compensation.pdf"))
+
+        // Part 3: Synchronous off-main revoke + immediate re-enable BEFORE @MainActor can drain
+        // any queued Task notification must still be caught by the synchronous lock-protected latch
+        // at the terminal guard (before defer teardown discards pending notifications).
+        let syncOffMainRunner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            attachmentConsentNotificationCenter: center
+        )
+        let syncOffMainAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-sync-offmain-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-suspended","message_id":"msg-susp-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Compensation.pdf states base salary is 950000 NOK."),
+                .completed(usage: nil),
+            ],
+        ])
+        var syncOffMainEvents: [MailboxAgentProgressEvent] = []
+        let syncOffMainOutcome = try await syncOffMainRunner.runTurn(
+            userText: "Check the attached PDF",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: "acc-suspended", sourceID: nil),
+            aiBackend: syncOffMainAI,
+            allowAttachmentReading: true,
+            onProgress: { event in
+                syncOffMainEvents.append(event)
+                if case .textDelta = event {
+                    // Run revoke + re-enable synchronously on a background thread while @MainActor
+                    // stays occupied inside `onProgress`, so the queued `@MainActor` notification
+                    // Task CANNOT execute before `runTurn` reaches its terminal guard and exits.
+                    DispatchQueue.global(qos: .userInitiated).sync {
+                        consentStore.setEnabled(false, accountID: "acc-suspended")
+                        consentStore.setEnabled(true, accountID: "acc-suspended")
+                    }
+                }
+            }
+        )
+        #expect(syncOffMainEvents.contains { event in
+            if case .resetStream(let replacement) = event {
+                return replacement.contains("Local attachment indexing was disabled")
+            }
+            return false
+        })
+        #expect(syncOffMainOutcome.assistantText.contains("Local attachment indexing was disabled"))
+        #expect(syncOffMainOutcome.citations.isEmpty)
+        #expect(!syncOffMainOutcome.assistantText.contains("950000"))
+        #expect(!syncOffMainOutcome.assistantText.contains("Compensation.pdf"))
+        let syncOffMainHistory = syncOffMainOutcome.updatedHistory.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!syncOffMainHistory.contains("950000"))
+        #expect(!syncOffMainHistory.contains("Compensation.pdf"))
+
+        // Part 4: Pre-cancelled task or pre-stream cancellation must NEVER invoke `streamTurn`
+        // (and never invoke `streamTurn` with `Task.isCancelled == true` carrying attachment text).
+        let cancelAuditAI = CancelAuditingAttachmentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-cancel-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-suspended","message_id":"msg-susp-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Should never be requested after cancellation: 950000 NOK."),
+                .completed(usage: nil),
+            ],
+        ])
+        let cancelGate = SearchPauseGate()
+        let cancelBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment],
+            consentStore: consentStore,
+            onAttachmentRead: {
+                await cancelGate.pauseOnce()
+            }
+        )
+        let cancelRuntime = MailboxToolRuntime(backendsProvider: { [cancelBackend] }, memoryStore: memoryStore)
+        let cancelRunner = MailboxAgentRunner(
+            toolRuntime: cancelRuntime,
+            memoryStore: memoryStore,
+            attachmentConsentNotificationCenter: center
+        )
+        let cancelableTurnTask = Task { @MainActor in
+            try await cancelRunner.runTurn(
+                userText: "Check the attached PDF",
+                history: [],
+                activeContext: MailboxAgentActiveContext(accountID: "acc-suspended", sourceID: nil),
+                aiBackend: cancelAuditAI,
+                allowAttachmentReading: true
+            )
+        }
+        await cancelGate.waitUntilPaused()
+        cancelableTurnTask.cancel()
+        await cancelGate.resume()
+        do {
+            _ = try await cancelableTurnTask.value
+            Issue.record("Expected CancellationError when turn task is cancelled before Round 1 streamTurn")
+        } catch is CancellationError {
+            // Expected.
+        }
+        #expect(cancelAuditAI.streamTurnCallCount == 1)
+        #expect(!cancelAuditAI.sawCancelledStreamTurnInvocation)
+
+        // Also verify an off-main revoke + re-enable while `read_attachment_text` is suspended
+        // blocks the excerpt via the synchronous latch before Round 1 transmits anything.
+        let midReadGate = SearchPauseGate()
+        let midReadBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [secretAttachment],
+            consentStore: consentStore,
+            onAttachmentRead: {
+                await midReadGate.pauseOnce()
+            }
+        )
+        let midReadRuntime = MailboxToolRuntime(backendsProvider: { [midReadBackend] }, memoryStore: memoryStore)
+        let midReadRunner = MailboxAgentRunner(
+            toolRuntime: midReadRuntime,
+            memoryStore: memoryStore,
+            attachmentConsentNotificationCenter: center
+        )
+        let midReadAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-midread-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-suspended","message_id":"msg-susp-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Done."),
+                .completed(usage: nil),
+            ],
+        ])
+        let midReadTask = Task { @MainActor in
+            try await midReadRunner.runTurn(
+                userText: "Check the attached PDF",
+                history: [],
+                activeContext: MailboxAgentActiveContext(accountID: "acc-suspended", sourceID: nil),
+                aiBackend: midReadAI,
+                allowAttachmentReading: true
+            )
+        }
+        await midReadGate.waitUntilPaused()
+        DispatchQueue.global(qos: .userInitiated).sync {
+            consentStore.setEnabled(false, accountID: "acc-suspended")
+            consentStore.setEnabled(true, accountID: "acc-suspended")
+        }
+        await midReadGate.resume()
+        let midReadOutcome = try await midReadTask.value
+        let midReadRequests = await midReadAI.recordedRequests
+        let midReadPayload = midReadRequests.flatMap(\.messages).map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!midReadPayload.contains("950000"))
+        #expect(!midReadPayload.contains("Compensation.pdf"))
+        #expect(midReadOutcome.citations.isEmpty)
     }
 }
 
@@ -2142,5 +2321,60 @@ private actor SuspendedStreamAttachmentAIBackend: AIBackend {
         let current = roundIndex
         roundIndex += 1
         return current
+    }
+}
+
+private final class CancelAuditingAttachmentAIBackend: AIBackend, @unchecked Sendable {
+    let identifier = "cancel-auditing-attachment-qa"
+    let displayName = "Cancel Auditing Attachment QA"
+    let transparencyLabel = "On this Mac"
+    let isOnDeviceZeroNetwork = true
+    let capabilities: AICapabilities = [.streaming, .toolCalling]
+
+    private let lock = NSLock()
+    private let rounds: [[AIStreamEvent]]
+    private var nextIndex = 0
+    private var callCount = 0
+    private var sawCancelled = false
+
+    init(rounds: [[AIStreamEvent]]) {
+        self.rounds = rounds
+    }
+
+    var streamTurnCallCount: Int {
+        lock.withLock { callCount }
+    }
+
+    var sawCancelledStreamTurnInvocation: Bool {
+        lock.withLock { sawCancelled }
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        AIResponse(text: "")
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
+
+    func streamTurn(_: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        let events: [AIStreamEvent] = lock.withLock {
+            callCount += 1
+            if Task.isCancelled {
+                sawCancelled = true
+            }
+            guard nextIndex < rounds.count else {
+                return [.completed(usage: nil)]
+            }
+            let current = rounds[nextIndex]
+            nextIndex += 1
+            return current
+        }
+        return AsyncThrowingStream { continuation in
+            for event in events {
+                continuation.yield(event)
+            }
+            continuation.finish()
+        }
     }
 }

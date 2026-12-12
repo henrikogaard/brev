@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-12 — Agent — Fix BrevAI direct app target linking (#441-#445) and PR #445 pre-stream/off-main revocation races (Astra 6.3 v14 findings)
+
+- Goal: Fix all 3 remaining Round-14 findings — missing direct `BrevAI` target dependency causing `BrevIOS` (`BrevApp.o`) linker failure on `BrevAI.AIProviderID` from PR `#441` onward, pre-stream cancellation/revocation check before invoking `aiBackend.streamTurn`, and synchronous lock-protected off-main revocation latching in `MailboxAgentRunner` on PR `#445` — cascade-rebase `#442`–`#445`, verify lint/tests/Tuist reproducibility/iOS & macOS builds, push updated branches, and launch Round-15 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#441` (`feat/provider-presets-oauth-memory-ui`): added direct `.package(path: "../../packages/BrevAI")` and `.package(product: "BrevAI", type: .runtime)` to both `apps/iOS/Project.swift` and `apps/macOS/Project.swift` and regenerated `apps/iOS/BrevIOS.xcodeproj/project.pbxproj` and `apps/macOS/BrevMacOS.xcodeproj/project.pbxproj` via `tuist generate --no-open`.
+  - PR `#442`–`#444`: clean linear cascade rebase over updated PR `#441` (zero conflicts; verified byte-identical `tuist generate --no-open` reproducibility on `#442` and `#445`).
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`): introduced `SyncAttachmentConsentState` (`NSLock`-backed thread-safe latch tracking revoked account IDs, read account IDs, and `activeStreamTask`) inside `AttachmentConsentTurnTracker` so off-main `AttachmentIndexConsentStore.didChangeNotification` deliveries record revocation and cancel any active stream synchronously before `setEnabled(false)` / `revokeConsent` returns — consulted at every guard even if `@MainActor` reaches terminal teardown before queued async tasks drain; added pre-invocation `Task.checkCancellation()` + revocation checks right before `aiBackend.streamTurn(turnRequest)` inside `streamTask`; added Parts 3 & 4 deterministic regression tests (`DispatchQueue.global().sync` off-main revoke-then-re-enable without MainActor yield, and `CancelAuditingAttachmentAIBackend` verifying zero cancelled `streamTurn` invocations) in `AttachmentQAAndHybridSearchTests.swift`.
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code`, `git diff --check origin/main`, zero-telemetry grep check, `BrevMail` targeted suite (81/81 tests in 7 suites), and `xcodebuild` verification for `BrevIOS` (`build-for-testing`) and `BrevMacOS` (`build`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push updated stack (`#441`–`#445`), link PRs, and launch Round-15 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Observe live attachment-consent revocation and latch invalidation during suspended streams on PR #445 (Astra 6.3 v13 finding)
 
 - Goal: Fix the single remaining Round-13 finding on PR `#445` (`feat/attachment-qa-and-semantic-search`) — observing live `AttachmentIndexConsentStore.didChangeNotification` during active attachment-enabled turns so suspended/stalled streams clear their live streaming UI placeholder immediately upon revocation and latch revocation even if indexing is re-enabled before the provider resumes — verify all gates/tests, push `#445`, and launch Round-14 review (`gpt-6.3-astra`).

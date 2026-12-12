@@ -568,7 +568,7 @@ public final class MailboxAgentRunner {
                     workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
                     tools.removeAll { $0.name == "read_attachment_text" }
                     canUseAttachmentTool = false
-                    consentTracker.attachmentReadAccountIDs.subtract(revokedAccounts)
+                    consentTracker.removeAttachmentReadAccounts(revokedAccounts)
                     consentTracker.attachmentConsentWasRevokedDuringTurn = true
                     latestAssistantText = ""
                     var revokedCitationKeys = Set<String>()
@@ -628,7 +628,7 @@ public final class MailboxAgentRunner {
                         !runtime.isAttachmentTextReadingEnabled(accountID: changedAccountID, scope: scope)
                     }
                     guard isRevoked else { return }
-                    consentTracker.latchedRevokedAccountIDs.insert(changedAccountID)
+                    consentTracker.latchRevokedAccount(changedAccountID)
                 }
                 if consentTracker.hasAnyRevokedReadAccount(toolRuntime: runtime, scope: scope) {
                     consentTracker.revokedDuringCurrentRound = true
@@ -662,7 +662,7 @@ public final class MailboxAgentRunner {
         defer {
             consentTracker.onNotification = nil
             consentTracker.onProgress = nil
-            consentTracker.activeStreamTask = nil
+            consentTracker.setActiveStreamTask(nil)
             if let consentObserver {
                 attachmentConsentNotificationCenter.removeObserver(consentObserver)
             }
@@ -695,8 +695,20 @@ public final class MailboxAgentRunner {
                 sessionAccountID: boundAccountID
             )
 
+            try Task.checkCancellation()
             let runtime = toolRuntime
             let streamTask = Task<([AIToolCall], String, Bool), Error> { @MainActor in
+                // Re-check cancellation and live/synchronous revocation immediately BEFORE invoking
+                // `aiBackend.streamTurn(turnRequest)` so a cancelled or revoked stream never
+                // transmits attachment excerpts to the provider.
+                try Task.checkCancellation()
+                if consentTracker.revokedDuringCurrentRound
+                    || consentTracker.hasAnyRevokedReadAccount(toolRuntime: runtime, scope: scope) {
+                    consentTracker.revokedDuringCurrentRound = true
+                    consentTracker.attachmentConsentWasRevokedDuringTurn = true
+                    consentTracker.onProgress?(.resetStream(revokedResponseNotice))
+                    return ([], "", true)
+                }
                 var localText = ""
                 var localCalls: [AIToolCall] = []
                 for try await event in aiBackend.streamTurn(turnRequest) {
@@ -725,14 +737,14 @@ public final class MailboxAgentRunner {
                 try Task.checkCancellation()
                 return (localCalls, localText, false)
             }
-            consentTracker.activeStreamTask = streamTask
+            consentTracker.setActiveStreamTask(streamTask)
             do {
                 let (streamCalls, streamText, abortedInStream) = try await withTaskCancellationHandler {
                     try await streamTask.value
                 } onCancel: {
                     streamTask.cancel()
                 }
-                consentTracker.activeStreamTask = nil
+                consentTracker.setActiveStreamTask(nil)
                 if abortedInStream || consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                     revalidateAttachmentConsent()
                     onProgress?(.resetStream(revokedResponseNotice))
@@ -744,7 +756,7 @@ public final class MailboxAgentRunner {
                 rawRequestedCalls = streamCalls
                 roundText = streamText
             } catch is CancellationError {
-                consentTracker.activeStreamTask = nil
+                consentTracker.setActiveStreamTask(nil)
                 if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                     revalidateAttachmentConsent()
                     onProgress?(.resetStream(revokedResponseNotice))
@@ -755,7 +767,7 @@ public final class MailboxAgentRunner {
                 }
                 throw CancellationError()
             } catch {
-                consentTracker.activeStreamTask = nil
+                consentTracker.setActiveStreamTask(nil)
                 if consentTracker.revokedDuringCurrentRound || revalidateAttachmentConsent() {
                     revalidateAttachmentConsent()
                     onProgress?(.resetStream(revokedResponseNotice))
@@ -1225,7 +1237,7 @@ public final class MailboxAgentRunner {
                     consentTracker.attachmentCitationKeysByAccountID[accountID, default: []].insert(key)
                 }
                 if !scopedExcerpts.isEmpty {
-                    consentTracker.attachmentReadAccountIDs.insert(accountID)
+                    consentTracker.markAttachmentRead(accountID: accountID)
                 }
                 let formatted = scopedExcerpts.map { item in
                     let truncationNote = item.truncated ? " [truncated]" : ""
@@ -2957,30 +2969,97 @@ public final class MailboxAgentRunner {
     }
 }
 
-/// Per-turn mutable attachment-consent revocation state isolated to `@MainActor` so live
-/// `AttachmentIndexConsentStore.didChangeNotification` deliveries and streaming tasks can latch
-/// revocation and cancel suspended streams without Swift `inout` exclusivity conflicts.
+/// Lock-protected cross-thread latch backing `AttachmentConsentTurnTracker` so an off-main
+/// `AttachmentIndexConsentStore.didChangeNotification` records revocation and cancels any active
+/// stream synchronously before `setEnabled(false)` / `revokeConsent` returns — eliminating any
+/// race with immediate re-enable or terminal teardown before `@MainActor` drains queued tasks.
+private final class SyncAttachmentConsentState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var revokedAccountIDs: Set<String> = []
+    private var readAccountIDs: Set<String> = []
+    private var activeStreamTask: Task<([AIToolCall], String, Bool), Error>?
+
+    func latchRevoked(_ accountID: String) -> Task<([AIToolCall], String, Bool), Error>? {
+        lock.withLock {
+            revokedAccountIDs.insert(accountID)
+            guard readAccountIDs.contains(accountID) else { return nil }
+            return activeStreamTask
+        }
+    }
+
+    func isLatchedRevoked(_ accountID: String) -> Bool {
+        lock.withLock {
+            revokedAccountIDs.contains(accountID)
+        }
+    }
+
+    func markAttachmentRead(_ accountID: String) {
+        lock.withLock {
+            _ = readAccountIDs.insert(accountID)
+        }
+    }
+
+    func removeAttachmentRead(_ accountIDs: Set<String>) {
+        lock.withLock {
+            readAccountIDs.subtract(accountIDs)
+        }
+    }
+
+    func setActiveStreamTask(_ task: Task<([AIToolCall], String, Bool), Error>?) {
+        lock.withLock {
+            activeStreamTask = task
+        }
+    }
+}
+
+/// Per-turn mutable attachment-consent revocation state isolated to `@MainActor` with a
+/// synchronous lock-protected latch so live `AttachmentIndexConsentStore.didChangeNotification`
+/// deliveries from any thread immediately latch revocation and cancel active streams without
+/// Swift `inout` exclusivity conflicts or async scheduling windows.
 @MainActor
 private final class AttachmentConsentTurnTracker: @unchecked Sendable {
+    private nonisolated let syncState = SyncAttachmentConsentState()
+
     var latchedRevokedAccountIDs: Set<String> = []
     var attachmentReadAccountIDs: Set<String> = []
     var attachmentCitationKeysByAccountID: [String: Set<String>] = [:]
     var attachmentConsentWasRevokedDuringTurn = false
     var revokedDuringCurrentRound = false
-    var activeStreamTask: Task<([AIToolCall], String, Bool), Error>?
+    private(set) var activeStreamTask: Task<([AIToolCall], String, Bool), Error>?
     var onProgress: (@MainActor (MailboxAgentProgressEvent) -> Void)?
     var onNotification: (@MainActor (String?, Bool?) -> Void)?
+
+    func setActiveStreamTask(_ task: Task<([AIToolCall], String, Bool), Error>?) {
+        activeStreamTask = task
+        syncState.setActiveStreamTask(task)
+    }
+
+    func markAttachmentRead(accountID: String) {
+        attachmentReadAccountIDs.insert(accountID)
+        syncState.markAttachmentRead(accountID)
+    }
+
+    func removeAttachmentReadAccounts(_ accountIDs: Set<String>) {
+        attachmentReadAccountIDs.subtract(accountIDs)
+        syncState.removeAttachmentRead(accountIDs)
+    }
+
+    func latchRevokedAccount(_ accountID: String) {
+        latchedRevokedAccountIDs.insert(accountID)
+        _ = syncState.latchRevoked(accountID)
+    }
 
     func isAccountRevoked(
         _ accountID: String,
         toolRuntime: MailboxToolRuntime,
         scope: MailboxToolCallerScope
     ) -> Bool {
-        if latchedRevokedAccountIDs.contains(accountID) {
+        if latchedRevokedAccountIDs.contains(accountID) || syncState.isLatchedRevoked(accountID) {
+            latchedRevokedAccountIDs.insert(accountID)
             return true
         }
         if !toolRuntime.isAttachmentTextReadingEnabled(accountID: accountID, scope: scope) {
-            latchedRevokedAccountIDs.insert(accountID)
+            latchRevokedAccount(accountID)
             return true
         }
         return false
@@ -2994,6 +3073,10 @@ private final class AttachmentConsentTurnTracker: @unchecked Sendable {
     }
 
     nonisolated func receiveNotification(changedAccountID: String?, wasDisabledAtPostTime: Bool?) {
+        if wasDisabledAtPostTime == true, let changedAccountID {
+            let taskToCancel = syncState.latchRevoked(changedAccountID)
+            taskToCancel?.cancel()
+        }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 self.onNotification?(changedAccountID, wasDisabledAtPostTime)
