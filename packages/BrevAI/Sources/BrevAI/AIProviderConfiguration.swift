@@ -329,12 +329,24 @@ public struct AIProviderConfiguration: Codable, Equatable, Identifiable, Sendabl
         displayName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var isHTTPEndpoint: Bool {
-        guard let scheme = endpointURL.scheme?.lowercased(),
-              ["http", "https"].contains(scheme),
-              endpointURL.host != nil
+    /// Returns `true` when `url` uses HTTPS (for any remote host) or HTTP strictly on loopback
+    /// (`localhost`, `127.0.0.1`, `::1`), enforcing the documented transport policy consistently.
+    public static func isAllowedEndpointURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              !host.isEmpty
         else { return false }
-        return true
+        if scheme == "https" {
+            return true
+        }
+        if scheme == "http" {
+            return host == "localhost" || host == "127.0.0.1" || host == "::1"
+        }
+        return false
+    }
+
+    private var isHTTPEndpoint: Bool {
+        Self.isAllowedEndpointURL(endpointURL)
     }
 }
 

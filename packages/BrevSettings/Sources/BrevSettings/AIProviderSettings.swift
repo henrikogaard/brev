@@ -15,14 +15,41 @@ import Foundation
 
 struct AIProviderSettingsDraft: Equatable, Sendable {
     var id: AIProviderID
-    var kind: AIProviderKind
+    var kind: AIProviderKind {
+        didSet {
+            guard kind != oldValue else { return }
+            invalidatePendingCredentialIfIncompatible()
+        }
+    }
+
     var displayName: String
-    var endpointURLString: String
+    var endpointURLString: String {
+        didSet {
+            guard endpointURLString != oldValue else { return }
+            invalidatePendingCredentialIfIncompatible()
+        }
+    }
+
     var modelID: String
     var isEnabled: Bool
     var isDefault: Bool
     var assignedAccountID: String?
-    var pendingAPIKey: String
+    var pendingAPIKey: String {
+        didSet {
+            if pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                pendingCredentialKind = nil
+                pendingCredentialOrigin = nil
+            } else {
+                pendingCredentialKind = kind
+                pendingCredentialOrigin = Self.normalizedOrigin(from: endpointURLString)
+            }
+        }
+    }
+
+    /// Provider kind bound to `pendingAPIKey` when entered or obtained via OAuth.
+    var pendingCredentialKind: AIProviderKind?
+    /// Normalized endpoint origin (`scheme://host:port`) bound to `pendingAPIKey`.
+    var pendingCredentialOrigin: String?
     var hasSavedAPIKey: Bool
     /// Provider kind that owns the currently saved Keychain secret (prevents cross-provider reuse).
     var savedCredentialKind: AIProviderKind?
@@ -39,6 +66,8 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         isDefault: Bool,
         assignedAccountID: String?,
         pendingAPIKey: String = "",
+        pendingCredentialKind: AIProviderKind? = nil,
+        pendingCredentialOrigin: String? = nil,
         hasSavedAPIKey: Bool = false,
         savedCredentialKind: AIProviderKind? = nil,
         savedCredentialOrigin: String? = nil
@@ -52,11 +81,45 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         self.isDefault = isDefault
         self.assignedAccountID = assignedAccountID
         self.pendingAPIKey = pendingAPIKey
+        let hasPendingKey = !pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        self.pendingCredentialKind = hasPendingKey ? (pendingCredentialKind ?? kind) : nil
+        self.pendingCredentialOrigin = hasPendingKey
+            ? (pendingCredentialOrigin ?? Self.normalizedOrigin(from: endpointURLString))
+            : nil
         self.hasSavedAPIKey = hasSavedAPIKey
         self.savedCredentialKind = hasSavedAPIKey ? (savedCredentialKind ?? kind) : nil
         self.savedCredentialOrigin = hasSavedAPIKey
             ? (savedCredentialOrigin ?? Self.normalizedOrigin(from: endpointURLString))
             : nil
+    }
+
+    /// Returns `true` only when a pending API key / OAuth token is present AND still matches the
+    /// active provider kind and normalized endpoint origin (`scheme://host:port`).
+    var canUsePendingAPIKey: Bool {
+        guard !pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard pendingCredentialKind == kind,
+              let boundOrigin = pendingCredentialOrigin,
+              let currentOrigin = Self.normalizedOrigin(from: endpointURLString)
+        else { return false }
+        return boundOrigin == currentOrigin
+    }
+
+    /// Records a newly entered API key or acquired OAuth credential bound to the current kind & origin.
+    mutating func setPendingAPIKey(_ rawKey: String) {
+        pendingAPIKey = rawKey
+    }
+
+    /// Updates `endpointURLString` and clears any pending credential bound to a different origin.
+    mutating func updateEndpointURLString(_ newValue: String) {
+        endpointURLString = newValue
+    }
+
+    private mutating func invalidatePendingCredentialIfIncompatible() {
+        if !pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !canUsePendingAPIKey {
+            pendingAPIKey = ""
+            pendingCredentialKind = nil
+            pendingCredentialOrigin = nil
+        }
     }
 
     /// Returns `true` only when a Keychain credential exists AND still matches the active provider kind
@@ -200,7 +263,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             return String(localized: "No API key required for local providers.", bundle: .module)
         }
         if kind == .chatGPTOAuth {
-            if !pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if canUsePendingAPIKey {
                 return String(localized: "ChatGPT session token ready to save in Keychain.", bundle: .module)
             }
             if canUseSavedAPIKey {
@@ -208,7 +271,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             }
             return String(localized: "Sign in with ChatGPT to connect this provider.", bundle: .module)
         }
-        if !pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if canUsePendingAPIKey {
             return String(localized: "New key will be saved in Keychain.", bundle: .module)
         }
         if canUseSavedAPIKey {
@@ -253,6 +316,8 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
         endpointURLString = newKind.defaultEndpointString
         modelID = newKind.defaultModelID
         pendingAPIKey = ""
+        pendingCredentialKind = nil
+        pendingCredentialOrigin = nil
         if kindChanged || newKind.isLocalServer || newKind.isOnDevice {
             hasSavedAPIKey = false
             savedCredentialKind = nil
@@ -261,12 +326,10 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
     }
 
     private var hasValidHTTPEndpoint: Bool {
-        guard let url = URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme),
-              url.host != nil
-        else { return false }
-        return true
+        guard let url = URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return false
+        }
+        return AIProviderConfiguration.isAllowedEndpointURL(url)
     }
 }
 
@@ -295,7 +358,8 @@ enum AIProviderSettingsPersistence {
     static func save(
         _ draft: AIProviderSettingsDraft,
         settingsStore: SettingsPersistenceStore,
-        secretStore: any AIProviderSecretStore
+        secretStore: any AIProviderSecretStore,
+        beforeMetadataCommit: (() throws -> Void)? = nil
     ) async throws -> AIProviderConfiguration {
         guard let configuration = draft.configuration else {
             throw AIProviderSettingsError.validation(draft.validationIssues)
@@ -310,14 +374,19 @@ enum AIProviderSettingsPersistence {
         } else {
             false
         }
-        let pendingKey = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPendingKey = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawPendingKey.isEmpty, !draft.canUsePendingAPIKey {
+            throw AIProviderSettingsError.credentialRequiredAfterOriginChange
+        }
+        let pendingKey = draft.canUsePendingAPIKey ? rawPendingKey : ""
         if configuration.requiresAPIKey, credentialScopeChanged, pendingKey.isEmpty {
             throw AIProviderSettingsError.credentialRequiredAfterOriginChange
         }
 
         let originalConfigurations = configurations
-        let previousSecret: String? = if configuration.requiresAPIKey, !pendingKey.isEmpty {
-            try? await secretStore.apiKey(for: configuration.id)
+        let willModifySecret = (configuration.requiresAPIKey && !pendingKey.isEmpty) || !configuration.requiresAPIKey
+        let previousSecret: String? = if willModifySecret {
+            try await secretStore.apiKey(for: configuration.id)
         } else {
             nil
         }
@@ -342,6 +411,7 @@ enum AIProviderSettingsPersistence {
             }
         }
         do {
+            try beforeMetadataCommit?()
             try settingsStore.saveAIProviderConfigurations(configurations)
             try saveAssignment(
                 for: configuration,
@@ -349,14 +419,30 @@ enum AIProviderSettingsPersistence {
                 settingsStore: settingsStore
             )
         } catch {
-            // Roll back persisted metadata & Keychain secret on partial failure.
-            try? settingsStore.saveAIProviderConfigurations(originalConfigurations)
-            if configuration.requiresAPIKey, !pendingKey.isEmpty {
-                if let previousSecret {
-                    try? await secretStore.setAPIKey(previousSecret, for: configuration.id)
-                } else {
-                    try? await secretStore.deleteAPIKey(for: configuration.id)
+            // Roll back persisted metadata & Keychain secret (for both replacement and deletion)
+            // and surface any rollback failure explicitly.
+            var rollbackFailures: [String] = []
+            do {
+                try settingsStore.saveAIProviderConfigurations(originalConfigurations)
+            } catch let rollbackError {
+                rollbackFailures.append(rollbackError.localizedDescription)
+            }
+            if willModifySecret {
+                do {
+                    if let previousSecret {
+                        try await secretStore.setAPIKey(previousSecret, for: configuration.id)
+                    } else if configuration.requiresAPIKey, !pendingKey.isEmpty {
+                        try await secretStore.deleteAPIKey(for: configuration.id)
+                    }
+                } catch let rollbackError {
+                    rollbackFailures.append(rollbackError.localizedDescription)
                 }
+            }
+            if !rollbackFailures.isEmpty {
+                throw AIProviderSettingsError.rollbackFailed(
+                    primary: error.localizedDescription,
+                    rollback: rollbackFailures.joined(separator: "; ")
+                )
             }
             throw error
         }
@@ -410,6 +496,7 @@ enum AIProviderSettingsPersistence {
 enum AIProviderSettingsError: Error, LocalizedError, Sendable {
     case validation([AIProviderConfigurationValidationIssue])
     case credentialRequiredAfterOriginChange
+    case rollbackFailed(primary: String, rollback: String)
 
     var errorDescription: String? {
         switch self {
@@ -418,6 +505,11 @@ enum AIProviderSettingsError: Error, LocalizedError, Sendable {
         case .credentialRequiredAfterOriginChange:
             return String(
                 localized: "Enter a fresh API key or sign in again after changing the provider or endpoint.",
+                bundle: .module
+            )
+        case .rollbackFailed(let primary, let rollback):
+            return String(
+                localized: "Saving provider failed (\(primary)) and restoring previous credentials also failed (\(rollback)). Review provider credentials in Settings.",
                 bundle: .module
             )
         }
@@ -453,7 +545,7 @@ enum AIProviderEditorValidation {
             guard draft.isEnabled else { return nil }
             if !ChatGPTOAuthConfiguration.fromBundle().isConfigured,
                !draft.canUseSavedAPIKey,
-               draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+               !draft.canUsePendingAPIKey {
                 return ChatGPTOAuthFlowError.missingClientID.errorDescription
             }
             return nil
