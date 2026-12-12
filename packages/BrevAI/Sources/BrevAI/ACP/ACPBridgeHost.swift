@@ -22,12 +22,15 @@ import Foundation
 /// before a single frame is processed. Zero TCP/UDP ports.
 public actor ACPBridgeHost {
     public let socketURL: URL
+    public let controlTimeoutNanoseconds: UInt64
 
     private var listenFD: Int32 = -1
     private var acceptQueue: DispatchQueue?
     private var activeClientFD: Int32 = -1
+    private var clientConsumerTask: Task<Void, Never>?
     private var nextControlID = 1
     private var pendingControlCalls: [Int: CheckedContinuation<[String: Any], Error>] = [:]
+    private var controlTimeoutTasks: [Int: Task<Void, Never>] = [:]
     private var sessionStreams: [String: AsyncStream<Data>.Continuation] = [:]
 
     /// Live bridge connection status.
@@ -36,8 +39,12 @@ public actor ACPBridgeHost {
     public private(set) var connectedBridgeHello: ACPBridgeHello?
 
     /// Creates a bridge host binding `socketURL` (defaults to the bundle-isolated App Group socket).
-    public init(socketURL: URL = ACPBridgeSocketConfiguration.defaultSocketURL()) {
+    public init(
+        socketURL: URL = ACPBridgeSocketConfiguration.defaultSocketURL(),
+        controlTimeoutNanoseconds: UInt64 = 15_000_000_000
+    ) {
         self.socketURL = socketURL
+        self.controlTimeoutNanoseconds = controlTimeoutNanoseconds
     }
 
     /// Starts binding and listening on the `0600` `AF_UNIX` bridge socket.
@@ -238,7 +245,22 @@ public actor ACPBridgeHost {
         activeClientFD = fd
         isBridgeConnected = true
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        var capturedContinuation: AsyncStream<Data>.Continuation?
+        let frameStream = AsyncStream<Data> { continuation in
+            capturedContinuation = continuation
+        }
+        guard let frameContinuation = capturedContinuation else { return }
+
+        // Drain every parsed frame strictly FIFO in a single actor consumer before running disconnect teardown.
+        clientConsumerTask = Task { [weak self] in
+            for await lineData in frameStream {
+                guard let self else { break }
+                await handleBridgeFrame(lineData)
+            }
+            await self?.handleClientDisconnected(fd: fd)
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
             var buffer = Data()
             var chunk = [UInt8](repeating: 0, count: 4096)
             while true {
@@ -249,18 +271,10 @@ public actor ACPBridgeHost {
                     let lineData = buffer.subdata(in: 0 ..< newlineIndex)
                     buffer.removeSubrange(0 ... newlineIndex)
                     guard !lineData.isEmpty else { continue }
-                    if let self {
-                        Task {
-                            await self.handleBridgeFrame(lineData)
-                        }
-                    }
+                    frameContinuation.yield(lineData)
                 }
             }
-            if let self {
-                Task {
-                    await self.handleClientDisconnected(fd: fd)
-                }
-            }
+            frameContinuation.finish()
         }
     }
 
@@ -270,6 +284,8 @@ public actor ACPBridgeHost {
     }
 
     private func disconnectCurrentBridge() {
+        clientConsumerTask?.cancel()
+        clientConsumerTask = nil
         if activeClientFD >= 0 {
             let fd = activeClientFD
             activeClientFD = -1
@@ -278,6 +294,11 @@ public actor ACPBridgeHost {
         }
         isBridgeConnected = false
         connectedBridgeHello = nil
+
+        for (_, timeoutTask) in controlTimeoutTasks {
+            timeoutTask.cancel()
+        }
+        controlTimeoutTasks.removeAll()
 
         let pending = pendingControlCalls
         pendingControlCalls.removeAll()
@@ -291,7 +312,14 @@ public actor ACPBridgeHost {
         }
     }
 
+    private func failPendingControl(id: Int, error: Error) {
+        controlTimeoutTasks.removeValue(forKey: id)?.cancel()
+        guard let continuation = pendingControlCalls.removeValue(forKey: id) else { return }
+        continuation.resume(throwing: error)
+    }
+
     private func sendControlRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
+        try Task.checkCancellation()
         guard activeClientFD >= 0 else {
             throw ACPError.bridgeNotConnected
         }
@@ -303,13 +331,32 @@ public actor ACPBridgeHost {
             "method": method,
             "params": params,
         ]
-        return try await withCheckedThrowingContinuation { continuation in
-            pendingControlCalls[id] = continuation
-            do {
-                try writeFrame(frame)
-            } catch {
-                pendingControlCalls.removeValue(forKey: id)
-                continuation.resume(throwing: error)
+        let timeoutNanos = controlTimeoutNanoseconds
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pendingControlCalls[id] = continuation
+                if timeoutNanos > 0 {
+                    controlTimeoutTasks[id] = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: timeoutNanos)
+                        guard !Task.isCancelled else { return }
+                        await self?.failPendingControl(
+                            id: id,
+                            error: ACPError.remoteError(
+                                code: -32008,
+                                message: "Bridge control request '\(method)' timed out"
+                            )
+                        )
+                    }
+                }
+                do {
+                    try writeFrame(frame)
+                } catch {
+                    failPendingControl(id: id, error: error)
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.failPendingControl(id: id, error: CancellationError())
             }
         }
     }
@@ -340,6 +387,7 @@ public actor ACPBridgeHost {
         }
 
         if object["method"] == nil, let id = object["id"] as? Int {
+            controlTimeoutTasks.removeValue(forKey: id)?.cancel()
             guard let continuation = pendingControlCalls.removeValue(forKey: id) else { return }
             if let errorObj = object["error"] as? [String: Any] {
                 let code = (errorObj["code"] as? Int) ?? -32000
