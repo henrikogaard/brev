@@ -181,6 +181,20 @@ protocol SyncStoreProtocol: Sendable {
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String]
 
+    /// Locally indexed attachment texts for one cached message (cache-only; zero network).
+    func indexedAttachmentTexts(
+        accountID: String,
+        messageID: MessageHeader.ID
+    ) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs`.
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
+
     // MARK: Search
 
     func searchHeaders(
@@ -790,6 +804,64 @@ actor InMemorySyncStore: SyncStoreProtocol {
             }
         }
         return result
+    }
+
+    func indexedAttachmentTexts(
+        accountID: String,
+        messageID: MessageHeader.ID
+    ) async -> [LocalIndexedAttachmentText] {
+        let key = "\(accountID)|\(messageID)"
+        guard let rows = attachmentTexts[key], !rows.isEmpty else { return [] }
+        return rows
+            .sorted { lhs, rhs in
+                let cmp = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return lhs.attachmentID < rhs.attachmentID
+            }
+            .map { row in
+                LocalIndexedAttachmentText(
+                    messageID: messageID,
+                    folderID: row.folderID,
+                    attachmentID: row.attachmentID,
+                    filename: row.name,
+                    text: row.text
+                )
+            }
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let terms = Self.searchTerms(for: trimmed)
+        guard !terms.isEmpty, limit > 0 else { return [] }
+        let prefix = "\(accountID)|"
+        var matches: [LocalIndexedAttachmentText] = []
+        for (key, rows) in attachmentTexts where key.hasPrefix(prefix) {
+            let messageID = String(key.dropFirst(prefix.count))
+            for row in rows where !excludedFolderIDs.contains(row.folderID) {
+                guard Self.attachmentRowMatches(name: row.name, text: row.text, terms: terms) else { continue }
+                matches.append(
+                    LocalIndexedAttachmentText(
+                        messageID: messageID,
+                        folderID: row.folderID,
+                        attachmentID: row.attachmentID,
+                        filename: row.name,
+                        text: row.text
+                    )
+                )
+            }
+        }
+        matches.sort { lhs, rhs in
+            let cmp = lhs.filename.localizedCaseInsensitiveCompare(rhs.filename)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            if lhs.messageID != rhs.messageID { return lhs.messageID < rhs.messageID }
+            return lhs.attachmentID < rhs.attachmentID
+        }
+        return Array(matches.prefix(min(limit, 25)))
     }
 
     /// Evaluates each search term against attachment `name` and `text` as separate

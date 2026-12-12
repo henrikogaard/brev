@@ -1,5 +1,24 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 8 (cache-only Attachment Q&A & offline hybrid semantic search)
+
+- Goal: Enable cache-only Attachment Q&A over locally indexed PDFs/documents with filename citations and OTP redaction, plus offline on-device hybrid lexical+semantic search using Reciprocal Rank Fusion (Slice 8 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #444 `feat/smart-mailbox-workflows`).
+- Changed:
+  - `BrevBackend` & `BrevGmail`: extended `LocalAttachmentTextIndexing` and `MailLocalSearchIndex` (plus `DeferredLocalSearchIndex`, `IMAPSMTPBackend`, `GmailAPIBackend`) with cache-only `LocalIndexedAttachmentText`, `indexedAttachmentTexts(for:)`, and `searchIndexedAttachments(query:excludedFolderIDs:limit:)`.
+  - `BrevSyncEngine`: implemented `indexedAttachmentTexts` and `searchIndexedAttachments` in `SQLiteSyncStore` (reading strictly from `attachment_search`), `InMemorySyncStore`, and `BrevSyncEngine`, plus `AttachmentTextReadTests.swift`.
+  - `BrevAI`: added offline, zero-network `LocalSemanticSearchIndex` (locally available Apple `NaturalLanguage` sentence embeddings calibrated above the background noise floor + bilingual English/Norwegian concept & stem vectors, optional Codable snapshot codec) and `LocalHybridSearchRanker` (Reciprocal Rank Fusion `k = 60`), plus `LocalSemanticSearchIndexTests.swift`.
+  - `BrevMail`: wired `MailboxToolRuntime.readAttachmentText(...)` (Trash/Spam excluded, OTP-redacted, 16 KiB UTF-8 cap, filename citations), offline hybrid RRF recall inside `MailboxToolRuntime.searchMessages(...)`, `read_attachment_text` in `MailboxAgentRunner` (`<<<UNTRUSTED_EMAIL_CONTENT>>>`) and macOS `LocalMCPBroker` (audit-logged, consent-checked), plus `AttachmentQAAndHybridSearchTests.swift`.
+  - Docs: updated `docs/design/ai-and-agents.md`, `docs/design/search-and-inbox.md`, `CHANGELOG.md`, and `WORKLOG.md` (zero new external network calls; `PRIVACY.md` and `docs/design/privacy-and-security.md` unchanged).
+- Verification:
+  - `swift test --package-path packages/BrevAI` (114/114 tests in 18 suites passed).
+  - `swift test --package-path packages/BrevSyncEngine --filter "AttachmentTextReadTests|AttachmentSearchIndexTests"` (13/13 tests in 2 suites passed).
+  - `swift test --package-path packages/BrevBackend --filter "AttachmentIndexingTests"` (20/20 tests in 3 suites passed).
+  - `swift build --package-path packages/BrevGmail` passed.
+  - `swift test --package-path packages/BrevMail --filter "AttachmentQAAndHybridSearchTests|LocalMCPServerTests|MailboxToolRuntimeTests|MailboxAgentRunnerTests|SmartMailboxWorkflowsTests"` (29/29 tests in 5 suites passed).
+  - `swift test --package-path packages/BrevCalendar --filter "CalendarConflictAnalyzerTests"` (5/5 tests passed).
+  - `swiftformat --lint`, full-repo `swiftlint --strict --quiet`, `scripts/test-swiftlint-coverage.sh`, `scripts/test-developer-id-release-config.sh`, and privacy/telemetry grep checks passed (`rg` not installed locally; full `scripts/privacy-audit.sh` and Tuist app builds run in CI).
+- Next: open PR 8 targeting `feat/smart-mailbox-workflows` and present the complete 8-PR stack summary to Henrik.
+
 ## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 7 (voice-matched compose, meeting prep, commitments, invoice radar, rule/smart-view proposals, calendar-aware summaries)
 
 - Goal: Deliver high-value, cache-only, zero-network smart mailbox and calendar workflows integrated with `AgentMemoryStore`, `MailboxToolRuntime`, `MailboxAgentRunner`, Compose AI, and Thread AI summaries (Slice 7 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #443 `feat/acp-cli-discovery-and-login`).

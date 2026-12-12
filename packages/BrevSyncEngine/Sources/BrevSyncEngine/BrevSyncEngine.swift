@@ -574,6 +574,27 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         await store.attachmentMatchNames(query, accountID: account.id, messageIDs: messageIDs)
     }
 
+    public func indexedAttachmentTexts(
+        accountID: String,
+        messageID: MessageHeader.ID
+    ) async -> [LocalIndexedAttachmentText] {
+        await store.indexedAttachmentTexts(accountID: accountID, messageID: messageID)
+    }
+
+    public func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await store.searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            limit: limit
+        )
+    }
+
     // MARK: SyncEngineProtocol — invalidation
 
     public func invalidate(
