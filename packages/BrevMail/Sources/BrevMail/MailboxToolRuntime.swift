@@ -131,6 +131,8 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
 public struct MailboxToolSearchFilter: Equatable, Sendable {
     public var query: String
     public var from: String?
+    /// When set, requires an exact normalized `header.from.email` match (used for sender-scoped chats).
+    public var exactFromEmail: String?
     public var to: String?
     public var subject: String?
     public var folderID: String?
@@ -145,6 +147,7 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
     public init(
         query: String = "",
         from: String? = nil,
+        exactFromEmail: String? = nil,
         to: String? = nil,
         subject: String? = nil,
         folderID: String? = nil,
@@ -157,6 +160,7 @@ public struct MailboxToolSearchFilter: Equatable, Sendable {
     ) {
         self.query = query
         self.from = from
+        self.exactFromEmail = exactFromEmail
         self.to = to
         self.subject = subject
         self.folderID = folderID
@@ -209,6 +213,8 @@ public struct MailboxToolMessageSummary: Identifiable, Equatable, Sendable {
     public let threadID: String
     public let folderID: String
     public let from: String
+    /// Normalized complete sender email address for exact scope enforcement.
+    public let fromEmail: String
     public let to: [String]
     public let subject: String
     public let snippet: String
@@ -216,6 +222,35 @@ public struct MailboxToolMessageSummary: Identifiable, Equatable, Sendable {
     public let isRead: Bool
     public let isFlagged: Bool
     public let hasAttachments: Bool
+
+    /// Creates a redacted message header summary.
+    public init(
+        id: String,
+        threadID: String,
+        folderID: String,
+        from: String,
+        fromEmail: String = "",
+        to: [String],
+        subject: String,
+        snippet: String,
+        date: Date,
+        isRead: Bool,
+        isFlagged: Bool,
+        hasAttachments: Bool
+    ) {
+        self.id = id
+        self.threadID = threadID
+        self.folderID = folderID
+        self.from = from
+        self.fromEmail = fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.to = to
+        self.subject = subject
+        self.snippet = snippet
+        self.date = date
+        self.isRead = isRead
+        self.isFlagged = isFlagged
+        self.hasAttachments = hasAttachments
+    }
 }
 
 /// Bounded result set returned by `searchMessages`.
@@ -237,6 +272,8 @@ public struct MailboxToolMessageDetail: Identifiable, Equatable, Sendable {
     public let threadID: String
     public let folderID: String
     public let from: String
+    /// Normalized complete sender email address for exact scope enforcement.
+    public let fromEmail: String
     public let to: [String]
     public let cc: [String]
     public let subject: String
@@ -244,6 +281,35 @@ public struct MailboxToolMessageDetail: Identifiable, Equatable, Sendable {
     public let bodyText: String
     public let isBodyTruncated: Bool
     public let attachments: [MailboxToolAttachmentSummary]
+
+    /// Creates a redacted, bounded message detail.
+    public init(
+        id: String,
+        threadID: String,
+        folderID: String,
+        from: String,
+        fromEmail: String = "",
+        to: [String],
+        cc: [String],
+        subject: String,
+        date: Date,
+        bodyText: String,
+        isBodyTruncated: Bool,
+        attachments: [MailboxToolAttachmentSummary]
+    ) {
+        self.id = id
+        self.threadID = threadID
+        self.folderID = folderID
+        self.from = from
+        self.fromEmail = fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.to = to
+        self.cc = cc
+        self.subject = subject
+        self.date = date
+        self.bodyText = bodyText
+        self.isBodyTruncated = isBodyTruncated
+        self.attachments = attachments
+    }
 }
 
 /// Chronological cached conversation returned by `readThread`.
@@ -543,7 +609,7 @@ public final class MailboxToolRuntime {
         let query = SearchQuery(
             text: filter.query.trimmingCharacters(in: .whitespacesAndNewlines),
             folderID: targetFolderID,
-            from: Self.nonEmptyTrimmed(filter.from),
+            from: Self.nonEmptyTrimmed(filter.exactFromEmail) ?? Self.nonEmptyTrimmed(filter.from),
             to: Self.nonEmptyTrimmed(filter.to),
             dateRange: dateRange,
             hasAttachments: filter.hasAttachments,
@@ -1052,6 +1118,19 @@ public final class MailboxToolRuntime {
                         "Permanent deletion is only guaranteed for messages already in Trash. Move messages to Trash first."
                     )
                 }
+                // Revalidate current cached Trash membership immediately before deletion so a message
+                // restored out of Trash after planning is never silently trashed by `backend.delete`.
+                let liveTrashHeaders = try await backend.search(SearchQuery(
+                    text: "",
+                    folderID: trashFolder.id,
+                    execution: .cacheOnly
+                ))
+                let liveTrashIDs = Set(liveTrashHeaders.map(\.id))
+                guard ids.allSatisfy({ liveTrashIDs.contains($0) }) else {
+                    throw MailboxToolError.invalidArgument(
+                        "One or more planned messages are no longer in Trash. Preview a fresh deletion plan before confirming."
+                    )
+                }
                 try await backend.delete(messageIDs: ids)
                 affectedCount = ids.count
             }
@@ -1267,6 +1346,31 @@ public final class MailboxToolRuntime {
         return (summary, entries)
     }
 
+    /// Saves a persistent memory fact and returns a receipt distinguishing inserts from updates for lossless Undo.
+    @discardableResult
+    public func rememberFactWithReceipt(
+        _ fact: String,
+        category: AgentMemoryCategory,
+        provenance: AgentMemoryProvenance = .userExplicit,
+        readUntrustedContentInTurn: Bool = false,
+        userExplicitlyApproved: Bool = false,
+        expiresAt: Date? = nil,
+        isPinned: Bool = false,
+        scope: MailboxToolCallerScope
+    ) async throws -> AgentMemoryMutationReceipt {
+        try requireBuiltInScope(scope, toolName: "remember_fact")
+        return try await memoryStore.rememberWithReceipt(
+            fact,
+            category: category,
+            provenance: provenance,
+            readUntrustedContentInTurn: readUntrustedContentInTurn,
+            userExplicitlyApproved: userExplicitlyApproved,
+            expiresAt: expiresAt,
+            isPinned: isPinned,
+            now: now()
+        )
+    }
+
     /// Saves a persistent memory fact (built-in assistant only; enforces secret & prompt-injection guards).
     @discardableResult
     public func rememberFact(
@@ -1279,8 +1383,7 @@ public final class MailboxToolRuntime {
         isPinned: Bool = false,
         scope: MailboxToolCallerScope
     ) async throws -> AgentMemoryEntry {
-        try requireBuiltInScope(scope, toolName: "remember_fact")
-        return try await memoryStore.remember(
+        try await rememberFactWithReceipt(
             fact,
             category: category,
             provenance: provenance,
@@ -1288,8 +1391,8 @@ public final class MailboxToolRuntime {
             userExplicitlyApproved: userExplicitlyApproved,
             expiresAt: expiresAt,
             isPinned: isPinned,
-            now: now()
-        )
+            scope: scope
+        ).entry
     }
 
     /// Removes memory entries matching an `id` or text `query` (built-in assistant only).
@@ -1568,6 +1671,10 @@ public final class MailboxToolRuntime {
         filter: MailboxToolSearchFilter,
         dateRange: ClosedRange<Date>?
     ) -> Bool {
+        if let exactFrom = nonEmptyTrimmed(filter.exactFromEmail)?.lowercased() {
+            let normalizedSender = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if normalizedSender != exactFrom { return false }
+        }
         if let from = nonEmptyTrimmed(filter.from)?.lowercased() {
             let match = header.from.email.lowercased().contains(from)
                 || (header.from.name?.lowercased().contains(from) == true)
@@ -1604,6 +1711,7 @@ public final class MailboxToolRuntime {
             threadID: header.threadID,
             folderID: header.folderID,
             from: formatCorrespondent(header.from),
+            fromEmail: header.from.email,
             to: header.to.map(formatCorrespondent),
             subject: redactSignInCodes(header.subject),
             snippet: redactSignInCodes(header.snippet),
@@ -1634,6 +1742,7 @@ public final class MailboxToolRuntime {
             threadID: header.threadID,
             folderID: header.folderID,
             from: formatCorrespondent(header.from),
+            fromEmail: header.from.email,
             to: header.to.map(formatCorrespondent),
             cc: header.cc.map(formatCorrespondent),
             subject: redactSignInCodes(header.subject),
