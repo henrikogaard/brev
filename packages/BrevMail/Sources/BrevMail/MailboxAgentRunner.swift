@@ -682,17 +682,24 @@ public final class MailboxAgentRunner {
                     ))
                 } else {
                     let duration = args["duration_minutes"] as? Int ?? 30
-                    let slots = try await toolRuntime.findFreeSlots(
+                    let report = try await toolRuntime.analyzeFreeSlots(
                         start: start,
                         end: end,
                         durationMinutes: duration,
                         scope: scope
                     )
-                    let text = slots.map { "\(Self.isoString($0.start)) – \(Self.isoString($0.end))" }.joined(separator: "\n")
+                    let content: String
+                    if !report.isComplete {
+                        content = "Cannot suggest reliable open slots because \(report.incompleteSeries.count) recurring calendar series could not be fully projected in this window."
+                    } else {
+                        let text = report.slots.map { "\(Self.isoString($0.start)) – \(Self.isoString($0.end))" }
+                            .joined(separator: "\n")
+                        content = text.isEmpty ? "No open slots found." : text
+                    }
                     return .toolResult(AIToolResult(
                         toolCallID: call.id,
                         name: call.name,
-                        content: text.isEmpty ? "No open slots found." : text
+                        content: content
                     ))
                 }
 
