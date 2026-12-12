@@ -165,6 +165,11 @@ jobs:
             # gate. Run that suite in a fresh process after the main suite so
             # concurrent AppSession demo tests cannot leak global state into it.
             test_args+=(--skip 'BrevMailTests\.ContactsAccessPolicyTests')
+            # These tests need the main actor to service a hosted Find window
+            # and a mailbox callback before their safety deadlines. Keep the
+            # full parallel suite from starving those callbacks.
+            main_actor_suites='BrevMailTests\.(MessageBodyStyleTests|MailConcurrentWorkTests)'
+            test_args+=(--skip "$main_actor_suites")
           fi
           if [[ '${{ matrix.package }}' == 'BrevMail' ]] &&
               (( $(sw_vers -productVersion | cut -d. -f1) < 26 )); then
@@ -189,6 +194,8 @@ jobs:
           swift test "${test_args[@]}" \
             || (echo "::error::tests failed for ${{ matrix.package }}"; exit 1)
           if [[ '${{ matrix.package }}' == 'BrevMail' ]]; then
+            swift test --package-path packages/BrevMail --skip-build --no-parallel --filter "$main_actor_suites" \
+              || (echo "::error::tests failed for BrevMail main actor suites"; exit 1)
             swift test --package-path packages/BrevMail --filter ContactsAccessPolicyTests \
               || (echo "::error::tests failed for BrevMail/ContactsAccessPolicyTests"; exit 1)
             swift test -c release --package-path packages/BrevMail \

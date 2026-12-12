@@ -11,7 +11,7 @@ Brev uses **living design documents** instead of append-only ADRs. Each subsyste
 | [architecture.md](architecture.md) | Package graph, `MailBackend` domain boundary, capability-driven UI, Realm isolation, extension and plugin seams |
 | [privacy-and-security.md](privacy-and-security.md) | Zero telemetry, external network-calls ledger, at-rest encryption, Keychain rules, S/MIME, sign-in code trust, demo isolation |
 | [mail-sync-and-storage.md](mail-sync-and-storage.md) | IMAP/SMTP sync engine, SQLite header/page store, offline mutation queue, cache-first restore, threading, durable local folders, backup/restore, legacy quarantine |
-| [providers.md](providers.md) | Gmail API, Google native OAuth, IMAP/SMTP + OAuth, plus future specs for Microsoft Graph, JMAP, and ManageSieve |
+| [providers.md](providers.md) | Gmail API, Microsoft Graph, IMAP/SMTP, OAuth, JMAP, and ManageSieve |
 | [search-and-inbox.md](search-and-inbox.md) | Conversation view, People/Updates classification & sender bundling, plain-language/chip/folder/PDF search, background & attachment indexing |
 | [compose-and-drafts.md](compose-and-drafts.md) | Rich HTML compose, lossless draft reopening & quote preservation, crash recovery, iOS share extension handoff |
 | [ai-and-agents.md](ai-and-agents.md) | On-device AI (Apple Intelligence & local models), BYOK/cloud AI providers, Writer/Summaries/Assistant, supervised actions, local MCP server (`brev-mcp`) |

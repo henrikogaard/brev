@@ -9903,6 +9903,21 @@ buttons, and package-aware localization.
 - Follow-up on #433. Reproduced missing rows and a premature end of history in a second window when another had paged farther through a sparse label. Retain each continuation’s message IDs for the session, reread their current membership and clear the entries when the session or snapshot changes. The new regression failed on `67722d58` and all 252 Gmail tests passed with the correction. Strict lint and formatting passed again.
 - Strict lint, format, privacy audit, iOS snapshot inventory and whitespace checks passed. Updated architecture, provider, sync and inbox notes. Existing Gmail endpoints and consent apply. No live accounts, device runs or end-to-end latency measurements. Review before the dependent reader and compose changes.
 
+## 2026-12-12 — Codex — Microsoft 365 sign-in in macOS Nightly
+
+- The installed December 11 Nightly had an empty Microsoft client ID. Pass the existing repository setting to the archive step and check both release workflows and both archive dry runs.
+- Recognize the Exchange Online IMAP and SMTP host pair for work domains. Remove obsolete Exchange roadmap guidance, explain an unconfigured build in English and Bokmål, and align the setup and provider docs. No change to OAuth scopes, endpoints or storage.
+- Reproduced the missing workflow setting, stale guidance and missing work-domain action before the fix. Afterward, release configuration, actionlint, Bash syntax, ShellCheck at warning level, lint, format (zero changes), string catalog and diff checks passed.
+- On macmini-devbox with Xcode 27.2, 53 tests passed across setup presentation, OAuth login flow and login snapshots. This includes a temporary hosted render test of the shared reauthentication sheet with a synthetic Microsoft 365 MX record, with and without a client ID. Inspected both renders and ran the two existing manual setup snapshots.
+- No live mailbox login, signed archive or publication. Verify the next signed Nightly with an authorized Microsoft account. Organization consent policies may still require approval.
+
+## 2026-12-12 — Codex — PR #437 CI follow-up
+
+- Build job 150646332559 on a84215aa missed the hosted reader Find and concurrent mailbox publication deadlines during a parallel 3,020-test run. Run the two main-actor-sensitive suites serially in their own SwiftPM invocation against the same Debug build. Keep all assertions, safety deadlines, snapshot exclusions and Release checks intact.
+- Verified on macmini-devbox with Xcode 27.2. All 19 tests in the isolated suites passed, including both Find inputs and the mailbox barrier. Comparing the discovered test names against the old and new macOS 15 filters gave the same 3,020 eligible tests split into 3,001 and 19, with no overlap. Actionlint and diff checks passed.
+- CI-only follow-up. No app code changed. The full hosted run on the new head gates merge.
+- Kept the December 12 notes together away from the conflicting insertion points after #435 landed. Verified both sets of notes in the proposed merge tree.
+
 ## 2026-12-12 — Agent — Reader and compose continuity after #433
 
 - Added one automatic recovery attempt for the active WebKit document, a local text fallback with Retry, and early text display for slow remote images. Updated typography and loading layout, Focus Reading dismissal, Reduce Motion and contrast. Long quote segmentation and run formatting are cancellable. Platform font lookup stays on the main actor in short batches.

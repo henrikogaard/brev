@@ -1802,34 +1802,6 @@
         }
       }
     },
-    "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En Microsoft OAuth-klient-ID må til før Brev kan åpne Microsoft 365-innlogging."
-          }
-        }
-      }
-    },
-    "A Microsoft OAuth client ID is needed before Brev can open Microsoft IMAP/SMTP sign-in. If your Microsoft 365 tenant has IMAP disabled, wait for future native Exchange support.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En Microsoft OAuth-klient-ID må til før Brev kan åpne Microsoft IMAP/SMTP-innlogging. Hvis Microsoft 365-tenanten din har IMAP deaktivert, må du vente på fremtidig Exchange-støtte."
-          }
-        }
-      }
-    },
     "A file with this name exists": {
       "extractionState": "manual",
       "localizations": {
@@ -3495,13 +3467,13 @@
         }
       }
     },
-    "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox. Tenants that disable IMAP will need future native Exchange support.": {
+    "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev åpner Microsoft-innlogging og ber om IMAP/SMTP-tilgang for denne postkassen. Tenanter med IMAP deaktivert må vente på fremtidig Exchange-støtte."
+            "value": "Brev åpner Microsoft-innlogging og ber om IMAP/SMTP-tilgang for denne postkassen."
           }
         }
       }
@@ -3546,17 +3518,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev bruker dette endepunktet bare når du velger å synkronisere regler fra Innstillinger. Det sender konto­legitimasjonen din og det genererte Sieve-skriptet til den konfigurerte e-post­leverandøren."
-          }
-        }
-      }
-    },
-    "Brev's current Microsoft sign-in uses IMAP and SMTP. Where IMAP is disabled for a Microsoft 365 tenant, this mailbox will need future native Exchange support through Microsoft Graph, with EWS compatibility evaluated for on-prem or hybrid accounts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brevs nåværende Microsoft-innlogging bruker IMAP og SMTP. Der IMAP er deaktivert for en Microsoft 365-tenant, trenger denne postkassen fremtidig Exchange-støtte via Microsoft Graph, med EWS-kompatibilitet vurdert for on-prem- eller hybridkontoer."
           }
         }
       }
@@ -10435,17 +10396,6 @@
         }
       }
     },
-    "Native Exchange support is planned": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Innebygd Exchange-støtte er planlagt"
-          }
-        }
-      }
-    },
     "Native Microsoft 365 (Graph) available": {
       "extractionState": "manual",
       "localizations": {
@@ -16399,6 +16349,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dette vedlegget er ikke en støttet Google Disk-lenke."
+          }
+        }
+      }
+    },
+    "This build is missing the Microsoft OAuth client ID. Use a build with Microsoft sign-in configured.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen mangler klient-ID for Microsoft OAuth. Bruk en versjon der Microsoft-innlogging er konfigurert."
           }
         }
       }
