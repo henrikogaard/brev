@@ -225,7 +225,7 @@ enum BrevAgentBridgeCLI {
             }
 
             let writerLock = NSLock()
-            let sendFrame: ([String: Any]) -> Void = { frame in
+            let sendFrame: @Sendable ([String: Any]) -> Void = { frame in
                 guard var data = try? JSONSerialization.data(withJSONObject: frame) else { return }
                 data.append(0x0A)
                 writerLock.lock()
@@ -263,16 +263,51 @@ enum BrevAgentBridgeCLI {
         }
     }
 
+    private enum JSONRPCID: Sendable {
+        case int(Int)
+        case string(String)
+
+        init?(raw: Any?) {
+            if let value = raw as? Int {
+                self = .int(value)
+            } else if let value = raw as? String {
+                self = .string(value)
+            } else {
+                return nil
+            }
+        }
+
+        var jsonValue: Any {
+            switch self {
+            case .int(let value): value
+            case .string(let value): value
+            }
+        }
+    }
+
+    private final class LockedDataBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage = Data()
+
+        func set(_ data: Data) {
+            lock.withLock { storage = data }
+        }
+
+        func get() -> Data {
+            lock.withLock { storage }
+        }
+    }
+
     private static func handleFrame(
         _ lineData: Data,
         sessionManager: BridgeSessionManager,
-        sendFrame: @escaping ([String: Any]) -> Void
+        sendFrame: @escaping @Sendable ([String: Any]) -> Void
     ) {
         guard let object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
               let method = object["method"] as? String
         else { return }
         let params = (object["params"] as? [String: Any]) ?? [:]
-        let requestID = object["id"]
+        let requestID = JSONRPCID(raw: object["id"])
 
         switch method {
         case "bridge/detect_agents":
@@ -280,7 +315,7 @@ enum BrevAgentBridgeCLI {
             if let requestID {
                 sendFrame([
                     "jsonrpc": "2.0",
-                    "id": requestID,
+                    "id": requestID.jsonValue,
                     "result": ["agents": agents],
                 ])
             }
@@ -289,7 +324,7 @@ enum BrevAgentBridgeCLI {
                   let command = params["command"] as? String
             else {
                 if let requestID {
-                    sendFrame(errorFrame(id: requestID, code: -32602, message: "Missing sessionID or command"))
+                    sendFrame(errorFrame(id: requestID.jsonValue, code: -32602, message: "Missing sessionID or command"))
                 }
                 return
             }
@@ -322,13 +357,13 @@ enum BrevAgentBridgeCLI {
                 if let requestID {
                     sendFrame([
                         "jsonrpc": "2.0",
-                        "id": requestID,
+                        "id": requestID.jsonValue,
                         "result": ["sessionID": sessionID, "cwd": scratchCWD],
                     ])
                 }
             } catch {
                 if let requestID {
-                    sendFrame(errorFrame(id: requestID, code: -32000, message: error.localizedDescription))
+                    sendFrame(errorFrame(id: requestID.jsonValue, code: -32000, message: error.localizedDescription))
                 }
             }
         case "bridge/stop_agent":
@@ -336,7 +371,7 @@ enum BrevAgentBridgeCLI {
                 sessionManager.stop(sessionID: sessionID)
             }
             if let requestID {
-                sendFrame(["jsonrpc": "2.0", "id": requestID, "result": ["stopped": true]])
+                sendFrame(["jsonrpc": "2.0", "id": requestID.jsonValue, "result": ["stopped": true]])
             }
         case "acp/send":
             if let sessionID = params["sessionID"] as? String,
@@ -348,7 +383,7 @@ enum BrevAgentBridgeCLI {
                   let prompt = params["prompt"] as? String
             else {
                 if let requestID {
-                    sendFrame(errorFrame(id: requestID, code: -32602, message: "Missing modelPath or prompt"))
+                    sendFrame(errorFrame(id: requestID.jsonValue, code: -32602, message: "Missing modelPath or prompt"))
                 }
                 return
             }
@@ -362,17 +397,17 @@ enum BrevAgentBridgeCLI {
                         searchPaths: resolvedSearchPaths()
                     )
                     if let requestID {
-                        sendFrame(["jsonrpc": "2.0", "id": requestID, "result": ["output": output]])
+                        sendFrame(["jsonrpc": "2.0", "id": requestID.jsonValue, "result": ["output": output]])
                     }
                 } catch {
                     if let requestID {
-                        sendFrame(errorFrame(id: requestID, code: -32000, message: error.localizedDescription))
+                        sendFrame(errorFrame(id: requestID.jsonValue, code: -32000, message: error.localizedDescription))
                     }
                 }
             }
         default:
             if let requestID {
-                sendFrame(errorFrame(id: requestID, code: -32601, message: "Unknown bridge method: \(method)"))
+                sendFrame(errorFrame(id: requestID.jsonValue, code: -32601, message: "Unknown bridge method: \(method)"))
             }
         }
     }
@@ -488,11 +523,11 @@ enum BrevAgentBridgeCLI {
         process.standardError = errPipe
 
         try process.run()
-        var outData = Data()
+        let outBox = LockedDataBox()
         let group = DispatchGroup()
         group.enter()
         DispatchQueue.global(qos: .utility).async {
-            outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            outBox.set(outPipe.fileHandleForReading.readDataToEndOfFile())
             group.leave()
         }
         group.enter()
@@ -510,7 +545,7 @@ enum BrevAgentBridgeCLI {
                 userInfo: [NSLocalizedDescriptionKey: "llama-cli exited with status \(process.terminationStatus)"]
             )
         }
-        return String(decoding: outData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(decoding: outBox.get(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Socket resolution & same-UID connect
@@ -655,8 +690,8 @@ private final class BridgeSessionManager: @unchecked Sendable {
         droppedEnvironmentKeys: [String],
         extraEnvironment: [String: String],
         searchPaths: [String],
-        onLine: @escaping (String) -> Void,
-        onExit: @escaping () -> Void
+        onLine: @escaping @Sendable (String) -> Void,
+        onExit: @escaping @Sendable () -> Void
     ) throws -> String {
         stop(sessionID: sessionID)
 

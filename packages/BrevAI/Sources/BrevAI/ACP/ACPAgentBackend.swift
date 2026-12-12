@@ -52,8 +52,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let sessionID = try await ensureSession()
-                    for try await event in client.prompt(sessionID: sessionID, text: promptText) {
+                    try await streamPromptWithSessionRecovery(promptText: promptText) { event in
                         continuation.yield(event)
                     }
                     continuation.finish()
@@ -87,19 +86,45 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         return AIResponse(text: output)
     }
 
+    /// Returns `true` when the underlying ACP client transport is still live and connected.
+    public func isHealthy() async -> Bool {
+        await client.isConnected
+    }
+
     private func ensureSession() async throws -> String {
         try await sessionCoordinator.ensureSession()
     }
 
     private func collectStreamText(prompt: String) async throws -> String {
-        let sessionID = try await ensureSession()
         var collected = ""
-        for try await event in client.prompt(sessionID: sessionID, text: prompt) {
+        try await streamPromptWithSessionRecovery(promptText: prompt) { event in
             if case .textDelta(let delta) = event {
                 collected += delta
             }
         }
         return collected
+    }
+
+    private func streamPromptWithSessionRecovery(
+        promptText: String,
+        onEvent: (AIStreamEvent) -> Void
+    ) async throws {
+        var sessionID = try await ensureSession()
+        var didEmitAnyEvent = false
+        do {
+            for try await event in client.prompt(sessionID: sessionID, text: promptText) {
+                didEmitAnyEvent = true
+                onEvent(event)
+            }
+        } catch ACPError.sessionNotInitialized where !didEmitAnyEvent {
+            // Prior cancelled prompt tainted the session while this turn was waiting in queue;
+            // replace with a clean ACP session once so stale updates can never contaminate this turn.
+            await sessionCoordinator.invalidateIfMatching(sessionID)
+            sessionID = try await ensureSession()
+            for try await event in client.prompt(sessionID: sessionID, text: promptText) {
+                onEvent(event)
+            }
+        }
     }
 
     private static func composePrompt(from request: AIAgentTurnRequest) -> String {
@@ -135,9 +160,18 @@ private actor ACPSessionCoordinator {
         self.brevMCPServer = brevMCPServer
     }
 
+    func invalidateIfMatching(_ sessionID: String) {
+        if cachedSessionID == sessionID {
+            cachedSessionID = nil
+        }
+    }
+
     func ensureSession() async throws -> String {
         if let cachedSessionID {
-            return cachedSessionID
+            if await client.isSessionUsable(cachedSessionID) {
+                return cachedSessionID
+            }
+            self.cachedSessionID = nil
         }
         if let inFlightTask {
             return try await inFlightTask.value
