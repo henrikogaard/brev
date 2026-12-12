@@ -468,6 +468,10 @@ public struct BrevMailRootView: View {
     @State private var localMessageWorkflowStateData = Data()
     @AppStorage(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
     @AppStorage(VIPSenderSettings.Key.senders) private var vipSenderData = Data()
+    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiWriterEnabled = false
+    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiWriterConsentGiven = false
+    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    private var proactiveOnDeviceTriageEnabled = false
     /// Decoded once per persisted-data change. These values are read by many
     /// sidebar/list subtrees during one SwiftUI update; decoding JSON in each
     /// computed property multiplied the work with the number of body passes.
@@ -546,6 +550,10 @@ public struct BrevMailRootView: View {
     private let newMailPanelController: NewMailDropDownPanelController?
     private let signInCodeArrivalController: SignInCodeArrivalController?
     @State private var todayActiveSignInCode: SignInCodeSurfaceMatch?
+    @State private var latestProactiveBriefing: TodayProactiveBriefing = .empty
+    @State private var todayDailyBriefLine: String?
+    @State private var todayDailyBriefAttribution: String?
+    @State private var todayQuickSweepRevision = 0
     /// Session-owned periodic sync for PIM sources the user enabled sync on.
     /// The root view hands it the fetch interval so its cadence tracks the
     /// mail schedule; once started it keeps ticking while the session lives.
@@ -580,6 +588,12 @@ public struct BrevMailRootView: View {
     private let driveFeature: GoogleDriveFeature?
     /// Opt-in on-device CoreSpotlight indexer owned by `AppSession`; nil in tests/previews.
     private let spotlightIndexer: CoreSpotlightIndexer?
+    /// Encrypted sandboxed persistent Agent Memory store; nil in standalone tests/previews.
+    private let agentMemoryStore: AgentMemoryStore?
+    /// Cache-only provider for local calendar events and tasks; nil when PIM is disconnected.
+    private let calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)?
+    /// Zero-network on-device Daily Brief generator gated on `proactiveOnDeviceTriageEnabled`.
+    private let proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator?
 
     private let unreadCountReconciler = UnreadCountReconciler()
 
@@ -622,7 +636,10 @@ public struct BrevMailRootView: View {
         senderContactActions: MailSenderContactActions? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
         driveFeature: GoogleDriveFeature? = nil,
-        spotlightIndexer: CoreSpotlightIndexer? = nil
+        spotlightIndexer: CoreSpotlightIndexer? = nil,
+        agentMemoryStore: AgentMemoryStore? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
+        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil
     ) {
         self.init(
             backends: [backend],
@@ -659,7 +676,10 @@ public struct BrevMailRootView: View {
             senderContactActions: senderContactActions,
             inviteReconciler: inviteReconciler,
             driveFeature: driveFeature,
-            spotlightIndexer: spotlightIndexer
+            spotlightIndexer: spotlightIndexer,
+            agentMemoryStore: agentMemoryStore,
+            calendarSnapshotProvider: calendarSnapshotProvider,
+            proactiveDailyBriefGenerator: proactiveDailyBriefGenerator
         )
     }
 
@@ -708,7 +728,10 @@ public struct BrevMailRootView: View {
         senderContactActions: MailSenderContactActions? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
         driveFeature: GoogleDriveFeature? = nil,
-        spotlightIndexer: CoreSpotlightIndexer? = nil
+        spotlightIndexer: CoreSpotlightIndexer? = nil,
+        agentMemoryStore: AgentMemoryStore? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
+        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil
     ) {
         let firstBackend = backends[0]
         backend = firstBackend
@@ -769,6 +792,9 @@ public struct BrevMailRootView: View {
         self.inviteReconciler = inviteReconciler
         self.driveFeature = driveFeature
         self.spotlightIndexer = spotlightIndexer
+        self.agentMemoryStore = agentMemoryStore
+        self.calendarSnapshotProvider = calendarSnapshotProvider
+        self.proactiveDailyBriefGenerator = proactiveDailyBriefGenerator
     }
 
     /// Internal test seam allowing unit tests to drive navigation state
@@ -2015,7 +2041,13 @@ public struct BrevMailRootView: View {
                     presentReply(to: header, sourceID: card.sourceID)
                 }
             },
-            onOpenSettings: onOpenSettings
+            onOpenSettings: onOpenSettings,
+            proactiveBriefing: latestProactiveBriefing.isEmpty ? nil : latestProactiveBriefing,
+            onOpenBriefingMessage: { sourceID, header in
+                navigation.selectFolder(header.folderID, in: sourceID)
+                navigation.selectedMessageID = header.id
+                navigation.endSelection()
+            }
         )
     }
 
@@ -2577,7 +2609,7 @@ public struct BrevMailRootView: View {
     /// The Today smart view shows the digest until a message is selected.
     private var todayPage: some View {
         let sections = sidebarSourceSections
-        let refreshKey = Self.todayRefreshKey(sections)
+        let refreshKey = Self.todayRefreshKey(sections) ^ todayQuickSweepRevision
         return TodayPageView(
             displayName: backends.first.map { account in
                 account.account.displayName
@@ -2597,6 +2629,12 @@ public struct BrevMailRootView: View {
             onStartTriage: navigation.inlineReply != nil ? nil : {
                 Task { await startTriage() }
             },
+            onOpenCalendar: onOpenCalendar,
+            onSweep: { action in
+                Task { await executeQuickSweep(action) }
+            },
+            dailyBriefLine: todayDailyBriefLine,
+            dailyBriefAttribution: todayDailyBriefAttribution,
             activeSignInCode: todayActiveSignInCode
         )
         .id(sections.map(\.id))
@@ -2668,8 +2706,18 @@ public struct BrevMailRootView: View {
         let addresses = Set(backends.map(\.account.emailAddress) + sections.map(\.mailbox.email))
         let inputs = Dictionary(sections.map { ($0.id, ($0, backend(for: $0.id))) }, uniquingKeysWith: { first, _ in first })
         let limit = Self.todayDigestHeaderLimit
-        return await TodayDigestLoader.load(
-            sources: sections.map(\.id), addresses: addresses, now: now, reminders: noReplyReminders,
+        let vipSenders = Set(cachedVIPSenderEmails.map { $0.lowercased() })
+        let memoryEntries = await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
+        let calendarSnapshot = await calendarSnapshotProvider?() ?? .empty
+
+        let loaded = await TodayDigestLoader.load(
+            sources: sections.map(\.id),
+            addresses: addresses,
+            now: now,
+            reminders: noReplyReminders,
+            vipSenders: vipSenders,
+            memoryEntries: memoryEntries,
+            calendarSnapshot: calendarSnapshot,
             read: { source in
                 guard let (section, owner) = inputs[source], section.loadError == nil else { return nil }
                 var mail = TodayDigestLoader.Mail()
@@ -2680,8 +2728,78 @@ public struct BrevMailRootView: View {
                     if folder.role == .inbox { mail.inbox += headers } else { mail.sent += headers }
                 }
                 return mail
-            }, publish: publish
+            },
+            publish: publish
         )
+
+        if let loaded {
+            latestProactiveBriefing = loaded.briefing
+            let aiSettings = AIWriterSettings(
+                isEnabled: aiWriterEnabled,
+                consentGiven: aiWriterConsentGiven,
+                proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
+            )
+            let candidateBackend = selectedAIBackend
+            if let brief = await proactiveDailyBriefGenerator?.generateBrief(
+                for: loaded.briefing,
+                waitingOnYouCount: loaded.waitingOnYouCount,
+                youreWaitingOnCount: loaded.youreWaitingOnCount,
+                aiBackend: candidateBackend,
+                settings: aiSettings
+            ) {
+                todayDailyBriefLine = brief
+                todayDailyBriefAttribution = candidateBackend?.transparencyLabel
+            } else {
+                todayDailyBriefLine = nil
+                todayDailyBriefAttribution = nil
+            }
+        }
+        return loaded
+    }
+
+    /// Executes a user-confirmed reversible Quick Sweep (Archive or Move to Trash) via `UndoQueue`.
+    private func executeQuickSweep(_ action: QuickSweepAction) async {
+        guard !action.items.isEmpty else { return }
+        let groupedBySource = Dictionary(grouping: action.items, by: \.sourceID)
+        let undoLease = undoQueue.beginMutation(navigation: navigation)
+        defer { undoQueue.endMutation(undoLease) }
+
+        var receipts: [MailMoveUndo] = []
+        for (sourceID, items) in groupedBySource {
+            let owner = backend(for: sourceID)
+            let folders = await (try? owner.folders()) ?? []
+            let destination: Folder?
+            switch action.disposition {
+            case .archive:
+                destination = NotificationActionExecutor.archiveDestinationFolder(in: folders)
+            case .moveToTrash:
+                destination = folders.first { $0.role == .trash }
+            }
+            guard let destination else { continue }
+
+            let byFolder = Dictionary(grouping: items, by: \.header.folderID)
+            for (folderID, folderItems) in byFolder where folderID != destination.id {
+                let sourceFolder = folders.first { $0.id == folderID }
+                    ?? Folder(id: folderID, name: folderID, role: .custom)
+                let ids = folderItems.map(\.header.id)
+                if let receipt = try? await owner.moveWithUndo(
+                    messageIDs: ids,
+                    from: sourceFolder,
+                    to: destination,
+                    sourceID: sourceID
+                ) {
+                    receipts.append(receipt)
+                }
+            }
+        }
+
+        if !receipts.isEmpty {
+            let description = action.disposition == .archive
+                ? String(localized: "Quick sweep archived", bundle: .module)
+                : String(localized: "Quick sweep moved to Trash", bundle: .module)
+            undoQueue.registerMoves(receipts, description: description, lease: undoLease)
+            todayQuickSweepRevision &+= 1
+        }
     }
     #endif
 

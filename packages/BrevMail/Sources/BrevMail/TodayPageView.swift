@@ -12,6 +12,7 @@
 
 import BrevAvatars
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 import BrevSettings
 import BrevThemes
@@ -39,6 +40,14 @@ struct TodayPageView: View {
     let onAsk: (() -> Void)?
     /// Starts sequential triage mode (#293); nil hides the button.
     let onStartTriage: (() -> Void)?
+    /// Opens the Calendar view when schedule items or conflicts are shown.
+    let onOpenCalendar: (() -> Void)?
+    /// Executes a user-confirmed reversible Quick Sweep action via `UndoQueue`.
+    let onSweep: ((QuickSweepAction) -> Void)?
+    /// Optional zero-network on-device 1–2 sentence Daily Brief line.
+    let dailyBriefLine: String?
+    /// Optional attribution label for `dailyBriefLine` (e.g. "On this Mac").
+    let dailyBriefAttribution: String?
     /// Optional newest non-expired sign-in code for opted-in accounts (#239).
     let activeSignInCode: SignInCodeSurfaceMatch?
     /// The moment the page describes; fixed in snapshot tests.
@@ -52,6 +61,12 @@ struct TodayPageView: View {
     }
 
     @State private var expandedSection: Section?
+    @State private var isShowingQuickSweepSheet = false
+    @State private var selectedSweepCategories: Set<QuickSweepCategory> = [
+        .expiredSignIn,
+        .resolvedAlerts,
+        .unreadPromotions
+    ]
     @State private var pendingOpenRow: TodayDigest.Row?
     @State private var digest: TodayDigest?
     @State private var refreshing = false
@@ -66,6 +81,10 @@ struct TodayPageView: View {
         onOpen: @escaping (TodayDigest.Row) -> Void,
         onAsk: (() -> Void)?,
         onStartTriage: (() -> Void)? = nil,
+        onOpenCalendar: (() -> Void)? = nil,
+        onSweep: ((QuickSweepAction) -> Void)? = nil,
+        dailyBriefLine: String? = nil,
+        dailyBriefAttribution: String? = nil,
         activeSignInCode: SignInCodeSurfaceMatch? = nil,
         now: Date? = nil,
         preloaded: TodayDigest? = nil
@@ -76,6 +95,10 @@ struct TodayPageView: View {
         self.onOpen = onOpen
         self.onAsk = onAsk
         self.onStartTriage = onStartTriage
+        self.onOpenCalendar = onOpenCalendar
+        self.onSweep = onSweep
+        self.dailyBriefLine = dailyBriefLine
+        self.dailyBriefAttribution = dailyBriefAttribution
         self.activeSignInCode = activeSignInCode
         self.now = now ?? .now
         usesFixedClock = now != nil
@@ -106,6 +129,15 @@ struct TodayPageView: View {
                 }
                 header
                 if let digest {
+                    if !digest.briefing.memoryContext.isEmpty {
+                        memoryContextStrip(digest.briefing.memoryContext)
+                    }
+                    if !digest.briefing.schedule.isEmpty {
+                        scheduleCard(digest.briefing.schedule)
+                    }
+                    if !digest.briefing.alerts.isEmpty {
+                        alertsSection(digest.briefing.alerts)
+                    }
                     if !digest.waitingOnYou.isEmpty {
                         section(
                             group: .waitingOnYou, title: String(localized: "Waiting on you", bundle: .module),
@@ -119,6 +151,9 @@ struct TodayPageView: View {
                             count: digest.youreWaitingOnCount,
                             rows: digest.youreWaitingOn
                         )
+                    }
+                    if !digest.briefing.quickSweep.isEmpty, onSweep != nil {
+                        quickSweepBanner(digest.briefing.quickSweep)
                     }
                 }
                 #if os(macOS)
@@ -173,6 +208,11 @@ struct TodayPageView: View {
             #endif
                 .brevSheetAppearance(theme)
         }
+        .sheet(isPresented: $isShowingQuickSweepSheet) {
+            if let sweep = digest?.briefing.quickSweep {
+                quickSweepReviewSheet(sweep)
+            }
+        }
         .scrollContentBackground(.hidden)
         .task(id: "\(refreshKey)-\(followUpRefreshRevision)") {
             refreshing = true
@@ -221,6 +261,36 @@ struct TodayPageView: View {
                     .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let brief = dailyBriefLine?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    Text(verbatim: brief)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let attribution = dailyBriefAttribution, !attribution.isEmpty {
+                        HStack(spacing: BrevSpacing.xs) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(theme.accent.color)
+                                .accessibilityHidden(true)
+                            Text(verbatim: attribution)
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textTertiary.color)
+                        }
+                    }
+                }
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: BrevRadius.md)
+                        .fill(theme.bgSecondary.color)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: BrevRadius.md)
+                        .strokeBorder(theme.border.color, lineWidth: 0.5)
+                )
             }
             if onAsk != nil || onStartTriage != nil {
                 HStack(spacing: BrevSpacing.sm) {
@@ -340,6 +410,391 @@ struct TodayPageView: View {
         calendar.isDate(date, inSameDayAs: now)
             ? date.formatted(.dateTime.hour().minute().locale(locale))
             : date.formatted(.dateTime.day().month(.abbreviated).locale(locale))
+    }
+
+    // MARK: - Proactive Briefing Sections
+
+    private func memoryContextStrip(_ items: [ProactiveMemoryContextItem]) -> some View {
+        HStack(spacing: BrevSpacing.xs) {
+            ForEach(items) { item in
+                HStack(spacing: BrevSpacing.xs) {
+                    Image(systemName: item.category == .schedulingPreferences ? "clock" : "bookmark")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.accent.color)
+                        .accessibilityHidden(true)
+                    Text(verbatim: item.fact)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, BrevSpacing.sm)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(theme.bgSecondary.color))
+                .overlay(Capsule().strokeBorder(theme.border.color, lineWidth: 0.5))
+            }
+        }
+    }
+
+    private func scheduleCard(_ schedule: ProactiveScheduleBriefing) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            HStack {
+                Text("Today's schedule", bundle: .module)
+                    .brevFont(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let onOpenCalendar {
+                    Button(action: onOpenCalendar) {
+                        Text("Open Calendar", bundle: .module)
+                            .brevFont(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(theme.accent.color)
+                }
+            }
+
+            if !schedule.conflicts.isEmpty {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    ForEach(schedule.conflicts.prefix(3)) { conflict in
+                        HStack(alignment: .top, spacing: BrevSpacing.sm) {
+                            Image(systemName: conflict.kind == .duplicateBooking
+                                ? "square.on.square.badge.person.crop"
+                                : "exclamationmark.triangle.fill")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(theme.warning.color)
+                                .padding(.top, 2)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: conflictHeadline(conflict))
+                                    .brevFont(.callout)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .lineLimit(2)
+                                Text(verbatim: conflictTimeRange(conflict.overlapInterval))
+                                    .brevFont(.caption)
+                                    .foregroundStyle(theme.textSecondary.color)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .padding(.horizontal, BrevSpacing.sm)
+                        .padding(.vertical, BrevSpacing.xs)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: BrevRadius.sm)
+                                .fill(theme.warning.color.opacity(0.12))
+                        )
+                    }
+                }
+            }
+
+            if !schedule.todayEvents.isEmpty {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    ForEach(schedule.todayEvents.prefix(4)) { item in
+                        HStack(spacing: BrevSpacing.md) {
+                            Text(verbatim: eventTimeLabel(item))
+                                .brevFont(.caption)
+                                .foregroundStyle(item.hasConflict ? theme.warning.color : theme.textTertiary.color)
+                                .monospacedDigit()
+                                .frame(minWidth: 74, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: item.title)
+                                    .brevFont(.callout)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .lineLimit(1)
+                                if !item.calendarName.isEmpty {
+                                    Text(verbatim: item.calendarName)
+                                        .brevFont(.caption)
+                                        .foregroundStyle(theme.textTertiary.color)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: BrevSpacing.xs)
+                            if item.hasConflict {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.warning.color)
+                                    .accessibilityLabel(Text("Scheduling conflict", bundle: .module))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !schedule.dueTasks.isEmpty {
+                if !schedule.todayEvents.isEmpty || !schedule.conflicts.isEmpty {
+                    Rectangle()
+                        .fill(BrevSeparator.color(for: theme))
+                        .frame(height: 0.5)
+                }
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    ForEach(schedule.dueTasks.prefix(3)) { task in
+                        HStack(spacing: BrevSpacing.sm) {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: 12))
+                                .foregroundStyle(task.isOverdue ? theme.danger.color : theme.textSecondary.color)
+                                .accessibilityHidden(true)
+                            Text(verbatim: task.title)
+                                .brevFont(.callout)
+                                .foregroundStyle(theme.textPrimary.color)
+                                .lineLimit(1)
+                            Spacer(minLength: BrevSpacing.xs)
+                            if let due = task.due {
+                                Text(verbatim: Self.timeText(due, now: now, locale: locale))
+                                    .brevFont(.caption)
+                                    .foregroundStyle(task.isOverdue ? theme.danger.color : theme.textTertiary.color)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: BrevRadius.md)
+                .fill(theme.bgSecondary.color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: BrevRadius.md)
+                .strokeBorder(theme.border.color, lineWidth: 0.5)
+        )
+    }
+
+    private func alertsSection(_ alerts: [ProactiveAlertItem]) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            HStack(spacing: BrevSpacing.xs) {
+                Text("Needs attention", bundle: .module)
+                    .brevFont(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.textSecondary.color)
+                Text(verbatim: "\(alerts.count)")
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            ForEach(alerts) { alert in
+                let tint = alertTint(for: alert.kind)
+                Button {
+                    onOpen(TodayDigest.Row(
+                        sourceID: alert.sourceID,
+                        header: alert.header,
+                        person: alert.header.from
+                    ))
+                } label: {
+                    HStack(spacing: BrevSpacing.md) {
+                        Image(systemName: alert.kind.systemImage)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(tint)
+                            .frame(width: avatarSize, height: avatarSize)
+                            .background(Circle().fill(tint.opacity(0.14)))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: BrevSpacing.xs) {
+                                Text(verbatim: alert.header.from.name ?? alert.header.from.email)
+                                    .brevFont(.body)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .lineLimit(1)
+                                Text(verbatim: alert.reasonLabel)
+                                    .brevFont(.caption)
+                                    .foregroundStyle(tint)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(tint.opacity(0.12)))
+                            }
+                            Text(verbatim: alert.header.subject)
+                                .brevFont(.callout)
+                                .foregroundStyle(theme.textSecondary.color)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: BrevSpacing.sm)
+                        Text(verbatim: Self.timeText(alert.header.date, now: now, locale: locale))
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.textTertiary.color)
+                            .monospacedDigit()
+                    }
+                    .padding(.vertical, BrevSpacing.xs)
+                    .padding(.horizontal, BrevSpacing.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(TodayRowButtonStyle())
+            }
+        }
+    }
+
+    private func quickSweepBanner(_ sweep: QuickSweepSummary) -> some View {
+        HStack(spacing: BrevSpacing.sm) {
+            Image(systemName: "sparkles.rectangle.stack")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(theme.accent.color)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Quick sweep available", bundle: .module)
+                    .brevFont(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.textPrimary.color)
+                if let summary = sweep.compactSummaryLine() {
+                    Text(verbatim: summary)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: BrevSpacing.sm)
+            Button(String(localized: "Review sweep…", bundle: .module)) {
+                selectedSweepCategories = [.expiredSignIn, .resolvedAlerts, .unreadPromotions]
+                isShowingQuickSweepSheet = true
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(theme.accent.color)
+        }
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: BrevRadius.md)
+                .fill(theme.bgSecondary.color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: BrevRadius.md)
+                .strokeBorder(theme.border.color, lineWidth: 0.5)
+        )
+    }
+
+    private func quickSweepReviewSheet(_ sweep: QuickSweepSummary) -> some View {
+        let selectedItems = sweep.allItems.filter { selectedSweepCategories.contains($0.category) }
+        return VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            HStack {
+                Text("Quick sweep", bundle: .module)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                Spacer()
+                Button(String(localized: "Cancel", bundle: .module)) {
+                    isShowingQuickSweepSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+            Text(
+                "Choose which low-priority messages to clean up. You can undo right after.",
+                bundle: .module
+            )
+            .brevFont(.callout)
+            .foregroundStyle(theme.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                if !sweep.expiredSignInItems.isEmpty {
+                    quickSweepCategoryToggle(.expiredSignIn, items: sweep.expiredSignInItems)
+                }
+                if !sweep.resolvedAlertItems.isEmpty {
+                    quickSweepCategoryToggle(.resolvedAlerts, items: sweep.resolvedAlertItems)
+                }
+                if !sweep.unreadPromotionItems.isEmpty {
+                    quickSweepCategoryToggle(.unreadPromotions, items: sweep.unreadPromotionItems)
+                }
+            }
+
+            HStack(spacing: BrevSpacing.sm) {
+                Spacer()
+                Button(String(localized: "Move \(selectedItems.count) to Trash", bundle: .module)) {
+                    isShowingQuickSweepSheet = false
+                    onSweep?(QuickSweepAction(disposition: .moveToTrash, items: selectedItems))
+                }
+                .buttonStyle(.bordered)
+                .disabled(selectedItems.isEmpty)
+
+                Button(String(localized: "Archive \(selectedItems.count)", bundle: .module)) {
+                    isShowingQuickSweepSheet = false
+                    onSweep?(QuickSweepAction(disposition: .archive, items: selectedItems))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent.color)
+                .disabled(selectedItems.isEmpty)
+            }
+        }
+        .padding(BrevSpacing.lg)
+        #if os(macOS)
+            .frame(minWidth: 420)
+        #endif
+            .brevSheetAppearance(theme)
+    }
+
+    private func quickSweepCategoryToggle(
+        _ category: QuickSweepCategory,
+        items: [QuickSweepMessageRef]
+    ) -> some View {
+        let isIncluded = Binding<Bool>(
+            get: { selectedSweepCategories.contains(category) },
+            set: { included in
+                if included {
+                    selectedSweepCategories.insert(category)
+                } else {
+                    selectedSweepCategories.remove(category)
+                }
+            }
+        )
+        return Toggle(isOn: isIncluded) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "\(category.title) (\(items.count))")
+                    .brevFont(.callout)
+                    .fontWeight(.medium)
+                    .foregroundStyle(theme.textPrimary.color)
+                if let sample = items.first {
+                    Text(verbatim: sample.header.subject)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                }
+            }
+        }
+        #if os(macOS)
+        .toggleStyle(.checkbox)
+        #endif
+    }
+
+    private func alertTint(for kind: ProactiveAlertKind) -> Color {
+        switch kind {
+        case .billingFailure:
+            return theme.danger.color
+        case .opsFailure:
+            return theme.warning.color
+        case .securityAlert:
+            return theme.info.color
+        }
+    }
+
+    private func conflictHeadline(_ conflict: CalendarConflict) -> String {
+        let first = conflict.primary.event.summary ?? String(localized: "Untitled event", bundle: .module)
+        let second = conflict.secondary.event.summary ?? String(localized: "Untitled event", bundle: .module)
+        switch conflict.kind {
+        case .duplicateBooking:
+            return String(localized: "Duplicate booking: \(first)", bundle: .module)
+        case .overlap:
+            return String(localized: "Overlap: \(first) & \(second)", bundle: .module)
+        }
+    }
+
+    private func conflictTimeRange(_ interval: DateInterval) -> String {
+        let start = interval.start.formatted(.dateTime.hour().minute().locale(locale))
+        let end = interval.end.formatted(.dateTime.hour().minute().locale(locale))
+        return "\(start)–\(end)"
+    }
+
+    private func eventTimeLabel(_ item: ProactiveScheduleItem) -> String {
+        if item.isAllDay {
+            return String(localized: "All day", bundle: .module)
+        }
+        let start = item.start.formatted(.dateTime.hour().minute().locale(locale))
+        let end = item.end.formatted(.dateTime.hour().minute().locale(locale))
+        return "\(start)–\(end)"
     }
 }
 
