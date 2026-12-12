@@ -1229,8 +1229,8 @@ public final class MailboxAgentRunner {
             return false
         }
         if let restrictedSender = activeContext.restrictedSenderEmail {
-            let participants = ([summary.from] + summary.to).map { $0.lowercased() }
-            if !participants.contains(where: { $0.contains(restrictedSender) }) {
+            let senderEmail = summary.fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if senderEmail != restrictedSender {
                 return false
             }
         }
@@ -1430,6 +1430,7 @@ public final class MailboxAgentRunner {
         into map: inout [String: MailboxChatCitation],
         order: inout [String]
     ) {
+        let citationKey = "\(sourceID?.accountID ?? "")|\(sourceID?.mailboxID ?? "")|\(summary.id)"
         let trimmedAttachment = attachmentFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedAttachment = (trimmedAttachment?.isEmpty == false) ? trimmedAttachment : nil
         let effectiveSubject: String = if let normalizedAttachment,
@@ -1438,7 +1439,7 @@ public final class MailboxAgentRunner {
         } else {
             summary.subject
         }
-        if let existing = map[summary.id] {
+        if let existing = map[citationKey] {
             let needsAttachment = normalizedAttachment.map { !existing.subject.contains($0) } ?? false
             let needsSource = existing.sourceID == nil && sourceID != nil
             guard needsAttachment || needsSource else { return }
@@ -1448,7 +1449,7 @@ public final class MailboxAgentRunner {
                 existing.subject
             }
             let upgradedSnippet = (needsAttachment && !summary.snippet.isEmpty) ? summary.snippet : existing.snippet
-            map[summary.id] = MailboxChatCitation(
+            map[citationKey] = MailboxChatCitation(
                 id: existing.id,
                 folderID: existing.folderID,
                 sourceID: existing.sourceID ?? sourceID,
@@ -1463,8 +1464,8 @@ public final class MailboxAgentRunner {
             )
             return
         }
-        order.append(summary.id)
-        map[summary.id] = MailboxChatCitation(
+        order.append(citationKey)
+        map[citationKey] = MailboxChatCitation(
             id: summary.id,
             folderID: summary.folderID,
             sourceID: sourceID,

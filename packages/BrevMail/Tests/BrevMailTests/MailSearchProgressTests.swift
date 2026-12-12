@@ -526,6 +526,84 @@ struct MailSearchProgressTests {
         #expect(results.isEmpty)
     }
 
+    @MainActor
+    @Test("M-11 & M-12: negated queries skip offline semantic recall and progressive cached pages fuse once at completion")
+    func negatedQueriesSkipSemanticRecallAndProgressiveFusesOnce() async throws {
+        let account = BrevAccount(id: "acc-neg", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+        let boardingPass = MessageHeader(
+            id: "m-boarding",
+            threadID: "t-1",
+            folderID: "INBOX",
+            from: Correspondent(name: "SAS", email: "noreply@sas.no"),
+            subject: "Boarding Pass SK402",
+            snippet: "Oslo to London boarding gate 12",
+            date: Date(timeIntervalSince1970: 3000)
+        )
+        let p1 = MessageHeader(
+            id: "m-p1",
+            threadID: "t-2",
+            folderID: "INBOX",
+            from: Correspondent(name: "Airline", email: "info@airline.example"),
+            subject: "Flight confirmation Oslo",
+            snippet: "Booking reference 111",
+            date: Date(timeIntervalSince1970: 2000)
+        )
+        let p2 = MessageHeader(
+            id: "m-p2",
+            threadID: "t-3",
+            folderID: "INBOX",
+            from: Correspondent(name: "Airline", email: "info@airline.example"),
+            subject: "Flight confirmation Bergen",
+            snippet: "Booking reference 222",
+            date: Date(timeIntervalSince1970: 1000)
+        )
+
+        // M-11: Negated query `flight -boarding` must NOT run semantic recall and must NOT pull m-boarding back in.
+        let negBackend = ProgressiveSearchTestBackend(
+            account: account,
+            folders: [inbox, trash],
+            cachedHeaders: [boardingPass, p1],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: [p1], coverage: .cached, replacesResults: true, isComplete: true)
+            ],
+            scriptedReturn: [p1]
+        )
+        let negResults = try await MailSearchExecution.run(
+            backend: negBackend,
+            query: SearchQuery(text: "flight -boarding", execution: .cacheOnly),
+            sourceID: nil,
+            semanticIndex: LocalSemanticSearchIndex(enableNativeEmbeddings: false),
+            onUpdate: { _ in }
+        )
+        #expect(negResults.map(\.id) == ["m-p1"])
+        #expect(negBackend.recordedFolderSearchCount == 0)
+
+        // M-12: 3 intermediate cached pages + completion must run semantic candidate/exclusion scan ONCE at completion.
+        let progBackend = ProgressiveSearchTestBackend(
+            account: account,
+            folders: [inbox, trash],
+            cachedHeaders: [boardingPass, p1, p2],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: [p1], coverage: .cached, replacesResults: true, isComplete: false),
+                MailSearchUpdate(headers: [p2], coverage: .cached, replacesResults: false, isComplete: false),
+                MailSearchUpdate(headers: [], coverage: .cached, replacesResults: false, isComplete: true)
+            ],
+            scriptedReturn: [p1, p2]
+        )
+        let progResults = try await MailSearchExecution.run(
+            backend: progBackend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheOnly),
+            sourceID: nil,
+            semanticIndex: LocalSemanticSearchIndex(enableNativeEmbeddings: false),
+            onUpdate: { _ in }
+        )
+        #expect(Set(progResults.map(\.id)) == ["m-p1", "m-p2", "m-boarding"])
+        // Exactly 2 backend.search calls total: 1 for TRASH exclusion + 1 for INBOX candidates (NOT 2x per page!).
+        #expect(progBackend.recordedFolderSearchCount == 2)
+    }
+
     private func header(_ id: String, _ date: TimeInterval, threadID: String? = nil) -> MessageHeader {
         MessageHeader(
             id: id,
@@ -558,6 +636,12 @@ private final class ProgressiveSearchTestBackend: MailBackend, ProgressiveMailSe
     private let scriptedUpdates: [MailSearchUpdate]
     private let scriptedReturn: [MessageHeader]
     private let failFolderSearchIDs: Set<Folder.ID>
+    private let searchCountLock = NSLock()
+    private var folderSearchCount = 0
+
+    var recordedFolderSearchCount: Int {
+        searchCountLock.withLock { folderSearchCount }
+    }
 
     var capabilities: BackendCapabilities { wrapped.capabilities }
     var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
@@ -612,6 +696,7 @@ private final class ProgressiveSearchTestBackend: MailBackend, ProgressiveMailSe
     func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
 
     func search(_ query: SearchQuery) async throws -> [MessageHeader] {
+        searchCountLock.withLock { folderSearchCount += 1 }
         if let folderID = query.folderID, failFolderSearchIDs.contains(folderID) {
             throw MailBackendError.network(underlying: "Simulated cache exclusion read failure")
         }

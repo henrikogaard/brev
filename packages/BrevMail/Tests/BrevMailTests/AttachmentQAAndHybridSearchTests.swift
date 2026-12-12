@@ -424,6 +424,170 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(toolResult?.isError == true)
         #expect(toolResult?.content.contains("Secret.pdf") == false)
     }
+
+    @Test(
+        "H-02 & L-03: read_attachment_text enforces exact sender scope and citations stay distinct across accounts sharing message IDs"
+    )
+    @MainActor
+    func attachmentSenderScopeAndMultiAccountCitationIdentity() async throws {
+        let accountA = BrevAccount(id: "acc-a", displayName: "Work", emailAddress: "henrik@work.example")
+        let accountB = BrevAccount(id: "acc-b", displayName: "Personal", emailAddress: "henrik@personal.example")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+
+        let allowedHeader = MessageHeader(
+            id: "shared-id-1",
+            threadID: "t-a",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Work Contract",
+            snippet: "Attached work PDF",
+            date: Date(),
+            hasAttachments: true
+        )
+        let substringSenderHeader = MessageHeader(
+            id: "m-lookalike",
+            threadID: "t-l",
+            folderID: "inbox",
+            from: Correspondent(name: "Lookalike", email: "not-maya@northwind.example"),
+            subject: "Lookalike Contract",
+            snippet: "Attached impostor PDF",
+            date: Date(),
+            hasAttachments: true
+        )
+        let toOnlyHeader = MessageHeader(
+            id: "m-to-only",
+            threadID: "t-to",
+            folderID: "inbox",
+            from: Correspondent(name: "Other", email: "other@example.org"),
+            to: [Correspondent(name: "Maya", email: "maya@northwind.example")],
+            subject: "To-only Contract",
+            snippet: "Sent to Maya by someone else",
+            date: Date(),
+            hasAttachments: true
+        )
+        let accountBHeader = MessageHeader(
+            id: "shared-id-1",
+            threadID: "t-b",
+            folderID: "inbox",
+            from: Correspondent(name: "Bank", email: "alerts@bank.example"),
+            subject: "Personal Statement",
+            snippet: "Attached statement PDF",
+            date: Date(),
+            hasAttachments: true
+        )
+
+        let backendA = AttachmentQATestBackend(
+            account: accountA,
+            folders: [inbox],
+            headers: [allowedHeader, substringSenderHeader, toOnlyHeader],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "shared-id-1",
+                    folderID: "inbox",
+                    attachmentID: "a-1",
+                    filename: "WorkTerms.pdf",
+                    text: "Renewal clause 30 days."
+                ),
+                LocalIndexedAttachmentText(
+                    messageID: "m-lookalike",
+                    folderID: "inbox",
+                    attachmentID: "a-2",
+                    filename: "Lookalike.pdf",
+                    text: "Renewal clause 90 days."
+                ),
+                LocalIndexedAttachmentText(
+                    messageID: "m-to-only",
+                    folderID: "inbox",
+                    attachmentID: "a-3",
+                    filename: "ToOnly.pdf",
+                    text: "Renewal clause 60 days."
+                ),
+            ]
+        )
+        let backendB = AttachmentQATestBackend(
+            account: accountB,
+            folders: [inbox],
+            headers: [accountBHeader],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "shared-id-1",
+                    folderID: "inbox",
+                    attachmentID: "b-1",
+                    filename: "Statement.pdf",
+                    text: "Renewal clause 15 days."
+                ),
+            ]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backendA, backendB] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+
+        // H-02: Under sender scope `maya@northwind.example`, read_attachment_text query returns ONLY WorkTerms.pdf.
+        let scopedAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-scoped",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-a","query":"renewal"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("30 days."),
+                .completed(usage: nil),
+            ],
+        ])
+        let scopedOutcome = try await runner.runTurn(
+            userText: "What is the renewal clause?",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: "acc-a",
+                sourceID: MailSourceID(accountID: "acc-a", mailboxID: "acc-a"),
+                restrictedSenderEmail: "maya@northwind.example"
+            ),
+            aiBackend: scopedAI
+        )
+        #expect(scopedOutcome.citations.count == 1)
+        #expect(scopedOutcome.citations[0].subject.contains("WorkTerms.pdf"))
+        let scopedToolContent = scopedOutcome.updatedHistory.compactMap { msg -> String? in
+            if case .toolResult(let result) = msg { return result.content }
+            return nil
+        }.joined(separator: "\n")
+        #expect(scopedToolContent.contains("WorkTerms.pdf"))
+        #expect(!scopedToolContent.contains("Lookalike.pdf"))
+        #expect(!scopedToolContent.contains("ToOnly.pdf"))
+
+        // L-03: Unbound multi-account turn searching both accounts with identical message ID `shared-id-1` keeps BOTH citations.
+        let multiAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-a",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-a","message_id":"shared-id-1"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "att-b",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-b","message_id":"shared-id-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Found both documents."),
+                .completed(usage: nil),
+            ],
+        ])
+        let multiOutcome = try await runner.runTurn(
+            userText: "Compare both attachments",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: nil, sourceID: nil),
+            aiBackend: multiAI
+        )
+        #expect(multiOutcome.citations.count == 2)
+        #expect(Set(multiOutcome.citations.compactMap(\.sourceID?.accountID)) == ["acc-a", "acc-b"])
+        #expect(multiOutcome.citations.contains { $0.subject.contains("WorkTerms.pdf") })
+        #expect(multiOutcome.citations.contains { $0.subject.contains("Statement.pdf") })
+    }
 }
 
 private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {

@@ -663,7 +663,7 @@ public final class MailboxToolRuntime {
         let limit = min(max(1, filter.limit), Self.maxSearchResults)
 
         var orderedHeaders = filtered
-        if filter.enableSemanticRerank, query.text.count >= 2 {
+        if filter.enableSemanticRerank, LocalSemanticSearchIndex.supportsSemanticQuery(query.text) {
             orderedHeaders = await hybridRankCachedHeaders(
                 queryText: query.text,
                 lexicalMatches: filtered,
@@ -683,6 +683,11 @@ public final class MailboxToolRuntime {
             messages: summaries,
             truncated: orderedHeaders.count > limit
         )
+    }
+
+    /// Invalidates any retained in-memory semantic search vectors for `accountID`.
+    public func clearSemanticIndex(accountID: String) async {
+        await semanticSearchIndex.clear(accountID: accountID)
     }
 
     /// Reads locally indexed attachment text for a message or search query without hitting the network.

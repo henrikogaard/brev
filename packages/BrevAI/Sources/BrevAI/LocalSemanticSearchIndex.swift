@@ -111,12 +111,79 @@ public enum LocalHybridSearchRanker {
 /// with deterministic bilingual English/Norwegian concept & stem vectors so semantic search works
 /// offline with zero external model downloads and degrades gracefully on any OS/CI environment.
 public actor LocalSemanticSearchIndex {
+    /// Default per-account vector retention cap so the shared in-memory index stays bounded.
+    public static let defaultMaxDocumentsPerAccount = 1000
+
+    /// Returns `true` only for plain positive free-text queries (rejecting negation `-term` / `!term`,
+    /// boolean operators `NOT` / `OR` / `AND`, grouping parentheses, and `key:` search operators)
+    /// so offline semantic tokenization never reintroduces excluded terms positively.
+    public static func supportsSemanticQuery(_ queryText: String) -> Bool {
+        let trimmed = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return false }
+        let tokens = trimmed.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return false }
+        for token in tokens {
+            if token.hasPrefix("-") || token.hasPrefix("!") || token.hasPrefix("(") || token.hasSuffix(")") {
+                return false
+            }
+            let upper = token.uppercased()
+            if upper == "NOT" || upper == "OR" || upper == "AND" {
+                return false
+            }
+            if let colonIdx = token.firstIndex(of: ":"),
+               colonIdx > token.startIndex,
+               token.index(after: colonIdx) < token.endIndex {
+                let prefix = token[..<colonIdx]
+                if prefix.allSatisfy({ $0.isLetter || $0 == "_" || $0 == "-" }) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
     private struct IndexedRecord: Codable, Sendable {
         let id: String
         let folderID: String
         let textHash: Int
         let denseVector: [Double]?
         let sparseVector: [String: Double]
+        var lastTouchedSequence: UInt64
+
+        init(
+            id: String,
+            folderID: String,
+            textHash: Int,
+            denseVector: [Double]?,
+            sparseVector: [String: Double],
+            lastTouchedSequence: UInt64 = 0
+        ) {
+            self.id = id
+            self.folderID = folderID
+            self.textHash = textHash
+            self.denseVector = denseVector
+            self.sparseVector = sparseVector
+            self.lastTouchedSequence = lastTouchedSequence
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id
+            case folderID
+            case textHash
+            case denseVector
+            case sparseVector
+            case lastTouchedSequence
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            folderID = try container.decode(String.self, forKey: .folderID)
+            textHash = try container.decode(Int.self, forKey: .textHash)
+            denseVector = try container.decodeIfPresent([Double].self, forKey: .denseVector)
+            sparseVector = try container.decode([String: Double].self, forKey: .sparseVector)
+            lastTouchedSequence = try container.decodeIfPresent(UInt64.self, forKey: .lastTouchedSequence) ?? 0
+        }
     }
 
     private struct SnapshotPayload: Codable, Sendable {
@@ -125,24 +192,38 @@ public actor LocalSemanticSearchIndex {
     }
 
     private var recordsByAccount: [String: [String: IndexedRecord]] = [:]
+    private var touchSequence: UInt64 = 0
     private let enableNativeEmbeddings: Bool
+    private let maxDocumentsPerAccount: Int
 
     /// Creates an offline semantic search index.
-    /// - Parameter enableNativeEmbeddings: When `true`, uses locally installed Apple `NaturalLanguage`
-    ///   embeddings when available without triggering any network download.
-    public init(enableNativeEmbeddings: Bool = true) {
+    /// - Parameters:
+    ///   - enableNativeEmbeddings: When `true`, uses locally installed Apple `NaturalLanguage`
+    ///     embeddings when available without triggering any network download.
+    ///   - maxDocumentsPerAccount: Maximum retained documents per account before LRU eviction.
+    public init(
+        enableNativeEmbeddings: Bool = true,
+        maxDocumentsPerAccount: Int = LocalSemanticSearchIndex.defaultMaxDocumentsPerAccount
+    ) {
         self.enableNativeEmbeddings = enableNativeEmbeddings
+        self.maxDocumentsPerAccount = max(1, maxDocumentsPerAccount)
     }
 
-    /// Indexes or updates cached documents for offline semantic similarity queries.
+    /// Indexes or updates cached documents for offline semantic similarity queries, evicting
+    /// oldest records beyond `maxDocumentsPerAccount`.
     public func upsert(_ documents: [LocalSemanticSearchDocument]) {
+        var touchedAccounts: Set<String> = []
         for document in documents {
             let trimmed = document.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
+            touchSequence &+= 1
+            let seq = touchSequence
             let hash = Self.stableHash(trimmed)
-            if let existing = recordsByAccount[document.accountID]?[document.id],
+            if var existing = recordsByAccount[document.accountID]?[document.id],
                existing.textHash == hash,
                existing.folderID == document.folderID {
+                existing.lastTouchedSequence = seq
+                recordsByAccount[document.accountID]?[document.id] = existing
                 continue
             }
             let sparse = Self.buildSparseVector(for: trimmed)
@@ -152,10 +233,34 @@ public actor LocalSemanticSearchIndex {
                 folderID: document.folderID,
                 textHash: hash,
                 denseVector: dense,
-                sparseVector: sparse
+                sparseVector: sparse,
+                lastTouchedSequence: seq
             )
             recordsByAccount[document.accountID, default: [:]][document.id] = record
+            touchedAccounts.insert(document.accountID)
         }
+        for accountID in touchedAccounts {
+            evictExcessRecordsIfNeeded(for: accountID)
+        }
+    }
+
+    private func evictExcessRecordsIfNeeded(for accountID: String) {
+        guard var bucket = recordsByAccount[accountID], bucket.count > maxDocumentsPerAccount else {
+            return
+        }
+        let overflow = bucket.count - maxDocumentsPerAccount
+        let victims = bucket.values
+            .sorted { lhs, rhs in
+                if lhs.lastTouchedSequence != rhs.lastTouchedSequence {
+                    return lhs.lastTouchedSequence < rhs.lastTouchedSequence
+                }
+                return lhs.id < rhs.id
+            }
+            .prefix(overflow)
+        for victim in victims {
+            bucket.removeValue(forKey: victim.id)
+        }
+        recordsByAccount[accountID] = bucket
     }
 
     /// Removes indexed documents for `accountID`.
@@ -170,6 +275,11 @@ public actor LocalSemanticSearchIndex {
     /// Clears all indexed semantic vectors for `accountID`.
     public func clear(accountID: String) {
         recordsByAccount.removeValue(forKey: accountID)
+    }
+
+    /// Clears all indexed semantic vectors across every account.
+    public func clearAll() {
+        recordsByAccount.removeAll()
     }
 
     /// Returns the number of cached documents currently indexed for `accountID`.
@@ -243,6 +353,9 @@ public actor LocalSemanticSearchIndex {
         let payload = try JSONDecoder().decode(SnapshotPayload.self, from: data)
         guard payload.version == 1 else { return }
         recordsByAccount = payload.accounts
+        for accountID in recordsByAccount.keys {
+            evictExcessRecordsIfNeeded(for: accountID)
+        }
     }
 
     // MARK: - Embedding & Concept Vectorization

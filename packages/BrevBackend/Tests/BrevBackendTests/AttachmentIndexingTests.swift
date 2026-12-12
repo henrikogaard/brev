@@ -258,9 +258,19 @@ private actor RecordingAttachmentIndex: MailLocalSearchIndex {
 
     func matchedAttachmentNames(
         matching query: SearchQuery,
-        account: BrevAccount,
+        account _: BrevAccount,
         messageIDs: [MessageHeader.ID]
-    ) async -> [MessageHeader.ID: String] { [:] }
+    ) async -> [MessageHeader.ID: String] {
+        let needle = query.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowedIDs = Set(messageIDs)
+        var matches: [MessageHeader.ID: String] = [:]
+        for row in rows where allowedIDs.contains(row.messageID) {
+            if needle.isEmpty || row.name.lowercased().contains(needle) || row.text.lowercased().contains(needle) {
+                matches[row.messageID] = row.name
+            }
+        }
+        return matches
+    }
 
     func indexedAttachmentTexts(
         accountID _: String,
@@ -567,7 +577,7 @@ struct AttachmentIndexCapabilityTests {
             text: "Confidential renewal notice is 30 days."
         )
 
-        // Without a consent store wired, reads fail closed.
+        // Without a consent store wired, reads AND filename lookups fail closed (M-10).
         let unwired = Self.imapBackend(index: index, consent: nil)
         let unwiredTexts = await unwired.indexedAttachmentTexts(for: "INBOX:42")
         let unwiredSearch = await unwired.searchIndexedAttachments(
@@ -575,14 +585,26 @@ struct AttachmentIndexCapabilityTests {
             excludedFolderIDs: [],
             limit: 5
         )
+        let unwiredNames = await unwired.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal", execution: .cacheOnly),
+            account: Self.account,
+            messageIDs: ["INBOX:42"]
+        )
         #expect(unwiredTexts.isEmpty)
         #expect(unwiredSearch.isEmpty)
+        #expect(unwiredNames.isEmpty)
 
         // With consent store wired, reads require active per-account consent and stop immediately on revocation.
         let consent = AttachmentIndexConsentStore(defaults: defaults, notificationCenter: NotificationCenter())
         let backend = Self.imapBackend(index: index, consent: consent)
         let disabledTexts = await backend.indexedAttachmentTexts(for: "INBOX:42")
+        let disabledNames = await backend.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal", execution: .cacheOnly),
+            account: Self.account,
+            messageIDs: ["INBOX:42"]
+        )
         #expect(disabledTexts.isEmpty)
+        #expect(disabledNames.isEmpty)
 
         consent.setEnabled(true, accountID: Self.account.id)
         let enabledTexts = await backend.indexedAttachmentTexts(for: "INBOX:42")
@@ -591,10 +613,16 @@ struct AttachmentIndexCapabilityTests {
             excludedFolderIDs: [],
             limit: 5
         )
+        let enabledNames = await backend.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal", execution: .cacheOnly),
+            account: Self.account,
+            messageIDs: ["INBOX:42"]
+        )
         #expect(enabledTexts.map(\.filename) == ["contract.pdf"])
         #expect(enabledSearch.map(\.filename) == ["contract.pdf"])
+        #expect(enabledNames == ["INBOX:42": "contract.pdf"])
 
-        // Even before any async purge clears index rows, revoking consent immediately blocks reads.
+        // Even before any async purge clears index rows, revoking consent immediately blocks reads & filename lookups.
         consent.setEnabled(false, accountID: Self.account.id)
         let revokedTexts = await backend.indexedAttachmentTexts(for: "INBOX:42")
         let revokedSearch = await backend.searchIndexedAttachments(
@@ -602,8 +630,14 @@ struct AttachmentIndexCapabilityTests {
             excludedFolderIDs: [],
             limit: 5
         )
+        let revokedNames = await backend.matchedAttachmentNames(
+            matching: SearchQuery(text: "renewal", execution: .cacheOnly),
+            account: Self.account,
+            messageIDs: ["INBOX:42"]
+        )
         #expect(revokedTexts.isEmpty)
         #expect(revokedSearch.isEmpty)
+        #expect(revokedNames.isEmpty)
         let remainingRows = await index.indexedRows
         #expect(remainingRows.count == 1)
     }
