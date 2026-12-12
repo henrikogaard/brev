@@ -749,6 +749,9 @@ struct MailboxAgentRunnerTests {
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Don't remember that I prefer tea"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Don\u{2019}t remember that I prefer tea"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("I prefer tea"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Save that email as a draft"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Note that invoice as paid"))
+        #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Make a note that we talked"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("If you remember that, tell me"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Please do not save my preference"))
         #expect(!MailboxAgentRunner.isExplicitUserMemoryInstruction("Note that? What did I say?"))
@@ -954,6 +957,162 @@ struct MailboxAgentRunnerTests {
             search: { _, _ in [] }
         )
         #expect(controller.turns.isEmpty)
+    }
+
+    @Test("R4-M1: committed memory receipts remain undoable in MailboxChatController even if a later round fails")
+    @MainActor
+    func memoryReceiptSurvivesLaterProviderErrorInSameTurn() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let original = try await memoryStore.remember("Prefer brief summaries", category: .identityAndStyle)
+        let failingAfterMemoryAI = FailingSecondRoundAIBackend(
+            firstRoundEvents: [
+                .toolCallRequested(AIToolCall(
+                    id: "mem-commit-1",
+                    name: "remember_fact",
+                    argumentsJSON: #"{"fact":"PREFER BRIEF SUMMARIES","category":"triageAndRules"}"#
+                )),
+                .completed(usage: nil),
+            ]
+        )
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "acct-main")
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: failingAfterMemoryAI,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            search: { _, _ in [] }
+        )
+
+        await controller.send(userText: "Remember that I prefer brief summaries")
+
+        // Turn failed in round 2, yet the committed memory pill + Undo receipt MUST still be present!
+        let savedPill = try #require(controller.turns.compactMap { turn -> (AgentMemoryEntry, UUID?)? in
+            if case .memorySaved(let entry, let receiptID, _) = turn { return (entry, receiptID) }
+            return nil
+        }.first)
+        let receiptID = try #require(savedPill.1)
+        #expect(savedPill.0.category == .triageAndRules)
+
+        // Undoing the committed receipt restores the prior entry losslessly.
+        await controller.undoSavedMemory(receiptID: receiptID)
+        let entries = try await memoryStore.entries()
+        #expect(entries
+            .contains { $0.id == original.id && $0.category == .identityAndStyle && $0.fact == "Prefer brief summaries" })
+    }
+
+    @Test("R4-M10: older_than_days accepts JSON integer 1 and rejects JSON booleans and out-of-range values")
+    @MainActor
+    func olderThanDaysDistinguishesJSONIntegerOneFromBooleans() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let context = MailboxAgentActiveContext(
+            accountID: "acct-main",
+            sourceID: MailSourceID(accountID: "acct-main", mailboxID: "acct-main"),
+            selectedSenderEmail: "promo@spam.example"
+        )
+
+        // JSON integer `1` must NOT be confused with Bool `true` by Foundation NSNumber bridging.
+        let intOneAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "clean-one",
+                    name: "move_to_trash",
+                    argumentsJSON: #"{"account_id":"acct-main","sender_email":"promo@spam.example","older_than_days":1}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        let intOneOutcome = try await runner.runTurn(
+            userText: "Trash mail older than 1 day from promo@spam.example",
+            history: [],
+            activeContext: context,
+            aiBackend: intOneAI
+        )
+        #expect(intOneOutcome.pendingCleanupPlan != nil)
+
+        // JSON boolean `true` and out-of-range `0` / `36501` must be rejected with tool errors.
+        let invalidAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "clean-bool",
+                    name: "move_to_trash",
+                    argumentsJSON: #"{"account_id":"acct-main","sender_email":"promo@spam.example","older_than_days":true}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "clean-zero",
+                    name: "move_to_trash",
+                    argumentsJSON: #"{"account_id":"acct-main","sender_email":"promo@spam.example","older_than_days":0}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "clean-huge",
+                    name: "move_to_trash",
+                    argumentsJSON: #"{"account_id":"acct-main","sender_email":"promo@spam.example","older_than_days":36501}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Rejected invalid ages."),
+                .completed(usage: nil),
+            ],
+        ])
+        let invalidOutcome = try await runner.runTurn(
+            userText: "Trash old mail from promo@spam.example",
+            history: [],
+            activeContext: context,
+            aiBackend: invalidAI
+        )
+        #expect(invalidOutcome.pendingCleanupPlan == nil)
+        let toolErrors = invalidOutcome.updatedHistory.compactMap { msg -> AIToolResult? in
+            if case .toolResult(let result) = msg { return result }
+            return nil
+        }
+        #expect(toolErrors.count == 3)
+        #expect(toolErrors.allSatisfy { $0.isError })
+    }
+}
+
+private actor FailingSecondRoundAIBackend: AIBackend {
+    nonisolated let identifier = "failing-second-round-ai"
+    nonisolated let displayName = "Failing Second Round AI"
+    nonisolated let transparencyLabel = "On this Mac"
+    nonisolated let isOnDeviceZeroNetwork = true
+    nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling]
+
+    private let firstRoundEvents: [AIStreamEvent]
+    private var round = 0
+
+    init(firstRoundEvents: [AIStreamEvent]) {
+        self.firstRoundEvents = firstRoundEvents
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse { AIResponse(text: "") }
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse { AIResponse(text: text) }
+
+    nonisolated func streamTurn(_: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                let current = await self.advanceRound()
+                if current == 0 {
+                    for event in firstRoundEvents {
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } else {
+                    continuation.finish(throwing: NSError(
+                        domain: "FailingSecondRoundAIBackend",
+                        code: 503,
+                        userInfo: [NSLocalizedDescriptionKey: "Simulated provider failure after memory write"]
+                    ))
+                }
+            }
+        }
+    }
+
+    private func advanceRound() -> Int {
+        let out = round
+        round += 1
+        return out
     }
 }
 
