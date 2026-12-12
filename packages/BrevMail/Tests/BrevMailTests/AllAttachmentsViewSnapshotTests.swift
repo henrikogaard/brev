@@ -99,17 +99,14 @@ struct AllAttachmentsViewSnapshotTests {
         named: String
     ) async throws {
         let theme = Self.theme
-        #if os(macOS)
-        let browser = AllAttachmentsView(provider: StubAttachmentSearchRecordProvider(records: records),
-                                         navigation: MailNavigationState(), initialFilter: filter, onOpen: { _ in })
-        #else
+        // Render the loaded state directly on both platforms. The interrupted
+        // scan test above exercises asynchronous delivery in a mounted list.
         let browser = AllAttachmentsView(
             previewRecords: records,
             navigation: MailNavigationState(),
             filter: filter,
             onOpen: { _ in }
         )
-        #endif
         let view = browser.frame(width: 390, height: 700)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
@@ -127,7 +124,7 @@ struct AllAttachmentsViewSnapshotTests {
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
         // AppKit materializes native list rows only after the content enters a window.
-        // Give the list a fixed viewport while its initial async content changes size.
+        // Give the list a fixed viewport while it lays out the rows.
         let viewport = NSView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
         host.sizingOptions = []
         host.frame = viewport.bounds

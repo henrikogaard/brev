@@ -101,7 +101,9 @@ struct ComposeLaterButtonView: View {
     /// the unselected button never paints an opaque pill inside the glass bar.
     private var toolbarLabel: some View {
         Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-            .brevFont(.footnote)
+            .labelStyle(.titleAndIcon)
+            .brevFont(.subheadline, desktopSize: 13)
+            .lineLimit(1)
             .foregroundStyle(
                 isScheduled
                     ? theme.accentTextOnTint(opacity: Self.selectedTintOpacity).color

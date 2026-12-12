@@ -23,6 +23,7 @@ import SwiftUI
 /// by exactly one symbol column, so row symbols sit under the group title and
 /// stacked controls, previews and notes share the row text edge.
 enum SettingsLayout {
+    static let groupTitleSize: CGFloat = 19
     static let symbolWidth: CGFloat = 24
     static let symbolSpacing: CGFloat = BrevSpacing.sm
     static let symbolColumn: CGFloat = symbolWidth + symbolSpacing
@@ -120,7 +121,7 @@ struct SettingsGroup<Content: View>: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(title)
                     .id(title)
-                    .brevFont(.headline, desktopSize: 16)
+                    .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
                     .foregroundStyle(theme.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
                 if !subtitle.isEmpty {
@@ -210,8 +211,8 @@ extension SettingsList where Element: Identifiable, ID == Element.ID {
     }
 }
 
-/// A button inside a settings pane: the one button look Settings has on macOS,
-/// the compact `BrevButton` (#405). iOS draws a plain accent row (red for
+/// Settings uses compact buttons for inline actions and the regular button
+/// for primary actions. iOS draws a plain accent row (red for
 /// destructive actions) the way iOS Settings does, so a Form never carries
 /// bordered pills inside rows.
 ///
@@ -288,13 +289,17 @@ struct SettingsButton: View {
         .foregroundStyle(style == .destructive ? theme.danger.color : theme.accent.color)
         .settingsConfirmation(confirmationTitle, confirm: confirmTitle, isPresented: $isConfirming, action: action)
         #else
-        switch title {
-        case .verbatim(let text):
-            BrevButton(verbatim: text, systemImage: systemImage, style: style, size: .compact, action: start)
-                .settingsConfirmation(confirmationTitle, confirm: text, isPresented: $isConfirming, action: action)
-        case .localized(let key, let bundle):
-            BrevButton(key, systemImage: systemImage, style: style, size: .compact, bundle: bundle, action: start)
+        let size: BrevButtonSize = style == .primary ? .regular : .compact
+        Group {
+            switch title {
+            case .verbatim(let text):
+                BrevButton(verbatim: text, systemImage: systemImage, style: style, size: size, action: start)
+                    .settingsConfirmation(confirmationTitle, confirm: text, isPresented: $isConfirming, action: action)
+            case .localized(let key, let bundle):
+                BrevButton(key, systemImage: systemImage, style: style, size: size, bundle: bundle, action: start)
+            }
         }
+        .brevTheme(style == .primary ? theme.withAccent(theme.semanticAccent) : theme)
         #endif
     }
 
@@ -778,7 +783,7 @@ struct SettingsInfoCallout: View {
         HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
             SettingsSymbol(symbolName: symbolName, color: theme[keyPath: tone.symbolColor])
             Text(message)
-                .brevFont(.caption)
+                .brevFont(.caption, desktopSize: 12)
                 .foregroundStyle(textColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -812,13 +817,13 @@ struct SettingsRowLabel: View {
         HStack(alignment: account == nil && mailbox == nil ? .firstTextBaseline : .center,
                spacing: SettingsLayout.symbolSpacing) {
             leading
-            // `.body` is the token's documented size for settings rows.
-            // These were a step down at `.subheadline`, which left the
-            // controls reading as secondary to the sidebar next to them.
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(title)
                     .id(title)
                     .brevFont(.body, desktopSize: 14)
+                #if os(macOS)
+                    .fontWeight(.medium)
+                #endif
                     .foregroundStyle(titleColor)
                     .fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {
@@ -1001,38 +1006,8 @@ struct SettingsDeleteButton: View {
 }
 
 #if os(macOS)
-/// A row of soft pills that switches what is shown, the look of the AI
-/// Sidebar's tabs (#405). Segmented controls are left to rows that set a value.
-struct SettingsChipPicker<Option: Identifiable & Equatable>: View {
-    /// What the pills choose between, for VoiceOver.
-    let label: String
-    let options: [Option]
-    let title: KeyPath<Option, String>
-    @Binding var selection: Option
-
-    var body: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            ForEach(options) { option in
-                let isSelected = selection == option
-                Button {
-                    selection = option
-                } label: {
-                    Text(verbatim: option[keyPath: title])
-                        .brevFont(.callout)
-                        .fontWeight(.medium)
-                        .lineLimit(1)
-                        .brevChip(selected: isSelected)
-                        .fixedSize()
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
-    }
-}
+/// Settings and the mail inspector share the same pane-switching control.
+typealias SettingsChipPicker<Option: Identifiable & Equatable> = BrevSegmentedTabs<Option>
 #endif
 
 /// Deletes, moves or refreshes one row of a list: the flat icon button with a

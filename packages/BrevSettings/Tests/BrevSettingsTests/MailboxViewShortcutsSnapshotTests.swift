@@ -32,7 +32,7 @@ struct MailboxViewShortcutsSnapshotTests {
 
         let view = MailboxViewSection(settingsStore: SettingsPersistenceStore(defaults: defaults))
             .defaultAppStorage(defaults)
-            .frame(width: 640, height: 1180)
+            .frame(width: 640, height: 1250)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
@@ -42,7 +42,7 @@ struct MailboxViewShortcutsSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 640, height: 1180)),
+            as: .image(size: CGSize(width: 640, height: 1250)),
             named: "mailbox-view-shortcuts-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

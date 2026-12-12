@@ -259,7 +259,7 @@ enum MacComposeToolbarItemIdentifier {
     ]
 
     static func itemWidth(for identifier: NSToolbarItem.Identifier) -> CGFloat {
-        identifier == scheduleSend ? 78 : 42
+        identifier == scheduleSend || identifier == format ? 92 : 42
     }
 }
 

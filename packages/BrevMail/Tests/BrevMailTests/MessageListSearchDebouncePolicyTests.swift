@@ -81,6 +81,14 @@ struct MessageListSearchDebouncePolicyTests {
         )
     }
 
+    @Test("only attachment browsers replace mail search with their own field")
+    func attachmentSearchOwnership() {
+        #expect(!MessageListSearchFieldPolicy.showsMailSearch(isAllAttachments: true, savedSearchKind: nil))
+        #expect(!MessageListSearchFieldPolicy.showsMailSearch(isAllAttachments: false, savedSearchKind: .attachmentSearch))
+        #expect(MessageListSearchFieldPolicy.showsMailSearch(isAllAttachments: false, savedSearchKind: .messageSearch))
+        #expect(MessageListSearchFieldPolicy.showsMailSearch(isAllAttachments: false, savedSearchKind: nil))
+    }
+
     @Test("iOS search uses the system search field without autocorrection")
     func iOSSearchUsesSystemSearchField() {
         let configuration = MessageListSearchFieldPolicy.configuration(platform: .iOS)

@@ -85,6 +85,31 @@ struct MessageListInlineExpansionTests {
         #expect(expandedIDs == ["t1"])
     }
 
+    @Test("an unfolded reader opens the conversation without duplicating it in the list")
+    func unfoldedReaderRespectsManualExpansion() {
+        var expandedIDs: Set<String> = []
+        MessageListInlineExpansion.expandIfNeeded(
+            threadID: "t1",
+            threadCount: 4,
+            isThreadingEnabled: true,
+            hasUnfoldedReader: true,
+            in: &expandedIDs
+        )
+        #expect(expandedIDs.isEmpty)
+
+        MessageListInlineExpansion.toggle(threadID: "t1", in: &expandedIDs)
+        MessageListInlineExpansion.expandIfNeeded(
+            threadID: "t1",
+            threadCount: 4,
+            isThreadingEnabled: true,
+            hasUnfoldedReader: true,
+            in: &expandedIDs
+        )
+        #expect(expandedIDs == ["t1"])
+        MessageListInlineExpansion.toggle(threadID: "t1", in: &expandedIDs)
+        #expect(expandedIDs.isEmpty)
+    }
+
     @Test("selecting a single message or unsupported thread does not expand")
     func selectingSingleMessageOrUnsupportedThreadDoesNotExpand() {
         var expandedIDs: Set<String> = []

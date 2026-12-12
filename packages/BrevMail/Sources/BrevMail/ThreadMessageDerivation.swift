@@ -144,15 +144,16 @@ enum MessageListInlineExpansion {
         }
     }
 
-    /// Expands a thread without collapsing it. Used when selecting a
-    /// grouped parent row so child messages become selectable inline.
+    /// A separate unfolded reader shows the whole conversation, so only
+    /// explicit disclosure taps change the list's expansion state there.
     static func expandIfNeeded(
         threadID: String,
         threadCount: Int,
         isThreadingEnabled: Bool,
+        hasUnfoldedReader: Bool = false,
         in set: inout Set<String>
     ) {
-        guard isThreadingEnabled, threadCount > 1 else { return }
+        guard !hasUnfoldedReader, isThreadingEnabled, threadCount > 1 else { return }
         set.insert(threadID)
     }
 

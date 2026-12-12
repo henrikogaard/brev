@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On Mac, the sender panel puts Reply, Calendar, Contacts and sender details below the address. Open sender details for first and last contact dates, or search recent mail by sender. Mail and Settings use clearer headings, aligned controls and quieter dividers.
+- All Attachments on iPhone has one search field alongside the file type filter. On an unfolded iPhone Duo, opening a conversation keeps the message list compact. Use the chevron to expand the conversation in the list.
+
 - Mac inboxes now start with Comfortable spacing and two preview lines. Saved choices still apply. Larger mailbox and conversation titles, clearer sender names and a roomier search field carry through to the revised Settings typography and mail preview. A subtle divider separates the list and reader, and the selected row shows keyboard focus without a bright frame around the pane.
 
 - First launch and Add Account share a provider picker on Mac and iPhone. Accounts puts Add Account above the account list. When Microsoft sign-in is unavailable, Outlook setup explains the limitation and offers manual IMAP settings.

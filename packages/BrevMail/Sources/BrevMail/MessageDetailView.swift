@@ -716,7 +716,7 @@ public struct MessageDetailView: View {
 
     private var readerHeaderSpacing: CGFloat {
         #if os(macOS)
-        BrevSpacing.sm
+        mailboxListDensity.desktopSpacing(BrevSpacing.lg)
         #else
         mailboxListDensity.metadataSpacing
         #endif
@@ -734,7 +734,7 @@ public struct MessageDetailView: View {
                         #else
                         Text(header.subject)
                             .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.bodyPointSize + 8,
+                                size: mailboxTextSize.bodyPointSize + 11,
                                 weight: .semibold
                             ))
                             .foregroundStyle(theme.textPrimary.color)
@@ -743,7 +743,7 @@ public struct MessageDetailView: View {
                                 BrevAvatarView(
                                     email: header.from.email,
                                     displayName: header.from.name,
-                                    size: mailboxListDensity.avatarSize + BrevSpacing.md
+                                    size: mailboxListDensity.avatarSize + BrevSpacing.lg
                                 )
                             }
                             VStack(alignment: .leading, spacing: 2) {
@@ -757,10 +757,12 @@ public struct MessageDetailView: View {
                                             Text(header.from.displayName)
                                         }
                                     }
-                                    .font(mailboxFontFamily.font(size: mailboxTextSize.bodyPointSize, weight: .semibold))
+                                    .font(mailboxFontFamily.font(size: mailboxTextSize.bodyPointSize + 2, weight: .semibold))
                                     .foregroundStyle(theme.textPrimary.color)
                                     Text(verbatim: "<\(header.from.email)>")
-                                        .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                                        .truncationMode(.middle)
+                                        .help(header.from.email)
+                                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
                                         .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
                                             .color)
                                         .lineLimit(1)
@@ -778,7 +780,7 @@ public struct MessageDetailView: View {
                                                 ? "chevron.up" : "chevron.down")
                                                 .font(.system(size: 9))
                                         }
-                                        .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
                                         .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
                                             .color)
                                     }
@@ -788,7 +790,7 @@ public struct MessageDetailView: View {
                             Spacer()
                             HStack(spacing: BrevSpacing.sm) {
                                 Text(dateLabel)
-                                    .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                                    .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
                                     .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
                                 if showsHTMLRenderingToggle(for: header) {
                                     let mode = htmlRenderingMode(for: header)

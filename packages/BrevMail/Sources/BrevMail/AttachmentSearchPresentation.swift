@@ -209,16 +209,16 @@ enum AttachmentSearchPresentation {
         var messages: [String] = []
 
         if record.bodyCacheState == .headerOnly || record.attachment.resource == nil {
-            messages.append("Download required before preview or content indexing.")
+            messages.append(String(localized: "Download required before preview or content indexing.", bundle: .module))
         }
 
         switch record.contentIndexState {
         case .indexed:
             break
         case .notIndexed:
-            messages.append("Attachment contents are not indexed.")
+            messages.append(String(localized: "Attachment contents are not indexed.", bundle: .module))
         case .unsupported:
-            messages.append("Attachment type is not supported for content indexing.")
+            messages.append(String(localized: "Attachment type is not supported for content indexing.", bundle: .module))
         }
 
         return messages

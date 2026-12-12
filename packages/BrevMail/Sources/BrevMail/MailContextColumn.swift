@@ -44,6 +44,8 @@ struct MailContextColumn: View {
     var onOpenSettings: (() -> Void)?
     /// Shared contact-cache actions for the sender panel (#10).
     var contactActions: MailSenderContactActions?
+    var onOpenCalendar: (() -> Void)?
+    var onOpenContacts: (() -> Void)?
     /// Set by a host that shows the tabs in its own toolbar (the inspector);
     /// nil draws them at the top of the column.
     var tabSelection: Binding<MailContextColumnTab>?
@@ -110,7 +112,9 @@ struct MailContextColumn: View {
                     composeActions: composeActions,
                     onOpenMessage: onOpenMessage,
                     onShowAllFromSender: onShowAllFromSender,
-                    contactActions: contactActions
+                    contactActions: contactActions,
+                    onOpenCalendar: onOpenCalendar,
+                    onOpenContacts: onOpenContacts
                 )
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     askEntry
@@ -361,9 +365,11 @@ struct MailContextColumn: View {
 }
 
 /// The two halves of the AI Sidebar (#405).
-enum MailContextColumnTab: String, CaseIterable, Sendable {
+enum MailContextColumnTab: String, CaseIterable, Identifiable, Sendable {
     case sender
     case chat
+
+    var id: Self { self }
 
     var title: String {
         switch self {
@@ -373,32 +379,18 @@ enum MailContextColumnTab: String, CaseIterable, Sendable {
     }
 }
 
-/// The AI Sidebar's two tabs as Brev's soft pills (#306, #405), the same
-/// selection the message list's category tabs use. Weight stays constant so a
-/// label does not widen and push its neighbour when selected.
+/// One control keeps the tab hit areas and selected background aligned.
 struct MailContextTabBar: View {
     @Binding var selection: MailContextColumnTab
 
     var body: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            ForEach(MailContextColumnTab.allCases, id: \.self) { tab in
-                let isSelected = selection == tab
-                Button {
-                    selection = tab
-                } label: {
-                    Text(verbatim: tab.title)
-                        .brevFont(.callout)
-                        .fontWeight(.medium)
-                        .lineLimit(1)
-                        .brevChip(selected: isSelected)
-                        .fixedSize()
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
-            }
-        }
-        .accessibilityElement(children: .contain)
+        BrevSegmentedTabs(
+            label: MailContextColumnVisibility.toolbarLabel,
+            options: MailContextColumnTab.allCases,
+            title: \.title,
+            selection: $selection,
+            style: .inspector
+        )
     }
 }
 
@@ -532,6 +524,8 @@ struct MailContextInspectorModifier: ViewModifier {
     let onShowAllFromSender: (String) -> Void
     var onOpenSettings: (() -> Void)?
     var contactActions: MailSenderContactActions?
+    var onOpenCalendar: (() -> Void)?
+    var onOpenContacts: (() -> Void)?
 
     @ViewBuilder
     private var toggleButton: some View {
@@ -574,6 +568,8 @@ struct MailContextInspectorModifier: ViewModifier {
                         onShowAllFromSender: onShowAllFromSender,
                         onOpenSettings: onOpenSettings,
                         contactActions: contactActions,
+                        onOpenCalendar: onOpenCalendar,
+                        onOpenContacts: onOpenContacts,
                         // The opt-in AppKit toolbar has no SwiftUI items, so the
                         // column draws its own tabs there.
                         tabSelection: $selectedTab,

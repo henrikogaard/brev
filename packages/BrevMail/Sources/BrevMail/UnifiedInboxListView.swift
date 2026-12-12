@@ -51,6 +51,7 @@ private enum UnifiedInboxMoreLoadResult: Sendable {
 
 struct UnifiedInboxListView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
     @Environment(\.undoQueue) private var undoQueue
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
@@ -1962,6 +1963,7 @@ struct UnifiedInboxListView: View {
                         threadID: threadKey,
                         threadCount: threadCount,
                         isThreadingEnabled: true,
+                        hasUnfoldedReader: hasUnfoldedReader,
                         in: &expandedThreadKeys
                     )
                     selectMessage(item, expandsSelectedMessage: false)

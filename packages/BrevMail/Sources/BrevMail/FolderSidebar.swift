@@ -1420,7 +1420,7 @@ public struct FolderSidebar: View {
             SidebarHoverableSectionHeader { isHovered in
                 HStack(spacing: BrevSpacing.xs) {
                     Text("Favorites", bundle: .module)
-                        .brevFont(.footnote)
+                        .brevFont(.body, desktopSize: 14)
                         .fontWeight(.semibold)
                         .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                         .accessibilityAddTraits(.isHeader)
@@ -1619,11 +1619,13 @@ public struct FolderSidebar: View {
                                 .accessibilityHidden(true)
                         }
                         Text(verbatim: section.title)
-                            .brevFont(.footnote)
+                            .brevFont(.body, desktopSize: 14)
                             .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, sidebarMetrics.sourceHeaderVerticalPadding)
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(theme.textTertiary.color)
@@ -1790,7 +1792,7 @@ public struct FolderSidebar: View {
                 } label: {
                     HStack(spacing: BrevSpacing.xs) {
                         Text("Smart Views", bundle: .module)
-                            .brevFont(.footnote)
+                            .brevFont(.body, desktopSize: 14)
                             .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                             .lineLimit(1)
@@ -2142,11 +2144,11 @@ public struct FolderSidebar: View {
                 leading()
             }
             Text(verbatim: title)
-                .brevFont(.body, desktopSize: 14)
+                .brevFont(.body, desktopSize: 15)
                 .fontWeight(isSelected ? .semibold : .regular)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
-            Spacer(minLength: BrevSpacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
             trailing()
         }
         .padding(.leading, sidebarMetrics.macOSRowLeadingInset)
@@ -2499,11 +2501,11 @@ public struct FolderSidebar: View {
                         roleIcon(for: folder.role, isSelected: selected)
                     }
                     Text(title)
-                        .brevFont(.body, desktopSize: 14)
+                        .brevFont(.body, desktopSize: 15)
                         .fontWeight(selected ? .semibold : .regular)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
-                    Spacer(minLength: BrevSpacing.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     unreadBadge(folder.unreadCount, isSelected: selected)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2945,7 +2947,7 @@ public struct FolderSidebar: View {
     private func roleIcon(for role: FolderRole, isSelected: Bool) -> some View {
         Image(systemName: systemImage(for: role))
             .foregroundStyle(FolderSidebarIconTint.macOSRowColor(for: role, isSelected: isSelected, in: theme))
-            .brevFont(.body, desktopSize: 14)
+            .brevFont(.body, desktopSize: 16)
             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
     }
     #endif
@@ -2955,7 +2957,7 @@ public struct FolderSidebar: View {
     private func unreadBadge(_ count: Int, isSelected: Bool = false) -> some View {
         if count > 0 {
             Text(verbatim: "\(count)")
-                .brevFont(.caption)
+                .brevFont(.caption, desktopSize: 12)
                 .fontWeight(isSelected ? .medium : .regular)
                 .foregroundStyle(FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: isSelected, in: theme))
                 .monospacedDigit()
