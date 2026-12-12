@@ -553,7 +553,7 @@ public final class MailboxToolRuntime {
             execution: .cacheOnly
         )
 
-        let excludedMessageIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        let excludedMessageIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
         let headers = try await backend.search(query)
         let filtered = headers.filter { header in
             !excludedFolderIDs.contains(header.folderID)
@@ -581,7 +581,7 @@ public final class MailboxToolRuntime {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let folders = try await backend.folders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
-        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
         if excludedIDs.contains(trimmedID) {
             throw MailboxToolError.excludedFolder("Reading messages in Trash or Spam is permanently excluded.")
         }
@@ -617,7 +617,7 @@ public final class MailboxToolRuntime {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let folders = try await backend.folders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
-        let excludedIDs = await Self.excludedMessageIDs(in: folders, backend: backend)
+        let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
         if excludedIDs.contains(trimmedID) {
             throw MailboxToolError.excludedFolder("Reading messages in Trash or Spam is permanently excluded.")
         }
@@ -853,17 +853,27 @@ public final class MailboxToolRuntime {
             }
             targetFolder = archive
         case .deletePermanently:
-            targetFolder = nil
+            guard let trash = folders.first(where: { $0.role == .trash }) else {
+                throw MailboxToolError.folderNotFound("Trash")
+            }
+            if let folderID, folderID != trash.id {
+                throw MailboxToolError.invalidArgument(
+                    "Permanent deletion is only guaranteed for messages already in Trash. Move messages to Trash first."
+                )
+            }
+            targetFolder = trash
         }
 
+        let effectiveFolderID = mode == .deletePermanently ? targetFolder?.id : folderID
         let matched = try await Array(
             Self.matchedSenderHeaders(
                 in: backend,
                 folders: folders,
                 senderEmail: normalizedEmail,
                 senderDomain: normalizedDomain,
-                folderID: folderID,
+                folderID: effectiveFolderID,
                 olderThanDays: olderThanDays,
+                allowTrashFolderOnly: mode == .deletePermanently,
                 now: now()
             ).prefix(Self.maxCleanupBatchSize)
         )
@@ -936,12 +946,14 @@ public final class MailboxToolRuntime {
                 }
 
                 if let undoQueue, let sourceID {
-                    var receipts: [MailMoveUndo?] = []
+                    var receipts: [MailMoveUndo] = []
+                    var missingUndoCount = 0
                     let lease = undoQueue.beginMutation()
                     defer {
-                        // Always register completed move receipts even if a later batch or sender block fails.
-                        if !receipts.isEmpty {
-                            undoQueue.registerMoves(receipts, description: label, lease: lease)
+                        // Register completed move receipts only when every moved batch produced a valid receipt;
+                        // `UndoQueue.registerMoves` discards mixed batches containing `nil`.
+                        if !receipts.isEmpty, missingUndoCount == 0 {
+                            undoQueue.registerMoves(receipts.map(Optional.some), description: label, lease: lease)
                         }
                         undoQueue.endMutation(lease)
                     }
@@ -958,9 +970,12 @@ public final class MailboxToolRuntime {
                                 to: destination,
                                 sourceID: sourceID
                             )
-                            receipts.append(receipt)
+                            if let receipt {
+                                receipts.append(receipt)
+                            } else {
+                                missingUndoCount += batch.count
+                            }
                             affectedCount += batch.count
-                            undoDescription = label
                         } catch {
                             failedCount += batch.count
                             if firstFailure == nil {
@@ -981,6 +996,19 @@ public final class MailboxToolRuntime {
                     }
                     if affectedCount == 0, let firstFailure {
                         throw firstFailure
+                    }
+                    if !receipts.isEmpty, missingUndoCount == 0 {
+                        undoDescription = label
+                    } else if missingUndoCount > 0 {
+                        warnings.append(
+                            String(
+                                format: String(
+                                    localized: "Undo is unavailable for %d moved message(s) because the provider queued the move.",
+                                    bundle: .module
+                                ),
+                                missingUndoCount
+                            )
+                        )
                     }
                 } else {
                     var firstFailure: Error?
@@ -1016,6 +1044,14 @@ public final class MailboxToolRuntime {
                 }
 
             case .deletePermanently:
+                guard let trashFolder = folders.first(where: { $0.role == .trash }) else {
+                    throw MailboxToolError.folderNotFound("Trash")
+                }
+                guard plan.matchedStates.allSatisfy({ $0.folderID == trashFolder.id }) else {
+                    throw MailboxToolError.invalidArgument(
+                        "Permanent deletion is only guaranteed for messages already in Trash. Move messages to Trash first."
+                    )
+                }
                 try await backend.delete(messageIDs: ids)
                 affectedCount = ids.count
             }
@@ -1411,11 +1447,19 @@ public final class MailboxToolRuntime {
         senderDomain: String?,
         folderID: String?,
         olderThanDays: Int?,
+        allowTrashFolderOnly: Bool = false,
         now: Date
     ) async throws -> [MessageHeader] {
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        let trashFolderIDs = Set(folders.filter { $0.role == .trash }.map(\.id))
         let trimmedFolderID = nonEmptyTrimmed(folderID)
-        if let trimmedFolderID, excludedFolderIDs.contains(trimmedFolderID) {
+        if allowTrashFolderOnly {
+            guard let trimmedFolderID, trashFolderIDs.contains(trimmedFolderID) else {
+                throw MailboxToolError.invalidArgument(
+                    "Permanent deletion is only guaranteed for messages already in Trash."
+                )
+            }
+        } else if let trimmedFolderID, excludedFolderIDs.contains(trimmedFolderID) {
             throw MailboxToolError.excludedFolder("Targeting Trash or Spam is excluded.")
         }
 
@@ -1425,7 +1469,11 @@ public final class MailboxToolRuntime {
         let dateRange = cutoffDate.map { Date.distantPast ... $0 }
         let searchSenderToken = senderEmail ?? senderDomain
 
-        let excludedIDs = await excludedMessageIDs(in: folders, backend: backend)
+        let excludedIDs: Set<MessageHeader.ID> = if allowTrashFolderOnly {
+            []
+        } else {
+            try await excludedMessageIDs(in: folders, backend: backend)
+        }
         let candidates = try await backend.search(SearchQuery(
             text: "",
             folderID: trimmedFolderID,
@@ -1437,9 +1485,13 @@ public final class MailboxToolRuntime {
         var seen = Set<MessageHeader.ID>()
         return candidates
             .filter { header in
-                guard !excludedFolderIDs.contains(header.folderID),
-                      !excludedIDs.contains(header.id)
-                else { return false }
+                if allowTrashFolderOnly {
+                    guard trashFolderIDs.contains(header.folderID) else { return false }
+                } else {
+                    guard !excludedFolderIDs.contains(header.folderID),
+                          !excludedIDs.contains(header.id)
+                    else { return false }
+                }
                 let headerEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 if let senderEmail, headerEmail != senderEmail {
                     return false
@@ -1462,17 +1514,16 @@ public final class MailboxToolRuntime {
     private static func excludedMessageIDs(
         in folders: [Folder],
         backend: any MailBackend
-    ) async -> Set<MessageHeader.ID> {
+    ) async throws -> Set<MessageHeader.ID> {
         var excluded: Set<MessageHeader.ID> = []
         for folder in folders where folder.role == .trash || folder.role == .spam {
-            if let matches = try? await backend.search(SearchQuery(
+            let matches = try await backend.search(SearchQuery(
                 text: "",
                 folderID: folder.id,
                 execution: .cacheOnly
-            )) {
-                for header in matches {
-                    excluded.insert(header.id)
-                }
+            ))
+            for header in matches {
+                excluded.insert(header.id)
             }
         }
         return excluded

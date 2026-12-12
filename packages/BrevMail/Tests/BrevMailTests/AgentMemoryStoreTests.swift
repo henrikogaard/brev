@@ -159,7 +159,16 @@ struct AgentMemoryStoreTests {
         await #expect(throws: AgentMemoryWriteError.paused) {
             _ = try await store.remember("Should fail while paused", category: .keyPeople)
         }
+        // Pausing must immediately stop prompt/tool reads while keeping Settings inspection working.
+        let pausedEntries = try await store.entries(now: now)
+        let pausedSummary = try await store.promptSummary(maxBytes: 300, now: now.addingTimeInterval(200))
+        let inspectedWhilePaused = try await store.inspectableEntries(now: now)
+        #expect(pausedEntries.isEmpty)
+        #expect(pausedSummary.isEmpty)
+        #expect(!inspectedWhilePaused.isEmpty)
         try await store.setPaused(false)
+        let resumedSummary = try await store.promptSummary(maxBytes: 300, now: now.addingTimeInterval(200))
+        #expect(!resumedSummary.isEmpty)
 
         let removedCount = try await store.forget(matchingQuery: "No meetings")
         #expect(removedCount == 1)
