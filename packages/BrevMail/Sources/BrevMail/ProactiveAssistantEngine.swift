@@ -147,29 +147,68 @@ public struct ProactiveTaskItem: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Deterministic local schedule, conflict, duplicate-booking, and due-task summary for Today.
+/// One cached incoming iCalendar invitation paired with its owning mailbox message.
+public struct ProactiveIncomingInvite: Equatable, Sendable {
+    public let sourceID: MailSourceID
+    public let header: MessageHeader
+    public let parsedEvent: ICSParser.ParsedEvent
+
+    /// Creates a cached incoming invite input for conflict analysis.
+    public init(sourceID: MailSourceID, header: MessageHeader, parsedEvent: ICSParser.ParsedEvent) {
+        self.sourceID = sourceID
+        self.header = header
+        self.parsedEvent = parsedEvent
+    }
+}
+
+/// One detected collision between an incoming email invite and an existing busy calendar occurrence.
+public struct ProactiveInviteCollisionItem: Identifiable, Equatable, Sendable {
+    public var id: String { "\(sourceID.accountID)|\(sourceID.mailboxID)|\(header.id)|\(collision.id)" }
+    public let sourceID: MailSourceID
+    public let header: MessageHeader
+    public let inviteTitle: String
+    public let collision: CalendarInviteCollision
+
+    /// Creates an invite collision item for Today and Assistant briefings.
+    public init(
+        sourceID: MailSourceID,
+        header: MessageHeader,
+        inviteTitle: String,
+        collision: CalendarInviteCollision
+    ) {
+        self.sourceID = sourceID
+        self.header = header
+        self.inviteTitle = inviteTitle
+        self.collision = collision
+    }
+}
+
+/// Deterministic local schedule, conflict, duplicate-booking, invite-collision, and due-task summary for Today.
 public struct ProactiveScheduleBriefing: Equatable, Sendable {
     public let todayEvents: [ProactiveScheduleItem]
     public let conflicts: [CalendarConflict]
+    public let inviteCollisions: [ProactiveInviteCollisionItem]
     public let dueTasks: [ProactiveTaskItem]
 
     /// Empty schedule briefing when no local calendars/tasks have items for today.
-    public static let empty = Self(todayEvents: [], conflicts: [], dueTasks: [])
+    public static let empty = Self(todayEvents: [], conflicts: [], inviteCollisions: [], dueTasks: [])
 
     /// Creates a schedule briefing snapshot.
     public init(
         todayEvents: [ProactiveScheduleItem],
         conflicts: [CalendarConflict],
+        inviteCollisions: [ProactiveInviteCollisionItem] = [],
         dueTasks: [ProactiveTaskItem]
     ) {
         self.todayEvents = todayEvents
         self.conflicts = conflicts
+        self.inviteCollisions = inviteCollisions
         self.dueTasks = dueTasks
     }
 
-    /// True when there are no events, conflicts, or due tasks to display.
+    /// True when there are no events, conflicts, invite collisions, or due tasks to display.
     public var isEmpty: Bool {
-        todayEvents.isEmpty && conflicts.isEmpty && dueTasks.isEmpty
+        todayEvents.isEmpty && conflicts.isEmpty && inviteCollisions.isEmpty && dueTasks.isEmpty
     }
 
     /// Count of hard overlapping meeting conflicts.
@@ -411,10 +450,12 @@ public enum ProactiveAssistantEngine {
         myAddresses: Set<String>,
         now: Date,
         calendar: Calendar = .current,
+        incomingInvites: [ProactiveIncomingInvite] = [],
         classify: (MessageHeader, MailSourceID) -> InboxCategory
     ) -> TodayProactiveBriefing {
         let schedule = buildScheduleBriefing(
             calendarSnapshot: calendarSnapshot,
+            incomingInvites: incomingInvites,
             now: now,
             calendar: calendar
         )
@@ -471,6 +512,7 @@ public enum ProactiveAssistantEngine {
 
     private static func buildScheduleBriefing(
         calendarSnapshot: MailboxToolCalendarSnapshot,
+        incomingInvites: [ProactiveIncomingInvite],
         now: Date,
         calendar: Calendar
     ) -> ProactiveScheduleBriefing {
@@ -485,7 +527,35 @@ public enum ProactiveAssistantEngine {
             userEmails: calendarSnapshot.userEmails
         )
         let conflicts = report.allConflicts
-        let conflictingEventIDs = Set(conflicts.flatMap { [$0.primary.event.id, $0.secondary.event.id] })
+        var inviteCollisions: [ProactiveInviteCollisionItem] = []
+        for invite in incomingInvites {
+            guard let inviteEnd = invite.parsedEvent.end, inviteEnd > now else { continue }
+            let hits = CalendarConflictAnalyzer.inviteCollisions(
+                for: invite.parsedEvent,
+                against: calendarSnapshot.events,
+                userEmails: calendarSnapshot.userEmails
+            )
+            let title = invite.parsedEvent.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle = (title?.isEmpty == false ? title : nil) ?? invite.header.subject
+            for hit in hits {
+                inviteCollisions.append(ProactiveInviteCollisionItem(
+                    sourceID: invite.sourceID,
+                    header: invite.header,
+                    inviteTitle: resolvedTitle,
+                    collision: hit
+                ))
+            }
+        }
+        inviteCollisions.sort { lhs, rhs in
+            if lhs.collision.overlapInterval.start != rhs.collision.overlapInterval.start {
+                return lhs.collision.overlapInterval.start < rhs.collision.overlapInterval.start
+            }
+            return lhs.id < rhs.id
+        }
+        let conflictingEventIDs = Set(
+            conflicts.flatMap { [$0.primary.event.id, $0.secondary.event.id] }
+                + inviteCollisions.map(\.collision.occurrence.event.id)
+        )
 
         let todayItems: [ProactiveScheduleItem] = report.occurrences
             .compactMap { occ -> ProactiveScheduleItem? in
@@ -515,7 +585,7 @@ public enum ProactiveAssistantEngine {
 
         let dueTasks: [ProactiveTaskItem] = calendarSnapshot.tasks
             .filter { task in
-                guard task.status != .completed, let due = task.due else { return false }
+                guard task.status != .completed, task.status != .cancelled, let due = task.due else { return false }
                 return due <= dayEnd
             }
             .sorted { lhs, rhs in
@@ -538,6 +608,7 @@ public enum ProactiveAssistantEngine {
         return ProactiveScheduleBriefing(
             todayEvents: todayItems,
             conflicts: conflicts,
+            inviteCollisions: Array(inviteCollisions.prefix(4)),
             dueTasks: dueTasks
         )
     }
@@ -599,7 +670,7 @@ public enum ProactiveAssistantEngine {
                     resolvedCandidates.append(ResolvedAlertCandidate(
                         sourceID: sourceID,
                         header: header,
-                        normalizedKey: normalizedAlertPairKey(header: header)
+                        normalizedKey: normalizedAlertPairKey(sourceID: sourceID, header: header)
                     ))
                     continue
                 }
@@ -612,7 +683,7 @@ public enum ProactiveAssistantEngine {
                         header: header,
                         kind: kind,
                         severity: severity,
-                        normalizedKey: normalizedAlertPairKey(header: header)
+                        normalizedKey: normalizedAlertPairKey(sourceID: sourceID, header: header)
                     ))
                     continue
                 }
@@ -784,7 +855,7 @@ public enum ProactiveAssistantEngine {
         return searchable.contains("is back to normal") || searchable.contains("has been resolved")
     }
 
-    private static func normalizedAlertPairKey(header: MessageHeader) -> String {
+    private static func normalizedAlertPairKey(sourceID: MailSourceID, header: MessageHeader) -> String {
         let sender = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var cleaned = header.subject.lowercased()
         let prefixes = [
@@ -794,7 +865,7 @@ public enum ProactiveAssistantEngine {
         ]
         // Strip bracketed service tag prefix like "[catchlog]" only after preserving it as part of key,
         // while removing the severity/state word so "[Catchlog] Warning: Database backups" and
-        // "[Catchlog] Resolved: Database backups" share the exact same key.
+        // "[Catchlog] Resolved: Database backups" share the exact same key within the same account/mailbox.
         for token in prefixes {
             cleaned = cleaned.replacingOccurrences(of: token, with: " ")
         }
@@ -802,7 +873,7 @@ public enum ProactiveAssistantEngine {
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        return "\(sender)|\(collapsed)"
+        return "\(sourceID.accountID)|\(sourceID.mailboxID)|\(sender)|\(collapsed)"
     }
 
     private static func isSignInCodeMessage(header: MessageHeader, searchable: String) -> Bool {

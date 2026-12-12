@@ -338,6 +338,114 @@ struct ProactiveAssistantEngineTests {
         #expect(cached == first)
         #expect(await onDeviceAI.callCount == 1)
     }
+
+    @Test("alert pairing scopes by MailSourceID, cancelled tasks are excluded, and invite collisions surface")
+    func crossAccountAlertIsolationCancelledTasksAndInviteCollisions() throws {
+        let sourceA = MailSourceID(accountID: "acct-a", mailboxID: "default")
+        let sourceB = MailSourceID(accountID: "acct-b", mailboxID: "default")
+
+        let warningA = Self.header(
+            "warn-a",
+            fromName: "Catchlog",
+            fromEmail: "noreply@catchlog.no",
+            subject: "[Catchlog] Warning: Database backups",
+            snippet: "Backup overdue",
+            minutesAgo: 120
+        )
+        let resolvedB = Self.header(
+            "res-b",
+            fromName: "Catchlog",
+            fromEmail: "noreply@catchlog.no",
+            subject: "[Catchlog] Resolved: Database backups",
+            snippet: "Back to normal",
+            minutesAgo: 30
+        )
+
+        let existingStart = Self.now.addingTimeInterval(3600)
+        let existingEnd = existingStart.addingTimeInterval(3600)
+        let busyEvent = PIMEvent(
+            id: "ev-busy",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "ev-busy",
+            summary: "Product Review",
+            start: existingStart,
+            end: existingEnd
+        )
+        let openTask = PIMTask(
+            id: "task-open",
+            sourceID: "tasks-1",
+            collectionID: "list-1",
+            providerItemKey: "task-open",
+            title: "Active due task",
+            due: Self.now.addingTimeInterval(1800),
+            status: .needsAction
+        )
+        let cancelledTask = PIMTask(
+            id: "task-cancelled",
+            sourceID: "tasks-1",
+            collectionID: "list-1",
+            providerItemKey: "task-cancelled",
+            title: "Cancelled task should hide",
+            due: Self.now.addingTimeInterval(1800),
+            status: .cancelled
+        )
+        let calendarSnapshot = MailboxToolCalendarSnapshot(
+            events: [busyEvent],
+            tasks: [openTask, cancelledTask],
+            calendarNamesByCollectionID: ["work": "Work"],
+            taskListNamesByCollectionID: ["list-1": "Tasks"],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        let inviteHeader = Self.header(
+            "inv-msg",
+            fromName: "Maya",
+            fromEmail: "maya@partner.example",
+            subject: "Invitation: Partner Sync",
+            snippet: "Let's meet",
+            minutesAgo: 20
+        )
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let icsText = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VEVENT
+        UID:partner-sync-1@example.com
+        SUMMARY:Partner Sync
+        DTSTART:\(formatter.string(from: existingStart.addingTimeInterval(900)))
+        DTEND:\(formatter.string(from: existingEnd.addingTimeInterval(900)))
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let parsedInvite = try #require(ICSParser.parseFirstEvent(from: icsText))
+
+        let briefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [(sourceA, [warningA, inviteHeader]), (sourceB, [resolvedB])],
+            calendarSnapshot: calendarSnapshot,
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: Self.now,
+            calendar: Self.utcCalendar,
+            incomingInvites: [
+                ProactiveIncomingInvite(sourceID: sourceA, header: inviteHeader, parsedEvent: parsedInvite)
+            ],
+            classify: { _, _ in .primary }
+        )
+
+        // M3: Account B's Resolved notice must NOT suppress Account A's Warning alert.
+        #expect(briefing.alerts.map(\.header.id) == ["warn-a"])
+        // L1: Cancelled task is excluded from dueTasks.
+        #expect(briefing.schedule.dueTasks.map(\.id) == ["task-open"])
+        // M5: Incoming invite colliding with busy event is surfaced.
+        #expect(briefing.schedule.inviteCollisions.count == 1)
+        #expect(briefing.schedule.inviteCollisions.first?.inviteTitle == "Partner Sync")
+        #expect(briefing.schedule.todayEvents.first?.hasConflict == true)
+    }
 }
 
 private actor StubBriefAIBackend: AIBackend {

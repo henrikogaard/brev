@@ -13,6 +13,7 @@
 import BrevAI
 import BrevAvatars
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 import BrevSettings
 import BrevThemes
@@ -2049,6 +2050,9 @@ public struct BrevMailRootView: View {
                 navigation.endSelection()
             }
         )
+        .task(id: Self.proactiveBriefingRefreshKey(sidebarSourceSections) ^ todayQuickSweepRevision) {
+            await refreshProactiveBriefing(for: sidebarSourceSections)
+        }
     }
 
     private var readingPanePresentation: MailRootReadingPanePresentation {
@@ -2709,6 +2713,7 @@ public struct BrevMailRootView: View {
         let vipSenders = Set(cachedVIPSenderEmails.map { $0.lowercased() })
         let memoryEntries = await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
         let calendarSnapshot = await calendarSnapshotProvider?() ?? .empty
+        let incomingInvites = await loadCachedIncomingInvites(for: sections, now: now)
 
         let loaded = await TodayDigestLoader.load(
             sources: sections.map(\.id),
@@ -2718,6 +2723,7 @@ public struct BrevMailRootView: View {
             vipSenders: vipSenders,
             memoryEntries: memoryEntries,
             calendarSnapshot: calendarSnapshot,
+            incomingInvites: incomingInvites,
             read: { source in
                 guard let (section, owner) = inputs[source], section.loadError == nil else { return nil }
                 var mail = TodayDigestLoader.Mail()
@@ -2762,9 +2768,19 @@ public struct BrevMailRootView: View {
         guard !action.items.isEmpty else { return }
         let groupedBySource = Dictionary(grouping: action.items, by: \.sourceID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
-        defer { undoQueue.endMutation(undoLease) }
-
         var receipts: [MailMoveUndo] = []
+        var movedCount = 0
+        var failedCount = 0
+        defer {
+            if !receipts.isEmpty {
+                let description = action.disposition == .archive
+                    ? String(localized: "Quick sweep archived", bundle: .module)
+                    : String(localized: "Quick sweep moved to Trash", bundle: .module)
+                undoQueue.registerMoves(receipts, description: description, lease: undoLease)
+            }
+            undoQueue.endMutation(undoLease)
+        }
+
         for (sourceID, items) in groupedBySource {
             let owner = backend(for: sourceID)
             let folders = await (try? owner.folders()) ?? []
@@ -2775,33 +2791,173 @@ public struct BrevMailRootView: View {
             case .moveToTrash:
                 destination = folders.first { $0.role == .trash }
             }
-            guard let destination else { continue }
+            guard let destination else {
+                failedCount += items.count
+                continue
+            }
 
             let byFolder = Dictionary(grouping: items, by: \.header.folderID)
             for (folderID, folderItems) in byFolder where folderID != destination.id {
                 let sourceFolder = folders.first { $0.id == folderID }
                     ?? Folder(id: folderID, name: folderID, role: .custom)
                 let ids = folderItems.map(\.header.id)
-                if let receipt = try? await owner.moveWithUndo(
-                    messageIDs: ids,
-                    from: sourceFolder,
-                    to: destination,
-                    sourceID: sourceID
-                ) {
-                    receipts.append(receipt)
+                do {
+                    if let receipt = try await owner.moveWithUndo(
+                        messageIDs: ids,
+                        from: sourceFolder,
+                        to: destination,
+                        sourceID: sourceID
+                    ) {
+                        receipts.append(receipt)
+                    }
+                    movedCount += ids.count
+                } catch {
+                    failedCount += ids.count
                 }
             }
         }
 
-        if !receipts.isEmpty {
-            let description = action.disposition == .archive
-                ? String(localized: "Quick sweep archived", bundle: .module)
-                : String(localized: "Quick sweep moved to Trash", bundle: .module)
-            undoQueue.registerMoves(receipts, description: description, lease: undoLease)
+        if movedCount > 0 {
             todayQuickSweepRevision &+= 1
+        }
+        if failedCount > 0 {
+            let message: String
+            if movedCount > 0 {
+                message = String(
+                    format: String(
+                        localized: "Cleaned up %d messages, but %d could not be moved.",
+                        bundle: .module
+                    ),
+                    movedCount,
+                    failedCount
+                )
+            } else {
+                message = String(
+                    localized: "Quick sweep could not move the selected messages because the destination folder was unavailable.",
+                    bundle: .module
+                )
+            }
+            presentEphemeralToast(MailRootEphemeralToast(
+                message: message,
+                tone: movedCount > 0 ? .warning : .danger
+            ))
         }
     }
     #endif
+
+    /// Cross-platform refresh key for proactive Today & Assistant briefings.
+    private static func proactiveBriefingRefreshKey(_ sections: [MailSourceSection]) -> Int {
+        var hasher = Hasher()
+        for section in sections {
+            hasher.combine(section.id)
+            for folder in section.folders where folder.role == .inbox || folder.role == .sent {
+                hasher.combine(folder.id)
+                hasher.combine(folder.unreadCount)
+                hasher.combine(folder.totalCount)
+            }
+        }
+        return hasher.finalize()
+    }
+
+    /// Cross-platform, strictly zero-network proactive briefing refresh used by Assistant on both
+    /// macOS and iOS (even when the user opens Assistant directly without visiting Today first).
+    private func refreshProactiveBriefing(for sections: [MailSourceSection]) async {
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-ProactiveAssistantEngine.alertScanWindow)
+        let addresses = Set(backends.map(\.account.emailAddress) + sections.map(\.mailbox.email))
+        let vipSenders = Set(cachedVIPSenderEmails.map { $0.lowercased() })
+        let memoryEntries = await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
+        let calendarSnapshot = await calendarSnapshotProvider?() ?? .empty
+
+        var inboxBySource: [(MailSourceID, [MessageHeader])] = []
+        for section in sections where section.loadError == nil {
+            guard !Task.isCancelled else { return }
+            let owner = backend(for: section.id)
+            var headers: [MessageHeader] = []
+            for folder in section.folders where folder.role == .inbox {
+                if let cached = try? await Self.cachedBoundedMessageHeaders(
+                    from: owner,
+                    in: folder,
+                    sourceID: section.id,
+                    limit: 120,
+                    since: cutoff
+                ) {
+                    headers.append(contentsOf: cached)
+                }
+            }
+            if !headers.isEmpty {
+                inboxBySource.append((section.id, headers))
+            }
+        }
+        guard !Task.isCancelled else { return }
+
+        let incomingInvites = await loadCachedIncomingInvites(for: sections, inbox: inboxBySource, now: now)
+        guard !Task.isCancelled else { return }
+
+        let overrides = InboxCategoryOverrideStore()
+        latestProactiveBriefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: inboxBySource,
+            calendarSnapshot: calendarSnapshot,
+            memoryEntries: memoryEntries,
+            vipSenders: vipSenders,
+            myAddresses: addresses,
+            now: now,
+            incomingInvites: incomingInvites,
+            classify: { header, sourceID in
+                InboxClassificationPolicy.classification(for: header, sourceID: sourceID, overrideStore: overrides).category
+            }
+        )
+    }
+
+    /// Scans already-cached Inbox message bodies for inline iCalendar invitations without hitting the network.
+    private func loadCachedIncomingInvites(
+        for sections: [MailSourceSection],
+        inbox: [(MailSourceID, [MessageHeader])]? = nil,
+        now: Date
+    ) async -> [ProactiveIncomingInvite] {
+        let cutoff = now.addingTimeInterval(-ProactiveAssistantEngine.alertScanWindow)
+        var invites: [ProactiveIncomingInvite] = []
+        let headersBySource: [(MailSourceID, [MessageHeader])]
+        if let inbox {
+            headersBySource = inbox
+        } else {
+            var collected: [(MailSourceID, [MessageHeader])] = []
+            for section in sections where section.loadError == nil {
+                let owner = backend(for: section.id)
+                var headers: [MessageHeader] = []
+                for folder in section.folders where folder.role == .inbox {
+                    if let cached = try? await Self.cachedBoundedMessageHeaders(
+                        from: owner,
+                        in: folder,
+                        sourceID: section.id,
+                        limit: 40,
+                        since: cutoff
+                    ) {
+                        headers.append(contentsOf: cached)
+                    }
+                }
+                collected.append((section.id, headers))
+            }
+            headersBySource = collected
+        }
+
+        for (sourceID, headers) in headersBySource {
+            let owner = backend(for: sourceID)
+            guard let bodyProvider = owner.extensionService(CachedMessageBodyProviding.self) else { continue }
+            for header in headers.prefix(25) {
+                guard !Task.isCancelled else { return invites }
+                guard let body = await bodyProvider.cachedBody(for: header.id, sourceID: sourceID) else { continue }
+                let rawCandidates = [body.plainText, body.html].compactMap { $0 }
+                for candidate in rawCandidates where candidate.contains("BEGIN:VCALENDAR") {
+                    if let parsed = ICSParser.parseFirstEvent(from: candidate) {
+                        invites.append(ProactiveIncomingInvite(sourceID: sourceID, header: header, parsedEvent: parsed))
+                        break
+                    }
+                }
+            }
+        }
+        return invites
+    }
 
     private nonisolated static func cachedBoundedMessageHeaders(
         from owner: any MailBackend,

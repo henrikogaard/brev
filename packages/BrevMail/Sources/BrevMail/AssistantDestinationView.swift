@@ -704,6 +704,28 @@ struct AssistantDestinationView: View {
                     .buttonStyle(.plain)
                 }
 
+                ForEach(briefing.schedule.inviteCollisions.prefix(2)) { item in
+                    Button {
+                        if let onOpenBriefingMessage {
+                            onOpenBriefingMessage(item.sourceID, item.header)
+                        } else {
+                            submit(String(
+                                localized: "Check if the invite \"\(item.inviteTitle)\" conflicts with my schedule.",
+                                bundle: .module,
+                                locale: locale
+                            ))
+                        }
+                    } label: {
+                        proactiveRadarRow(
+                            icon: "calendar.badge.exclamationmark",
+                            tint: theme.warning.color,
+                            title: String(localized: "Invite conflict", bundle: .module, locale: locale),
+                            subtitle: item.inviteTitle
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 ForEach(briefing.alerts.prefix(2)) { alert in
                     let tint: Color = alert.kind == .billingFailure
                         ? theme.danger.color

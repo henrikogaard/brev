@@ -454,7 +454,7 @@ struct TodayPageView: View {
                 }
             }
 
-            if !schedule.conflicts.isEmpty {
+            if !schedule.conflicts.isEmpty || !schedule.inviteCollisions.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     ForEach(schedule.conflicts.prefix(3)) { conflict in
                         HStack(alignment: .top, spacing: BrevSpacing.sm) {
@@ -484,6 +484,54 @@ struct TodayPageView: View {
                             RoundedRectangle(cornerRadius: BrevRadius.sm)
                                 .fill(theme.warning.color.opacity(0.12))
                         )
+                    }
+                    ForEach(schedule.inviteCollisions.prefix(2)) { item in
+                        Button {
+                            onOpen(TodayDigest.Row(
+                                sourceID: item.sourceID,
+                                header: item.header,
+                                dueAt: nil,
+                                person: item.header.from
+                            ))
+                        } label: {
+                            HStack(alignment: .top, spacing: BrevSpacing.sm) {
+                                Image(systemName: "calendar.badge.exclamationmark")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(theme.warning.color)
+                                    .padding(.top, 2)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(
+                                        String(
+                                            format: String(
+                                                localized: "Invite \"%@\" collides with %@",
+                                                bundle: .module,
+                                                locale: locale
+                                            ),
+                                            item.inviteTitle,
+                                            item.collision.occurrence.event.summary
+                                                ?? String(localized: "Untitled event", bundle: .module, locale: locale)
+                                        )
+                                    )
+                                    .brevFont(.callout)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .lineLimit(2)
+                                    Text(verbatim: conflictTimeRange(item.collision.overlapInterval))
+                                        .brevFont(.caption)
+                                        .foregroundStyle(theme.textSecondary.color)
+                                        .monospacedDigit()
+                                }
+                            }
+                            .padding(.horizontal, BrevSpacing.sm)
+                            .padding(.vertical, BrevSpacing.xs)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: BrevRadius.sm)
+                                    .fill(theme.warning.color.opacity(0.12))
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
