@@ -12,10 +12,59 @@
 
 @testable import BrevMail
 import Foundation
+import ImageIO
 import Testing
 
 @Suite("ComposeInlineImageRegistry")
 struct ComposeInlineImageRegistryTests {
+    @Test("closing an import invalidates its completion without releasing the next draft")
+    func importOwnership() throws {
+        let registry = ComposeInlineImageRegistry()
+        let first = try #require(registry.beginImport())
+        #expect(registry.beginImport() == nil)
+        registry.clear()
+        #expect(registry.pendingImport == nil)
+        let second = try #require(registry.beginImport())
+        registry.finishImport(first)
+        #expect(registry.pendingImport == second)
+        registry.finishImport(second)
+        #expect(registry.pendingImport == nil)
+    }
+
+    @Test("image imports reject missing files, oversized files and corrupt data")
+    func importFailures() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        await #expect(throws: ComposeImageImport.Failure.unreadable) {
+            try await ComposeImageImport.read(url)
+        }
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: url)
+        await #expect(throws: ComposeImageImport.Failure.unsupported) {
+            try await ComposeImageImport.read(url)
+        }
+        try Data(count: ComposeInlineImagePolicy.maxBytes + 1).write(to: url)
+        await #expect(throws: ComposeImageImport.Failure.tooLarge) {
+            try await ComposeImageImport.read(url)
+        }
+    }
+
+    @Test("preview is downsampled without altering original image bytes")
+    func previewSize() async throws {
+        let pixels = try #require(CGContext(
+            data: nil, width: 3200, height: 800, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )?.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, pixels, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        let image = try await ComposeImageImport.prepare(data as Data)
+        #expect(image.data == data as Data)
+        #expect(image.mimeType == "image/png")
+        #expect(image.preview.width <= 1600)
+        #expect(image.preview.width == 4 * image.preview.height)
+    }
+
     @Test("stages allowed image and assigns content id")
     func stages() {
         let r = ComposeInlineImageRegistry()

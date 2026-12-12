@@ -381,7 +381,7 @@ enum MessageDetailPresentation {
 
 /// One run of a plain-text body split at quote boundaries — contiguous
 /// `>`-prefixed lines become a `quote` segment, everything else `text`.
-enum PlainBodyQuoteSegment: Equatable {
+enum PlainBodyQuoteSegment: Equatable, Sendable {
     case text(String)
     case quote(String)
 }
@@ -394,7 +394,7 @@ enum PlainBodyQuoteSegmentation {
     /// one optional space; a line is quoted only when it starts with `>`
     /// after leading spaces. Empty lines between two quoted runs keep the
     /// runs separate so the visual block stays tight.
-    static func segments(of body: String) -> [PlainBodyQuoteSegment] {
+    static func segments(of body: String, checkingCancellation: Bool = false) -> [PlainBodyQuoteSegment] {
         var segments: [PlainBodyQuoteSegment] = []
         var textLines: [String] = []
         var quoteLines: [String] = []
@@ -411,7 +411,9 @@ enum PlainBodyQuoteSegmentation {
             quoteLines = []
         }
 
-        for line in body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+        for slice in body.split(separator: "\n", omittingEmptySubsequences: false) {
+            if checkingCancellation, Task.isCancelled { return [] }
+            let line = String(slice)
             if let stripped = quoteContent(of: line) {
                 if quoteLines.isEmpty {
                     textLines.append(contentsOf: pendingGap)

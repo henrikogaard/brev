@@ -203,8 +203,12 @@ struct MessageBodyStyle: Equatable, Sendable {
         .brev-blocked-img{display:inline-block;color:\(mutedTextColorCSS);\
         font-size:.85em;font-weight:500;letter-spacing:.01em;vertical-align:baseline}\
         img,video{max-width:100%;height:auto}\
-        :where(p){margin:0 0 .95em}:where(p:last-child){margin-bottom:0}\
-        :where(body>:is(p,ul,ol):not([style],[class],[width])){max-inline-size:72ch;overflow-wrap:break-word}\
+        :where(a,blockquote,li,p){overflow-wrap:anywhere}\
+        :where(blockquote:not([class],[style])){padding-block:.25em}\
+        ::highlight(brev-matches){background-color:color-mix(in srgb,\(linkColorHex) 32%,transparent)}\
+        ::highlight(brev-current){background-color:color-mix(in srgb,\(linkColorHex) 58%,transparent);text-decoration:underline}\
+        :where(p){margin:0 0 1em}:where(p:last-child){margin-bottom:0}\
+        :where(body>:is(p,ul,ol):not([style],[class],[width])){max-inline-size:72ch;overflow-wrap:anywhere}\
         blockquote{border-left:3px solid \(borderColorCSS);\
         margin:0 0 0 4px;padding-left:10px;color:\(mutedTextColorCSS)}\
         a{color:\(linkColorHex)}\
@@ -265,22 +269,39 @@ struct MessageBodyStyle: Equatable, Sendable {
         fontFamily.font(size: bodyPointSize)
     }
 
-    func nativeAttributedBody(_ imported: AttributedString) -> AttributedString {
-        var displayed = imported
-        for run in imported.runs {
-            var font = swiftUIBodyFont
+    /// Resolve platform traits on the main actor, then transform the runs off it.
+    /// Reading a font descriptor on a cold background thread can deadlock AppKit.
+    @MainActor
+    func prepareNativeBody(_ imported: AttributedString) async -> AttributedString? {
+        let base = swiftUIBodyFont
+        var fonts: [Font] = []
+        for (index, run) in imported.runs.enumerated() {
+            if index > 0, index.isMultiple(of: 32) { await Task.yield() }
+            guard !Task.isCancelled else { return nil }
+            var font = base
             #if canImport(AppKit)
             let traits = run.appKit.font?.fontDescriptor.symbolicTraits ?? []
             if traits.contains(.bold) { font = font.bold() }
             if traits.contains(.italic) { font = font.italic() }
-            displayed[run.range].appKit.font = nil
             #elseif canImport(UIKit)
             let traits = run.uiKit.font?.fontDescriptor.symbolicTraits ?? []
             if traits.contains(.traitBold) { font = font.bold() }
             if traits.contains(.traitItalic) { font = font.italic() }
+            #endif
+            fonts.append(font)
+        }
+        return await Self.applying(fonts, to: imported)
+    }
+
+    private nonisolated static func applying(_ fonts: [Font], to imported: AttributedString) async -> AttributedString? {
+        var displayed = imported
+        for (font, run) in zip(fonts, imported.runs) {
+            guard !Task.isCancelled else { return nil }
+            #if canImport(AppKit)
+            displayed[run.range].appKit.font = nil
+            #elseif canImport(UIKit)
             displayed[run.range].uiKit.font = nil
             #endif
-            // Keep italic in the run font even when a native face lacks it.
             displayed[run.range].font = font
         }
         return displayed

@@ -637,7 +637,7 @@ struct ThreadMessageCard: View {
                     strippingEnabled: stripTrackingPixels
                 )
                 if let renderedHTML {
-                    ReaderText(messageBodyStyle.nativeAttributedBody(renderedHTML))
+                    NativeReaderBody(value: renderedHTML, style: messageBodyStyle)
                         .font(messageBodyFont)
                         .foregroundStyle(theme.textPrimary.color)
                         .textSelection(.enabled)
@@ -691,7 +691,8 @@ struct ThreadMessageCard: View {
                         fontFamily: mailboxFontFamily,
                         textSize: mailboxTextSize,
                         renderingMode: htmlRenderingMode,
-                        onOpenURL: { handleLink($0, bodyHTML: html) }
+                        onOpenURL: { handleLink($0, bodyHTML: html) },
+                        fallbackText: renderedBody?.plainText
                     )
                 }
             }

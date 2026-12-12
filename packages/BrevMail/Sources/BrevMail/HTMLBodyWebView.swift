@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevDesign
 import BrevThemes
 import SwiftUI
@@ -36,6 +37,17 @@ final class HTMLBodyWebViewStore: ObservableObject {
     var isDetached: Bool { storedWebView?.superview == nil }
 
     init() {}
+
+    #if os(macOS)
+    /// Allow hosted tests to stall a subresource without opening a network connection.
+    init(scheme: String, handler: any WKURLSchemeHandler) {
+        let configuration = Self.configuration()
+        configuration.setURLSchemeHandler(handler, forURLScheme: scheme)
+        let view = ScrollForwardingWebView(frame: .zero, configuration: configuration)
+        Self.prepare(view)
+        storedWebView = view
+    }
+    #endif
 
     var webView: WKWebView {
         if let storedWebView {
@@ -306,6 +318,23 @@ struct HTMLBodyWebView: View {
     var bodyInsetPoints: CGFloat = 0
     let onOpenURL: (URL) -> Void
     var onDidFinishRendering: () -> Void = {}
+    var fallbackText: String?
+
+    private struct Document: Equatable {
+        let identity: HTMLBodyContentIdentity?
+        let html: String?
+        let remote: Bool
+        let strip: Bool
+        let style: MessageBodyStyle
+    }
+
+    private struct Matches {
+        let document: Document
+        let query: String
+        let count: Int
+        let index: Int?
+        let position: CGFloat?
+    }
 
     @Environment(\.brevTheme) private var theme
     @Environment(\.htmlBodyRenderTarget) private var renderTarget
@@ -313,7 +342,12 @@ struct HTMLBodyWebView: View {
     @State private var measuredHeight: CGFloat = 200
     @Environment(\.readerFindQuery) private var findQuery
     @State private var hasQuote = false
-    @State private var found = false
+    @Environment(\.readerMatchTarget) private var target
+    @State private var matchID = UUID()
+    @State private var matches: Matches?
+    @State private var failure: Document?
+    @State private var recovered: (Document, String)?
+    @State private var presented: Document?
     @State private var expanded = false
 
     private var bodyScale: CGFloat {
@@ -350,32 +384,12 @@ struct HTMLBodyWebView: View {
         Group {
             switch renderTarget {
             case .webView:
-                let webView = WebViewRepresentable(
-                    store: store,
-                    html: html,
-                    contentIdentity: contentIdentity,
-                    allowRemoteContent: allowRemoteContent,
-                    stripTrackingPixels: stripTrackingPixels,
-                    style: style,
-                    measuredHeight: $measuredHeight,
-                    findQuery: findQuery, found: $found, hasQuote: $hasQuote, expanded: $expanded,
-                    onOpenURL: onOpenURL,
-                    onDidFinishRendering: onDidFinishRendering
-                )
-                .frame(height: measuredHeight)
-                .preference(key: ReaderMatchPreference.self, value: !findQuery.isEmpty && found)
-                if style.forcesOriginalLightCanvas {
-                    webView
-                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                                .stroke(theme.border.color, lineWidth: 0.5)
-                        )
+                let document = Document(identity: contentIdentity, html: contentIdentity == nil ? html : nil,
+                                        remote: allowRemoteContent, strip: stripTrackingPixels, style: style)
+                if failure == document {
+                    fallback(document)
                 } else {
-                    webView
-                }
-                if hasQuote, findQuery.isEmpty {
-                    ReaderQuoteToggle(expanded: $expanded)
+                    rendered(document)
                 }
             case .staticSnapshot:
                 Text(HTMLBodyStaticSnapshot.plainText(from: html))
@@ -386,6 +400,94 @@ struct HTMLBodyWebView: View {
                     .padding(.vertical, BrevSpacing.xs)
                     .onAppear(perform: onDidFinishRendering)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func fallback(_ document: Document) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            HStack {
+                Text("Showing plain text because the formatted message couldn’t load.", bundle: .module)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+                Button(String(localized: "Retry", bundle: .module)) { failure = nil }
+            }
+            let cached = fallbackText.flatMap { $0.isEmpty ? nil : $0 }
+            if let text = cached ?? (recovered?.0 == document ? recovered?.1 : nil) {
+                PlainReaderBody(text: text, revision: contentIdentity?.revision ?? 0, style: document.style)
+                    .onAppear(perform: onDidFinishRendering)
+            } else {
+                BrevSkeletonText(lineCount: 6)
+                    .task(id: document) {
+                        let text = await HTMLBodyDocument.recoveredText(from: html)
+                        guard !Task.isCancelled else { return }
+                        recovered = (document, text)
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rendered(_ document: Document) -> some View {
+        let ready = presented == document
+        let results = ready && matches?.document == document && matches?.query == findQuery ? matches : nil
+        let active = target?.id == matchID ? target?.index : nil
+        let webView = WebViewRepresentable(
+            store: store,
+            html: html,
+            contentIdentity: contentIdentity,
+            allowRemoteContent: allowRemoteContent,
+            stripTrackingPixels: stripTrackingPixels,
+            style: document.style,
+            measuredHeight: $measuredHeight,
+            findQuery: findQuery,
+            activeMatch: active,
+            onMatches: { query, count, index, y in
+                matches = Matches(document: document, query: query, count: count, index: index, position: y)
+            },
+            hasQuote: $hasQuote, expanded: $expanded,
+            onOpenURL: onOpenURL,
+            onDidFinishRendering: {
+                presented = document
+                failure = nil
+                onDidFinishRendering()
+            },
+            onInterrupted: { exhausted in
+                presented = nil
+                matches = nil
+                if exhausted { failure = document }
+            }
+        )
+        .frame(height: ready ? measuredHeight : min(200, measuredHeight))
+        .opacity(ready ? 1 : 0)
+        .accessibilityHidden(!ready)
+        .allowsHitTesting(ready)
+        .overlay(alignment: .topLeading) {
+            if !ready {
+                BrevSkeletonText(lineCount: 6).padding(.vertical, BrevSpacing.sm)
+            }
+            #if os(macOS)
+            if let active, active == results?.index, let position = results?.position {
+                ReaderMatchAnchor().frame(width: 1, height: 1)
+                    .offset(y: position).id(active).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            #endif
+        }
+        .preference(key: ReaderMatchPreference.self, value: findQuery.isEmpty ? [] : [
+            ReaderMatchGroup(id: matchID, query: findQuery, count: results?.count)
+        ])
+        if document.style.forcesOriginalLightCanvas {
+            webView
+                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                        .stroke(theme.border.color, lineWidth: 0.5)
+                )
+        } else {
+            webView
+        }
+        if ready, hasQuote, findQuery.isEmpty {
+            ReaderQuoteToggle(expanded: $expanded)
         }
     }
 }
@@ -439,11 +541,13 @@ private struct WebViewRepresentable {
     let style: MessageBodyStyle
     @Binding var measuredHeight: CGFloat
     let findQuery: String
-    @Binding var found: Bool
+    let activeMatch: Int?
+    let onMatches: (String, Int, Int?, CGFloat?) -> Void
     @Binding var hasQuote: Bool
     @Binding var expanded: Bool
     let onOpenURL: (URL) -> Void
     let onDidFinishRendering: () -> Void
+    let onInterrupted: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -552,6 +656,11 @@ extension WebViewRepresentable {
         var lastStyle: MessageBodyStyle?
         private var loadTask: Task<Void, Never>?
         private var loadGeneration = 0
+        private var navigation: WKNavigation?
+        private var hasRetried = false
+        private var measurementID = 0
+        private var searchID = 0
+        private var lastMatch: Int?
         private var pendingRemeasureWorkItem: DispatchWorkItem?
         private var installedBlockerActive: Bool?
         private var painted = false
@@ -564,6 +673,8 @@ extension WebViewRepresentable {
 
         func cancelLoad() {
             loadGeneration &+= 1
+            navigation = nil
+            painted = false
             loadTask?.cancel()
             loadTask = nil
             pendingRemeasureWorkItem?.cancel()
@@ -575,12 +686,14 @@ extension WebViewRepresentable {
             contentIdentity: HTMLBodyContentIdentity?,
             allowRemoteContent: Bool,
             stripTrackingPixels: Bool,
-            style: MessageBodyStyle
+            style: MessageBodyStyle,
+            retrying: Bool = false
         ) {
-            loadGeneration &+= 1
+            cancelLoad()
             let generation = loadGeneration
-            painted = false
+            hasRetried = retrying
             lastQuery = ""
+            lastMatch = nil
             quoteOpen = false
             hasLoadedContent = true
             lastContentIdentity = contentIdentity
@@ -591,7 +704,6 @@ extension WebViewRepresentable {
             lastAllowRemote = allowRemoteContent
             lastStripTrackingPixels = stripTrackingPixels
             lastStyle = style
-            loadTask?.cancel()
             loadTask = Task { [weak self, weak webView] in
                 let blocker: WKContentRuleList?
                 if !allowRemoteContent,
@@ -626,7 +738,8 @@ extension WebViewRepresentable {
                     }
                     installedBlockerActive = wantsBlocker
                 }
-                _ = webView.loadHTMLString(document, baseURL: nil)
+                navigation = webView.loadHTMLString(document, baseURL: nil)
+                if navigation == nil { recover(webView) }
             }
         }
 
@@ -671,6 +784,55 @@ extension WebViewRepresentable {
         /// the web view's own scrolling (see below) so nothing is lost.
         static let maxContentHeight: CGFloat = 20000
 
+        /// A cancelled navigation from an earlier message may finish after
+        /// the store has been rebound. Only the active document can recover.
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard let navigation, navigation === self.navigation else { return }
+            recover(webView)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            guard let navigation, navigation === self.navigation else { return }
+            recover(webView)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard navigation != nil else { return }
+            recover(webView)
+        }
+
+        private func recover(_ webView: WKWebView) {
+            guard webView.navigationDelegate === self else { return }
+            parent.onInterrupted(hasRetried)
+            if hasRetried {
+                cancelLoad()
+                return
+            }
+            // Render the same local message using its existing privacy policy.
+            // A manual retry remounts the representable with a fresh budget.
+            load(into: webView, html: parent.html, contentIdentity: parent.contentIdentity,
+                 allowRemoteContent: parent.allowRemoteContent, stripTrackingPixels: parent.stripTrackingPixels,
+                 style: parent.style, retrying: true)
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            guard parent.allowRemoteContent, let navigation, navigation === self.navigation else { return }
+            // didFinish includes every remote image. Reveal the active local document
+            // as soon as its text is ready, and remeasure when images finally arrive.
+            webView.callAsyncJavaScript(
+                """
+                if (document.readyState === 'loading') {
+                    await new Promise(resolve => document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }));
+                }
+                return true;
+                """, arguments: [:], in: nil, in: .defaultClient
+            ) { [weak self, weak webView] result in
+                guard case .success = result, let self, let webView, navigation === self.navigation,
+                      webView.navigationDelegate === self, !painted else { return }
+                present(webView)
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // A warm-up navigation can still be in flight when this delegate
             // attaches (the prewarm `.task` races the real load). Its empty
@@ -680,6 +842,15 @@ extension WebViewRepresentable {
                 parent.store.completePrewarmNavigation()
                 return
             }
+            guard let navigation, navigation === self.navigation, webView.navigationDelegate === self else { return }
+            if painted {
+                remeasure(webView)
+            } else {
+                present(webView)
+            }
+        }
+
+        private func present(_ webView: WKWebView) {
             painted = true
             parent.expanded = false
             parent.hasQuote = false
@@ -699,27 +870,37 @@ extension WebViewRepresentable {
             guard painted else { return }
             let query = parent.findQuery
             let reveal = parent.expanded || !query.isEmpty
-            if reveal != quoteOpen {
-                quoteOpen = reveal
-                webView.callAsyncJavaScript(
-                    "if (globalThis.brevHistory) globalThis.brevHistory.hidden = !reveal",
-                    arguments: ["reveal": reveal], in: nil, in: .defaultClient
-                ) { [weak self, weak webView] _ in self?.scheduleRemeasure(webView) }
-            }
-            guard lastQuery != query else { return }
+            let active = parent.activeMatch
+            guard lastQuery != query || lastMatch != active || reveal != quoteOpen else { return }
+            let didChangeQuote = reveal != quoteOpen
+            quoteOpen = reveal
             lastQuery = query
+            lastMatch = active
             let generation = loadGeneration
-            webView.find(query, configuration: WKFindConfiguration()) { [weak self] match in
-                guard let self, generation == loadGeneration, lastQuery == query else { return }
-                parent.found = match.matchFound
+            searchID &+= 1
+            let request = searchID
+            webView.callAsyncJavaScript(
+                HTMLBodyDocument.findMatches,
+                arguments: ["query": query, "active": active ?? -1, "reveal": reveal, "cap": Self.maxContentHeight],
+                in: nil, in: .defaultClient
+            ) { [weak self, weak webView] result in
+                guard let self, let webView, webView.navigationDelegate === self,
+                      generation == loadGeneration, searchID == request else { return }
+                if didChangeQuote { remeasure(webView) }
+                guard case .success(let value) = result, let report = value as? [String: Any] else {
+                    parent.onMatches(query, 0, nil, nil)
+                    return
+                }
+                parent.onMatches(query, report["count"] as? Int ?? 0, active, report["position"] as? CGFloat)
             }
         }
 
         func scheduleRemeasure(_ webView: WKWebView?) {
-            guard let webView, hasLoadedContent else { return }
+            guard let webView, painted else { return }
+            let generation = loadGeneration
             pendingRemeasureWorkItem?.cancel()
             let workItem = DispatchWorkItem { [weak self, weak webView] in
-                guard let self, let webView, hasLoadedContent else { return }
+                guard let self, let webView, painted, generation == loadGeneration else { return }
                 pendingRemeasureWorkItem = nil
                 remeasure(webView)
             }
@@ -728,7 +909,10 @@ extension WebViewRepresentable {
         }
 
         func remeasure(_ webView: WKWebView) {
-            guard hasLoadedContent else { return }
+            guard painted, webView.navigationDelegate === self else { return }
+            let generation = loadGeneration
+            measurementID &+= 1
+            let measurement = measurementID
             // Measure the *body* content height, not the documentElement's —
             // `documentElement.scrollHeight` is floored at the web view's own
             // viewport height, so short emails would never shrink below the
@@ -738,7 +922,9 @@ extension WebViewRepresentable {
             ) { [weak self] result, _ in
                 guard let height = result as? CGFloat, height > 0 else { return }
                 Task { @MainActor in
-                    self?.parent.measuredHeight = min(max(height, 80), Self.maxContentHeight)
+                    guard let self, generation == self.loadGeneration, measurement == self.measurementID,
+                          webView.navigationDelegate === self else { return }
+                    self.parent.measuredHeight = min(max(height, 80), Self.maxContentHeight)
                     #if canImport(AppKit)
                     // Same self-size-cap rule as iOS below: the outer scroll
                     // view owns the wheel unless the tail is only reachable
@@ -822,6 +1008,11 @@ enum HTMLBodyLoadPlan: Equatable {
 }
 
 enum HTMLBodyDocument {
+    /// Extract text once off the UI thread when no plain MIME part was saved.
+    nonisolated static func recoveredText(from html: String) async -> String {
+        HTMLTextStripper.plainText(from: html)
+    }
+
     /// Runs in WebKit's isolated client world. Sender scripts stay disabled.
     /// Touch only semantic tables and trailing reply history after original text.
     static let readerLayout = #"""
@@ -846,6 +1037,82 @@ enum HTMLBodyDocument {
         globalThis.brevHistory = quote;
         quote.hidden = true;
     }
+    """#
+
+    /// Find runs only in the isolated client world. The query is an
+    /// argument, never source. Ranges don't modify sender markup or links.
+    static let findMatches = #"""
+    if (globalThis.brevHistory) globalThis.brevHistory.hidden = !reveal;
+    if (query !== globalThis.brevQuery) {
+        globalThis.brevQuery = query;
+        const hits = globalThis.brevMatches = [];
+        if (query) {
+            const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+            // A phrase can span inline formatting, but not two table cells
+            // or separate block paragraphs. Keep range endpoints in UTF-16.
+            let block, pieces = [], text = '';
+            const flush = () => {
+                let pos = 0;
+                for (const match of text.matchAll(pattern)) {
+                    const end = match.index + match[0].length;
+                    while (pieces[pos].end <= match.index) pos++;
+                    const first = pieces[pos];
+                    while (pieces[pos].end < end) pos++;
+                    const last = pieces[pos];
+                    const range = document.createRange();
+                    range.setStart(first.node, match.index - first.start);
+                    range.setEnd(last.node, end - last.start);
+                    if (range.getClientRects().length && getComputedStyle(first.node.parentElement).visibility === 'visible') {
+                        hits.push(range);
+                    }
+                }
+                pieces = [];
+                text = '';
+            };
+            for (let node; (node = nodes.nextNode());) {
+                const parent = node.parentElement;
+                if (parent.closest('script,style,noscript,[hidden]')) continue;
+                const container = parent.closest('p,div,blockquote,li,td,th,h1,h2,h3,h4,h5,h6,pre');
+                if (container !== block) flush();
+                block = container;
+                pieces.push({node, start: text.length, end: text.length + node.length});
+                text += node.data;
+            }
+            flush();
+        }
+        if (CSS.highlights) {
+            CSS.highlights.delete('brev-matches');
+            if (hits.length) {
+                const marked = new Highlight();
+                for (const range of hits) marked.add(range);
+                CSS.highlights.set('brev-matches', marked);
+            }
+        }
+    }
+    const ranges = globalThis.brevMatches;
+    const report = { count: ranges.length };
+    const selected = ranges[active];
+    if (CSS.highlights) {
+        CSS.highlights.delete('brev-current');
+        if (selected) CSS.highlights.set('brev-current', new Highlight(selected));
+    } else {
+        const selection = getSelection();
+        selection.removeAllRanges();
+        if (selected) selection.addRange(selected);
+    }
+    if (selected) {
+        const box = selected.getBoundingClientRect();
+        const capped = document.body.scrollHeight > cap;
+        if (capped && (box.top < 0 || box.bottom > innerHeight)) scrollBy(0, box.top - innerHeight / 2);
+        const region = selected.startContainer.parentElement.closest('pre,table');
+        const scroller = region?.tagName === 'PRE' ? region : region?.parentElement;
+        if (scroller && scroller.scrollWidth > scroller.clientWidth) {
+            scroller.scrollLeft += box.left - scroller.getBoundingClientRect().left - scroller.clientWidth / 2;
+        }
+        report.position = Math.max(0, selected.getBoundingClientRect().top + (capped ? 0 : scrollY));
+    }
+    return report;
     """#
 
     static func remoteContentBlockedFallback() -> String {

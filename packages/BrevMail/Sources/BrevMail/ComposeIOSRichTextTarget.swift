@@ -10,11 +10,13 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import CoreGraphics
 import Foundation
 
 /// Actions the iOS compose formatting toolbar can invoke on the focused body editor.
 @MainActor
 protocol ComposeIOSRichTextTarget: AnyObject {
+    var imageSelection: NSRange? { get }
     func toggleBold()
     func toggleItalic()
     func toggleUnderline()
@@ -30,9 +32,16 @@ protocol ComposeIOSRichTextTarget: AnyObject {
     func applyLink(url: URL, displayText: String)
     func removeLink()
     @discardableResult
-    func insertInlineImage(data: Data, mimeType: String) -> Bool
+    func insertInlineImage(data: Data, mimeType: String, preview: CGImage?) -> Bool
     @discardableResult
     func insertSanitizedHTML(_ rawHTML: String) -> Bool
+}
+
+extension ComposeIOSRichTextTarget {
+    @discardableResult
+    func insertInlineImage(data: Data, mimeType: String) -> Bool {
+        insertInlineImage(data: data, mimeType: mimeType, preview: nil)
+    }
 }
 
 /// Holds a weak reference to the active iOS `UITextView` rich-text coordinator.

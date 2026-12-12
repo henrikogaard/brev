@@ -1012,6 +1012,17 @@
         }
       }
     },
+    "%lld of %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld av %lld"
+          }
+        }
+      }
+    },
     "%lld of %lld folders indexed.": {
       "extractionState": "manual",
       "localizations": {
@@ -5562,6 +5573,17 @@
         }
       }
     },
+    "Couldn’t read this image. Check the file and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke lese dette bildet. Sjekk filen og prøv igjen."
+          }
+        }
+      }
+    },
     "Couldn’t undo the change: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -9345,6 +9367,17 @@
         }
       }
     },
+    "Loading image": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster bilde"
+          }
+        }
+      }
+    },
     "Loading local sender history…": {
       "extractionState": "manual",
       "localizations": {
@@ -10734,6 +10767,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Neste forsøk: %@"
+          }
+        }
+      }
+    },
+    "Next match": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neste treff"
           }
         }
       }
@@ -12397,6 +12441,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Forrige uke"
+          }
+        }
+      }
+    },
+    "Previous match": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forrige treff"
           }
         }
       }
@@ -14736,6 +14791,17 @@
         }
       }
     },
+    "Showing plain text because the formatted message couldn’t load.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viser ren tekst fordi den formaterte meldingen ikke kunne lastes inn."
+          }
+        }
+      }
+    },
     "Shown": {
       "extractionState": "manual",
       "localizations": {
@@ -16173,6 +16239,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mottakeren %@ denne meldingen."
+          }
+        }
+      }
+    },
+    "The selection changed. Insert the image again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markeringen ble endret. Sett inn bildet på nytt."
           }
         }
       }
