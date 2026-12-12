@@ -95,6 +95,7 @@ struct ThreadMessageCard: View {
     @State private var nativeHTMLImportGeneration = 0
     @State private var nativeHTMLImportRefreshPending = false
     @State private var bodyLoadID: UUID?
+    @State private var reloadAttempt = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var parsedInvite: ICSParser.ParsedEvent?
@@ -184,7 +185,7 @@ struct ThreadMessageCard: View {
         // Never check out from `webViewStoreRecycler` inside `init` because
         // SwiftUI reconstructs view structs on parent redraws while keeping
         // existing `@State`. Checkout runs exclusively in `.onAppear` and
-        // `.task(id: isExpanded)` when `htmlWebViewStore == nil`.
+        // the expansion task when `htmlWebViewStore == nil`.
         _htmlWebViewStore = State(initialValue: nil)
     }
 
@@ -274,7 +275,7 @@ struct ThreadMessageCard: View {
         }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, interfaceDensity.desktopSpacing(BrevSpacing.xs))
-        .task(id: isExpanded) {
+        .task(id: isExpanded ? reloadAttempt : nil) {
             guard isExpanded else {
                 releaseOwnedWebViewStore()
                 return
@@ -623,10 +624,9 @@ struct ThreadMessageCard: View {
             .padding(.vertical, BrevSpacing.md)
 
         case .error(let errorMessage):
-            Text(errorMessage)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-                .padding(BrevSpacing.md)
+            MessageDetailStatusView(status: MessageDetailPresentation.bodyLoadErrorStatus(errorMessage)) {
+                reloadAttempt &+= 1
+            }
 
         case .plainText(let text):
             PlainReaderBody(text: text, revision: renderedBodyRevision, style: messageBodyStyle)

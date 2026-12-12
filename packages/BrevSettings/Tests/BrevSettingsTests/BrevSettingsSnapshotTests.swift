@@ -395,6 +395,32 @@ struct AIWriterSectionMacSnapshotTests {
             settingsStore: SettingsPersistenceStore(defaults: defaults)
         )
         capture(view, theme: theme, name: "account-mailboxes-" + mode, size: CGSize(width: 960, height: 640))
+
+        // The settings window loads mailboxes asynchronously. Capture both
+        // trailing controls together after discovery, including their insets.
+        let mailboxes = [
+            Mailbox(id: "inbox", email: personal.emailAddress, displayName: "Personal"),
+            Mailbox(id: "team", email: "team@example.org", displayName: "Team")
+        ]
+        let sources = mailboxes.map { MailSourceID(accountID: personal.id, mailboxID: $0.id) }
+        let row = AccountRow(
+            account: personal, isCurrent: true, mailboxes: mailboxes, availableSourceIDs: sources,
+            mailboxPreferences: .init(defaultSourceID: sources.first), isLoadingMailboxes: false,
+            mailboxLoadError: nil, replayConflictCount: 0,
+            setDefaultPresentation: AccountsSectionPresentation.setDefaultAction(
+                accountID: personal.id, currentAccountID: personal.id, isAddingAccount: false, signingOutAccountIDs: []
+            ),
+            signOutPresentation: AccountsSectionPresentation.signOutAction(
+                accountID: personal.id, isAddingAccount: false, signingOutAccountIDs: []
+            ),
+            removePresentation: AccountsSectionPresentation.removeAction(isAddingAccount: false, signingOutAccountIDs: []),
+            onSetDefault: {}, onSignOut: {}, onRemove: {}, onReviewConflicts: {},
+            onToggleMailbox: { _, _ in }, onSetDefaultMailbox: { _ in }
+        )
+        capture(
+            row.padding().background(theme.bgPrimary.color), theme: theme,
+            name: "mailbox-switches-" + mode, size: CGSize(width: 680, height: 216)
+        )
     }
 
     /// ADR-0078: the Folder Sync "Search inside attachments" toggle only

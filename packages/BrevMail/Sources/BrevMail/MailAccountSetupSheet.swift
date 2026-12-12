@@ -117,19 +117,19 @@ public struct MailAccountSetupSheet: View {
                         .brevFont(.title)
                         .foregroundStyle(theme.textPrimary.color)
                     Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
-                        .brevFont(.caption)
+                        .brevFont(.body)
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Label {
                 Text(verbatim: IMAPAccountSetupPresentation.keychainPrivacyNote)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "lock")
-                    .foregroundStyle(theme.textTertiary.color)
+                    .foregroundStyle(theme.textSecondary.color)
             }
         }
         .frame(maxWidth: 520, alignment: .leading)

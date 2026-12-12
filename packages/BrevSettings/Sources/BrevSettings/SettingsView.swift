@@ -829,8 +829,15 @@ public struct SettingsView: View {
                     }
                     .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
                     .padding(.vertical, BrevSpacing.lg)
+                    #if os(macOS)
+                        // Match the scroll pane’s tint over the window material, including behind the title bar.
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea(edges: .top))
+                    #endif
+                    #if os(iOS)
                     BrevDivider()
                         .padding(.horizontal, SettingsLayout.paneHorizontalInset(interfaceDensity))
+                    #endif
                 }
                 scopedDetail(for: navigation.selected)
                     .environment(\.settingsSearchTarget, searchTarget)
@@ -882,6 +889,7 @@ public struct SettingsView: View {
         #else
         VStack(spacing: 0) {
             settingsScope(for: section)
+                .background(BrevWindowSurfaceBackground(role: .content))
             detail(for: section)
         }
         .environment(\.settingsScopeCaption, settingsScopeCaption(for: section))

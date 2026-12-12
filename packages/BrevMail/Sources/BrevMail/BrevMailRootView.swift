@@ -1412,8 +1412,12 @@ public struct BrevMailRootView: View {
                     VStack(spacing: 0) {
                         unfoldedMailboxPane.frame(height: floor(division.frame.minY))
                         Divider().padding(.bottom, division.frame.height)
-                        NavigationStack { readingPaneDetailPane }
-                            .frame(maxHeight: .infinity)
+                        NavigationStack {
+                            readingPaneDetailPane
+                                .safeAreaPadding(.top, BrevSpacing.sm)
+                                .toolbarBackground(.visible, for: .navigationBar)
+                        }
+                        .frame(maxHeight: .infinity)
                     }
                 }
             } else {
@@ -3145,7 +3149,7 @@ public struct BrevMailRootView: View {
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
             .navigationTitle(Text(verbatim: selectedMessageDestinationTitle))
-            .mailListNavigationSubtitle(selectedMessageDestinationSubtitle)
+            .mailListNavigationSubtitle(usesCompactListHeading ? nil : selectedMessageDestinationSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
             // The rail lives inside the pane so it lays out below this
             // column's navigation bar; the list column is present in every
@@ -3518,26 +3522,14 @@ public struct BrevMailRootView: View {
     #endif
 
     private var macToolbarDestinationTitle: some View {
-        let subtitle = [selectedMessageDestinationContext, selectedMessageDestinationSubtitle]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-        // A title-sized mailbox name rather than a headline (#405): it names
-        // the column, the way Mimestream's "Inbox: Primary" does.
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: selectedMessageDestinationTitle)
-                .brevFont(.title, desktopSize: 23)
-                .fontWeight(.bold)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            if !subtitle.isEmpty {
-                Text(verbatim: subtitle)
-                    .brevFont(.callout)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        .accessibilityElement(children: .combine)
+        MailListTitle(
+            title: selectedMessageDestinationTitle,
+            context: selectedMessageDestinationContext,
+            unreadCount: selectedMessageDestinationUnreadCount,
+            inToolbar: true
+        )
+        .brevTheme(theme)
+        .help(selectedMessageDestinationSubtitle ?? selectedMessageDestinationTitle)
     }
     #endif
 
@@ -3593,10 +3585,32 @@ public struct BrevMailRootView: View {
             #endif
         }
         #else
-        // The title and its unread subtitle are the pane's navigation title (see
-        // `messageListPane`), so they are laid out the same in every list and scale with
-        // Dynamic Type. Selection mode swaps this group for the list's Select All / Cancel.
         if !navigation.isInSelectionMode {
+            if usesCompactListHeading {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(verbatim: selectedMessageDestinationTitle)
+                            .font(.title3.bold())
+                        HStack(spacing: BrevSpacing.xs) {
+                            if let context = selectedMessageDestinationContext {
+                                Text(verbatim: context).truncationMode(.middle)
+                                if selectedMessageDestinationUnreadCount != nil {
+                                    Text(verbatim: "·").accessibilityHidden(true)
+                                }
+                            }
+                            if let unread = MailRootMessageListTitlePolicy
+                                .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
+                                Text(verbatim: unread).layoutPriority(1)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsMailboxFilterControl {
                     mailboxFilterToolbarControl
@@ -3707,9 +3721,18 @@ public struct BrevMailRootView: View {
     private var listPullToRefresh: (() async -> Bool?)? { nil }
     #endif
 
-    /// Unread summary shown under the list's title.
+    #if os(iOS)
+    // A compact split view ignores the large-title request. Its principal
+    // item supplies both lines, so omit the system subtitle in that case.
+    private var usesCompactListHeading: Bool {
+        horizontalSizeClass == .compact && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+    }
+    #endif
+
     private var selectedMessageDestinationSubtitle: String? {
-        MailRootMessageListTitlePolicy.subtitle(unreadCount: selectedMessageDestinationUnreadCount)
+        MailRootMessageListTitlePolicy.subtitle(
+            context: selectedMessageDestinationContext, unreadCount: selectedMessageDestinationUnreadCount
+        )
     }
 
     /// Refreshes the visible mailbox.
