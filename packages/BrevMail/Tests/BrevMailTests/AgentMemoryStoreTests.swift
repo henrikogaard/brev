@@ -292,4 +292,23 @@ struct AgentMemoryStoreTests {
         let afterManualEdit = try await store.entries(now: t3)
         #expect(afterManualEdit.first?.fact == "Prefer concise Norwegian replies")
     }
+
+    @Test("Settings controller edits and pin toggles preserve existing memory expiry")
+    func settingsControllerPreservesExpiryOnEdit() async throws {
+        let store = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let expiry = Date().addingTimeInterval(86400)
+        let saved = try await store.remember(
+            "Traveling to Berlin next week",
+            category: .activeProjects,
+            expiresAt: expiry,
+            isPinned: false
+        )
+        let controller = store.settingsController()
+        _ = try await controller.updateFact(saved.id, "Traveling to Berlin", .activeProjects, true)
+        let entries = try await store.inspectableEntries(includeExpired: true)
+        let updated = try #require(entries.first { $0.id == saved.id })
+        #expect(updated.fact == "Traveling to Berlin")
+        #expect(updated.isPinned == true)
+        #expect(updated.expiresAt == expiry)
+    }
 }

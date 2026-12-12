@@ -1239,7 +1239,9 @@ enum AIProviderEditorPresentation {
                 ? current.assignedAccountID
                 : latest.assignedAccountID,
             pendingAPIKey: current.pendingAPIKey,
-            hasSavedAPIKey: current.hasSavedAPIKey
+            hasSavedAPIKey: current.hasSavedAPIKey,
+            savedCredentialKind: latest.savedCredentialKind ?? current.savedCredentialKind,
+            savedCredentialOrigin: latest.savedCredentialOrigin ?? current.savedCredentialOrigin
         )
     }
 }

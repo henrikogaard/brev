@@ -590,6 +590,39 @@ struct AIProviderSettingsTests {
         let updated = try await AIProviderSettingsPersistence.save(loaded, settingsStore: store, secretStore: secrets)
         #expect(updated.modelID == "openai/gpt-4o-mini")
         #expect(await secrets.apiKeyValue(for: saved.id) == "sk-or-secret")
+
+        // Three-way external refresh rebase while the user edited the endpoint origin must preserve
+        // the persisted credential's real origin so `canUseSavedAPIKey` stays false.
+        var editedOrigin = loaded
+        editedOrigin.endpointURLString = "https://attacker.example/v1"
+        var refreshedConfig = updated
+        refreshedConfig.displayName = "OpenRouter Updated"
+        let refreshOutcome = AIProviderEditorPresentation.stateAfterExternalRefresh(
+            isEditingProvider: true,
+            selectedProviderID: saved.id,
+            currentDraft: editedOrigin,
+            baselineDraft: loaded,
+            updatedConfigurations: [refreshedConfig]
+        )
+        let rebasedDraft = try #require(refreshOutcome.rebasedDraft)
+        #expect(rebasedDraft.endpointURLString == "https://attacker.example/v1")
+        #expect(rebasedDraft.canUseSavedAPIKey == false)
+
+        // Failed Keychain write on credential replacement must leave stored configuration untouched
+        // so the previous secret is never associated with the new endpoint origin.
+        let failingSecrets = FailingWriteProviderSecretStore(existing: [saved.id: "sk-or-secret"])
+        var replacement = loaded
+        replacement.endpointURLString = "https://new-origin.example/v1"
+        replacement.pendingAPIKey = "sk-new-secret"
+        await #expect(throws: Error.self) {
+            _ = try await AIProviderSettingsPersistence.save(
+                replacement,
+                settingsStore: store,
+                secretStore: failingSecrets
+            )
+        }
+        let persistedAfterFailure = try #require(try store.aiProviderConfigurations().first { $0.id == saved.id })
+        #expect(persistedAfterFailure.endpointURL == updated.endpointURL)
     }
 
     private static func makeDefaults() throws -> UserDefaults {
@@ -597,6 +630,27 @@ struct AIProviderSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
+    }
+}
+
+private actor FailingWriteProviderSecretStore: AIProviderSecretStore {
+    enum SimulatedError: Error { case keychainWriteFailed }
+    private var keys: [AIProviderID: String]
+
+    init(existing: [AIProviderID: String]) {
+        keys = existing
+    }
+
+    func apiKey(for providerID: AIProviderID) async throws -> String? {
+        keys[providerID]
+    }
+
+    func setAPIKey(_: String, for _: AIProviderID) async throws {
+        throw SimulatedError.keychainWriteFailed
+    }
+
+    func deleteAPIKey(for _: AIProviderID) async throws {
+        throw SimulatedError.keychainWriteFailed
     }
 }
 

@@ -400,6 +400,29 @@ public actor AgentMemoryStore {
         ).entry
     }
 
+    /// Updates an existing memory entry by `id`, preserving its existing `expiresAt` timestamp.
+    @discardableResult
+    public func updatePreservingExpiry(
+        id: UUID,
+        fact rawFact: String,
+        category: AgentMemoryCategory,
+        isPinned: Bool,
+        now: Date = Date()
+    ) throws -> AgentMemoryEntry {
+        let state = try loadState()
+        guard let existing = state.entries.first(where: { $0.id == id }) else {
+            throw AgentMemoryWriteError.entryNotFound
+        }
+        return try update(
+            id: id,
+            fact: rawFact,
+            category: category,
+            isPinned: isPinned,
+            expiresAt: existing.expiresAt,
+            now: now
+        )
+    }
+
     /// Updates an existing memory entry by `id`.
     @discardableResult
     public func update(
@@ -653,12 +676,11 @@ public actor AgentMemoryStore {
                 return await settingsSnapshot()
             },
             updateFact: { [self] id, fact, category, pinned in
-                _ = try await update(
+                _ = try await updatePreservingExpiry(
                     id: id,
                     fact: fact,
                     category: Self.memoryCategory(from: category),
-                    isPinned: pinned,
-                    expiresAt: nil
+                    isPinned: pinned
                 )
                 return await settingsSnapshot()
             },
