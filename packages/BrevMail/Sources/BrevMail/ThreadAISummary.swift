@@ -112,11 +112,19 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
         sourceID: MailSourceID?,
         now: Date = Date()
     ) -> ThreadCalendarSummaryContext {
-        let normalizedUserEmail = userEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var normalizedUserEmails = Set(
+            (calendarSnapshot?.userEmails ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        let normalizedPrimaryUserEmail = userEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normalizedPrimaryUserEmail.isEmpty {
+            normalizedUserEmails.insert(normalizedPrimaryUserEmail)
+        }
         let participantEmails = Set(
             headers.flatMap { [$0.from.email] + $0.to.map(\.email) + $0.cc.map(\.email) }
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty && $0 != normalizedUserEmail }
+                .filter { !$0.isEmpty && !normalizedUserEmails.contains($0) }
         )
         let distinctiveSubjectTokens = Set(
             headers.flatMap { Self.distinctiveTitleTokens(from: $0.subject) }
@@ -140,7 +148,7 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
                 let externalAttendees = Set(
                     occurrence.event.attendees
                         .map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                        .filter { !$0.isEmpty && $0 != normalizedUserEmail }
+                        .filter { !$0.isEmpty && !normalizedUserEmails.contains($0) }
                 )
                 if !participantEmails.isEmpty, !externalAttendees.isDisjoint(with: participantEmails) {
                     return true
@@ -189,7 +197,8 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
 
         var commitmentSummaries: [String] = []
         for header in headers.suffix(4) {
-            let isFromUser = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedUserEmail
+            let senderEmail = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isFromUser = normalizedUserEmails.contains(senderEmail)
             let extracted = CommitmentExtractor.extract(
                 from: header,
                 bodyText: bodies[header.id]?.plainText,

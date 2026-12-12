@@ -1147,6 +1147,50 @@ struct SmartMailboxWorkflowsTests {
             now: now
         )
         #expect(auroraContext.upcomingMeetingLines.isEmpty)
+
+        // Multi-account self-email exclusion: a thread referencing the user's second connected address
+        // must NEVER match an unrelated private calendar event listing that same self address.
+        let secondarySelfPrivateEvent = PIMEvent(
+            id: "ev-private-second-account",
+            sourceID: "cal",
+            collectionID: "personal",
+            providerItemKey: "ev-private-second-account",
+            summary: "Private Medical Follow-Up",
+            start: start,
+            end: end,
+            attendees: [PIMEventPerson(name: "Henrik Personal", email: "HENRIK.PERSONAL@EXAMPLE.NO")]
+        )
+        let multiAccountSnapshot = MailboxToolCalendarSnapshot(
+            events: [englishMeeting, secondarySelfPrivateEvent],
+            tasks: [],
+            userEmails: ["henrik@ogard.no", "henrik.personal@example.no"]
+        )
+        let threadWithSecondarySelfAddress = MessageHeader(
+            id: "m-cc-self",
+            threadID: "t-cc-self",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            to: [Correspondent(name: "Henrik", email: "henrik@ogard.no")],
+            cc: [Correspondent(name: "Henrik Personal", email: "henrik.personal@example.no")],
+            subject: "Q4 Logistics",
+            snippet: "Looping in your other email.",
+            date: now
+        )
+        let multiAccountContext = ThreadCalendarSummaryContext.build(
+            headers: [threadWithSecondarySelfAddress],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: multiAccountSnapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(multiAccountContext.upcomingMeetingLines.count == 1)
+        #expect(multiAccountContext.upcomingMeetingLines[0].contains("Monday morning meeting"))
+        #expect(!multiAccountContext.upcomingMeetingLines.joined(separator: "\n").contains("Private Medical Follow-Up"))
+        #expect(multiAccountContext.conflictNotes.count == 1)
+        #expect(multiAccountContext.conflictNotes[0].contains("another calendar commitment"))
+        #expect(!multiAccountContext.conflictNotes[0].contains("Private Medical Follow-Up"))
     }
 
     @Test("R4-H3 & R4-M1: rule and smart-mailbox approval pauses propagate savedMemoryReceipts and didReadUntrustedContent")
