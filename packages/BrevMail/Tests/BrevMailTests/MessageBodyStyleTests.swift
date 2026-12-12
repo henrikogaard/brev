@@ -93,16 +93,20 @@ struct MessageBodyStyleTests {
     }
 
     #if os(macOS)
-    @Test("Changing Find text replaces the entire ordered result, including quoted sections")
-    func replacePlainQuery() async throws {
+    @Test("Changing Find text replaces the entire ordered result, including quoted sections", arguments: [0, 2048])
+    func replacePlainQuery(padding: Int) async throws {
         let style = MessageBodyStyle.resolve(theme: .brevMonoDark, fontFamily: .system, textSize: .medium,
                                              renderingMode: .dark, bodyInsetPoints: 0)
-        let text = "First\n> Second\nFirst again\n> Second and second"
+        let text = String(repeating: "x", count: padding) + "First\n> Second\nFirst again\n> Second and second"
         var groups: [ReaderMatchGroup] = []
+        var sawPending = false
         func content(_ query: String) -> some View {
             PlainReaderBody(text: text, revision: 1, style: style)
                 .environment(\.readerFindQuery, query)
-                .onPreferenceChange(ReaderMatchPreference.self) { groups = $0 }
+                .onPreferenceChange(ReaderMatchPreference.self) { updates in
+                    if updates.contains(where: { $0.count == nil }) { sawPending = true }
+                    groups = updates
+                }
                 .frame(width: 380, height: 240)
         }
         let host = NSHostingController(rootView: content("First"))
@@ -123,6 +127,7 @@ struct MessageBodyStyleTests {
                 try await Task.sleep(for: .milliseconds(25))
             }
             let results = try #require(ReaderMatchList(query: query, groups: groups))
+            if padding == 0 { #expect(!sawPending) }
             #expect(results.groups.compactMap(\.count) == counts)
             #expect(Set(results.groups.map(\.id)).count == counts.count)
         }

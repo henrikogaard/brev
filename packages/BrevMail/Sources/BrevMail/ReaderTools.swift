@@ -292,15 +292,27 @@ struct ReaderTools: ViewModifier {
     }
 }
 
-/// Retains just the current body's segmentation, never a mailbox-wide cache.
+/// Retains the current body's segmentation and at most one short search.
 final class PlainReaderCache {
     private var text: String?
     private var revision: Int?
     private var segments: [PlainBodyQuoteSegment] = []
     private(set) var foldedIndex: Int?
+    private var lastSearch: (ReaderMatchRequest, [ReaderMatchRun])?
+
+    // Keep the first paint of a short reply and its Find count in the same
+    // update. Reuse run IDs when navigating between hits.
+    fileprivate func immediateMatches(_ request: ReaderMatchRequest) -> [ReaderMatchRun]? {
+        if let lastSearch, lastSearch.0 == request { return lastSearch.1 }
+        let runs = request.compute()
+        guard !Task.isCancelled else { return nil }
+        lastSearch = (request, runs)
+        return runs
+    }
 
     func resolve(_ value: String, revision: Int) -> [PlainBodyQuoteSegment] {
         if revision != self.revision || text != value {
+            lastSearch = nil
             self.revision = revision
             text = value
             segments = PlainBodyQuoteSegmentation.segments(of: value)
@@ -391,7 +403,9 @@ private struct ReaderMatchRequest: Equatable {
     let query: String
     let color: Color
 
-    nonisolated func run() async -> [ReaderMatchRun] {
+    nonisolated func run() async -> [ReaderMatchRun] { compute() }
+
+    nonisolated func compute() -> [ReaderMatchRun] {
         func match(_ value: AttributedString) -> ReaderMatchRun {
             ReaderMatchRun(matches: ReaderText.matches(value, query: query, color: color))
         }
@@ -541,6 +555,14 @@ struct PlainReaderBody: View {
     private func segments(_ parts: [PlainBodyQuoteSegment], foldedIndex: Int?) -> some View {
         if query.isEmpty {
             rendered(parts, foldedIndex: foldedIndex, matches: nil)
+        } else if text.utf8.count <= 512, query.utf8.count <= 128,
+                  let runs = cache.immediateMatches(ReaderMatchRequest(
+                      input: .plain(parts), query: query, color: theme.accent.color.opacity(0.35)
+                  )) {
+            rendered(parts, foldedIndex: nil, matches: runs)
+                .preference(key: ReaderMatchPreference.self, value: runs.map {
+                    ReaderMatchGroup(id: $0.id, query: query, count: $0.matches.ranges.count)
+                })
         } else {
             ReaderMatches(input: .plain(parts), query: query) { runs in
                 rendered(parts, foldedIndex: nil, matches: runs)

@@ -9941,3 +9941,9 @@ buttons, and package-aware localization.
 - In run 48956116442 the macOS 26 host published a pending group but no completed counts before the deadline. All 27 recording assertions were expected.
 - Give the three hosted Find tests a display pass on screen without requesting keyboard focus. Previously their windows were positioned 4,000 points off screen. Preserve the timeouts, accessibility, ordered result and scrolling assertions.
 - All 72 focused tests passed on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS reference inventory and whitespace checks passed. Only CI has the macOS 26 environment needed to confirm the fix. No app, baseline or workflow changes.
+
+## 2026-12-12 — Agent — PR #434 short plain-text Find
+
+- On macOS 26 run 48957468167 still observed only a pending group in a visible window. All 27 recording assertions were accepted. Window placement alone did not resolve the failure.
+- Compute the first result with the body for plain messages up to 512 UTF-8 bytes and queries up to 128 bytes. Retain one result per reader to keep navigation stable. Longer searches and rich text retain cancellable background matching.
+- The short-query test observed pending results for both queries before the fix. Both short and larger query replacement cases passed afterward along with all 72 focused tests in seven suites on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI must verify macOS 26. No changes to snapshots, workflows, privacy or architecture.
