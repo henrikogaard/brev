@@ -272,6 +272,7 @@ public final class MailboxAgentRunner {
         activeContext: MailboxAgentActiveContext,
         aiBackend: any AIBackend,
         untrustedContentSeenInConversation: Bool = false,
+        sessionPartitionKey: String? = nil,
         onMemorySaved: (@MainActor (AgentMemoryMutationReceipt) -> Void)? = nil,
         onProgress: (@MainActor (MailboxAgentProgressEvent) -> Void)? = nil
     ) async throws -> MailboxAgentTurnOutcome {
@@ -383,10 +384,13 @@ public final class MailboxAgentRunner {
 
             var roundText = ""
             var rawRequestedCalls: [AIToolCall] = []
+            let effectivePartitionKey = sessionPartitionKey ?? boundAccountID
             let turnRequest = AIAgentTurnRequest(
                 messages: workingMessages,
                 tools: tools,
-                maxOutputTokens: 2048
+                maxOutputTokens: 2048,
+                sessionPartitionKey: effectivePartitionKey,
+                sessionAccountID: boundAccountID
             )
 
             for try await event in aiBackend.streamTurn(turnRequest) {

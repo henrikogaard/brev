@@ -346,18 +346,27 @@ public struct AIAgentTurnRequest: Equatable, Sendable {
     public let tools: [AIToolDefinition]
     public let maxOutputTokens: Int
     public let temperature: Double?
+    /// Optional conversation partition key (account + scope + reset epoch) used by external ACP
+    /// backends to isolate sessions across accounts, scopes, and history resets.
+    public let sessionPartitionKey: String?
+    /// Optional active mail account ID bound to this session partition.
+    public let sessionAccountID: String?
 
     /// Creates a multi-turn streaming request.
     public init(
         messages: [AIAgentMessage],
         tools: [AIToolDefinition] = [],
         maxOutputTokens: Int = 2048,
-        temperature: Double? = nil
+        temperature: Double? = nil,
+        sessionPartitionKey: String? = nil,
+        sessionAccountID: String? = nil
     ) {
         self.messages = messages
         self.tools = tools
         self.maxOutputTokens = max(128, maxOutputTokens)
         self.temperature = temperature
+        self.sessionPartitionKey = sessionPartitionKey
+        self.sessionAccountID = sessionAccountID
     }
 }
 

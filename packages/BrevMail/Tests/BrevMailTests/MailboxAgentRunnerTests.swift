@@ -1197,6 +1197,136 @@ struct MailboxAgentRunnerTests {
         #expect(allowedPrompt.contains("finance@ogard.no"))
         #expect(allowedPrompt.contains("ingrid@partner.example"))
     }
+
+    @Test(
+        "Assistant starter prompts with ACP backend enforce effective Agent Access consent and never leak mail to generateReply"
+    )
+    func externalAgentStarterPromptsEnforceConsent() async throws {
+        let (_, runtime, memoryStore) = makeFixture()
+        let source = MailSourceID(accountID: "acct-main", mailboxID: "acct-main")
+
+        // 1. With toolRuntime wired: starterIntent routes through consent-aware runner (zero mailbox leak).
+        let externalAIWithRuntime = RecordingExternalSessionAIBackend()
+        var searchInvocations = 0
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAIWithRuntime,
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(isEnabled: false, enabledAccountIDs: [])
+            },
+            search: { _, _ in
+                searchInvocations += 1
+                return []
+            }
+        )
+        await controller.send(userText: "What needs my attention today?", starterIntent: .needsMeToday)
+        #expect(searchInvocations == 0)
+        let sentRequests = await externalAIWithRuntime.recordedRequests
+        let combined = sentRequests.flatMap(\.messages).compactMap { msg -> String? in
+            switch msg {
+            case .system(let text), .user(let text): text
+            default: nil
+            }
+        }.joined(separator: "\n")
+        #expect(!combined.contains("Updated contract draft"))
+        #expect(!combined.contains("ingrid@partner.example"))
+
+        // 2. Without toolRuntime: fallback path checks effective Agent Access and refuses to collect/forward mail.
+        let externalAINoRuntime = RecordingExternalSessionAIBackend()
+        let noRuntimeController = MailboxChatController(
+            scope: .account,
+            sourceID: source,
+            aiBackend: externalAINoRuntime,
+            toolRuntime: nil,
+            memoryStore: memoryStore,
+            externalAccessSettingsProvider: {
+                AgentAccessSettings(isEnabled: true, enabledAccountIDs: ["acct-other"])
+            },
+            search: { _, _ in
+                searchInvocations += 1
+                return []
+            }
+        )
+        await noRuntimeController.send(userText: "What needs my attention today?", starterIntent: .needsMeToday)
+        #expect(searchInvocations == 0)
+        let noRuntimeSent = await externalAINoRuntime.recordedRequests
+        #expect(noRuntimeSent.isEmpty)
+    }
+
+    @Test("LocalMCPBroker enforces server-side session token account restriction and fails closed on revocation")
+    func localMCPBrokerEnforcesSessionAccountScopeAndRevocation() async throws {
+        let inboxA = Folder(id: "inbox-a", name: "Inbox", role: .inbox)
+        let inboxB = Folder(id: "inbox-b", name: "Inbox", role: .inbox)
+        let backendA = MockBackend(
+            account: BrevAccount(id: "acct-a", displayName: "Account A", emailAddress: "a@example.org"),
+            folders: [inboxA],
+            messagesByFolder: ["inbox-a": []]
+        )
+        let backendB = MockBackend(
+            account: BrevAccount(id: "acct-b", displayName: "Account B", emailAddress: "b@example.org"),
+            folders: [inboxB],
+            messagesByFolder: ["inbox-b": []]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        _ = try await memoryStore.remember("Secret user preference", category: .identityAndStyle)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [backendA, backendB] },
+            settingsProvider: {
+                AgentAccessSettings(
+                    isEnabled: true,
+                    enabledAccountIDs: ["acct-a", "acct-b"],
+                    allowAgentMemoryRead: true
+                )
+            },
+            memoryStore: memoryStore
+        )
+
+        let tokenA = broker.registerSessionScope(allowedAccountIDs: ["acct-a"])
+        let client = MCPClientContext(processName: "brev-mcp", pid: 42)
+        let listReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": ["name": "list_accounts", "arguments": [:]],
+            "_brevSessionToken": tokenA
+        ])
+        let listRespData = try #require(await broker.handleJSONRPCData(listReq, client: client))
+        let listRespStr = String(decoding: listRespData, as: UTF8.self)
+        #expect(listRespStr.contains("acct-a"))
+        #expect(!listRespStr.contains("acct-b"))
+
+        // Attempting to list folders for acct-b using acct-a's session token is rejected.
+        let crossAcctReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": ["name": "list_folders", "arguments": ["account_id": "acct-b"]],
+            "_brevSessionToken": tokenA
+        ])
+        let crossRespData = try #require(await broker.handleJSONRPCData(crossAcctReq, client: client))
+        let crossRespStr = String(decoding: crossRespData, as: UTF8.self)
+        #expect(crossRespStr.contains("Account not found"))
+
+        // Revoking acct-a's session scopes fails closed on both accounts AND optional memory reads.
+        broker.revokeSessionScopes(forAccountID: "acct-a")
+        let revokedListData = try #require(await broker.handleJSONRPCData(listReq, client: client))
+        let revokedListStr = String(decoding: revokedListData, as: UTF8.self)
+        #expect(!revokedListStr.contains("acct-a"))
+
+        let memReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": ["name": "read_user_memory", "arguments": [:]],
+            "_brevSessionToken": tokenA
+        ])
+        let memRespData = try #require(await broker.handleJSONRPCData(memReq, client: client))
+        let memRespStr = String(decoding: memRespData, as: UTF8.self)
+        #expect(!memRespStr.contains("Secret user preference"))
+    }
 }
 
 private actor FailingSecondRoundAIBackend: AIBackend {

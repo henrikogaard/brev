@@ -41,6 +41,7 @@ public actor ACPClient {
     private var isPromptInFlight = false
     private var promptWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
     private var activePromptToken: UUID?
+    private var activePromptRequestID: Int?
     private var activePromptSessionID: String?
     private var activeStreamContinuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
     private var activeSessionID: String?
@@ -63,6 +64,14 @@ public actor ACPClient {
     /// Returns `true` while the underlying ACP transport has not closed.
     public var isConnected: Bool {
         !isTransportClosed
+    }
+
+    /// Marks `sessionID` unusable so future prompts cannot reuse it (e.g. after consent revocation).
+    public func invalidateSession(_ sessionID: String) {
+        taintedSessionIDs.insert(sessionID)
+        if activeSessionID == sessionID {
+            activeSessionID = nil
+        }
     }
 
     /// Returns `true` when `sessionID` is still valid and has not been tainted by an unacknowledged cancel timeout.
@@ -149,6 +158,7 @@ public actor ACPClient {
         else {
             throw ACPError.invalidJSONRPC("session/new missing sessionId")
         }
+        taintedSessionIDs.remove(sessionID)
         activeSessionID = sessionID
         return sessionID
     }
@@ -257,8 +267,10 @@ public actor ACPClient {
         activePromptSessionID = targetSessionID
         activeStreamContinuation = continuation
         defer {
-            activeStreamContinuation = nil
-            activePromptSessionID = nil
+            if activePromptToken == token {
+                activeStreamContinuation = nil
+                activePromptSessionID = nil
+            }
         }
 
         let params: [String: Any] = [
@@ -278,11 +290,19 @@ public actor ACPClient {
         // arrives (or the drain timeout expires and taints the session for replacement).
         let requestID = nextRequestID
         nextRequestID += 1
+        activePromptRequestID = requestID
+        defer {
+            if activePromptRequestID == requestID {
+                activePromptRequestID = nil
+            }
+        }
         do {
             _ = try await sendPromptRequest(id: requestID, params: params)
             continuation.yield(.completed(usage: nil))
         } catch is CancellationError {
-            activeStreamContinuation = nil
+            if activePromptRequestID == requestID {
+                activeStreamContinuation = nil
+            }
             await sendCancelNotification(sessionID: targetSessionID)
             let drained = await waitForCancelledPromptDrain(id: requestID)
             if !drained {
@@ -322,8 +342,12 @@ public actor ACPClient {
     }
 
     private func markPromptCancelled(id: Int) {
-        activeStreamContinuation = nil
+        // Validate request ownership before modifying stream state so a delayed cancellation
+        // callback after terminal response completion can never detach a successor prompt's stream.
         guard let continuation = pendingResponses.removeValue(forKey: id) else { return }
+        if activePromptRequestID == id {
+            activeStreamContinuation = nil
+        }
         drainingCancelledPromptIDs.insert(id)
         continuation.resume(throwing: CancellationError())
     }

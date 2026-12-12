@@ -28,6 +28,7 @@ public actor ACPBridgeHost {
     private var acceptQueue: DispatchQueue?
     private let writeQueue = DispatchQueue(label: "eu.brevmail.acp-bridge-write", qos: .userInitiated)
     private var activeClientFD: Int32 = -1
+    private var connectionGeneration: UInt64 = 0
     private var clientConsumerTask: Task<Void, Never>?
     private var nextControlID = 1
     private var pendingControlCalls: [Int: CheckedContinuation<[String: Any], Error>] = [:]
@@ -243,6 +244,8 @@ public actor ACPBridgeHost {
 
     private func attachClient(fd: Int32) {
         disconnectCurrentBridge()
+        connectionGeneration &+= 1
+        let generation = connectionGeneration
         activeClientFD = fd
         isBridgeConnected = true
 
@@ -258,7 +261,7 @@ public actor ACPBridgeHost {
                 guard let self else { break }
                 await handleBridgeFrame(lineData)
             }
-            await self?.handleClientDisconnected(fd: fd)
+            await self?.handleClientDisconnected(fd: fd, generation: generation)
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -279,12 +282,15 @@ public actor ACPBridgeHost {
         }
     }
 
-    private func handleClientDisconnected(fd: Int32) {
-        guard activeClientFD == fd else { return }
-        disconnectCurrentBridge()
+    private func handleClientDisconnected(fd: Int32, generation: UInt64) {
+        guard activeClientFD == fd, connectionGeneration == generation else { return }
+        disconnectCurrentBridge(ifGenerationMatches: generation)
     }
 
-    private func disconnectCurrentBridge() {
+    private func disconnectCurrentBridge(ifGenerationMatches expectedGeneration: UInt64? = nil) {
+        if let expectedGeneration, expectedGeneration != connectionGeneration {
+            return
+        }
         clientConsumerTask?.cancel()
         clientConsumerTask = nil
         if activeClientFD >= 0 {
@@ -313,19 +319,25 @@ public actor ACPBridgeHost {
         }
     }
 
-    private func failPendingControl(id: Int, error: Error, disconnectIfStalled: Bool = false) {
+    private func failPendingControl(
+        id: Int,
+        error: Error,
+        disconnectIfStalled: Bool = false,
+        expectedGeneration: UInt64? = nil
+    ) {
         controlTimeoutTasks.removeValue(forKey: id)?.cancel()
         if let continuation = pendingControlCalls.removeValue(forKey: id) {
             continuation.resume(throwing: error)
         }
         if disconnectIfStalled {
-            disconnectCurrentBridge()
+            disconnectCurrentBridge(ifGenerationMatches: expectedGeneration)
         }
     }
 
     private func sendControlRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
         try Task.checkCancellation()
         let fd = activeClientFD
+        let generation = connectionGeneration
         guard fd >= 0 else {
             throw ACPError.bridgeNotConnected
         }
@@ -357,7 +369,8 @@ public actor ACPBridgeHost {
                                 code: -32008,
                                 message: "Bridge control request '\(method)' timed out"
                             ),
-                            disconnectIfStalled: true
+                            disconnectIfStalled: true,
+                            expectedGeneration: generation
                         )
                     }
                 }
@@ -370,7 +383,8 @@ public actor ACPBridgeHost {
                             await self?.failPendingControl(
                                 id: id,
                                 error: ACPError.bridgeNotConnected,
-                                disconnectIfStalled: true
+                                disconnectIfStalled: true,
+                                expectedGeneration: generation
                             )
                         }
                     }
@@ -385,6 +399,7 @@ public actor ACPBridgeHost {
 
     private func writeFrameOffActor(_ frame: [String: Any]) async throws {
         let fd = activeClientFD
+        let generation = connectionGeneration
         guard fd >= 0 else { throw ACPError.bridgeNotConnected }
         var data = try JSONSerialization.data(withJSONObject: frame)
         data.append(0x0A)
@@ -398,7 +413,7 @@ public actor ACPBridgeHost {
             }
         }
         if !ok {
-            disconnectCurrentBridge()
+            disconnectCurrentBridge(ifGenerationMatches: generation)
             throw ACPError.bridgeNotConnected
         }
     }
