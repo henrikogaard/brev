@@ -166,4 +166,32 @@ struct AgentMemoryStoreTests {
         try await store.clearAll()
         #expect(try await store.entries(includeExpired: true, now: now).isEmpty)
     }
+
+    @Test("failed encrypted persistence leaves in-memory state consistent with disk")
+    func failedPersistenceDoesNotMutateCachedState() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-agent-memory-fail-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            _ = chmod(tempDir.path, mode_t(0o700))
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let fileURL = tempDir.appendingPathComponent("agent-memory.brv1")
+        let cipher = LocalStoreCipher.ephemeral()
+        let store = AgentMemoryStore(fileURL: fileURL, cipher: cipher)
+        _ = try await store.remember("Original persisted fact", category: .identityAndStyle)
+        #expect(try await store.entries().map(\.fact) == ["Original persisted fact"])
+
+        // Replace the target file path with a non-empty directory after load so the next atomic write fails.
+        try FileManager.default.removeItem(at: fileURL)
+        try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: true)
+        try Data("blocker".utf8).write(to: fileURL.appendingPathComponent("keep"))
+
+        await #expect(throws: Error.self) {
+            _ = try await store.remember("Unpersisted second fact", category: .identityAndStyle)
+        }
+        // In-memory state must remain at the last persisted snapshot instead of publishing the failed write.
+        #expect(try await store.entries().map(\.fact) == ["Original persisted fact"])
+    }
 }

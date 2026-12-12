@@ -495,8 +495,10 @@ public actor AgentMemoryStore {
     }
 
     private func persist(_ state: StorageEnvelope) throws {
-        loadedState = state
-        guard let fileURL else { return }
+        guard let fileURL else {
+            loadedState = state
+            return
+        }
 
         let parentDir = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
@@ -521,6 +523,8 @@ public actor AgentMemoryStore {
         resourceValues.isExcludedFromBackup = true
         var mutableURL = fileURL
         try? mutableURL.setResourceValues(resourceValues)
+        // Publish in-memory state only after encryption and atomic disk write succeed.
+        loadedState = state
     }
 
     private static func cleanedFact(_ raw: String) -> String {

@@ -339,9 +339,28 @@ public struct MailboxToolCleanupPlan: Identifiable, Equatable, Sendable {
 /// Summary returned after executing a confirmed `MailboxToolCleanupPlan`.
 public struct MailboxToolCleanupOutcome: Equatable, Sendable {
     public let affectedCount: Int
+    public let failedCount: Int
     public let mode: MailboxToolCleanupMode
     public let blockedSenderEmail: String?
     public let undoDescription: String?
+    public let warnings: [String]
+
+    /// Creates a cleanup execution outcome summary.
+    public init(
+        affectedCount: Int,
+        failedCount: Int = 0,
+        mode: MailboxToolCleanupMode,
+        blockedSenderEmail: String?,
+        undoDescription: String?,
+        warnings: [String] = []
+    ) {
+        self.affectedCount = affectedCount
+        self.failedCount = failedCount
+        self.mode = mode
+        self.blockedSenderEmail = blockedSenderEmail
+        self.undoDescription = undoDescription
+        self.warnings = warnings
+    }
 }
 
 /// Summary returned after marking messages read/unread or flagged/unflagged.
@@ -895,6 +914,9 @@ public final class MailboxToolRuntime {
         let folders = try await backend.folders()
         let ids = plan.messageIDs
 
+        var affectedCount = 0
+        var failedCount = 0
+        var warnings: [String] = []
         var undoDescription: String?
         if !ids.isEmpty {
             switch plan.mode {
@@ -903,6 +925,7 @@ public final class MailboxToolRuntime {
                     throw MailboxToolError.folderNotFound(plan.mode.rawValue)
                 }
                 let bySourceFolder = Dictionary(grouping: plan.matchedStates, by: \.folderID)
+                let movableFolderIDs = bySourceFolder.keys.sorted().filter { $0 != destination.id }
                 let sourceID: MailSourceID? = await (try? backend.currentMailbox()).map { backend.sourceID(for: $0) }
                 let label: String
                 switch plan.mode {
@@ -915,45 +938,120 @@ public final class MailboxToolRuntime {
                 if let undoQueue, let sourceID {
                     var receipts: [MailMoveUndo?] = []
                     let lease = undoQueue.beginMutation()
-                    defer { undoQueue.endMutation(lease) }
-                    for folderID in bySourceFolder.keys.sorted() where folderID != destination.id {
+                    defer {
+                        // Always register completed move receipts even if a later batch or sender block fails.
+                        if !receipts.isEmpty {
+                            undoQueue.registerMoves(receipts, description: label, lease: lease)
+                        }
+                        undoQueue.endMutation(lease)
+                    }
+                    var firstFailure: Error?
+                    for folderID in movableFolderIDs {
                         let batch = bySourceFolder[folderID, default: []].map(\.id)
                         guard !batch.isEmpty else { continue }
                         let sourceFolder = folders.first { $0.id == folderID }
                             ?? Folder(id: folderID, name: folderID, role: .custom)
-                        let receipt = try await backend.moveWithUndo(
-                            messageIDs: batch,
-                            from: sourceFolder,
-                            to: destination,
-                            sourceID: sourceID
-                        )
-                        receipts.append(receipt)
+                        do {
+                            let receipt = try await backend.moveWithUndo(
+                                messageIDs: batch,
+                                from: sourceFolder,
+                                to: destination,
+                                sourceID: sourceID
+                            )
+                            receipts.append(receipt)
+                            affectedCount += batch.count
+                            undoDescription = label
+                        } catch {
+                            failedCount += batch.count
+                            if firstFailure == nil {
+                                firstFailure = error
+                            }
+                            warnings.append(
+                                String(
+                                    format: String(
+                                        localized: "Could not move %d message(s) from %@: %@",
+                                        bundle: .module
+                                    ),
+                                    batch.count,
+                                    sourceFolder.name,
+                                    error.localizedDescription
+                                )
+                            )
+                        }
                     }
-                    if !receipts.isEmpty {
-                        undoQueue.registerMoves(receipts, description: label, lease: lease)
-                        undoDescription = label
+                    if affectedCount == 0, let firstFailure {
+                        throw firstFailure
                     }
                 } else {
-                    try await backend.move(messageIDs: ids, to: destination)
+                    var firstFailure: Error?
+                    for folderID in movableFolderIDs {
+                        let batch = bySourceFolder[folderID, default: []].map(\.id)
+                        guard !batch.isEmpty else { continue }
+                        let sourceFolder = folders.first { $0.id == folderID }
+                            ?? Folder(id: folderID, name: folderID, role: .custom)
+                        do {
+                            try await backend.move(messageIDs: batch, to: destination)
+                            affectedCount += batch.count
+                        } catch {
+                            failedCount += batch.count
+                            if firstFailure == nil {
+                                firstFailure = error
+                            }
+                            warnings.append(
+                                String(
+                                    format: String(
+                                        localized: "Could not move %d message(s) from %@: %@",
+                                        bundle: .module
+                                    ),
+                                    batch.count,
+                                    sourceFolder.name,
+                                    error.localizedDescription
+                                )
+                            )
+                        }
+                    }
+                    if affectedCount == 0, let firstFailure {
+                        throw firstFailure
+                    }
                 }
 
             case .deletePermanently:
                 try await backend.delete(messageIDs: ids)
+                affectedCount = ids.count
             }
         }
 
         let shouldBlock = (alsoBlockSender ?? plan.alsoBlockSender) && plan.canBlockSender
         var blockedEmail: String?
         if shouldBlock, let email = plan.senderEmail {
-            try await backend.blockSender(email: email)
-            blockedEmail = email
+            do {
+                try await backend.blockSender(email: email)
+                blockedEmail = email
+            } catch {
+                if affectedCount > 0 {
+                    warnings.append(
+                        String(
+                            format: String(
+                                localized: "Messages were cleaned up, but blocking %@ failed: %@",
+                                bundle: .module
+                            ),
+                            email,
+                            error.localizedDescription
+                        )
+                    )
+                } else {
+                    throw error
+                }
+            }
         }
 
         return MailboxToolCleanupOutcome(
-            affectedCount: ids.count,
+            affectedCount: affectedCount,
+            failedCount: failedCount,
             mode: plan.mode,
             blockedSenderEmail: blockedEmail,
-            undoDescription: undoDescription
+            undoDescription: undoDescription,
+            warnings: warnings
         )
     }
 

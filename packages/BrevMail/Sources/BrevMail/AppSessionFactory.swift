@@ -279,7 +279,8 @@ public enum AppSessionFactory {
             demoLoginCoordinator: { try await registry.login(makeMock) },
             signOutCoordinator: { account in _ = try await registry.purge(accountID: account.id) },
             aiProviderAssignmentCleanup: { _ in },
-            aiProviderBackendResolver: AIProviderBackendResolver(defaults: themeDefaults, secretStore: secrets)
+            aiProviderBackendResolver: AIProviderBackendResolver(defaults: themeDefaults, secretStore: secrets),
+            agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
         )
     }
     #endif
@@ -486,7 +487,8 @@ public enum AppSessionFactory {
                 pimOfflineWriteQueue: pimOfflineWriteQueue,
                 pimOfflineWriteReplayer: pimOfflineWriteReplayer,
                 googleDriveFeature: googleDriveFeature,
-                aiProviderAssignmentCleanup: cleanupAIProviderAssignment
+                aiProviderAssignmentCleanup: cleanupAIProviderAssignment,
+                agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
             )
         }
         #endif
