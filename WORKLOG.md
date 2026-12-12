@@ -9955,3 +9955,9 @@ buttons, and package-aware localization.
 - Reproduced the missing workflow setting, stale guidance and missing work-domain action before the fix. Afterward, release configuration, actionlint, Bash syntax, ShellCheck at warning level, lint, format (zero changes), string catalog and diff checks passed.
 - On macmini-devbox with Xcode 27.2, 53 tests passed across setup presentation, OAuth login flow and login snapshots. This includes a temporary hosted render test of the shared reauthentication sheet with a synthetic Microsoft 365 MX record, with and without a client ID. Inspected both renders and ran the two existing manual setup snapshots.
 - No live mailbox login, signed archive or publication. Verify the next signed Nightly with an authorized Microsoft account. Organization consent policies may still require approval.
+
+## 2026-12-12 — Codex — PR #437 CI follow-up
+
+- Build job 150646332559 on a84215aa missed the hosted reader Find and concurrent mailbox publication deadlines during a parallel 3,020-test run. Run the two main-actor-sensitive suites serially in their own SwiftPM invocation against the same Debug build. Keep all assertions, safety deadlines, snapshot exclusions and Release checks intact.
+- Verified on macmini-devbox with Xcode 27.2. All 19 tests in the isolated suites passed, including both Find inputs and the mailbox barrier. Comparing the discovered test names against the old and new macOS 15 filters gave the same 3,020 eligible tests split into 3,001 and 19, with no overlap. Actionlint and diff checks passed.
+- CI-only follow-up. No app code changed. The full hosted run on the new head gates merge.
