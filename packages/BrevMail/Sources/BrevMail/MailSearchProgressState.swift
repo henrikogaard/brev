@@ -147,6 +147,7 @@ enum MailSearchExecution {
         let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldApplyOfflineHybrid = LocalSemanticSearchIndex.supportsSemanticQuery(trimmedText)
             && query.execution != .serverOnly
+        let semanticStartGeneration = await semanticIndex.accountGeneration(for: backend.account.id)
         let progressiveTracker = ProgressiveHybridSearchTracker()
         // Decorate cached updates with offline hybrid semantic recall (M14) and
         // attachment-content match names so the "Found in <name>" badge reaches the list (ADR-0078 §5).
@@ -251,7 +252,8 @@ enum MailSearchExecution {
                 lexicalHeaders: rawFinal,
                 backend: backend,
                 sourceID: sourceID,
-                semanticIndex: semanticIndex
+                semanticIndex: semanticIndex,
+                expectedGeneration: semanticStartGeneration
             )
             if !sawServer {
                 let finalCoverage: MailSearchCoverage = sawUnverified ? .unverified : .cached
@@ -322,7 +324,8 @@ enum MailSearchExecution {
                 lexicalHeaders: rawResults,
                 backend: backend,
                 sourceID: sourceID,
-                semanticIndex: semanticIndex
+                semanticIndex: semanticIndex,
+                expectedGeneration: semanticStartGeneration
             )
         } else {
             finalResults = rawResults
@@ -355,7 +358,8 @@ enum MailSearchExecution {
         lexicalHeaders: [MessageHeader],
         backend: any MailBackend,
         sourceID: MailSourceID?,
-        semanticIndex: LocalSemanticSearchIndex
+        semanticIndex: LocalSemanticSearchIndex,
+        expectedGeneration: LocalSemanticSearchIndex.AccountGeneration
     ) async -> [MessageHeader] {
         let folders: [Folder]
         do {
@@ -441,6 +445,7 @@ enum MailSearchExecution {
         }
         guard !headersByID.isEmpty else { return lexicalHeaders }
 
+        guard !Task.isCancelled else { return lexicalHeaders }
         let documents: [LocalSemanticSearchDocument] = headersByID.values.map { header in
             let safeSubject = MailboxToolRuntime.redactSignInCodes(header.subject)
             let safeSnippet = MailboxToolRuntime.redactSignInCodes(header.snippet)
@@ -452,7 +457,12 @@ enum MailSearchExecution {
                 text: "\(safeSubject) \(sender) \(safeSnippet)"
             )
         }
-        await semanticIndex.upsert(documents)
+        let indexed = await semanticIndex.upsert(
+            documents,
+            forAccountID: backend.account.id,
+            expectedGeneration: expectedGeneration
+        )
+        guard indexed else { return lexicalHeaders }
 
         let semanticMinimumScore = lexicalHeaders.isEmpty ? 0.22 : 0.32
         let semanticHits = await semanticIndex.search(

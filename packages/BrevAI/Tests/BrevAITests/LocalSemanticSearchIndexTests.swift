@@ -209,4 +209,37 @@ struct LocalSemanticSearchIndexTests {
         #expect(retainedIDs.contains("d2"))
         #expect(!retainedIDs.contains("d1"))
     }
+
+    @Test("R4-M9: generation-gated upsert rejects stale writes after clear(accountID:) or clearAll()")
+    func generationGatedUpsertRejectsObsoleteWritesAfterClear() async {
+        let index = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        let genBeforeClear = await index.accountGeneration(for: "acc-1")
+
+        await index.clear(accountID: "acc-1")
+        let staleAccepted = await index.upsert(
+            [LocalSemanticSearchDocument(id: "d-stale", accountID: "acc-1", folderID: "inbox", text: "boarding pass")],
+            forAccountID: "acc-1",
+            expectedGeneration: genBeforeClear
+        )
+        #expect(!staleAccepted)
+        #expect(await index.documentCount(accountID: "acc-1") == 0)
+
+        let genAfterAccountClear = await index.accountGeneration(for: "acc-1")
+        let freshAccepted = await index.upsert(
+            [LocalSemanticSearchDocument(id: "d-fresh", accountID: "acc-1", folderID: "inbox", text: "boarding pass")],
+            forAccountID: "acc-1",
+            expectedGeneration: genAfterAccountClear
+        )
+        #expect(freshAccepted)
+        #expect(await index.documentCount(accountID: "acc-1") == 1)
+
+        await index.clearAll()
+        let staleAfterClearAll = await index.upsert(
+            [LocalSemanticSearchDocument(id: "d-stale-2", accountID: "acc-1", folderID: "inbox", text: "boarding pass")],
+            forAccountID: "acc-1",
+            expectedGeneration: genAfterAccountClear
+        )
+        #expect(!staleAfterClearAll)
+        #expect(await index.documentCount(accountID: "acc-1") == 0)
+    }
 }
