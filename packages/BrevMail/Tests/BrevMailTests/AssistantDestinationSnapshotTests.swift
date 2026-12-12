@@ -14,6 +14,7 @@
 import AppKit
 import BrevAI
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 @testable import BrevMail
 import BrevThemes
@@ -241,6 +242,88 @@ struct AssistantDestinationSnapshotTests {
             of: host,
             as: .image(size: CGSize(width: 720, height: 340)),
             named: "assistant-archive-review-" + mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Assistant empty state surfaces Today's radar strip when proactive signals exist", arguments: ["light", "dark"])
+    func assistantWithProactiveRadar(_ mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 30))!
+        let h14 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 14, minute: 0))!
+        let h15 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0))!
+        let source = MailSourceID(accountID: "acct", mailboxID: "box")
+
+        let event1 = PIMEvent(id: "e1", sourceID: "s1", collectionID: "work", providerItemKey: "e1",
+                              summary: "Product Sync", start: h14, end: h15)
+        let event2 = PIMEvent(id: "e2", sourceID: "s2", collectionID: "personal", providerItemKey: "e2",
+                              summary: "Product Sync", start: h14, end: h15)
+        let conflict = CalendarConflict(
+            kind: .duplicateBooking,
+            primary: PIMEventOccurrence(id: "e1", event: event1, originalStart: h14, start: h14, end: h15, occurrenceIndex: nil),
+            secondary: PIMEventOccurrence(
+                id: "e2",
+                event: event2,
+                originalStart: h14,
+                start: h14,
+                end: h15,
+                occurrenceIndex: nil
+            ),
+            overlapInterval: DateInterval(start: h14, end: h15)
+        )
+        let alertHeader = MessageHeader(
+            id: "suno-1",
+            threadID: "t-suno",
+            folderID: "inbox",
+            from: Correspondent(name: "Suno", email: "billing@suno.com"),
+            subject: "Payment of $12.50 failed again",
+            snippet: "Card declined.",
+            date: now.addingTimeInterval(-3600)
+        )
+        let otpHeader = MessageHeader(
+            id: "otp-1",
+            threadID: "t-otp",
+            folderID: "inbox",
+            from: Correspondent(name: "Aurora", email: "noreply@aurora.example"),
+            subject: "Your verification code",
+            snippet: "Expired sign-in code",
+            date: now.addingTimeInterval(-7200)
+        )
+        let briefing = TodayProactiveBriefing(
+            schedule: ProactiveScheduleBriefing(todayEvents: [], conflicts: [conflict], dueTasks: []),
+            alerts: [ProactiveAlertItem(sourceID: source, header: alertHeader, kind: .billingFailure, severity: .high)],
+            quickSweep: QuickSweepSummary(
+                expiredSignInItems: [QuickSweepMessageRef(sourceID: source, header: otpHeader, category: .expiredSignIn)],
+                resolvedAlertItems: [],
+                unreadPromotionItems: []
+            ),
+            memoryContext: [],
+            generatedAt: now
+        )
+
+        let view = AssistantDestinationView(
+            sourceID: source,
+            aiBackend: SnapshotAI(),
+            search: { _, _ in [] },
+            onOpenCard: { _ in },
+            onReplyCard: { _ in },
+            proactiveBriefing: briefing,
+            preloadedTurns: []
+        )
+        .frame(width: 720, height: 760)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 720, height: 760)),
+            named: "assistant-proactive-radar-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

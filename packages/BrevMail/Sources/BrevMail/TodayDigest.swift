@@ -44,13 +44,14 @@ struct TodayDigest: Equatable, Sendable {
     var youreWaitingOn: [Row] = []
     var youreWaitingOnCount = 0
     var unreadUpdatesCount = 0
+    var briefing: TodayProactiveBriefing = .empty
     var incomplete = false
 
     static let empty = TodayDigest()
 
     /// True when there is nothing to show beyond the greeting.
     var isEmpty: Bool {
-        waitingOnYouCount == 0 && youreWaitingOnCount == 0 && unreadUpdatesCount == 0
+        waitingOnYouCount == 0 && youreWaitingOnCount == 0 && unreadUpdatesCount == 0 && briefing.isEmpty
     }
 }
 
@@ -75,6 +76,11 @@ enum TodayDigestBuilder {
         myAddresses: Set<String>,
         now: Date,
         noReplyReminders: [FollowUpReminder] = [],
+        vipSenders: Set<String> = [],
+        memoryEntries: [AgentMemoryEntry] = [],
+        calendarSnapshot: MailboxToolCalendarSnapshot = .empty,
+        incomingInvites: [ProactiveIncomingInvite] = [],
+        calendar: Calendar = .current,
         classify: (MessageHeader, MailSourceID) -> InboxCategory
     ) -> TodayDigest {
         let mine = Set(myAddresses.map { $0.lowercased() })
@@ -178,9 +184,28 @@ enum TodayDigestBuilder {
         let newestFirst: (TodayDigest.Row, TodayDigest.Row)
             -> Bool = { ($0.dueAt ?? $0.header.date) > ($1.dueAt ?? $1.header.date) }
         digest.waitingOnYouCount = waiting.count
-        digest.waitingOnYou = waiting.sorted(by: newestFirst)
+        if vipSenders.isEmpty && memoryEntries.isEmpty {
+            digest.waitingOnYou = waiting.sorted(by: newestFirst)
+        } else {
+            digest.waitingOnYou = ProactiveAssistantEngine.prioritizedWaitingRows(
+                waiting,
+                vipSenders: vipSenders,
+                memoryEntries: memoryEntries
+            )
+        }
         digest.youreWaitingOnCount = waitingOn.count
         digest.youreWaitingOn = waitingOn.sorted(by: newestFirst)
+        digest.briefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: inbox,
+            calendarSnapshot: calendarSnapshot,
+            memoryEntries: memoryEntries,
+            vipSenders: vipSenders,
+            myAddresses: myAddresses,
+            now: now,
+            calendar: calendar,
+            incomingInvites: incomingInvites,
+            classify: classify
+        )
         return digest
     }
 
@@ -203,7 +228,14 @@ enum TodayDigestLoader {
     }
 
     static func load(
-        sources: [MailSourceID], addresses: Set<String>, now: Date, reminders: [FollowUpReminder],
+        sources: [MailSourceID],
+        addresses: Set<String>,
+        now: Date,
+        reminders: [FollowUpReminder],
+        vipSenders: Set<String> = [],
+        memoryEntries: [AgentMemoryEntry] = [],
+        calendarSnapshot: MailboxToolCalendarSnapshot = .empty,
+        incomingInvites: [ProactiveIncomingInvite] = [],
         read: @escaping @Sendable (MailSourceID) async -> Mail?,
         publish: @MainActor @Sendable (TodayDigest) -> Void
     ) async -> TodayDigest? {
@@ -220,8 +252,15 @@ enum TodayDigestLoader {
                 loaded[source] = mail
                 let ordered = sources.compactMap { id in loaded[id].map { (id, $0) } }
                 result = TodayDigestBuilder.build(
-                    inbox: ordered.map { ($0.0, $0.1.inbox) }, sent: ordered.map { ($0.0, $0.1.sent) },
-                    myAddresses: addresses, now: now, noReplyReminders: reminders,
+                    inbox: ordered.map { ($0.0, $0.1.inbox) },
+                    sent: ordered.map { ($0.0, $0.1.sent) },
+                    myAddresses: addresses,
+                    now: now,
+                    noReplyReminders: reminders,
+                    vipSenders: vipSenders,
+                    memoryEntries: memoryEntries,
+                    calendarSnapshot: calendarSnapshot,
+                    incomingInvites: incomingInvites,
                     classify: { header, id in
                         InboxClassificationPolicy.classification(for: header, sourceID: id, overrideStore: overrides).category
                     }

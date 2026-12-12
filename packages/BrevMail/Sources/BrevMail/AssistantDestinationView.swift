@@ -127,6 +127,8 @@ struct AssistantDestinationView: View {
     let onOpenCard: (AssistantConversationCard) -> Void
     let onReplyCard: (AssistantConversationCard) -> Void
     let onOpenSettings: (() -> Void)?
+    let proactiveBriefing: TodayProactiveBriefing?
+    let onOpenBriefingMessage: ((MailSourceID, MessageHeader) -> Void)?
     let availabilityOverride: MailboxChatAvailabilityState?
 
     @StateObject private var controller: MailboxChatController
@@ -147,6 +149,8 @@ struct AssistantDestinationView: View {
         onOpenCard: @escaping (AssistantConversationCard) -> Void,
         onReplyCard: @escaping (AssistantConversationCard) -> Void,
         onOpenSettings: (() -> Void)? = nil,
+        proactiveBriefing: TodayProactiveBriefing? = nil,
+        onOpenBriefingMessage: ((MailSourceID, MessageHeader) -> Void)? = nil,
         availabilityOverride: MailboxChatAvailabilityState? = nil,
         preloadedTurns: [MailboxChatTurnKind] = []
     ) {
@@ -162,6 +166,8 @@ struct AssistantDestinationView: View {
         self.onOpenCard = onOpenCard
         self.onReplyCard = onReplyCard
         self.onOpenSettings = onOpenSettings
+        self.proactiveBriefing = proactiveBriefing
+        self.onOpenBriefingMessage = onOpenBriefingMessage
         self.availabilityOverride = availabilityOverride
         _controller = StateObject(wrappedValue: MailboxChatController(
             scope: .account,
@@ -344,6 +350,10 @@ struct AssistantDestinationView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 460)
+            }
+
+            if let briefing = proactiveBriefing, !briefing.isEmpty {
+                proactiveRadarStrip(briefing)
             }
 
             LazyVGrid(columns: columns, spacing: BrevSpacing.sm) {
@@ -662,6 +672,145 @@ struct AssistantDestinationView: View {
                 await controller.send(userText: trimmed, starterIntent: starterIntent)
             }
         }
+    }
+
+    private func proactiveRadarStrip(_ briefing: TodayProactiveBriefing) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            Text("Today's radar", bundle: .module)
+                .brevFont(.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textSecondary.color)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                if !briefing.schedule.conflicts.isEmpty {
+                    let count = briefing.schedule.conflicts.count
+                    Button {
+                        submit(String(
+                            localized: "Review my scheduling conflicts and duplicate bookings today and suggest how to resolve them.",
+                            bundle: .module,
+                            locale: locale
+                        ))
+                    } label: {
+                        proactiveRadarRow(
+                            icon: "exclamationmark.triangle.fill",
+                            tint: theme.warning.color,
+                            title: count == 1
+                                ? String(localized: "1 calendar conflict today", bundle: .module, locale: locale)
+                                : String(localized: "\(count) calendar conflicts today", bundle: .module, locale: locale),
+                            subtitle: briefing.schedule.conflicts.first?.primary.event.summary ?? ""
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(briefing.schedule.inviteCollisions.prefix(2)) { item in
+                    Button {
+                        if let onOpenBriefingMessage {
+                            onOpenBriefingMessage(item.sourceID, item.header)
+                        } else {
+                            submit(String(
+                                localized: "Check if the invite \"\(item.inviteTitle)\" conflicts with my schedule.",
+                                bundle: .module,
+                                locale: locale
+                            ))
+                        }
+                    } label: {
+                        proactiveRadarRow(
+                            icon: "calendar.badge.exclamationmark",
+                            tint: theme.warning.color,
+                            title: String(localized: "Invite conflict", bundle: .module, locale: locale),
+                            subtitle: item.inviteTitle
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(briefing.alerts.prefix(2)) { alert in
+                    let tint: Color = alert.kind == .billingFailure
+                        ? theme.danger.color
+                        : alert.kind == .opsFailure ? theme.warning.color : theme.info.color
+                    Button {
+                        if let onOpenBriefingMessage {
+                            onOpenBriefingMessage(alert.sourceID, alert.header)
+                        } else {
+                            submit(alert.header.subject)
+                        }
+                    } label: {
+                        proactiveRadarRow(
+                            icon: alert.kind.systemImage,
+                            tint: tint,
+                            title: "\(alert.reasonLabel) · \(alert.header.from.name ?? alert.header.from.email)",
+                            subtitle: alert.header.subject
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let sweepSummary = briefing.quickSweep.compactSummaryLine() {
+                    Button {
+                        submit(String(
+                            localized: "Help me review and clean up \(sweepSummary) in my inbox.",
+                            bundle: .module,
+                            locale: locale
+                        ))
+                    } label: {
+                        proactiveRadarRow(
+                            icon: "sparkles.rectangle.stack",
+                            tint: theme.accent.color,
+                            title: String(localized: "Quick sweep available", bundle: .module, locale: locale),
+                            subtitle: sweepSummary
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(BrevSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: BrevRadius.md)
+                .fill(theme.bgSecondary.color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: BrevRadius.md)
+                .strokeBorder(theme.border.color, lineWidth: 0.5)
+        )
+    }
+
+    private func proactiveRadarRow(
+        icon: String,
+        tint: Color,
+        title: String,
+        subtitle: String
+    ) -> some View {
+        HStack(spacing: BrevSpacing.sm) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: title)
+                    .brevFont(.callout)
+                    .fontWeight(.medium)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(verbatim: subtitle)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: BrevSpacing.xs)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(theme.textTertiary.color)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
     }
 
     private func handleActionChip(_ chip: AssistantAnswerActionChip) {

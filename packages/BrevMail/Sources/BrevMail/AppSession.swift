@@ -170,6 +170,8 @@ public final class AppSession {
     public let agentMemoryStore: AgentMemoryStore
     /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
     public private(set) var mailboxToolRuntime: MailboxToolRuntime?
+    /// Session-owned optional zero-network on-device Daily Brief generator.
+    public let proactiveDailyBriefGenerator = ProactiveDailyBriefGenerator()
     #if os(macOS)
     private var localMCPServer: LocalMCPUnixSocketServer?
     private var agentAccessSettingsObserver: NSObjectProtocol?
@@ -686,22 +688,7 @@ public final class AppSession {
             await self?.ensureAccountsRestored()
         }
         let calendarSnapshotProvider: @Sendable () async -> MailboxToolCalendarSnapshot = { [weak self] in
-            let context = await MainActor.run { [weak self] in
-                (
-                    coordinator: self?.pimSourceCoordinator,
-                    collections: self?.pimCollectionService,
-                    events: self?.pimEventSyncService,
-                    tasks: self?.pimTaskSyncService,
-                    emails: Set(self?.visibleBackends.map(\.account.emailAddress) ?? [])
-                )
-            }
-            return await MailboxToolCalendarSnapshot.loadCached(
-                coordinator: context.coordinator,
-                collectionService: context.collections,
-                eventSyncService: context.events,
-                taskSyncService: context.tasks,
-                userEmails: context.emails
-            )
+            await self?.cachedCalendarSnapshot() ?? .empty
         }
         mailboxToolRuntime = MailboxToolRuntime(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
@@ -749,6 +736,17 @@ public final class AppSession {
             backends[localBackend.account.id] = localBackend
         }
         refreshLocalFolders()
+    }
+
+    /// Reads already-cached local calendar events and tasks across connected PIM sources with zero network calls.
+    public func cachedCalendarSnapshot() async -> MailboxToolCalendarSnapshot {
+        await MailboxToolCalendarSnapshot.loadCached(
+            coordinator: pimSourceCoordinator,
+            collectionService: pimCollectionService,
+            eventSyncService: pimEventSyncService,
+            taskSyncService: pimTaskSyncService,
+            userEmails: Set(visibleBackends.map(\.account.emailAddress))
+        )
     }
 
     /// Installs session-owned async Mark-as-read and Archive handlers on the

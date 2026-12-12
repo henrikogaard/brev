@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 @testable import BrevMail
 import BrevThemes
@@ -119,6 +120,135 @@ struct TodayPageSnapshotTests {
         }
         #expect(opened == ["7"])
         #expect(window.attachedSheet == nil)
+    }
+
+    @Test(
+        "Today shows proactive schedule conflicts, alerts, memory highlights, daily brief, and quick sweep",
+        arguments: ["light", "dark"]
+    )
+    func todayPageWithProactiveBriefing(_ mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 30))!
+        let source = MailSourceID(accountID: "acct", mailboxID: "box")
+
+        let h14 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 14, minute: 0))!
+        let h15 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0))!
+        let h1430 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 14, minute: 30))!
+        let h1530 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 30))!
+
+        let event1 = PIMEvent(id: "e1", sourceID: "s1", collectionID: "work", providerItemKey: "e1",
+                              summary: "Product Sync", start: h14, end: h15)
+        let event2 = PIMEvent(id: "e2", sourceID: "s1", collectionID: "work", providerItemKey: "e2",
+                              summary: "Design Review", start: h1430, end: h1530)
+        let occ1 = PIMEventOccurrence(id: "e1", event: event1, originalStart: h14, start: h14, end: h15, occurrenceIndex: nil)
+        let occ2 = PIMEventOccurrence(
+            id: "e2",
+            event: event2,
+            originalStart: h1430,
+            start: h1430,
+            end: h1530,
+            occurrenceIndex: nil
+        )
+        let conflict = CalendarConflict(
+            kind: .overlap,
+            primary: occ1,
+            secondary: occ2,
+            overlapInterval: DateInterval(start: h1430, end: h15)
+        )
+
+        let alertHeader = MessageHeader(
+            id: "suno-1",
+            threadID: "t-suno",
+            folderID: "inbox",
+            from: Correspondent(name: "Suno", email: "billing@suno.com"),
+            subject: "Payment of $12.50 failed again",
+            snippet: "We could not charge your card.",
+            date: now.addingTimeInterval(-3600)
+        )
+        let otpHeader = MessageHeader(
+            id: "otp-1",
+            threadID: "t-otp",
+            folderID: "inbox",
+            from: Correspondent(name: "Aurora", email: "noreply@aurora.example"),
+            subject: "Your verification code",
+            snippet: "Expired sign-in code",
+            date: now.addingTimeInterval(-7200)
+        )
+        let humanHeader = MessageHeader(
+            id: "human-1",
+            threadID: "t-human",
+            folderID: "inbox",
+            from: Correspondent(name: "Mikkel", email: "mikkel@effektlageret.no"),
+            subject: "Holiday gifts for the team",
+            snippet: "Find them here",
+            date: now.addingTimeInterval(-1800)
+        )
+
+        var digest = TodayDigest()
+        digest.waitingOnYou = [
+            TodayDigest.Row(sourceID: source, header: humanHeader, person: humanHeader.from)
+        ]
+        digest.waitingOnYouCount = 1
+        digest.unreadUpdatesCount = 18
+        digest.briefing = TodayProactiveBriefing(
+            schedule: ProactiveScheduleBriefing(
+                todayEvents: [
+                    ProactiveScheduleItem(id: "e1", eventID: "e1", calendarName: "Work", title: "Product Sync",
+                                          start: h14, end: h15, isAllDay: false, location: nil, hasConflict: true),
+                    ProactiveScheduleItem(id: "e2", eventID: "e2", calendarName: "Work", title: "Design Review",
+                                          start: h1430, end: h1530, isAllDay: false, location: nil, hasConflict: true)
+                ],
+                conflicts: [conflict],
+                dueTasks: [
+                    ProactiveTaskItem(id: "task-1", title: "Approve Q4 budget", listName: "Work Tasks",
+                                      due: now.addingTimeInterval(-1800), isOverdue: true)
+                ]
+            ),
+            alerts: [
+                ProactiveAlertItem(sourceID: source, header: alertHeader, kind: .billingFailure, severity: .high)
+            ],
+            quickSweep: QuickSweepSummary(
+                expiredSignInItems: [QuickSweepMessageRef(sourceID: source, header: otpHeader, category: .expiredSignIn)],
+                resolvedAlertItems: [],
+                unreadPromotionItems: []
+            ),
+            memoryContext: [
+                ProactiveMemoryContextItem(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                                           category: .activeProjects, fact: "Shipping Fellesly 1.0 on TestFlight")
+            ],
+            generatedAt: now
+        )
+
+        let view = TodayPageView(
+            displayName: "Henrik",
+            refreshKey: 0,
+            load: { _ in digest },
+            onOpen: { _ in },
+            onAsk: {},
+            onStartTriage: {},
+            onOpenCalendar: {},
+            onSweep: { _ in },
+            dailyBriefLine: "Product Sync and Design Review overlap at 2:30 PM, and Suno's card charge failed.",
+            dailyBriefAttribution: "On this Mac",
+            now: now,
+            preloaded: digest
+        )
+        .frame(width: 720, height: 860)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 720, height: 860)),
+            named: "today-proactive-" + mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("summary sentence reads naturally for empty and busy days")

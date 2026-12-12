@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Powered the Today (`I dag`) overview and Assistant welcome screen with zero-network proactive local intelligence (Slice 2 of the expanded mailbox agent harness):
+  - Added `ProactiveAssistantEngine` and `TodayProactiveBriefing` to project today's cached meetings and due/overdue tasks, flag overlapping meetings and cross-calendar duplicate bookings, surface unresolved payment/system/security alerts (automatically folding `Warning` + newer `Resolved` alert pairs), and highlight active pinned memory context.
+  - Improved local `InboxClassificationPolicy` and `PeopleUpdatesClassifier` to keep automated notices (including Norwegian invoices/receipts, search listing alerts, App Store Connect/TestFlight notifications, and sign-in codes) out of **Waiting on you** while keeping real human replies and VIP/memory-recognized contacts prioritized at the top.
+  - Added a reversible **Quick sweep** review sheet on Today for expired sign-in emails (>15 min, unflagged), folded resolved alert pairs, and unread promotions, backed by `UndoQueue` (Archive or Move to Trash), plus a **Today's radar** strip on the Assistant empty screen and an optional zero-network on-device Daily Brief (`ProactiveDailyBriefGenerator`, strictly gated on `proactiveOnDeviceTriageEnabled` and `isOnDeviceZeroNetwork`).
+
 - Added the shared local mailbox agent tool runtime, calendar conflict analysis, and encrypted sandboxed Agent Memory (Slice 1 of the expanded mailbox agent harness):
   - Added `CalendarConflictAnalyzer` in `BrevCalendar` to detect overlapping meetings, cross-calendar duplicate bookings, and incoming invite collisions alongside working-hours free-slot suggestions.
   - Added encrypted, device-local `AgentMemoryStore` (`agent-memory.brv1`, `LocalStoreCipher` AES-256-GCM inside Brev's sandbox, excluded from backups and iCloud sync, disabled in mock/demo mode) with secret/OTP/IBAN/payment-card rejection, prompt-injection write guards after untrusted email reads, pause/forget/clear-all controls, expiry, and bounded prompt summaries.
