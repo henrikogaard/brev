@@ -356,7 +356,7 @@ struct AIProviderSettingsPanel: View {
             if !draft.kind.isOnDevice {
                 providerTextField(
                     title: String(localized: "Endpoint URL", bundle: .module),
-                    text: $draft.endpointURLString,
+                    text: endpointURLBinding,
                     prompt: draft.kind.defaultEndpointString
                 )
                 #if os(iOS)
@@ -628,12 +628,30 @@ struct AIProviderSettingsPanel: View {
         )
     }
 
+    private var endpointURLBinding: Binding<String> {
+        Binding(
+            get: { draft.endpointURLString },
+            set: { newValue in
+                draft.updateEndpointURLString(newValue)
+            }
+        )
+    }
+
+    private var pendingAPIKeyBinding: Binding<String> {
+        Binding(
+            get: { draft.pendingAPIKey },
+            set: { newValue in
+                draft.setPendingAPIKey(newValue)
+            }
+        )
+    }
+
     private var apiKeyField: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             Text("API key", bundle: .module)
                 .brevFont(.subheadline)
                 .foregroundStyle(theme.textPrimary.color)
-            SecureField(draft.redactedKeyPresentation, text: $draft.pendingAPIKey)
+            SecureField(draft.redactedKeyPresentation, text: pendingAPIKeyBinding)
                 .textFieldStyle(.roundedBorder)
             Text(draft.apiKeyStatusText)
                 .brevFont(.caption)
@@ -811,7 +829,7 @@ struct AIProviderSettingsPanel: View {
         do {
             let flow = OpenRouterOAuthFlow()
             let apiKey = try await flow.signIn()
-            draft.pendingAPIKey = apiKey
+            draft.setPendingAPIKey(apiKey)
             statusMessage = ProviderStatusMessage(
                 message: String(
                     localized: "Signed in with OpenRouter. Click Save provider to store the key in Keychain and enable it.",
@@ -836,7 +854,7 @@ struct AIProviderSettingsPanel: View {
         do {
             let flow = ChatGPTOAuthFlow()
             let bundle = try await flow.signIn()
-            draft.pendingAPIKey = try bundle.encodeStoredSecret()
+            try draft.setPendingAPIKey(bundle.encodeStoredSecret())
             statusMessage = ProviderStatusMessage(
                 message: String(
                     localized: "Signed in with ChatGPT. Click Save provider to store the session in Keychain on this device.",
@@ -868,7 +886,7 @@ struct AIProviderSettingsPanel: View {
         do {
             let pending = draft.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
             let apiKey: String?
-            if !pending.isEmpty {
+            if draft.canUsePendingAPIKey {
                 if draft.kind == .chatGPTOAuth,
                    let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(pending) {
                     apiKey = bundle.accessToken
@@ -1225,20 +1243,29 @@ enum AIProviderEditorPresentation {
         latest: AIProviderSettingsDraft
     ) -> AIProviderSettingsDraft {
         guard let baseline else { return current }
+        let mergedKind = current.kind != baseline.kind ? current.kind : latest.kind
+        let mergedEndpoint = current.endpointURLString != baseline.endpointURLString
+            ? current.endpointURLString
+            : latest.endpointURLString
+        let mergedOrigin = AIProviderSettingsDraft.normalizedOrigin(from: mergedEndpoint)
+        let pendingStillMatches = !current.pendingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && current.pendingCredentialKind == mergedKind
+            && current.pendingCredentialOrigin != nil
+            && current.pendingCredentialOrigin == mergedOrigin
         return AIProviderSettingsDraft(
             id: latest.id,
-            kind: current.kind != baseline.kind ? current.kind : latest.kind,
+            kind: mergedKind,
             displayName: current.displayName != baseline.displayName ? current.displayName : latest.displayName,
-            endpointURLString: current.endpointURLString != baseline.endpointURLString
-                ? current.endpointURLString
-                : latest.endpointURLString,
+            endpointURLString: mergedEndpoint,
             modelID: current.modelID != baseline.modelID ? current.modelID : latest.modelID,
             isEnabled: current.isEnabled != baseline.isEnabled ? current.isEnabled : latest.isEnabled,
             isDefault: current.isDefault != baseline.isDefault ? current.isDefault : latest.isDefault,
             assignedAccountID: current.assignedAccountID != baseline.assignedAccountID
                 ? current.assignedAccountID
                 : latest.assignedAccountID,
-            pendingAPIKey: current.pendingAPIKey,
+            pendingAPIKey: pendingStillMatches ? current.pendingAPIKey : "",
+            pendingCredentialKind: pendingStillMatches ? current.pendingCredentialKind : nil,
+            pendingCredentialOrigin: pendingStillMatches ? current.pendingCredentialOrigin : nil,
             hasSavedAPIKey: current.hasSavedAPIKey,
             savedCredentialKind: latest.savedCredentialKind ?? current.savedCredentialKind,
             savedCredentialOrigin: latest.savedCredentialOrigin ?? current.savedCredentialOrigin

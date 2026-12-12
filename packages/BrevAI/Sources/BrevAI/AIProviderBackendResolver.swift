@@ -160,6 +160,11 @@ public actor AIProviderBackendResolver {
             )
         }
 
+        // Enforce HTTPS for non-loopback endpoints fail-closed even for previously persisted records.
+        guard AIProviderConfiguration.isAllowedEndpointURL(configuration.endpointURL) else {
+            return nil
+        }
+
         let resolvedSecret: String?
         if configuration.requiresAPIKey {
             guard let storedSecret = try? await secretStore.apiKey(for: configuration.id),

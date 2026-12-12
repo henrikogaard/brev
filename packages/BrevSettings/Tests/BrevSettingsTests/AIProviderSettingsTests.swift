@@ -612,8 +612,8 @@ struct AIProviderSettingsTests {
         // so the previous secret is never associated with the new endpoint origin.
         let failingSecrets = FailingWriteProviderSecretStore(existing: [saved.id: "sk-or-secret"])
         var replacement = loaded
-        replacement.endpointURLString = "https://new-origin.example/v1"
-        replacement.pendingAPIKey = "sk-new-secret"
+        replacement.updateEndpointURLString("https://new-origin.example/v1")
+        replacement.setPendingAPIKey("sk-new-secret")
         await #expect(throws: Error.self) {
             _ = try await AIProviderSettingsPersistence.save(
                 replacement,
@@ -623,6 +623,68 @@ struct AIProviderSettingsTests {
         }
         let persistedAfterFailure = try #require(try store.aiProviderConfigurations().first { $0.id == saved.id })
         #expect(persistedAfterFailure.endpointURL == updated.endpointURL)
+
+        // R4-H4: Pending credentials are bound to kind + origin; editing endpoint or rebasing onto a
+        // different external origin invalidates the pending credential instead of carrying it over.
+        var pendingDraft = loaded
+        pendingDraft.setPendingAPIKey("sk-pending-for-openrouter")
+        #expect(pendingDraft.canUsePendingAPIKey == true)
+        pendingDraft.updateEndpointURLString("https://evil.example/v1")
+        #expect(pendingDraft.pendingAPIKey.isEmpty)
+        #expect(pendingDraft.canUsePendingAPIKey == false)
+
+        // External refresh moving the endpoint origin drops a pending credential entered for the old origin.
+        var pendingBeforeRefresh = loaded
+        pendingBeforeRefresh.setPendingAPIKey("sk-pending-before-refresh")
+        let movedRemoteConfig = try #require(AIProviderConfiguration(
+            id: saved.id,
+            kind: saved.kind,
+            displayName: saved.displayName,
+            endpointURL: URL(string: "https://other-host.example/v1")!,
+            modelID: saved.modelID,
+            isEnabled: saved.isEnabled,
+            isDefault: saved.isDefault,
+            assignedAccountID: saved.assignedAccountID
+        ))
+        let pendingRebase = AIProviderEditorPresentation.stateAfterExternalRefresh(
+            isEditingProvider: true,
+            selectedProviderID: saved.id,
+            currentDraft: pendingBeforeRefresh,
+            baselineDraft: loaded,
+            updatedConfigurations: [movedRemoteConfig]
+        )
+        #expect(pendingRebase.rebasedDraft?.pendingAPIKey.isEmpty == true)
+        #expect(pendingRebase.rebasedDraft?.canUsePendingAPIKey == false)
+
+        // R4-M11: Remote plaintext HTTP endpoints fail validation consistently with discovery & ledger,
+        // while loopback HTTP and remote HTTPS remain accepted.
+        var plaintextRemote = AIProviderSettingsDraft.new(kind: .customOpenAICompatible)
+        plaintextRemote.endpointURLString = "http://remote.example.test/v1"
+        plaintextRemote.modelID = "gpt-4.1"
+        #expect(plaintextRemote.validationIssues.contains(.httpEndpointRequired))
+        #expect(plaintextRemote.configuration == nil)
+
+        var loopbackHTTP = AIProviderSettingsDraft.new(kind: .ollamaLocal)
+        loopbackHTTP.endpointURLString = "http://127.0.0.1:11434/v1"
+        loopbackHTTP.modelID = "llama3.2"
+        #expect(loopbackHTTP.validationIssues.isEmpty)
+        #expect(loopbackHTTP.configuration != nil)
+
+        // R4-H4: Switching a keyed hosted provider to keyless Ollama deletes the Keychain secret;
+        // if metadata persistence then fails, rollback must restore the deleted secret.
+        var switchToLocal = loaded
+        switchToLocal.applyPreset(.ollamaLocal)
+        switchToLocal.modelID = "llama3.2"
+        struct SimulatedMetadataFailure: Error {}
+        await #expect(throws: SimulatedMetadataFailure.self) {
+            _ = try await AIProviderSettingsPersistence.save(
+                switchToLocal,
+                settingsStore: store,
+                secretStore: secrets,
+                beforeMetadataCommit: { throw SimulatedMetadataFailure() }
+            )
+        }
+        #expect(await secrets.apiKeyValue(for: saved.id) == "sk-or-secret")
     }
 
     private static func makeDefaults() throws -> UserDefaults {
