@@ -851,9 +851,10 @@ Locally indexed attachment text excerpts (capped at 16 KiB UTF-8 per excerpt and
 up to 10 excerpts per tool call, excluding Trash and Spam, with sign-in codes
 and verification links stripped; unindexed attachments are never downloaded
 automatically) are exposed via `read_attachment_text` only when **both**
-per-account local attachment indexing is explicitly opted in **and** your chat
-message explicitly asks about an attachment, document, or filename (and never on
-ordinary email questions).
+per-account local attachment indexing is explicitly opted in **and** you
+explicitly enable **Include indexed attachments** for that chat message (off by
+default, automatically reset after each send or account/scope switch, and never
+inferred from free text).
 Brev does not run cloud mailbox chat in the background, widen searches to the
 mail server implicitly, persist chat answers as mailbox metadata, send mail
 automatically, or send transcripts to a Brev service.
@@ -1241,8 +1242,9 @@ TCP or UDP ports and makes no network requests of its own.
   attachment text for enabled accounts (capped at 50 search results and 16 KiB
   per attachment excerpt with filename attribution, excluding Trash and Spam,
   with detected sign-in codes and sign-in links redacted; unindexed attachments
-  are never downloaded automatically). When you explicitly ask about attachments
-  in Mailbox Chat or invoke `read_attachment_text` through an opted-in local
+  are never downloaded automatically). When you explicitly enable **Include
+  indexed attachments** for a message in Mailbox Chat (off by default and reset
+  after each send) or invoke `read_attachment_text` through an opted-in local
   agent, bounded redacted attachment excerpts are sent only to the AI provider
   or local agent you selected. Optional read-only Calendar & Tasks tools (`list_calendar_events`,
   `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and shared Agent

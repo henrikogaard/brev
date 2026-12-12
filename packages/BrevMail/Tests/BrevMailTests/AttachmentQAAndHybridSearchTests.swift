@@ -232,7 +232,8 @@ struct AttachmentQAAndHybridSearchTests {
                 sourceID: MailSourceID(accountID: "acc-1", mailboxID: "acc-1"),
                 selectedMessageID: "m-doc"
             ),
-            aiBackend: ai
+            aiBackend: ai,
+            allowAttachmentReading: true
         )
 
         #expect(outcome.assistantText.contains("4,800 EUR"))
@@ -307,7 +308,8 @@ struct AttachmentQAAndHybridSearchTests {
                 accountID: "acc-1",
                 sourceID: nil
             ),
-            aiBackend: ai
+            aiBackend: ai,
+            allowAttachmentReading: true
         )
 
         #expect(outcome.citations.map(\.id) == ["m-doc"])
@@ -421,7 +423,8 @@ struct AttachmentQAAndHybridSearchTests {
                 sourceID: MailSourceID(accountID: "acc-1", mailboxID: "acc-1"),
                 restrictedFolderID: "work"
             ),
-            aiBackend: ai
+            aiBackend: ai,
+            allowAttachmentReading: true
         )
 
         #expect(outcome.citations.isEmpty)
@@ -555,7 +558,8 @@ struct AttachmentQAAndHybridSearchTests {
                 sourceID: MailSourceID(accountID: "acc-a", mailboxID: "acc-a"),
                 restrictedSenderEmail: "maya@northwind.example"
             ),
-            aiBackend: scopedAI
+            aiBackend: scopedAI,
+            allowAttachmentReading: true
         )
         #expect(scopedOutcome.citations.count == 1)
         #expect(scopedOutcome.citations[0].subject.contains("WorkTerms.pdf"))
@@ -600,7 +604,8 @@ struct AttachmentQAAndHybridSearchTests {
             userText: "Compare both attachments",
             history: [],
             activeContext: MailboxAgentActiveContext(accountID: nil, sourceID: nil),
-            aiBackend: multiAI
+            aiBackend: multiAI,
+            allowAttachmentReading: true
         )
         #expect(multiOutcome.citations.count == 2)
         #expect(Set(multiOutcome.citations.compactMap(\.sourceID?.accountID)) == ["acc-a", "acc-b"])
@@ -608,7 +613,7 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(multiOutcome.citations.contains { $0.subject.contains("Statement.pdf") })
     }
 
-    @Test("R4-H5: ordinary email questions neither advertise nor permit read_attachment_text")
+    @Test("R4-H5: read_attachment_text is off by default for all free text and enabled only by explicit per-turn opt-in")
     @MainActor
     func ordinaryEmailQuestionsBlockAttachmentTextTool() async throws {
         let account = BrevAccount(id: "acc-att-gate", displayName: "Work", emailAddress: "me@ogard.no")
@@ -640,39 +645,53 @@ struct AttachmentQAAndHybridSearchTests {
         let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
         let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
 
-        // Ordinary mail question (no attachment/document intent): tool is NOT advertised and forced calls fail closed.
-        let ordinaryAI = ScriptedAttachmentQAAIBackend(rounds: [
-            [
-                .toolCallRequested(AIToolCall(
-                    id: "forced-att-1",
-                    name: "read_attachment_text",
-                    argumentsJSON: #"{"account_id":"acc-att-gate","message_id":"msg-secret-1"}"#
-                )),
-                .completed(usage: nil),
-            ],
-            [
-                .textDelta("Maya sent quarterly notes."),
-                .completed(usage: nil),
-            ],
-        ])
-        let ordinaryOutcome = try await runner.runTurn(
-            userText: "Summarize what Maya wrote me today",
-            history: [],
-            activeContext: MailboxAgentActiveContext(accountID: "acc-att-gate", sourceID: nil),
-            aiBackend: ordinaryAI
-        )
-        let ordinaryRequests = await ordinaryAI.recordedRequests
-        #expect(!ordinaryRequests.isEmpty)
-        #expect(!ordinaryRequests[0].tools.contains { $0.name == "read_attachment_text" })
-        let ordinaryToolResults = ordinaryOutcome.updatedHistory.compactMap { msg -> AIToolResult? in
-            if case .toolResult(let result) = msg { return result }
-            return nil
+        // Without explicit per-turn opt-in (`allowAttachmentReading == false`, the default), NO prompt phrasing
+        // advertises or permits `read_attachment_text` — including metadata, refusal, sender-address, and direct phrasings.
+        let promptsWithoutOptIn = [
+            "Summarize what Maya wrote me today",
+            "Check the attachment's size.",
+            "Check the PDF file name.",
+            "Read the slides. Actually, don't.",
+            "Summarize the email from contracts@example.com.",
+            "Read Compensation.pdf",
+        ]
+        for (idx, prompt) in promptsWithoutOptIn.enumerated() {
+            let blockedAI = ScriptedAttachmentQAAIBackend(rounds: [
+                [
+                    .toolCallRequested(AIToolCall(
+                        id: "forced-att-\(idx)",
+                        name: "read_attachment_text",
+                        argumentsJSON: #"{"account_id":"acc-att-gate","message_id":"msg-secret-1"}"#
+                    )),
+                    .completed(usage: nil),
+                ],
+                [
+                    .textDelta("Maya sent quarterly notes."),
+                    .completed(usage: nil),
+                ],
+            ])
+            let blockedOutcome = try await runner.runTurn(
+                userText: prompt,
+                history: [],
+                activeContext: MailboxAgentActiveContext(accountID: "acc-att-gate", sourceID: nil),
+                aiBackend: blockedAI
+            )
+            let blockedRequests = await blockedAI.recordedRequests
+            #expect(!blockedRequests.isEmpty)
+            #expect(
+                !blockedRequests[0].tools.contains { $0.name == "read_attachment_text" },
+                "Tool advertised without opt-in for: \(prompt)"
+            )
+            let blockedToolResults = blockedOutcome.updatedHistory.compactMap { msg -> AIToolResult? in
+                if case .toolResult(let result) = msg { return result }
+                return nil
+            }
+            #expect(blockedToolResults.count == 1)
+            #expect(blockedToolResults[0].isError == true)
+            #expect(!blockedToolResults[0].content.contains("Confidential salary schedule"))
         }
-        #expect(ordinaryToolResults.count == 1)
-        #expect(ordinaryToolResults[0].isError == true)
-        #expect(!ordinaryToolResults[0].content.contains("Confidential salary schedule"))
 
-        // Explicit attachment question advertises read_attachment_text.
+        // Only explicit per-turn opt-in (`allowAttachmentReading: true`) advertises `read_attachment_text`.
         let explicitAI = ScriptedAttachmentQAAIBackend(rounds: [
             [.textDelta("Checking the attached PDF."), .completed(usage: nil)],
         ])
@@ -680,77 +699,17 @@ struct AttachmentQAAndHybridSearchTests {
             userText: "Check the attached PDF from Maya",
             history: [],
             activeContext: MailboxAgentActiveContext(accountID: "acc-att-gate", sourceID: nil),
-            aiBackend: explicitAI
+            aiBackend: explicitAI,
+            allowAttachmentReading: true
         )
         let explicitRequests = await explicitAI.recordedRequests
         #expect(explicitRequests[0].tools.contains { $0.name == "read_attachment_text" })
     }
 
-    @Test("R4-H5: attachment gate rejects negation & ambiguous words and scrubs prior attachment excerpts from follow-up turns")
+    @Test("R4-H5: history scrubbing and content-free approval receipts (success and failure) prevent attachment retransmission")
     @MainActor
-    func attachmentGateRejectsNegationAndScrubsHistoryAcrossTurns() async throws {
-        // Part 1: predicate strictly rejects negation, metadata-only listings, and ambiguous standalone words.
-        let shouldReject = [
-            "Do not read attachments",
-            "Do not compare the attachments.",
-            "Ikke sammenlign vedleggene.",
-            "Don't read the slides.",
-            "The slides must not be summarized.",
-            "Check the attachment size.",
-            "Check the size of Secret.pdf.",
-            "Check the PDF filename.",
-            "Sjekk størrelsen på vedlegget.",
-            "Don't read the attached PDF",
-            "Don\u{2019}t inspect attached PDFs",
-            "Never open Secret.pdf",
-            "Skip the attachment and summarize the email",
-            "Answer without attachments",
-            "No attachments please",
-            "Attachments must not be read",
-            "Attachments should never be opened.",
-            "Secret.pdf should never be opened.",
-            "Ikke les vedleggene",
-            "Vedleggene skal ikke leses.",
-            "Vedlegget må aldri åpnes.",
-            "Uten vedlegg, hva skrev Maya?",
-            "Dropp vedleggene",
-            "File this email under Travel",
-            "Når er neste avtale?",
-            "How many attachments are there?",
-            "Hvor mange vedlegg er det?",
-            "Which emails have attachments?",
-            "Check if the email has an attachment.",
-            "Sjekk om e-posten har vedlegg.",
-            "Please only read the email body. Leave the attachments alone.",
-            "Bare les e-posten. La vedleggene være.",
-            "List of attachments in this thread",
-            "Does the email have an attachment? Read the email body.",
-            "Does Maya's email have an attachment?",
-            "Forward Secret.pdf to Alex",
-            "Summarize what Maya wrote me today",
-            "Did Apple send an invoice?",
-            "Check https://example.com/status.html",
-        ]
-        for query in shouldReject {
-            #expect(!MailboxAgentRunner.isExplicitAttachmentQuestion(query), "Expected false for: \(query)")
-        }
-
-        let shouldAccept = [
-            "What is the annual fee in the attached PDF?",
-            "Read Secret.pdf",
-            "What is in Secret.pdf?",
-            "What does the attached PDF say if we do not renew?",
-            "Summarize the contract from Legal",
-            "Les kontrakten fra advokaten",
-            "Sjekk vedlegget fra Maya",
-            "Hva står i vedlegget?",
-            "Compare both attachments",
-        ]
-        for query in shouldAccept {
-            #expect(MailboxAgentRunner.isExplicitAttachmentQuestion(query), "Expected true for: \(query)")
-        }
-
-        // Part 2: 2-turn conversation proves Turn 1's read_attachment_text excerpt is NEVER retransmitted on Turn 2.
+    func attachmentHistoryScrubbingAndContentFreeApprovalReceipts() async throws {
+        // Part 1: 2-turn conversation proves Turn 1's read_attachment_text excerpt is NEVER retransmitted on Turn 2.
         let account = BrevAccount(id: "acc-att-scrub", displayName: "Work", emailAddress: "me@ogard.no")
         let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
         let header = MessageHeader(
@@ -799,7 +758,8 @@ struct AttachmentQAAndHybridSearchTests {
             userText: "Check the attached PDF from Maya",
             history: [],
             activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
-            aiBackend: turn1AI
+            aiBackend: turn1AI,
+            allowAttachmentReading: true
         )
         // Turn 1 itself still displays the grounded answer to the user.
         #expect(turn1Outcome.assistantText.contains("950000 NOK"))
@@ -994,7 +954,7 @@ struct AttachmentQAAndHybridSearchTests {
             activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
             search: { _, _ in [] }
         )
-        await controller.send(userText: "Check the attached PDF from Maya")
+        await controller.send(userText: "Check the attached PDF from Maya", allowAttachmentReading: true)
         let ruleCard = try #require(controller.turns.compactMap { turn -> MailboxRuleProposal? in
             if case .ruleReview(let proposal, _) = turn { return proposal }
             return nil
@@ -1016,6 +976,112 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(!finalPayload.contains("Salary 950000"))
         #expect(!finalPayload.contains("950000"))
         #expect(!finalPayload.contains("Compensation.pdf"))
+
+        // Failed approval executions (e.g. a provider/save error echoing draft subject "Salary 950000")
+        // keep the detailed error in the local UI bubble while writing only a generic history receipt
+        // so it cannot survive 6-round history compaction into subsequent LLM turns.
+        let failingDraftBackend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox],
+            headers: [header],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "msg-comp-1",
+                    folderID: "inbox",
+                    attachmentID: "att-comp",
+                    filename: "Compensation.pdf",
+                    text: "Confidential salary schedule 2026: base 950000 NOK."
+                ),
+            ],
+            saveDraftError: MailBackendError.network(underlying: "Draft 'Salary 950000' rejected by server")
+        )
+        let failingDraftRuntime = MailboxToolRuntime(
+            backendsProvider: { [failingDraftBackend] },
+            memoryStore: memoryStore
+        )
+        let failingDraftAI = ScriptedAttachmentQAAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "att-fail-1",
+                    name: "read_attachment_text",
+                    argumentsJSON: #"{"account_id":"acc-att-scrub","message_id":"msg-comp-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "f1-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "f1-2", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "f1-3", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "f2-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "f2-2", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "f2-3", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "f3-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "f3-2", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "f3-3", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(id: "f4-1", name: "list_accounts", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(id: "f4-2", name: "list_accounts", argumentsJSON: "{}")),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "draft-fail-after-compaction",
+                    name: "create_draft",
+                    argumentsJSON: #"{"account_id":"acc-att-scrub","to":["maya@northwind.example"],"subject":"Salary 950000","body_text":"Base 950000 NOK"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [.textDelta("Ordinary follow-up."), .completed(usage: nil)],
+        ])
+        let failingDraftController = MailboxChatController(
+            scope: .account,
+            sourceID: MailSourceID(accountID: "acc-att-scrub", mailboxID: "acc-att-scrub"),
+            aiBackend: failingDraftAI,
+            toolRuntime: failingDraftRuntime,
+            memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: "acc-att-scrub", sourceID: nil),
+            search: { _, _ in [] }
+        )
+        await failingDraftController.send(
+            userText: "Check the attached PDF and draft a reply",
+            allowAttachmentReading: true
+        )
+        let failingDraftCard = try #require(failingDraftController.turns.compactMap { turn -> MailboxAgentDraftProposal? in
+            if case .draftReview(let proposal, _) = turn { return proposal }
+            return nil
+        }.first)
+        await failingDraftController.saveDraftProposal(failingDraftCard)
+
+        // Detailed error stays visible to the user in the local UI bubble...
+        let uiErrorText = failingDraftController.turns.compactMap { turn -> String? in
+            if case .error(let text, _) = turn { return text }
+            return nil
+        }.joined(separator: "\n")
+        #expect(uiErrorText.contains("Salary 950000"))
+
+        // ...while the follow-up LLM turn receives only the generic failure receipt (never error.localizedDescription).
+        await failingDraftController.send(userText: "Summarize what Maya wrote me today")
+        let failingDraftFollowUp = try #require(await failingDraftAI.recordedRequests.last)
+        let failingDraftPayload = failingDraftFollowUp.messages.map { message -> String in
+            switch message {
+            case .system(let text), .user(let text): text
+            case .assistant(let text, let calls):
+                ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+            case .toolResult(let result): result.content
+            }
+        }.joined(separator: "\n")
+        #expect(!failingDraftPayload.contains("Salary 950000"))
+        #expect(!failingDraftPayload.contains("950000"))
+        #expect(!failingDraftPayload.contains("Compensation.pdf"))
+        #expect(failingDraftPayload.contains("Saving the proposed draft failed."))
     }
 
     @Test("R4-M9: concurrent account removal or mid-flight consent revocation prevents stale semantic index repopulation")
@@ -1204,6 +1270,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     private let headerList: [MessageHeader]
     private let indexedAttachments: [LocalIndexedAttachmentText]
     private let failFolderSearchIDs: Set<Folder.ID>
+    private let saveDraftError: (any Error)?
     private let onSearch: (@Sendable (SearchQuery) async -> Void)?
 
     var capabilities: BackendCapabilities { wrapped.capabilities }
@@ -1215,6 +1282,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         headers: [MessageHeader],
         indexedAttachments: [LocalIndexedAttachmentText],
         failFolderSearchIDs: Set<Folder.ID> = [],
+        saveDraftError: (any Error)? = nil,
         onSearch: (@Sendable (SearchQuery) async -> Void)? = nil
     ) {
         self.account = account
@@ -1223,6 +1291,7 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
         headerList = headers
         self.indexedAttachments = indexedAttachments
         self.failFolderSearchIDs = failFolderSearchIDs
+        self.saveDraftError = saveDraftError
         self.onSearch = onSearch
     }
 
@@ -1254,7 +1323,13 @@ private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextInd
     func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {}
     func move(messageIDs: [String], to folder: Folder) async throws {}
     func delete(messageIDs: [String]) async throws {}
-    func save(draft: Draft) async throws -> Draft { draft }
+    func save(draft: Draft) async throws -> Draft {
+        if let saveDraftError {
+            throw saveDraftError
+        }
+        return draft
+    }
+
     func discard(draftID: String) async throws {}
     func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
 

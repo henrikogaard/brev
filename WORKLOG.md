@@ -1,5 +1,18 @@
 # Worklog
 
+## 2026-12-12 — Agent — Replace remaining NL consent heuristics with explicit UI/approval gates (Astra 6.3 v9 findings across PR stack #438–#445)
+
+- Goal: Eliminate all 4 remaining Round-9 findings structurally (zero NL regex guessing) across PRs `#440`, `#441`, `#444`, and `#445`, cascade-rebase cleanly, verify lint/privacy/release/7-package unit tests, push updated stack branches atomically, and request Round-10 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#440` (`feat/streaming-agentic-harness`): removed `MailboxAgentRunner.isExplicitUserMemoryInstruction` and the silent memory-write path so every `remember_fact` call pauses with an explicit inline Save/Dismiss card (zero silent persistence on any phrasing in any language); cleaned up unused `savedMemoryEntries`, `savedMemoryReceipts`, `onMemorySaved`, and `appendMemorySavedTurn`; updated `PRIVACY.md` and `MailboxAgentRunnerTests`.
+  - PR `#441` (`feat/provider-presets-oauth-memory-ui`): bound `AIProviderSettingsDraft.normalizedEndpointIdentity(url:kind:)` directly to the exact request URL computed by `AIProviderModelDiscovery.modelsEndpoint(baseURL:kind:)` using `scheme://[userinfo@]host:port` + verbatim `URLComponents.percentEncodedPath` + optional `?percentEncodedQuery`, keeping `/v1`, `//v1`, `/v1//`, `/v1/models/`, `/v1?tenant=A`, and `/v1%3Ftenant=A` collision-free without slash collapsing.
+  - PR `#444` (`feat/smart-mailbox-workflows`): aligned `SmartMailboxWorkflowsTests` provenance checks with unconditional memory approval.
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`): deleted `MailboxAgentRunner.isExplicitAttachmentQuestion` and all attachment-intent regex helpers, replacing them with an explicit per-message `allowAttachmentReading: Bool = false` parameter on `MailboxAgentRunner.runTurn` and `MailboxChatController.send` wired to an off-by-default, auto-resetting **Include indexed attachments** toggle in `MailboxChatPanel` and `AssistantDestinationView` (visible only when per-account `AttachmentIndexConsentStore.shared.isEnabled` is true); made all failed approval history receipts in `MailboxChatController` (`confirmCleanup`, `approveMemory`, `saveDraftProposal`, `confirmRuleProposal`) generic and content-free while retaining detailed `error.localizedDescription` in local UI error bubbles; updated `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/design/ai-and-agents.md`, and `AttachmentQAAndHybridSearchTests`.
+- Verification:
+  - Full-stack verification executed on PR `#445` tip: `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `git diff --check origin/main`, zero-telemetry grep check, and 7-package unit test sweep (`BrevAI`, `BrevSyncEngine`, `BrevBackend`, `BrevGmail`, `BrevSettings`, `BrevCalendar`, `BrevMail`).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; runs in CI/reviewer environment) and Xcode/Tuist macOS pixel snapshots (run on CI macOS 26 runner).
+- Next: Push updated stack branches (`#440`–`#445`) atomically with `--force-with-lease`, link PRs, and launch Round-10 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Address all 4 Astra 6.3 v8 review findings across PR stack #438–#445
 
 - Goal: Fix all 4 remaining Round-8 findings in PRs `#440`, `#441`, and `#445`, cascade-rebase cleanly, verify all static gates and 7-package unit tests, push updated branches atomically, and launch Round-9 review (`gpt-6.3-astra`).

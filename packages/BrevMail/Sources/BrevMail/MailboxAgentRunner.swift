@@ -409,6 +409,9 @@ public final class MailboxAgentRunner {
 
     /// Runs one user turn end-to-end, streaming deltas and returning either a grounded answer
     /// or a paused approval card for any mailbox cleanup, draft, or memory write.
+    ///
+    /// - Parameter allowAttachmentReading: Explicit per-message opt-in (off by default) granting access to
+    ///   locally indexed attachment text via `read_attachment_text` for this turn only.
     public func runTurn(
         userText: String,
         history: [AIAgentMessage],
@@ -416,6 +419,7 @@ public final class MailboxAgentRunner {
         aiBackend: any AIBackend,
         untrustedContentSeenInConversation: Bool = false,
         sessionPartitionKey: String? = nil,
+        allowAttachmentReading: Bool = false,
         onProgress: (@MainActor (MailboxAgentProgressEvent) -> Void)? = nil
     ) async throws -> MailboxAgentTurnOutcome {
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -486,9 +490,8 @@ public final class MailboxAgentRunner {
         let compactedHistory = Self.compactHistory(history)
         workingMessages.append(contentsOf: compactedHistory)
 
-        let explicitAttachmentQuestion = Self.isExplicitAttachmentQuestion(trimmed)
         let tools = (!isExternalAgentSession && aiBackend.capabilities.contains(.toolCalling))
-            ? Self.builtInToolDefinitions(includeAttachmentReading: explicitAttachmentQuestion)
+            ? Self.builtInToolDefinitions(includeAttachmentReading: allowAttachmentReading)
             : []
         // Carry untrusted-content provenance across the entire conversation partition even after
         // earlier tool results age out of the compacted 16-message history window.
@@ -593,7 +596,7 @@ public final class MailboxAgentRunner {
                     call,
                     activeContext: activeContext,
                     scope: scope,
-                    explicitAttachmentQuestion: explicitAttachmentQuestion,
+                    allowAttachmentReading: allowAttachmentReading,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
                     citationOrder: &citationOrder,
@@ -733,7 +736,7 @@ public final class MailboxAgentRunner {
         _ call: AIToolCall,
         activeContext: MailboxAgentActiveContext,
         scope: MailboxToolCallerScope,
-        explicitAttachmentQuestion: Bool,
+        allowAttachmentReading: Bool,
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
         citationOrder: inout [String],
@@ -866,9 +869,9 @@ public final class MailboxAgentRunner {
                 return .toolResult(AIToolResult(toolCallID: call.id, name: call.name, content: Self.wrapUntrusted(payload)))
 
             case "read_attachment_text":
-                guard explicitAttachmentQuestion else {
+                guard allowAttachmentReading else {
                     throw MailboxToolError.scopeNotPermitted(
-                        "Reading indexed attachment text requires an explicit question about an attachment or document."
+                        "Enable 'Include indexed attachments' for this message to read locally indexed attachment text."
                     )
                 }
                 readUntrustedContentInSession = true
@@ -2468,164 +2471,6 @@ public final class MailboxAgentRunner {
 
     private static func parseOptionalISO8601(_ raw: Any?, field: String) throws -> Date? {
         try MailboxToolRuntime.parseOptionalStrictISO8601Timestamp(raw, field: field)
-    }
-
-    /// Single shared target fragment used symmetrically by both refusal and affirmative attachment checks.
-    private static let attachmentTargetRegexFragment =
-        #"(?:attached\s+(?:file|files|pdf|pdfs|document|documents|contract|contracts|spreadsheet|spreadsheets|brochure|manual|slides|deck)|attachments?|attached|pdfs?|documents?|contracts?|spreadsheets?|brochures?|manuals?|slides?|decks?|vedlegg(?:et|ene)?|vedlagt[e]?|dokument(?:et|er)?|kontrakt(?:en)?|regneark(?:et)?|[a-z0-9._-]+\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|csv))"#
-
-    /// Single shared reading-verb fragment used symmetrically by both refusal and affirmative attachment checks.
-    private static let attachmentReadingVerbRegexFragment =
-        #"(?:read|reading|check|checking|inspect|inspecting|open|opening|summarize|summarizing|summarise|summarising|compare|comparing|quote|quoting|extract|extracting|explain|explaining|review|reviewing|analyze|analyzing|analyse|analysing|search|searching|scan|scanning|parse|parsing|load|loading|include|including|use|using|access|accessing|touch|touching|les|lese|leses|sjekk|sjekke|sjekkes|åpne|apne|åpnes|apnes|oppsummer|oppsummere|oppsummeres|sammenlign|sammenligne|sammenlignes|siter|forklar|gjennomgå|analyser|undersøk|undersøke|undersøkes|inkluder|inkludere|inkluderes|bruk|bruke|brukes|søk|søke)"#
-
-    /// Single shared negation token fragment so any refusal verb/target combination is symmetrically vetoed.
-    private static let attachmentNegationTokenFragment =
-        #"(?:not|never|no|none|nothing|without|skip|skipping|ignore|ignoring|avoid|avoiding|exclude|excluding|stop|stopping|refuse|forbid|prohibit|cannot|ikke|aldri|uten|ingen|ingenting|dropp|hopp\s+over|ignorer|ekskluder|unngå|unnga|[a-z]+n't)"#
-
-    /// File-metadata attributes (size, filename, type, count, etc.) that do NOT authorize reading attachment content.
-    private static let attachmentMetadataAttributeFragment =
-        #"(?:size|sizes|filesize|bytes|length|name|names|filename|filenames|title|titles|type|types|mime|mimetype|format|formats|extension|extensions|ext|count|counts|number|list|metadata|presence|status|date|timestamp|størrelse|storrelse|størrelsen|storrelsen|navn|navnet|filnavn|filnavnet|filtype|antall|liste)"#
-
-    private static let attachmentNegationPatterns: [String] = [
-        // 1. Symmetric prefix negation: ANY negation token before ANY reading verb or ANY attachment target.
-        #"\b"# + attachmentNegationTokenFragment + #"\b[^;\n]*\b(?:"# +
-            attachmentReadingVerbRegexFragment + #"|"# + attachmentTargetRegexFragment + #")\b"#,
-        // 2. Hands-off / leave-alone / body-only exclusions (EN & NB) using the shared target fragment.
-        #"\b(?:leave|keep)\s+(?:the\s+|any\s+|all\s+|my\s+|its\s+|their\s+|this\s+|these\s+|those\s+)?"# +
-            attachmentTargetRegexFragment + #"\s+(?:alone|out|untouched|unopened|unread|off)\b"#,
-        #"\b(?:la)\s+(?:alle\s+|eventuelle\s+)?"# +
-            attachmentTargetRegexFragment + #"\s+(?:være|vaere|ligge|stå|sta)\b"#,
-        #"\b(?:hands\s+off|stay\s+out\s+of|keep\s+out\s+of|ikke\s+rør|ikke\s+ror)\b[^;\n]{0,40}\b"# +
-            attachmentTargetRegexFragment + #"\b"#,
-        #"\b(?:only|just)\s+(?:read|check|summarize|summarise|inspect|look\s+at|use)\s+(?:the\s+|this\s+)?(?:email|message|mail|thread|text|body)\b"#,
-        #"\b(?:read|check|summarize|summarise|inspect)\s+only\s+(?:the\s+|this\s+)?(?:email|message|mail|thread|text|body)\b"#,
-        #"\b(?:bare|kun)\s+(?:les|lese|sjekk|sjekke|oppsummer|oppsummere)\s+(?:e-posten|meldingen|tråden|teksten|brødteksten)\b"#,
-    ]
-
-    /// Rejects passive/post-target refusals ("Attachments should never be opened", "Vedleggene skal ikke leses")
-    /// within the non-conditional segment containing an attachment target, while still allowing conditional
-    /// content questions such as "What does the attached PDF say if we do not renew?".
-    private static func clauseContainsPostTargetNegation(_ clause: String) -> Bool {
-        let conditionalSplitter = try? NSRegularExpression(pattern: #"\b(?:if|whether|when|unless|hvis|om|når|nar)\b"#)
-        let segments: [String]
-        if let splitter = conditionalSplitter {
-            let nsRange = NSRange(clause.startIndex ..< clause.endIndex, in: clause)
-            var parts: [String] = []
-            var cursor = clause.startIndex
-            for match in splitter.matches(in: clause, range: nsRange) {
-                guard let range = Range(match.range, in: clause) else { continue }
-                parts.append(String(clause[cursor ..< range.lowerBound]))
-                cursor = range.upperBound
-            }
-            parts.append(String(clause[cursor...]))
-            segments = parts
-        } else {
-            segments = [clause]
-        }
-        let postTargetNegationPattern =
-            #"\b"# + attachmentTargetRegexFragment + #"\b[^;\n]*\b"# + attachmentNegationTokenFragment + #"\b"#
-        return segments.contains { segment in
-            segment.range(of: postTargetNegationPattern, options: .regularExpression) != nil
-        }
-    }
-
-    private static let metadataOrExistenceClausePatterns: [String] = [
-        #"\b(?:how\s+many|count\s+(?:the\s+|of\s+)?|number\s+of|hvor\s+mange|antall)\b"#,
-        #"\b(?:check|see|tell\s+me|find\s+out|verify|confirm|know)\s+(?:if|whether)\b"#,
-        #"\b(?:sjekk|se|si\s+meg|finn\s+ut|bekreft)\s+om\b"#,
-        #"\b(?:which|what|list|show|find)\s+(?:emails?|messages?|mails?|threads?)\s+(?:have|with)\s+(?:any\s+|an?\s+)?(?:attachments?|pdfs?)\b"#,
-        #"\b(?:does|do|is|are|did)\s+[^?]{0,60}\b(?:have|has|any|there)\s+(?:an?\s+|any\s+)?(?:attachments?|pdfs?)\b"#,
-        #"\b(?:hvilke|vis|finn|list)\s+(?:e-poster|meldinger|tråder)\s+(?:har|med)\s+(?:vedlegg|pdf)\b"#,
-        #"\b(?:har|er\s+det|finnes\s+det)\s+[^?]{0,60}\b(?:vedlegg|pdf)\b"#,
-        // Metadata attributes of an attachment ("Check the attachment size", "PDF filename", "size of Secret.pdf").
-        #"\b"# + attachmentTargetRegexFragment + #"\s+"# + attachmentMetadataAttributeFragment + #"\b"#,
-        #"\b"# + attachmentMetadataAttributeFragment +
-            #"\s+(?:of|for|på|pa|til)\s+(?:(?:the|this|that|its|their|my|an?|det|den|de|dette)\s+){0,2}"# +
-            attachmentTargetRegexFragment + #"\b"#,
-    ]
-
-    private static let affirmativeAttachmentClausePatterns: [String] = [
-        // 1. Transitive reading/inspection verb directly governing an attachment/document/filename target
-        //    (and not followed by a file-metadata attribute noun like "size" or "filename").
-        #"\b"# + attachmentReadingVerbRegexFragment +
-            #"\s+(?:(?:the|this|that|its|their|my|both|all|any|an?|det|den|de|dette|begge|alle|et|en)\s+){0,3}"# +
-            attachmentTargetRegexFragment + #"(?!\s+"# + attachmentMetadataAttributeFragment + #"\b)\b"#,
-        // 2. Explicit content-preposition phrase directly targeting an attachment/document/filename.
-        #"\b(?:in|inside|from|within|contents?\s+of|summary\s+of|details?\s+of|clauses?\s+of|terms\s+of)\s+(?:(?:the|this|that|its|their|my|both|all|an?)\s+){0,2}"# +
-            attachmentTargetRegexFragment + #"\b"#,
-        #"\b(?:i|fra|inni|innholdet\s+(?:i|av))\s+(?:(?:det|den|de|dette|begge|alle|et|en)\s+){0,2}"# +
-            attachmentTargetRegexFragment + #"\b"#,
-        // 3. Attachment/document/filename acting as subject of a content-saying verb.
-        #"\b"# + attachmentTargetRegexFragment +
-            #"\s+(?:say|says|state|states|mention|mentions|contain|contains|include|includes|list|lists|show|shows|specify|specifies|require|requires|mean|means|sier|står|star|inneholder|nevner|viser|oppgir|krever)\b"#,
-    ]
-
-    /// Splits normalized user text into sentence/clause segments without splitting inside filenames
-    /// such as `Secret.pdf`.
-    private static func splitAttachmentClauses(_ normalized: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: #"(?:[.?!](?=\s|$)|[;\n])+"#) else {
-            return [normalized]
-        }
-        let range = NSRange(normalized.startIndex ..< normalized.endIndex, in: normalized)
-        var clauses: [String] = []
-        var cursor = normalized.startIndex
-        for match in regex.matches(in: normalized, range: range) {
-            guard let swiftRange = Range(match.range, in: normalized) else { continue }
-            let segment = String(normalized[cursor ..< swiftRange.lowerBound])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !segment.isEmpty {
-                clauses.append(segment)
-            }
-            cursor = swiftRange.upperBound
-        }
-        let tail = String(normalized[cursor...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tail.isEmpty {
-            clauses.append(tail)
-        }
-        return clauses
-    }
-
-    /// Returns `true` only when the user affirmatively asks to read, inspect, or answer from an
-    /// attachment, attachment filename, or document's contents within a single grammatically bound
-    /// clause — symmetrically vetoing any refusal/leave-alone/body-only clause across the prompt
-    /// and rejecting existence, count, or file-metadata queries.
-    static func isExplicitAttachmentQuestion(_ userText: String) -> Bool {
-        let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        let normalized = trimmed
-            .replacingOccurrences(of: "\u{2019}", with: "'")
-            .replacingOccurrences(of: "\u{2018}", with: "'")
-            .replacingOccurrences(of: "\u{2032}", with: "'")
-            .lowercased()
-            .replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
-
-        let clauses = splitAttachmentClauses(normalized)
-        guard !clauses.isEmpty else { return false }
-
-        // Step A: any refusal, exclusion, post-target negation, leave-alone, or body-only clause vetoes the prompt.
-        for clause in clauses {
-            if attachmentNegationPatterns.contains(where: {
-                clause.range(of: $0, options: .regularExpression) != nil
-            }) || clauseContainsPostTargetNegation(clause) {
-                return false
-            }
-        }
-
-        // Step B: require at least one non-metadata, non-existence clause with grammatically bound
-        // affirmative attachment-reading intent.
-        for clause in clauses {
-            if metadataOrExistenceClausePatterns.contains(where: {
-                clause.range(of: $0, options: .regularExpression) != nil
-            }) {
-                continue
-            }
-            if affirmativeAttachmentClausePatterns.contains(where: {
-                clause.range(of: $0, options: .regularExpression) != nil
-            }) {
-                return true
-            }
-        }
-        return false
     }
 
     private static func builtInToolDefinitions(includeAttachmentReading: Bool) -> [AIToolDefinition] {

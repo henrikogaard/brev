@@ -203,6 +203,7 @@ final class MailboxChatController: ObservableObject {
     func send(
         userText: String,
         starterIntent: MailboxChatStarterIntent? = nil,
+        allowAttachmentReading: Bool = false,
         referenceDate: Date = Date()
     ) async {
         let message = userText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,7 +238,12 @@ final class MailboxChatController: ObservableObject {
                 ))
                 return
             }
-            await sendWithAgentRunner(message: message, aiBackend: aiBackend, toolRuntime: toolRuntime)
+            await sendWithAgentRunner(
+                message: message,
+                aiBackend: aiBackend,
+                toolRuntime: toolRuntime,
+                allowAttachmentReading: allowAttachmentReading
+            )
             return
         }
 
@@ -683,7 +689,8 @@ final class MailboxChatController: ObservableObject {
     private func sendWithAgentRunner(
         message: String,
         aiBackend: any AIBackend,
-        toolRuntime: MailboxToolRuntime
+        toolRuntime: MailboxToolRuntime,
+        allowAttachmentReading: Bool
     ) async {
         cancel()
         let generation = activeRequestGeneration
@@ -713,6 +720,7 @@ final class MailboxChatController: ObservableObject {
                     aiBackend: aiBackend,
                     untrustedContentSeenInConversation: untrustedSeen,
                     sessionPartitionKey: externalPartitionKey,
+                    allowAttachmentReading: allowAttachmentReading,
                     onProgress: { [weak self] event in
                         guard let self, activeRequestGeneration == generation else { return }
                         switch event {
@@ -932,7 +940,7 @@ final class MailboxChatController: ObservableObject {
                     removeCleanupCard(id: plan.id)
                     resolvePendingApprovalToolCall(
                         forCardID: plan.id,
-                        resultText: "Cleanup failed: \(error.localizedDescription)",
+                        resultText: "The proposed cleanup action failed.",
                         isError: true
                     )
                 }
@@ -1001,7 +1009,7 @@ final class MailboxChatController: ObservableObject {
                 removeMemoryCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "Saving memory failed: \(error.localizedDescription)",
+                    resultText: "Saving the proposed memory entry failed.",
                     isError: true
                 )
                 turns.append(.error(
@@ -1108,7 +1116,7 @@ final class MailboxChatController: ObservableObject {
                 removeDraftCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "Saving draft failed: \(error.localizedDescription)",
+                    resultText: "Saving the proposed draft failed.",
                     isError: true
                 )
                 turns.append(.error(
@@ -1153,7 +1161,7 @@ final class MailboxChatController: ObservableObject {
         } catch {
             resolvePendingApprovalToolCall(
                 forCardKey: "rule:\(proposal.id)",
-                resultText: "Saving rule failed: \(error.localizedDescription)",
+                resultText: "Saving the proposed local mail rule failed.",
                 isError: true
             )
             turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))

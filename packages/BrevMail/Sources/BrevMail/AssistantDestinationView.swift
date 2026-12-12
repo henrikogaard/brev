@@ -141,6 +141,8 @@ struct AssistantDestinationView: View {
 
     @StateObject private var controller: MailboxChatController
     @State private var draftPrompt = ""
+    @State private var includeAttachmentsForNextMessage = false
+    @State private var isAttachmentIndexingEnabled = false
     @State private var confirmationPhrases: [UUID: String] = [:]
     @State private var showAIConsent = false
 
@@ -277,6 +279,7 @@ struct AssistantDestinationView: View {
         }
         .background(theme.bgPrimary.color)
         .onChange(of: sourceID) { _, _ in
+            includeAttachmentsForNextMessage = false
             reconfigureController()
         }
         .onChange(of: aiRouteIdentity) { _, _ in
@@ -284,6 +287,13 @@ struct AssistantDestinationView: View {
         }
         .onChange(of: activeContext) { _, _ in
             reconfigureController()
+        }
+        .task(id: attachmentConsentAccountID) {
+            includeAttachmentsForNextMessage = false
+            refreshAttachmentIndexingAvailability()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AttachmentIndexConsentStore.didChangeNotification)) { _ in
+            refreshAttachmentIndexingAvailability()
         }
         .modifier(MailboxChatAIConsentAlert(
             showAIConsent: $showAIConsent,
@@ -791,10 +801,13 @@ struct AssistantDestinationView: View {
             .textFieldStyle(.plain)
             .brevFont(.body)
             .onSubmit {
-                submit(draftPrompt)
+                submitComposerPrompt()
+            }
+            if isAttachmentIndexingEnabled {
+                attachmentReadingToggle
             }
             Button {
-                submit(draftPrompt)
+                submitComposerPrompt()
             } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 22))
@@ -816,7 +829,56 @@ struct AssistantDestinationView: View {
         )
     }
 
-    private func submit(_ prompt: String, starterIntent: MailboxChatStarterIntent? = nil) {
+    private var attachmentReadingToggle: some View {
+        Button {
+            includeAttachmentsForNextMessage.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: includeAttachmentsForNextMessage ? "paperclip.circle.fill" : "paperclip")
+                if includeAttachmentsForNextMessage {
+                    Text("Attachments", bundle: .module)
+                        .brevFont(.caption)
+                }
+            }
+            .foregroundStyle(includeAttachmentsForNextMessage ? theme.accent.color : theme.textSecondary.color)
+            .padding(.horizontal, includeAttachmentsForNextMessage ? BrevSpacing.xs : 4)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(includeAttachmentsForNextMessage ? theme.accent.color.opacity(0.14) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.isSending)
+        .accessibilityLabel(String(localized: "Include indexed attachments for next message", bundle: .module))
+        .accessibilityAddTraits(includeAttachmentsForNextMessage ? .isSelected : [])
+        .help(String(localized: "Include locally indexed attachments for this message only", bundle: .module))
+    }
+
+    private var attachmentConsentAccountID: String? {
+        sourceID?.accountID ?? activeContext?.accountID
+    }
+
+    private func refreshAttachmentIndexingAvailability() {
+        let enabled = attachmentConsentAccountID.map {
+            AttachmentIndexConsentStore.shared.isEnabled(accountID: $0)
+        } ?? false
+        isAttachmentIndexingEnabled = enabled
+        if !enabled {
+            includeAttachmentsForNextMessage = false
+        }
+    }
+
+    private func submitComposerPrompt() {
+        let allowAttachments = isAttachmentIndexingEnabled && includeAttachmentsForNextMessage
+        submit(draftPrompt, allowAttachmentReading: allowAttachments)
+    }
+
+    private func submit(
+        _ prompt: String,
+        starterIntent: MailboxChatStarterIntent? = nil,
+        allowAttachmentReading: Bool = false
+    ) {
         switch AssistantPromptSubmissionGate.evaluate(
             prompt: prompt,
             isSending: controller.isSending,
@@ -829,9 +891,14 @@ struct AssistantDestinationView: View {
         case .openSettings:
             onOpenSettings?()
         case .send(let trimmed):
+            includeAttachmentsForNextMessage = false
             draftPrompt = ""
             Task {
-                await controller.send(userText: trimmed, starterIntent: starterIntent)
+                await controller.send(
+                    userText: trimmed,
+                    starterIntent: starterIntent,
+                    allowAttachmentReading: allowAttachmentReading
+                )
             }
         }
     }
