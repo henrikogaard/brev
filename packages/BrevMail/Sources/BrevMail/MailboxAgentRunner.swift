@@ -1002,9 +1002,9 @@ public final class MailboxAgentRunner {
         return days
     }
 
-    /// Returns `true` only when the user's message is a single-sentence, unambiguous, anchored affirmative
+    /// Returns `true` only when the user's message is a single-sentence, strictly affirmative, anchored
     /// directive to store a memory, failing closed to explicit approval on questions, multi-sentence
-    /// prompts, contradictions, ephemeral/chat-only disclaimers, or any refusal targeting persistence.
+    /// prompts, contradictions, ephemeral/chat-only disclaimers, or any negation/contraction token.
     static func isExplicitUserMemoryInstruction(_ userText: String) -> Bool {
         let normalized = userText
             .replacingOccurrences(of: "\u{2019}", with: "'")
@@ -1033,12 +1033,11 @@ public final class MailboxAgentRunner {
             return false
         }
 
-        let globalNegationPatterns = [
-            #"\b(?:forget|glem)\b"#,
-            #"\b(?:do\s+not|don't|dont|never|not|stop|avoid|skip|without|refuse|forbid|no)\s+(?:remember(?:ing)?|memoriz(?:e|ing)|save|saving|store|storing|keep|keeping|add|adding|put|putting|write|writing|record|recording|persist|persisting|update|updating|log|logging|note|noting)\b"#,
-            #"\b(?:ikke|aldri|uten\s+å|uten\s+a|dropp\s+å|unngå\s+å)\s+(?:husk|huske|huskes|lagre|lagres|legg|legge|legges|skriv|skrive|skrives|ta\s+vare|oppdater|oppdatere|noter|notere)\b"#,
-        ]
-        if globalNegationPatterns.contains(where: { collapsed.range(of: $0, options: .regularExpression) != nil }) {
+        // Any negation word, refusal verb, or English n't contraction anywhere in the prompt fails
+        // closed to the inline approval card so no refusal phrasing can bypass memory approval.
+        let anyNegationPattern =
+            #"\b(?:not|never|no|none|nothing|neither|nor|without|skip|skipping|avoid|avoiding|stop|stopping|forget|forgetting|refuse|forbid|cancel|ignore|ignoring|disregard|drop|omit|exclude|off|ikke|aldri|uten|ingen|ingenting|hverken|dropp|glem|unngå|unnga|ignorer|ekskluder|avbryt)\b|\b[a-z]+n't\b"#
+        if collapsed.range(of: anyNegationPattern, options: .regularExpression) != nil {
             return false
         }
 
@@ -1079,22 +1078,9 @@ public final class MailboxAgentRunner {
         // Contradictions, hedges, or ephemeral/chat-scoped qualifiers require explicit approval.
         let payloadDisqualifiers = [
             #"\b(?:but|however|though|although|except|yet|unless|instead|rather|men|dog|unntatt|heller)\b"#,
-            #"\b(?:only|just\s+for|for\s+now|temporar(?:y|ily)|ephemeral|short[- ]term|one[- ]time|this\s+(?:chat|conversation|turn|session|message)|denne\s+(?:chatten|samtalen|meldingen)|midlertidig|foreløpig|forelopig|bare\s+(?:nå|na|for|i)|kun\s+(?:nå|na|for|i))\b"#,
+            #"\b(?:only|just\s+for|for\s+now|temporar(?:y|ily)|ephemeral|short[- ]term|one[- ]time|this\s+(?:chat|conversation|turn|session|message)|denne\s+(?:chatten|samtalen|meldingen)|midlertidig|foreløpig|forelopig|bare|kun)\b"#,
         ]
         if payloadDisqualifiers.contains(where: { payload.range(of: $0, options: .regularExpression) != nil }) {
-            return false
-        }
-
-        // Any negation/contraction combined with any persistence or memory term in the payload requires approval.
-        let hasPayloadNegation = payload.range(
-            of: #"\b(?:not|never|no|without|skip|avoid|stop|refuse|forbid|off|ikke|aldri|uten|ingen|dropp|unngå|unnga)\b|\b[a-z]+n't\b"#,
-            options: .regularExpression
-        ) != nil
-        let hasPayloadPersistenceTerm = payload.range(
-            of: #"\b(?:remember\w*|memor\w*|sav\w*|stor\w*|keep\w*|kept|add\w*|persist\w*|record\w*|writ\w*|updat\w*|put\w*|log\w*|husk\w*|minne\w*|lagr\w*|legg\w*|skriv\w*)\b"#,
-            options: .regularExpression
-        ) != nil
-        if hasPayloadNegation && hasPayloadPersistenceTerm {
             return false
         }
         return true
