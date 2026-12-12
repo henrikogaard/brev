@@ -866,23 +866,22 @@ downloaded weights at any time in **Settings → Writing → AI Writer**.
 off. You can also decline the first-use consent prompt in compose or
 mailbox chat.
 
-**BYOK / custom endpoints (OpenAI-compatible, OpenAI Responses, Anthropic Messages, Gemini, and Ollama/local)**
+**BYOK, subscriptions & local servers (OpenAI, Anthropic, Gemini, Mistral, OpenCode, OpenRouter, Ollama, LM Studio, OpenCode Server)**
 
-When BYOK is enabled and configured, AI requests go directly to your configured
+When enabled and configured, AI requests go directly to your configured
 endpoint (including native OpenAI Responses `/v1/responses`, Anthropic Messages
 `/v1/messages`, Google Gemini `:streamGenerateContent`, OpenAI-compatible
-`/v1/chat/completions`, or local Ollama/LM Studio endpoints) only when you
+presets for OpenCode Go/Zen, OpenRouter, and Mistral, or local servers such as
+Ollama, LM Studio, and `opencode serve` on `127.0.0.1`) only when you
 explicitly invoke an AI action. Saving, enabling, or assigning a provider only
 updates local settings and Keychain state; it does not test or contact the
 endpoint in the background.
 
-- Network location can be a hosted provider such as OpenAI, Anthropic, or
-  Google Gemini, or a local endpoint (for example `http://localhost:11434/v1`
-  for Ollama).
-- API keys (for hosted providers) are never sent to Brev and never placed in
-  URL query strings; they are stored locally in the system Keychain and sent
-  only to the endpoint you configure in an HTTP header (`Authorization: Bearer`,
-  `x-api-key`, or `x-goog-api-key`).
+- **On-demand model discovery:** Clicking **Load models** in Settings → Writing → AI Writer sends a single `GET /models` request directly to your configured provider (HTTPS required for remote hosts, cross-origin redirects blocked, header-only authentication, zero mail content). Model discovery never runs automatically in the background.
+- **OpenRouter 1-click sign-in (OAuth PKCE):** Clicking **Sign in with OpenRouter** opens `https://openrouter.ai/auth` in `ASWebAuthenticationSession` with a PKCE S256 challenge (`brev://oauth/openrouter`) and exchanges the returned code at `https://openrouter.ai/api/v1/auth/keys` directly from your device to save a user-scoped key into your device-only Keychain.
+- **Official ChatGPT OAuth 2.0 + PKCE:** When a build includes an official `BREV_OPENAI_OAUTH_CLIENT_ID`, clicking **Sign in with ChatGPT** authenticates directly with `https://auth.openai.com` via `ASWebAuthenticationSession` + PKCE S256 + CSRF `state` and stores the token bundle in device-only Keychain; builds without an official client ID fail closed. Browser cookies and local CLI credentials are never scraped or reused.
+- Network location can be a hosted provider such as OpenAI, Anthropic, Google Gemini, Mistral, OpenCode, or OpenRouter, or a local endpoint (for example `http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1` for LM Studio, or `http://127.0.0.1:4096/v1` for OpenCode Server).
+- API keys and OAuth tokens are never sent to Brev and never placed in URL query strings; they are stored locally in the device-only system Keychain and sent only to the endpoint you configure in an HTTP header (`Authorization: Bearer`, `x-api-key`, or `x-goog-api-key`).
 - A ChatGPT subscription, browser session, and local developer-CLI credentials
   are never imported or reused as an AI-provider credential. Future provider
   OAuth or local CLI bridges require their own explicit, provider-supported

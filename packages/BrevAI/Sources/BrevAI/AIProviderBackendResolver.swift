@@ -88,6 +88,32 @@ public actor AIProviderBackendResolver {
         return resolvedBackends
     }
 
+    /// Returns all currently enabled, valid provider configurations stored locally (zero network calls).
+    public func availableEnabledProviders() -> [AIProviderConfiguration] {
+        let configurations = (try? configurationStore.load()) ?? []
+        return configurations.filter { configuration in
+            guard configuration.isEnabled, configuration.validationIssues.isEmpty else { return false }
+            if configuration.kind == .appleIntelligence {
+                switch appleIntelligenceAvailability() {
+                case .unsupportedOS, .deviceNotEligible:
+                    return false
+                case .available, .modelNotReady, .appleIntelligenceNotEnabled, .unavailable:
+                    return true
+                }
+            }
+            return true
+        }
+    }
+
+    /// Resolves a specific configured provider by ID without making any network calls.
+    public func backend(for providerID: AIProviderID) async -> (any AIBackend)? {
+        let configurations = (try? configurationStore.load()) ?? []
+        guard let configuration = configurations.first(where: { $0.id == providerID }) else {
+            return nil
+        }
+        return await configuredBackend(for: configuration)
+    }
+
     private func configuredBackend(
         for configuration: AIProviderConfiguration
     ) async -> (any AIBackend)? {
@@ -119,22 +145,60 @@ public actor AIProviderBackendResolver {
             )
         }
 
-        let apiKey: String?
+        let resolvedSecret: String?
         if configuration.requiresAPIKey {
-            guard let storedKey = try? await secretStore.apiKey(for: configuration.id),
-                  !storedKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard let storedSecret = try? await secretStore.apiKey(for: configuration.id),
+                  !storedSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
-            apiKey = storedKey
+            if configuration.kind == .chatGPTOAuth,
+               let bundle = ChatGPTOAuthTokenBundle.decodeStoredSecret(storedSecret) {
+                resolvedSecret = bundle.accessToken
+            } else {
+                resolvedSecret = storedSecret
+            }
         } else {
-            apiKey = nil
+            resolvedSecret = nil
         }
 
-        return OpenAICompatibleBackend(
-            providerName: configuration.displayName,
-            transparencyLabel: configuration.transparencyLabel,
-            baseURL: configuration.endpointURL,
-            apiKey: apiKey,
-            modelID: configuration.modelID
-        )
+        switch configuration.kind {
+        case .anthropic:
+            guard let apiKey = resolvedSecret else { return nil }
+            return AnthropicMessagesBackend(
+                providerName: configuration.displayName,
+                transparencyLabel: configuration.transparencyLabel,
+                baseURL: configuration.endpointURL,
+                apiKey: apiKey,
+                modelID: configuration.modelID
+            )
+        case .openAIResponses, .chatGPTOAuth:
+            guard let apiKey = resolvedSecret else { return nil }
+            return OpenAIResponsesBackend(
+                providerName: configuration.displayName,
+                transparencyLabel: configuration.transparencyLabel,
+                baseURL: configuration.endpointURL,
+                apiKey: apiKey,
+                modelID: configuration.modelID
+            )
+        case .gemini:
+            guard let apiKey = resolvedSecret else { return nil }
+            return GeminiGenerateContentBackend(
+                providerName: configuration.displayName,
+                transparencyLabel: configuration.transparencyLabel,
+                baseURL: configuration.endpointURL,
+                apiKey: apiKey,
+                modelID: configuration.modelID
+            )
+        case .openAICompatible, .openRouter, .openCode, .mistral,
+             .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+            return OpenAICompatibleBackend(
+                providerName: configuration.displayName,
+                transparencyLabel: configuration.transparencyLabel,
+                baseURL: configuration.endpointURL,
+                apiKey: resolvedSecret,
+                modelID: configuration.modelID
+            )
+        case .appleIntelligence, .onDeviceDownloadedModel:
+            return nil
+        }
     }
 }

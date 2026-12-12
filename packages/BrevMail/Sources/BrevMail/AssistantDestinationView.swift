@@ -131,6 +131,8 @@ struct AssistantDestinationView: View {
     let onOpenCard: (AssistantConversationCard) -> Void
     let onReplyCard: (AssistantConversationCard) -> Void
     let onOpenSettings: (() -> Void)?
+    let availableAIProviders: [AIProviderConfiguration]
+    let onSelectAIProvider: ((AIProviderID) -> Void)?
     let proactiveBriefing: TodayProactiveBriefing?
     let onOpenBriefingMessage: ((MailSourceID, MessageHeader) -> Void)?
     let availabilityOverride: MailboxChatAvailabilityState?
@@ -157,6 +159,8 @@ struct AssistantDestinationView: View {
         onOpenCard: @escaping (AssistantConversationCard) -> Void,
         onReplyCard: @escaping (AssistantConversationCard) -> Void,
         onOpenSettings: (() -> Void)? = nil,
+        availableAIProviders: [AIProviderConfiguration] = [],
+        onSelectAIProvider: ((AIProviderID) -> Void)? = nil,
         proactiveBriefing: TodayProactiveBriefing? = nil,
         onOpenBriefingMessage: ((MailSourceID, MessageHeader) -> Void)? = nil,
         availabilityOverride: MailboxChatAvailabilityState? = nil,
@@ -178,6 +182,8 @@ struct AssistantDestinationView: View {
         self.onOpenCard = onOpenCard
         self.onReplyCard = onReplyCard
         self.onOpenSettings = onOpenSettings
+        self.availableAIProviders = availableAIProviders
+        self.onSelectAIProvider = onSelectAIProvider
         self.proactiveBriefing = proactiveBriefing
         self.onOpenBriefingMessage = onOpenBriefingMessage
         self.availabilityOverride = availabilityOverride
@@ -313,12 +319,41 @@ struct AssistantDestinationView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             if let label = aiBackend?.transparencyLabel {
-                Text(verbatim: label)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(theme.bgTertiary.color))
+                if availableAIProviders.count > 1, let onSelectAIProvider {
+                    Menu {
+                        ForEach(availableAIProviders) { provider in
+                            Button {
+                                onSelectAIProvider(provider.id)
+                            } label: {
+                                Label(
+                                    "\(provider.displayName) — \(provider.transparencyLabel)",
+                                    systemImage: provider.transparencyLabel == label ? "checkmark" : "sparkles"
+                                )
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(verbatim: label)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2)
+                        }
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .padding(.horizontal, BrevSpacing.sm)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(theme.bgTertiary.color))
+                    }
+                    #if os(macOS)
+                    .menuStyle(.borderlessButton)
+                    #endif
+                } else {
+                    Text(verbatim: label)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .padding(.horizontal, BrevSpacing.sm)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(theme.bgTertiary.color))
+                }
             }
         }
         .padding(.horizontal, BrevSpacing.lg)

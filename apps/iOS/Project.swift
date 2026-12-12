@@ -57,6 +57,7 @@ let project = Project(
             "BREV_GOOGLE_OAUTH_IOS_REDIRECT_URI": .string(BrevConstants.googleIOSOAuthRedirectURI),
             "BREV_GOOGLE_OAUTH_IOS_CALLBACK_SCHEME": .string(BrevConstants.googleIOSOAuthCallbackScheme),
             "BREV_MICROSOFT_OAUTH_CLIENT_ID": .string(BrevConstants.microsoftOAuthClientID),
+            "BREV_OPENAI_OAUTH_CLIENT_ID": .string(BrevConstants.openAIOAuthClientID),
             // Google Picker credentials for Drive attachments (#14).
             "BREV_GOOGLE_API_KEY": .string(BrevConstants.googleAPIKey),
             "BREV_GOOGLE_APP_ID": .string(BrevConstants.googleAppID)

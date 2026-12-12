@@ -208,6 +208,70 @@ public struct AgentAccessToolSpec: Identifiable, Equatable, Sendable {
             )
         ]
     }
+
+    /// Extended read-only tool list reflecting optional Calendar/Tasks and Agent Memory opt-ins.
+    public static func exposedTools(for settings: AgentAccessSettings) -> [AgentAccessToolSpec] {
+        var tools = exposedTools
+        tools.insert(
+            AgentAccessToolSpec(
+                name: "get_cache_coverage",
+                permission: .read,
+                summary: String(localized: "Reports local offline cache coverage for an opted-in account.", bundle: .module)
+            ),
+            at: 2
+        )
+        tools.insert(
+            AgentAccessToolSpec(
+                name: "read_thread",
+                permission: .read,
+                summary: String(
+                    localized: "Reads a bounded chronological cached thread with sign-in codes redacted.",
+                    bundle: .module
+                )
+            ),
+            at: 5
+        )
+        if settings.allowCalendarAndTasksRead {
+            tools.append(contentsOf: [
+                AgentAccessToolSpec(
+                    name: "list_calendar_events",
+                    permission: .read,
+                    summary: String(localized: "Lists cached calendar events within a date range (read-only).", bundle: .module)
+                ),
+                AgentAccessToolSpec(
+                    name: "find_scheduling_conflicts",
+                    permission: .read,
+                    summary: String(
+                        localized: "Detects overlapping meetings and duplicate bookings across calendars.",
+                        bundle: .module
+                    )
+                ),
+                AgentAccessToolSpec(
+                    name: "find_free_slots",
+                    permission: .read,
+                    summary: String(localized: "Suggests open working-hours slots based on cached events.", bundle: .module)
+                ),
+                AgentAccessToolSpec(
+                    name: "list_tasks",
+                    permission: .read,
+                    summary: String(localized: "Lists cached tasks and due dates (read-only).", bundle: .module)
+                ),
+            ])
+        }
+        if settings.allowAgentMemoryRead {
+            tools.append(
+                AgentAccessToolSpec(
+                    name: "read_user_memory",
+                    permission: .read,
+                    summary: String(
+                        localized: "Reads non-sensitive facts from Brev's encrypted Agent Memory (read-only; external agents cannot write memory).",
+                        bundle: .module
+                    )
+                )
+            )
+        }
+        return tools
+    }
 }
 
 /// Outcome recorded for every request received by the running MCP broker (ADR-0095 §4).

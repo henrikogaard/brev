@@ -20,7 +20,7 @@ import SnapshotTesting
 import SwiftUI
 import Testing
 
-@Suite("On-device AI settings macOS snapshots (#304, ADR-0094)")
+@Suite("On-device AI settings macOS snapshots (#304, ADR-0094)", .serialized)
 @MainActor
 struct AIOnDeviceSettingsSnapshotTests {
     @Test("AI settings render Apple Intelligence ready and unavailable states", arguments: ["light", "dark"])
@@ -145,6 +145,59 @@ struct AIOnDeviceSettingsSnapshotTests {
             of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 616)),
             as: .image(precision: 0.99),
             named: "ai-proactive-toggle-\(mode)",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("AgentMemorySettingsGroup renders encrypted local memory list and controls", arguments: ["light", "dark"])
+    func agentMemorySettingsGroupRenders(_ mode: String) {
+        guard #available(macOS 26.0, *) else { return }
+
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let sampleDate = Date(timeIntervalSince1970: 1_797_079_200)
+        let snapshot = AgentMemorySettingsSnapshot(
+            isPaused: false,
+            entries: [
+                AgentMemorySettingsEntry(
+                    id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!,
+                    fact: "Prefer concise Norwegian replies for local clients",
+                    category: .identityAndStyle,
+                    pinned: true,
+                    updatedAt: sampleDate
+                ),
+                AgentMemorySettingsEntry(
+                    id: UUID(uuidString: "22222222-2222-2222-2222-222222222222")!,
+                    fact: "Avoid scheduling meetings before 09:30 CET",
+                    category: .schedulingPreferences,
+                    pinned: false,
+                    updatedAt: sampleDate
+                ),
+            ]
+        )
+        let controller = AgentMemorySettingsController(
+            load: { snapshot },
+            addFact: { _, _ in snapshot },
+            updateFact: { _, _, _, _ in snapshot },
+            deleteFact: { _ in snapshot },
+            setPaused: { _ in snapshot },
+            clearAll: { AgentMemorySettingsSnapshot(isPaused: false, entries: []) }
+        )
+
+        let view = AgentMemorySettingsGroup(controller: controller)
+            .padding(16)
+            .frame(width: 680, height: 520, alignment: .topLeading)
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .tint(theme.accent.color)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+            .environment(\.locale, Locale(identifier: "en_US"))
+
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 520)),
+            as: .image(precision: 0.99),
+            named: "agent-memory-settings-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
