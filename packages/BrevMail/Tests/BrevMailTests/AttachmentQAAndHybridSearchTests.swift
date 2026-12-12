@@ -2171,6 +2171,142 @@ struct AttachmentQAAndHybridSearchTests {
         }.joined(separator: "\n")
         #expect(!terminalRaceHistory.contains("950000"))
         #expect(!terminalRaceHistory.contains("Compensation.pdf"))
+
+        // Part 7: Multi-account terminal validation race — when a single turn reads attachments
+        // from two accounts (A and B), revoking + re-enabling account A on a genuine background
+        // thread while account B is undergoing its terminal live lookup (and symmetrically B during
+        // A's lookup, covering both `Set` iteration orders) must still abort the response, clear
+        // both accounts' citations, and scrub persisted history.
+        let accountA = BrevAccount(id: "acc-multi-A", displayName: "Alpha", emailAddress: "alpha@example.com")
+        let accountB = BrevAccount(id: "acc-multi-B", displayName: "Beta", emailAddress: "beta@example.com")
+        let headerA = MessageHeader(
+            id: "msg-multi-A",
+            threadID: "thread-multi-A",
+            folderID: "inbox",
+            from: Correspondent(name: "Alice", email: "alice@alpha.example"),
+            subject: "Alpha Salary",
+            snippet: "See attached alpha schedule.",
+            date: Date(timeIntervalSince1970: 1_760_650_100),
+            hasAttachments: true
+        )
+        let headerB = MessageHeader(
+            id: "msg-multi-B",
+            threadID: "thread-multi-B",
+            folderID: "inbox",
+            from: Correspondent(name: "Bob", email: "bob@beta.example"),
+            subject: "Beta Salary",
+            snippet: "See attached beta schedule.",
+            date: Date(timeIntervalSince1970: 1_760_650_200),
+            hasAttachments: true
+        )
+        let attachmentA = LocalIndexedAttachmentText(
+            messageID: "msg-multi-A",
+            folderID: "inbox",
+            attachmentID: "att-multi-A",
+            filename: "AlphaSalary.pdf",
+            text: "Confidential Alpha salary schedule: 911000 NOK."
+        )
+        let attachmentB = LocalIndexedAttachmentText(
+            messageID: "msg-multi-B",
+            folderID: "inbox",
+            attachmentID: "att-multi-B",
+            filename: "BetaSalary.pdf",
+            text: "Confidential Beta salary schedule: 922000 NOK."
+        )
+
+        for (watchedAccountID, revokedAccountID) in [
+            ("acc-multi-B", "acc-multi-A"),
+            ("acc-multi-A", "acc-multi-B"),
+        ] {
+            consentStore.setEnabled(true, accountID: "acc-multi-A")
+            consentStore.setEnabled(true, accountID: "acc-multi-B")
+            let multiProbeState = LookupTriggerCounter()
+            let triggerOnLookup: @Sendable () -> Void = {
+                // Lookup #1 after `.textDelta`: `.completed` event check; lookup #2: post-stream
+                // revalidation; lookup #3: terminal `requestedCalls.isEmpty` validation.
+                if multiProbeState.recordLookupAndShouldFire(targetCount: 3) {
+                    runOnGenuineBackgroundThread {
+                        consentStore.setEnabled(false, accountID: revokedAccountID)
+                        consentStore.setEnabled(true, accountID: revokedAccountID)
+                    }
+                }
+            }
+            let backendA = AttachmentQATestBackend(
+                account: accountA,
+                folders: [inbox],
+                headers: [headerA],
+                indexedAttachments: [attachmentA],
+                consentStore: consentStore,
+                onConsentLookup: watchedAccountID == "acc-multi-A" ? triggerOnLookup : nil
+            )
+            let backendB = AttachmentQATestBackend(
+                account: accountB,
+                folders: [inbox],
+                headers: [headerB],
+                indexedAttachments: [attachmentB],
+                consentStore: consentStore,
+                onConsentLookup: watchedAccountID == "acc-multi-B" ? triggerOnLookup : nil
+            )
+            let multiRuntime = MailboxToolRuntime(
+                backendsProvider: { [backendA, backendB] },
+                memoryStore: memoryStore
+            )
+            let multiRunner = MailboxAgentRunner(
+                toolRuntime: multiRuntime,
+                memoryStore: memoryStore,
+                attachmentConsentNotificationCenter: center
+            )
+            let multiAI = ScriptedAttachmentQAAIBackend(rounds: [
+                [
+                    .toolCallRequested(AIToolCall(
+                        id: "att-multi-call-a-\(revokedAccountID)",
+                        name: "read_attachment_text",
+                        argumentsJSON: #"{"account_id":"acc-multi-A","message_id":"msg-multi-A"}"#
+                    )),
+                    .toolCallRequested(AIToolCall(
+                        id: "att-multi-call-b-\(revokedAccountID)",
+                        name: "read_attachment_text",
+                        argumentsJSON: #"{"account_id":"acc-multi-B","message_id":"msg-multi-B"}"#
+                    )),
+                    .completed(usage: nil),
+                ],
+                [
+                    .textDelta("AlphaSalary.pdf reports 911000 NOK and BetaSalary.pdf reports 922000 NOK."),
+                    .completed(usage: nil),
+                ],
+            ])
+            let multiOutcome = try await multiRunner.runTurn(
+                userText: "Compare both attached salary PDFs",
+                history: [],
+                activeContext: MailboxAgentActiveContext(accountID: nil, sourceID: nil),
+                aiBackend: multiAI,
+                allowAttachmentReading: true,
+                onProgress: { event in
+                    if case .textDelta = event {
+                        multiProbeState.arm()
+                    }
+                }
+            )
+            #expect(multiProbeState.didFire)
+            #expect(multiOutcome.assistantText.contains("Local attachment indexing was disabled"))
+            #expect(!multiOutcome.assistantText.contains("911000"))
+            #expect(!multiOutcome.assistantText.contains("922000"))
+            #expect(!multiOutcome.assistantText.contains("AlphaSalary.pdf"))
+            #expect(!multiOutcome.assistantText.contains("BetaSalary.pdf"))
+            #expect(multiOutcome.citations.isEmpty)
+            let multiHistory = multiOutcome.updatedHistory.map { message -> String in
+                switch message {
+                case .system(let text), .user(let text): text
+                case .assistant(let text, let calls):
+                    ([text] + calls.map(\.argumentsJSON)).joined(separator: "\n")
+                case .toolResult(let result): result.content
+                }
+            }.joined(separator: "\n")
+            #expect(!multiHistory.contains("911000"))
+            #expect(!multiHistory.contains("922000"))
+            #expect(!multiHistory.contains("AlphaSalary.pdf"))
+            #expect(!multiHistory.contains("BetaSalary.pdf"))
+        }
     }
 }
 

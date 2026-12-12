@@ -1,5 +1,16 @@
 # Worklog
 
+## 2026-12-12 — Agent — Take atomic post-lookup multi-account revocation snapshot on PR #445 (Astra 6.3 v16 finding)
+
+- Goal: Fix the single remaining Round-16 finding on PR `#445` (`feat/attachment-qa-and-semantic-search`) — multi-account terminal validation missing a revoke+re-enable of account A while account B undergoes its live consent lookup — add a deterministic two-account both-direction regression test, verify all gates/tests, push `#445`, and launch Round-17 review (`gpt-6.3-astra`).
+- Changed:
+  - `MailboxAgentRunner.swift`: added `SyncAttachmentConsentState.revokedAccounts(intersecting:)` and `AttachmentConsentTurnTracker.revokedReadAccounts(toolRuntime:scope:)` (used by `revalidateAttachmentConsent()`, `hasAnyRevokedReadAccount`, and `hasUnrevokedAttachmentIndexing()`) so one atomic lock-protected snapshot intersecting the complete set of read accounts runs AFTER all individual live lookups finish regardless of `Set` iteration order; cleared all scrubbed attachment citations in `revalidateAttachmentConsent()` and returned `citations: []` from `makeRevokedTurnOutcome` so aborted multi-account responses never return stale citations.
+  - `AttachmentQAAndHybridSearchTests.swift`: added Part 7 reading distinct confidential attachments from two accounts (`acc-multi-A` / `AlphaSalary.pdf` and `acc-multi-B` / `BetaSalary.pdf`) and firing genuine off-main revoke-then-re-enable of A during B's terminal lookup AND B during A's terminal lookup, asserting both directions abort cleanly with zero leaked text or citations.
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`, `git diff --check origin/main`, zero-telemetry grep check, and `BrevMail` targeted suite (81/81 tests in 7 suites including Parts 1–7).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push PR `#445`, link PR, and launch Round-17 review (`gpt-6.3-astra`).
+
 ## 2026-12-12 — Agent — Close post-lookup TOCTOU latch race, post-lookup stream cancellation guard, and genuine off-main test worker on PR #445 (Astra 6.3 v15 findings)
 
 - Goal: Fix all 3 remaining Round-15 findings on PR `#445` (`feat/attachment-qa-and-semantic-search`) — post-lookup synchronous latch re-check in `AttachmentConsentTurnTracker.isAccountRevoked`, post-lookup `Task.checkCancellation()` before `aiBackend.streamTurn` and event dispatch, explicit `"isEnabled"` payload on `AttachmentIndexConsentStore.didChangeNotification`, and genuine background worker (`DispatchQueue.global().async` + `DispatchSemaphore` asserting `!Thread.isMainThread`) regressions directly reproducing pre-stream and terminal consent-lookup races — verify all gates/tests, push `#445`, and launch Round-16 review (`gpt-6.3-astra`).

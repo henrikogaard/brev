@@ -555,15 +555,25 @@ public final class MailboxAgentRunner {
                 return !consentTracker.isAccountRevoked(boundAccountID, toolRuntime: toolRuntime, scope: scope)
             }
             let accounts = (try? toolRuntime.listAccounts(scope: scope)) ?? []
-            return accounts.contains { !consentTracker.isAccountRevoked($0.id, toolRuntime: toolRuntime, scope: scope) }
+            var unrevokedAccountIDs = Set<String>()
+            for account in accounts {
+                if !consentTracker.isAccountRevoked(account.id, toolRuntime: toolRuntime, scope: scope) {
+                    unrevokedAccountIDs.insert(account.id)
+                }
+            }
+            unrevokedAccountIDs.subtract(
+                consentTracker.latchedRevokedAccounts(intersecting: unrevokedAccountIDs)
+            )
+            return !unrevokedAccountIDs.isEmpty
         }
 
         @discardableResult
         func revalidateAttachmentConsent() -> Bool {
             if !consentTracker.attachmentReadAccountIDs.isEmpty {
-                let revokedAccounts = consentTracker.attachmentReadAccountIDs.filter {
-                    consentTracker.isAccountRevoked($0, toolRuntime: toolRuntime, scope: scope)
-                }
+                let revokedAccounts = consentTracker.revokedReadAccounts(
+                    toolRuntime: toolRuntime,
+                    scope: scope
+                )
                 if !revokedAccounts.isEmpty {
                     workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
                     tools.removeAll { $0.name == "read_attachment_text" }
@@ -572,11 +582,13 @@ public final class MailboxAgentRunner {
                     consentTracker.attachmentConsentWasRevokedDuringTurn = true
                     latestAssistantText = ""
                     var revokedCitationKeys = Set<String>()
-                    for acctID in revokedAccounts {
-                        if let trackedKeys = consentTracker.attachmentCitationKeysByAccountID.removeValue(forKey: acctID) {
-                            revokedCitationKeys.formUnion(trackedKeys)
-                        }
+                    // Because `workingMessages` scrubs all attachment excerpts from the current
+                    // turn on revocation, remove all tracked attachment citations alongside any
+                    // citations belonging to the revoked accounts.
+                    for (_, trackedKeys) in consentTracker.attachmentCitationKeysByAccountID {
+                        revokedCitationKeys.formUnion(trackedKeys)
                     }
+                    consentTracker.attachmentCitationKeysByAccountID.removeAll()
                     for (key, citation) in verifiedCitationsByID {
                         if let acctID = citation.sourceID?.accountID, revokedAccounts.contains(acctID) {
                             revokedCitationKeys.insert(key)
@@ -600,10 +612,9 @@ public final class MailboxAgentRunner {
             reachedToolRoundLimit: Bool
         ) -> MailboxAgentTurnOutcome {
             workingMessages = Self.scrubAttachmentContentInWorkingMessages(workingMessages)
-            let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
             return MailboxAgentTurnOutcome(
                 assistantText: notice,
-                citations: groundedCitations,
+                citations: [],
                 pendingCleanupPlan: nil,
                 pendingMemoryProposal: nil,
                 pendingDraftProposal: nil,
@@ -2997,6 +3008,12 @@ private final class SyncAttachmentConsentState: @unchecked Sendable {
         }
     }
 
+    func revokedAccounts(intersecting accountIDs: Set<String>) -> Set<String> {
+        lock.withLock {
+            revokedAccountIDs.intersection(accountIDs)
+        }
+    }
+
     func markAttachmentRead(_ accountID: String) {
         lock.withLock {
             _ = readAccountIDs.insert(accountID)
@@ -3075,11 +3092,38 @@ private final class AttachmentConsentTurnTracker: @unchecked Sendable {
         return false
     }
 
+    func latchedRevokedAccounts(intersecting accountIDs: Set<String>) -> Set<String> {
+        let postLookup = syncState.revokedAccounts(intersecting: accountIDs)
+            .union(latchedRevokedAccountIDs.intersection(accountIDs))
+        if !postLookup.isEmpty {
+            latchedRevokedAccountIDs.formUnion(postLookup)
+        }
+        return postLookup
+    }
+
+    func revokedReadAccounts(
+        toolRuntime: MailboxToolRuntime,
+        scope: MailboxToolCallerScope
+    ) -> Set<String> {
+        guard !attachmentReadAccountIDs.isEmpty else { return [] }
+        var revoked = Set<String>()
+        for accountID in attachmentReadAccountIDs {
+            if isAccountRevoked(accountID, toolRuntime: toolRuntime, scope: scope) {
+                revoked.insert(accountID)
+            }
+        }
+        // Take one atomic lock-protected snapshot intersecting the complete set of read accounts
+        // after all individual live lookups finish so revoking + re-enabling account A while
+        // account B undergoes its live lookup is caught regardless of iteration order.
+        revoked.formUnion(latchedRevokedAccounts(intersecting: attachmentReadAccountIDs))
+        return revoked
+    }
+
     func hasAnyRevokedReadAccount(
         toolRuntime: MailboxToolRuntime,
         scope: MailboxToolCallerScope
     ) -> Bool {
-        attachmentReadAccountIDs.contains { isAccountRevoked($0, toolRuntime: toolRuntime, scope: scope) }
+        !revokedReadAccounts(toolRuntime: toolRuntime, scope: scope).isEmpty
     }
 
     nonisolated func receiveNotification(changedAccountID: String?, wasDisabledAtPostTime: Bool?) {
