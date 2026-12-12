@@ -461,19 +461,29 @@ public actor ACPBridgeHost {
     }
 }
 
-private final class BridgeConnection: @unchecked Sendable {
+final class BridgeConnection: @unchecked Sendable {
     let generation: UInt64
     private let fd: Int32
     private let writeQueue: DispatchQueue
+    private let shutdownFD: @Sendable (Int32) -> Void
+    private let closeFD: @Sendable (Int32) -> Void
     private let lock = NSLock()
     private var isShutDown = false
+    private var shutdownCompleted = false
     private var readerActive = true
     private var pendingWrites = 0
     private var didCloseFD = false
 
-    init(fd: Int32, generation: UInt64) {
+    init(
+        fd: Int32,
+        generation: UInt64,
+        shutdownFD: @escaping @Sendable (Int32) -> Void = { _ = Darwin.shutdown($0, SHUT_RDWR) },
+        closeFD: @escaping @Sendable (Int32) -> Void = { _ = Darwin.close($0) }
+    ) {
         self.fd = fd
         self.generation = generation
+        self.shutdownFD = shutdownFD
+        self.closeFD = closeFD
         writeQueue = DispatchQueue(
             label: "eu.brevmail.acp-bridge-write-\(generation)",
             qos: .userInitiated
@@ -490,7 +500,12 @@ private final class BridgeConnection: @unchecked Sendable {
             return true
         }
         if shouldShutdown {
-            _ = Darwin.shutdown(fd, SHUT_RDWR)
+            // Execute shutdown strictly BEFORE setting `shutdownCompleted = true` so the final
+            // exiting reader/writer can never close or allow kernel reuse of `fd` ahead of shutdown.
+            shutdownFD(fd)
+            lock.withLock {
+                shutdownCompleted = true
+            }
         }
         closeFDIfIdle()
     }
@@ -562,14 +577,14 @@ private final class BridgeConnection: @unchecked Sendable {
 
     private func closeFDIfIdle() {
         let shouldClose: Bool = lock.withLock {
-            guard isShutDown, !readerActive, pendingWrites == 0, !didCloseFD else {
+            guard isShutDown, shutdownCompleted, !readerActive, pendingWrites == 0, !didCloseFD else {
                 return false
             }
             didCloseFD = true
             return true
         }
         if shouldClose {
-            Darwin.close(fd)
+            closeFD(fd)
         }
     }
 
