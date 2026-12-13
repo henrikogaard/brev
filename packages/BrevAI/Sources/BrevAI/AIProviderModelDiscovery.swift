@@ -153,30 +153,44 @@ public enum AIProviderModelDiscovery {
             for item in rawModels {
                 guard let fullName = item["name"] as? String else { continue }
                 // Gemini returns "models/gemini-2.5-flash"; strip leading "models/" prefix.
-                let cleanID = fullName.hasPrefix("models/")
+                let stripped = fullName.hasPrefix("models/")
                     ? String(fullName.dropFirst("models/".count))
                     : fullName
+                let cleanID = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanID.isEmpty else { continue }
                 let supported = item["supportedGenerationMethods"] as? [String]
                 if let supported, !supported.contains("generateContent") {
                     continue
                 }
-                let displayName = item["displayName"] as? String
-                models.append(AIProviderDiscoveredModel(id: cleanID, displayName: displayName))
+                let displayName = (item["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                models.append(AIProviderDiscoveredModel(
+                    id: cleanID,
+                    displayName: (displayName?.isEmpty == false) ? displayName : nil
+                ))
             }
         } else if let rawData = json["data"] as? [[String: Any]] {
             for item in rawData {
-                guard let id = item["id"] as? String, !id.isEmpty else { continue }
-                let displayName = (item["display_name"] as? String)
-                    ?? (item["name"] as? String)
-                models.append(AIProviderDiscoveredModel(id: id, displayName: displayName))
+                guard let rawID = item["id"] as? String else { continue }
+                let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !id.isEmpty else { continue }
+                let rawDisplay = (item["display_name"] as? String) ?? (item["name"] as? String)
+                let displayName = rawDisplay?.trimmingCharacters(in: .whitespacesAndNewlines)
+                models.append(AIProviderDiscoveredModel(
+                    id: id,
+                    displayName: (displayName?.isEmpty == false) ? displayName : nil
+                ))
             }
         } else if let rawModels = json["models"] as? [[String: Any]] {
             // Native Ollama `/api/tags` shape fallback when users point at Ollama root.
             for item in rawModels {
-                guard let id = (item["id"] as? String) ?? (item["name"] as? String),
-                      !id.isEmpty
-                else { continue }
-                models.append(AIProviderDiscoveredModel(id: id, displayName: item["name"] as? String))
+                guard let rawID = (item["id"] as? String) ?? (item["name"] as? String) else { continue }
+                let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !id.isEmpty else { continue }
+                let displayName = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                models.append(AIProviderDiscoveredModel(
+                    id: id,
+                    displayName: (displayName?.isEmpty == false) ? displayName : nil
+                ))
             }
         } else {
             throw AIProviderModelDiscoveryError.malformedResponse
