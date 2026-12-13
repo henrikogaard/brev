@@ -1570,6 +1570,95 @@ struct MailboxAgentRunnerTests {
         #expect(mailResult.hasPrefix(startMarker))
         #expect(mailResult.hasSuffix(endMarker))
     }
+
+    @Test(
+        "built-in find_scheduling_conflicts warns on incomplete recurrence coverage and list_calendar_events formats floating all-day dates"
+    )
+    @MainActor
+    func builtInCalendarToolsSurfaceIncompleteCoverageAndFloatingAllDayDates() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let laTZ = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        var laCal = Calendar(identifier: .gregorian)
+        laCal.timeZone = laTZ
+        let laDec14Start = try #require(laCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+        let laDec15Start = try #require(laCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+        let dec14UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14)))
+        let dec15UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15)))
+
+        let allDayDec14 = PIMEvent(
+            id: "work|allday-dec14",
+            sourceID: "cal-1",
+            collectionID: "work",
+            providerItemKey: "allday-dec14",
+            summary: "Board Retreat",
+            start: dec14UTC,
+            end: dec15UTC,
+            isAllDay: true,
+            status: .confirmed
+        )
+        let unprojectedWeekly = PIMEvent(
+            id: "work|weekly-unprojected",
+            sourceID: "cal-1",
+            collectionID: "work",
+            providerItemKey: "weekly-unprojected",
+            summary: "Weekly Review",
+            start: laDec14Start.addingTimeInterval(-7 * 86400 + 9 * 3600),
+            end: laDec14Start.addingTimeInterval(-7 * 86400 + 10 * 3600),
+            isAllDay: false,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [allDayDec14, unprojectedWeekly],
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let (_, _, memoryStore) = makeFixture()
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore,
+            timeZone: { laTZ }
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let iso = ISO8601DateFormatter()
+        let rangeArgs = #"{"start":"\#(iso.string(from: laDec14Start))","end":"\#(iso.string(from: laDec15Start))"}"#
+
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(id: "c-events", name: "list_calendar_events", argumentsJSON: rangeArgs)),
+                .toolCallRequested(AIToolCall(id: "c-conflicts", name: "find_scheduling_conflicts", argumentsJSON: rangeArgs)),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Checked your schedule."),
+                .completed(usage: nil),
+            ],
+        ])
+
+        _ = try await runner.runTurn(
+            userText: "Check my Dec 14 schedule and conflicts",
+            history: [],
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: ai
+        )
+        let requests = await ai.recordedRequests
+        #expect(requests.count == 2)
+        let results = Dictionary(uniqueKeysWithValues: requests[1].messages.compactMap { msg -> (String, String)? in
+            if case .toolResult(let result) = msg { return (result.name, result.content) }
+            return nil
+        })
+
+        let eventsOutput = try #require(results["list_calendar_events"])
+        #expect(eventsOutput.contains("Board Retreat (Work): 2026-12-14 (all-day)"))
+        #expect(!eventsOutput.contains("2026-12-13"))
+
+        let conflictsOutput = try #require(results["find_scheduling_conflicts"])
+        #expect(!conflictsOutput.contains("No scheduling conflicts found"))
+        #expect(conflictsOutput.contains("recurring calendar series could not be fully projected"))
+    }
 }
 
 private final class SlowDraftSaveBackend: MailBackend, @unchecked Sendable {

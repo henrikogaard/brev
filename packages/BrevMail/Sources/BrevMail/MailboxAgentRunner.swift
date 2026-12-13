@@ -660,10 +660,9 @@ public final class MailboxAgentRunner {
                 if call.name == "list_calendar_events" {
                     let events = try await toolRuntime.listCalendarEvents(start: start, end: end, scope: scope)
                     let text = events.map { event in
-                        let startStr = event.start.map(Self.isoString) ?? "?"
-                        let endStr = event.end.map(Self.isoString) ?? "?"
+                        let window = Self.formattedCalendarEventWindow(event)
                         let cal = event.calendarName ?? ""
-                        return "\(event.title) (\(cal)): \(startStr) – \(endStr)"
+                        return "\(event.title) (\(cal)): \(window)"
                     }.joined(separator: "\n")
                     return .toolResult(AIToolResult(
                         toolCallID: call.id,
@@ -671,14 +670,29 @@ public final class MailboxAgentRunner {
                         content: Self.wrapUntrusted(text.isEmpty ? "No cached calendar events in range." : text)
                     ))
                 } else if call.name == "find_scheduling_conflicts" {
-                    let conflicts = try await toolRuntime.findSchedulingConflicts(start: start, end: end, scope: scope)
-                    let text = conflicts.map { conflict in
+                    let report = try await toolRuntime.analyzeSchedulingConflicts(start: start, end: end, scope: scope)
+                    let conflictLines = report.conflicts.map { conflict in
                         "[\(conflict.kind.rawValue)] \(conflict.primary.title) (\(conflict.primary.calendarName ?? "")) vs \(conflict.secondary.title) (\(conflict.secondary.calendarName ?? "")) at \(Self.isoString(conflict.overlapStart))–\(Self.isoString(conflict.overlapEnd))"
                     }.joined(separator: "\n")
+                    let content: String
+                    if !report.isComplete {
+                        if conflictLines.isEmpty {
+                            content =
+                                "Cannot confirm there are no scheduling conflicts because \(report.incompleteRecurrenceSeriesCount) recurring calendar series could not be fully projected in this window."
+                        } else {
+                            let warning =
+                                "Warning: conflict detection may be incomplete because \(report.incompleteRecurrenceSeriesCount) recurring calendar series could not be fully projected in this window."
+                            content = Self.wrapUntrusted("\(warning)\n\(conflictLines)")
+                        }
+                    } else {
+                        content = Self.wrapUntrusted(
+                            conflictLines.isEmpty ? "No scheduling conflicts found." : conflictLines
+                        )
+                    }
                     return .toolResult(AIToolResult(
                         toolCallID: call.id,
                         name: call.name,
-                        content: Self.wrapUntrusted(text.isEmpty ? "No scheduling conflicts found." : text)
+                        content: content
                     ))
                 } else {
                     let duration = args["duration_minutes"] as? Int ?? 30
@@ -1243,7 +1257,13 @@ public final class MailboxAgentRunner {
         if let events = try? await toolRuntime.listCalendarEvents(start: dayStart, end: dayEnd, scope: scope),
            !events.isEmpty {
             let lines = events.prefix(8).map { event in
-                "\(event.title) (\(event.start.map(Self.isoString) ?? ""))"
+                let label: String
+                if event.isAllDay, let start = event.start {
+                    label = "\(Self.utcDateOnlyString(start)), all-day"
+                } else {
+                    label = event.start.map(Self.isoString) ?? ""
+                }
+                return "\(event.title) (\(label))"
             }.joined(separator: "\n")
             sections.append("Upcoming local calendar events:\n\(Self.wrapUntrusted(lines))")
         }
@@ -1481,6 +1501,27 @@ public final class MailboxAgentRunner {
         case "create_draft": String(localized: "Preparing draft preview…", bundle: .module)
         default: String(localized: "Checking local data…", bundle: .module)
         }
+    }
+
+    private static func formattedCalendarEventWindow(_ event: MailboxToolCalendarEventSummary) -> String {
+        if event.isAllDay, let start = event.start {
+            let startDate = utcDateOnlyString(start)
+            if let end = event.end, end.timeIntervalSince(start) > 86400 {
+                let lastInclusive = end.addingTimeInterval(-86400)
+                return "\(startDate) – \(utcDateOnlyString(lastInclusive)) (all-day)"
+            }
+            return "\(startDate) (all-day)"
+        }
+        let startStr = event.start.map(isoString) ?? "?"
+        let endStr = event.end.map(isoString) ?? "?"
+        return "\(startStr) – \(endStr)"
+    }
+
+    private static func utcDateOnlyString(_ date: Date) -> String {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let components = utc.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 
     private static func isoString(_ date: Date) -> String {
