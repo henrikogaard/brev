@@ -1475,16 +1475,29 @@ public final class MailboxToolRuntime {
                 return text
             }
             if var components = URLComponents(string: text) {
-                if components.user != nil
+                if components.percentEncodedUser != nil
+                    || components.percentEncodedPassword != nil
+                    || components.percentEncodedQuery != nil
+                    || components.percentEncodedFragment != nil
+                    || components.user != nil
                     || components.password != nil
                     || components.query != nil
                     || components.fragment != nil {
-                    components.user = nil
-                    components.password = nil
-                    components.query = nil
-                    components.fragment = nil
+                    components.percentEncodedUser = nil
+                    components.percentEncodedPassword = nil
+                    components.percentEncodedQuery = nil
+                    components.percentEncodedFragment = nil
                     modified = true
-                    return components.string ?? "[sanitized-url]"
+                    if let cleaned = components.string,
+                       !cleaned.contains("?"),
+                       !cleaned.contains("#") {
+                        return cleaned
+                    }
+                    return "[sanitized-url]"
+                }
+                if text.contains("?") || text.contains("#") {
+                    modified = true
+                    return "[sanitized-url]"
                 }
                 return text
             }
