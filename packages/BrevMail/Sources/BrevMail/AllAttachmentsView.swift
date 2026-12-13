@@ -93,10 +93,13 @@ struct AllAttachmentsView: View {
                 emptyState
             } else {
                 List(rows) { row in
-                    AttachmentSearchRowView(row: row)
-                        .contentShape(Rectangle())
-                        .onTapGesture { onOpen(row.route) }
-                        .messageListThemedRowBackground()
+                    Button { onOpen(row.route) } label: {
+                        AttachmentSearchRowView(row: row)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .messageListThemedRowBackground()
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -170,6 +173,13 @@ struct AttachmentSearchFilterBar: View {
 
     var body: some View {
         HStack(spacing: BrevSpacing.sm) {
+            #if os(macOS)
+            BrevSearchField(
+                text: $filter.query,
+                prompt: String(localized: "Search attachments", bundle: .module),
+                focusRequestID: focusRequestID
+            )
+            #else
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(theme.textSecondary.color)
@@ -179,12 +189,10 @@ struct AttachmentSearchFilterBar: View {
                     .foregroundStyle(theme.textPrimary.color)
                     .focused($isQueryFocused)
                     .onChange(of: focusRequestID) { isQueryFocused = true }
-                #if os(iOS)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .submitLabel(.search)
                     .frame(minHeight: 36)
-                #endif
             }
             .padding(.horizontal, BrevSpacing.sm)
             .padding(.vertical, BrevSpacing.xs)
@@ -192,6 +200,7 @@ struct AttachmentSearchFilterBar: View {
                 RoundedRectangle(cornerRadius: BrevRadius.sm)
                     .fill(theme.bgSecondary.color)
             )
+            #endif
 
             Menu {
                 Picker(String(localized: "File type", bundle: .module), selection: $filter.fileType) {
@@ -215,6 +224,11 @@ struct AttachmentSearchFilterBar: View {
                     .contentShape(Rectangle())
                 #endif
             }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            #endif
             .accessibilityLabel(String(localized: "Filter by file type", bundle: .module))
             .accessibilityValue(Self.label(for: filter.fileType))
         }

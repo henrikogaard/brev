@@ -232,3 +232,12 @@ without recording. The iOS 27.0 runtime was unavailable.
 Six other phone renders matched the earlier 1d8f42b1 iOS 27.2 captures
 byte for byte (Favorites editor, detached reader, two conversation and two
 Settings sizes). Their references were unchanged by this composer pass.
+
+### Settings search and signatures (2026-12-13)
+
+The subsequent Settings change updates both phone category sizes, three
+root form references and the two compact signature widths. The bottom
+search field now has its own surface and the signature pane drops repeated
+instructions. Reviewed on iOS 27.2 with Xcode 27.2, en / en_US. Both phone
+categories also passed in the integrated mail run. The reference iOS 27.0
+runtime was unavailable.

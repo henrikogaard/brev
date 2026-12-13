@@ -49,24 +49,10 @@ struct SignatureSection: View {
     private var libraryGroup: some View {
         SettingsGroup(
             title: String(localized: "Signature library", bundle: .module),
-            subtitle: String(
-                localized: "Add reusable signatures here, then toggle which ones are available in compose.",
-                bundle: .module
-            ),
+            subtitle: "",
             symbolName: "signature"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                if settings.signatures.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "signature",
-                        message: String(
-                            localized: "Add your first signature to make it available in the composer.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                }
-
                 SettingsList(settings.signatures) { signature in
                     signatureCard(signature)
                 }
@@ -186,7 +172,7 @@ struct SignatureSection: View {
     private var accountDefaultsGroup: some View {
         SettingsGroup(
             title: String(localized: "Default per account", bundle: .module),
-            subtitle: String(localized: "Choose which signature opens by default for each mailbox.", bundle: .module),
+            subtitle: "",
             symbolName: "person.crop.circle.badge.checkmark"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {

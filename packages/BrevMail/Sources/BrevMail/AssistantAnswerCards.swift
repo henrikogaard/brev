@@ -97,7 +97,7 @@ enum AssistantAnswerActionChip: Identifiable, Equatable, Sendable {
         case .followUpPrompt(let prompt):
             prompt
         case .archiveUpdates(let count, _):
-            String(format: String(localized: "Archive all %lld", bundle: .module), Int64(count))
+            MessageCommandPresentation.archiveTitle(count: count)
         }
     }
 }

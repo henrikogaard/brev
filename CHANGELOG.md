@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Search in Mac mail, Find, Move, Settings, attachments and the command palette now shares a field style. Settings keeps the selected category visible during search, avoids repeated names and keeps phone results above the search field.
+- Rules and Signatures have shorter guidance. Adding an account takes less space when only one provider route is available. Smart Views explain how to populate empty lists. Subscriptions and All Attachments use the available width. The Assistant avoids duplicate provider names and uses singular labels for a single message.
 - Reply and Quick Reply now follow a selected message within a conversation. Brev keeps unsent text with its intended recipient and warns if the selected message has no usable reply address. Narrow Mac windows show the inspector over the reader when requested and restore the wider layout when space permits.
 - On iPhone Duo, Search and Quick Reply keep focus while the keyboard opens and the display folds or rotates. Calendar, Contacts and Tasks keep setup and Done accessible without a connected account. Mailbox rows and disclosure buttons have separate 44 pt touch targets.
 - Preview an attachment from the draft before sending. Use the image button on Mac or the paperclip menu on iPhone to insert an image into rich text. Files can still be attached separately, including the same image.

@@ -41,6 +41,11 @@ public struct SettingsView: View {
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var interfaceDensityRaw = MailboxListDensity.platformDefault
         .rawValue
     @State private var searchText = ""
+    #if os(macOS)
+    @State private var searchFocusRequest = 0
+    #else
+    @FocusState private var searchFocused: Bool
+    #endif
     @State private var searchTarget: String?
     /// The search result that opened the pane on screen. Two results can share
     /// a scroll target, so the target alone does not say which one it was.
@@ -306,7 +311,10 @@ public struct SettingsView: View {
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(result.title)
-                                Text(result.section.category.title + " › " + result.section.title).brevFont(.footnote)
+                                if !result.path.isEmpty {
+                                    Text(result.path).brevFont(.footnote)
+                                        .foregroundStyle(theme.textSecondary.color)
+                                }
                             }
                         }
                         .listRowBackground(theme.bgPrimary.color)
@@ -314,7 +322,7 @@ public struct SettingsView: View {
                 } else {
                     compactRootSections
                 }
-                if filteredSettingsGroups.isEmpty {
+                if !normalizedSearchText.isEmpty, searchResults.isEmpty {
                     settingsSearchEmptyState
                 }
                 if normalizedSearchText.isEmpty {
@@ -325,15 +333,9 @@ public struct SettingsView: View {
             .navigationDestination(item: $compactDeepLinkedSection) { section in
                 compactPane(for: section)
             }
-            .searchable(
-                text: $searchText,
-                placement: .automatic,
-                prompt: String(localized: "Search Settings", bundle: .module)
-            )
             #if os(iOS)
+            .safeAreaInset(edge: .bottom, spacing: 0) { phoneSearch }
             .toolbar { settingsDismissToolbar }
-            #endif
-            #if os(iOS)
             .listStyle(.insetGrouped)
             .settingsScrollEdgeChrome()
             #else
@@ -343,6 +345,56 @@ public struct SettingsView: View {
             .background(theme.bgSecondary.color.ignoresSafeArea())
         }
     }
+
+    #if os(iOS)
+    /// Keep the bottom field on its own opaque surface, clear of scrolling row labels.
+    private var phoneSearch: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            HStack(spacing: BrevSpacing.sm) {
+                Image(systemName: "magnifyingglass")
+                    .accessibilityHidden(true)
+                TextField(
+                    String(localized: "Search Settings", bundle: .module),
+                    text: $searchText,
+                    prompt: Text("Search Settings", bundle: .module).foregroundColor(theme.textSecondary.color)
+                )
+                .textFieldStyle(.plain)
+                .foregroundStyle(theme.textPrimary.color)
+                .focused($searchFocused)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { searchFocused = false }
+                if !searchText.isEmpty {
+                    BrevIconButton(systemName: "xmark.circle.fill", accessibilityLabel: "Clear search", bundle: .module) {
+                        searchText = ""
+                        searchFocused = true
+                    }
+                }
+            }
+            .foregroundStyle(theme.textSecondary.color)
+            .padding(.horizontal, BrevSpacing.md)
+            .frame(minHeight: 44)
+            .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
+            .contentShape(Rectangle())
+            .onTapGesture { searchFocused = true }
+            .overlay {
+                RoundedRectangle(cornerRadius: BrevRadius.md)
+                    .strokeBorder(searchFocused ? theme.semanticAccent.color : theme.border.color)
+                    .allowsHitTesting(false)
+            }
+            if searchFocused {
+                Button(String(localized: "Cancel", bundle: .module)) {
+                    searchFocused = false
+                    searchText = ""
+                }
+                .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, BrevSpacing.lg)
+        .padding(.vertical, BrevSpacing.sm)
+        .background(theme.bgSecondary.color)
+    }
+    #endif
 
     /// One root list in the iOS Settings style: the task groups the sidebar
     /// already uses (App, Reading & Composing, ...), every one with a header,
@@ -375,14 +427,35 @@ public struct SettingsView: View {
             .navigationTitle(section.title)
             .onAppear { navigation.select(section) }
         #if os(iOS)
+            .onAppear { searchFocused = false }
             .toolbar { settingsDismissToolbar }
         #endif
     }
 
     @ViewBuilder
     private var sidebar: some View {
-        Group {
+        VStack(spacing: 0) {
+            #if os(macOS)
+            BrevSearchField(
+                text: $searchText,
+                prompt: String(localized: "Search Settings", bundle: .module),
+                focusRequestID: searchFocusRequest
+            )
+            .padding(.horizontal, BrevSpacing.md)
+            .padding(.vertical, BrevSpacing.sm)
+            #endif
             if !normalizedSearchText.isEmpty {
+                Button { searchText = "" } label: {
+                    if let selectedPluginContribution {
+                        sidebarRowChrome(pluginSettingsRow(selectedPluginContribution), selected: true)
+                    } else {
+                        sidebarRowChrome(categoryRow(navigation.selected.category, selected: true), selected: true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isSelected)
+                .accessibilityHint(Text("Clear search", bundle: .module))
+                .padding(.horizontal, BrevSpacing.md)
                 List {
                     if searchResults.isEmpty { settingsSearchEmptyState }
                     ForEach(searchResults) { searchResultRow($0) }
@@ -401,15 +474,15 @@ public struct SettingsView: View {
             }
         }
         .listStyle(.sidebar)
-        .searchable(
-            text: $searchText,
-            placement: .sidebar,
-            prompt: String(localized: "Search Settings", bundle: .module)
-        )
-        .scrollContentBackground(.hidden)
         #if os(iOS)
+            .searchable(
+                text: $searchText,
+                placement: .sidebar,
+                prompt: String(localized: "Search Settings", bundle: .module)
+            )
             .settingsScrollEdgeChrome()
         #endif
+            .scrollContentBackground(.hidden)
             .background(BrevWindowSurfaceBackground(role: .sidebar).ignoresSafeArea())
         #if os(macOS)
             .background(BrevSplitViewColumnTransparencyFixer())
@@ -434,8 +507,11 @@ public struct SettingsView: View {
     /// The arrows step through the results, opening each; Return opens the
     /// best match unless a result is already open.
     private func handleSearchKey(_ key: SettingsSearchKey) -> Bool {
-        guard !normalizedSearchText.isEmpty else { return false }
+        guard key == .focus || !normalizedSearchText.isEmpty else { return false }
         switch key {
+        case .focus:
+            searchFocusRequest += 1
+            return true
         case .down: return openSearchResult(offset: 1)
         case .up: return openSearchResult(offset: -1)
         case .submit:
@@ -472,9 +548,11 @@ public struct SettingsView: View {
             Text(result.title)
                 .fontWeight(sidebarRowWeight(selected: selected))
                 .foregroundStyle(theme.textPrimary.color)
-            Text(result.section.category.title + " › " + result.section.title)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
+            if !result.path.isEmpty {
+                Text(result.path)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
         }
     }
 

@@ -1282,7 +1282,7 @@ struct MailboxActionAgentPlanner: Sendable {
         return .planned(
             MailboxActionAgentPlan(
                 id: id,
-                request: String(localized: "Archive all \(messageIDs.count)", bundle: .module),
+                request: MessageCommandPresentation.archiveTitle(count: messageIDs.count),
                 senderEmail: senderSummary,
                 operation: operation,
                 searchQuery: SearchQuery(execution: .cacheOnly),

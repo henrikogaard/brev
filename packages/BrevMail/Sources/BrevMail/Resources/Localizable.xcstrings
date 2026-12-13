@@ -1,28 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Archive 1 message": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arkiver 1 melding"
-          }
-        }
-      }
-    },
-    "Archive %lld messages": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arkiver %lld meldinger"
-          }
-        }
-      }
-    },
     "Move 1 message": {
       "extractionState": "manual",
       "localizations": {
@@ -1257,10 +1235,40 @@
     "%lld need you": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld needs you"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld need you"
+                }
+              }
+            }
+          }
+        },
         "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld trenger deg"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld trenger deg"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld trenger deg"
+                }
+              }
+            }
           }
         }
       }
@@ -2408,6 +2416,17 @@
         }
       }
     },
+    "Add a sender to VIP to see their messages here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til en VIP-avsender for å se meldingene deres her."
+          }
+        }
+      }
+    },
     "Add account": {
       "extractionState": "manual",
       "localizations": {
@@ -2970,13 +2989,43 @@
         }
       }
     },
-    "Archive all %lld": {
+    "Archive %lld messages": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %lld message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %lld messages"
+                }
+              }
+            }
+          }
+        },
         "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arkiver alle %lld"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiver %lld melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiver %lld meldinger"
+                }
+              }
+            }
           }
         }
       }
@@ -10033,6 +10082,17 @@
         }
       }
     },
+    "Mark a message as done to find it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk en melding som utført for å finne den her."
+          }
+        }
+      }
+    },
     "Mark as Done": {
       "extractionState": "manual",
       "localizations": {
@@ -10359,28 +10419,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Meldinger"
-          }
-        }
-      }
-    },
-    "Messages from your VIP senders will appear here.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldinger fra VIP-avsendere vises her."
-          }
-        }
-      }
-    },
-    "Messages marked done will appear here.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldinger merket som utført vises her."
           }
         }
       }
@@ -14729,6 +14767,17 @@
         }
       }
     },
+    "Set a no-reply reminder when you send a message to track it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg en påminnelse ved manglende svar når du sender en melding, så kan du følge den opp her."
+          }
+        }
+      }
+    },
     "Set up an AI provider to ask": {
       "extractionState": "manual",
       "localizations": {
@@ -15430,6 +15479,17 @@
         }
       }
     },
+    "Snooze a message to keep it here until the time you choose.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utsett en melding, så vises den her frem til tidspunktet du velger."
+          }
+        }
+      }
+    },
     "Snooze state changed in another window. Try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -15459,17 +15519,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utsatt"
-          }
-        }
-      }
-    },
-    "Snoozed messages will appear here.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utsatte meldinger vises her."
           }
         }
       }

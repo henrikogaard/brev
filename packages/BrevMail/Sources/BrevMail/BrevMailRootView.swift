@@ -300,6 +300,7 @@ public struct BrevMailRootView: View {
     /// the field, preventing a click on the list toolbar's magnifying-glass button
     /// from collapsing on mouse-down and immediately reopening on mouse-up.
     @State private var lastEmptySearchAutoCollapseAt: Date?
+    @State private var hasSelectableSmartViewRows = false
     #endif
     #if os(macOS)
     /// Measured width of the reader column, which sizes the toolbar's search
@@ -1933,19 +1934,35 @@ public struct BrevMailRootView: View {
         #endif
     }
 
+    /// Opening a browser row switches to its owning folder. Leave the reader mounted for an open draft.
+    private var showsStandaloneBrowser: Bool {
+        #if os(macOS)
+        (navigation.isSubscriptionsSelected || navigation.isAllAttachmentsSelected
+            || selectedSavedSearch?.kind == .attachmentSearch)
+            && navigation.inlineReply == nil && navigation.selectedMessageID == nil
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder
     private var mailSplitViewColumns: some View {
-        if navigation.isAssistantSelected {
+        if navigation.isAssistantSelected || showsStandaloneBrowser {
             NavigationSplitView(
                 columnVisibility: $splitViewVisibility,
                 preferredCompactColumn: $preferredCompactColumn
             ) {
                 sidebarPane
             } detail: {
-                assistantDestinationPane
-                #if os(macOS) && compiler(>=6.2)
-                .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
-                #endif
+                if showsStandaloneBrowser {
+                    messageListPane
+                        .brevMailFallbackToolbar { toolbarDetailChrome }
+                } else {
+                    assistantDestinationPane
+                    #if os(macOS) && compiler(>=6.2)
+                    .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
+                    #endif
+                }
             }
         } else {
             switch readingPanePresentation {
@@ -2580,6 +2597,10 @@ public struct BrevMailRootView: View {
                 actions: navigation.bulkSelectionActions,
                 isDisabled: isCommandMutationBlocked
             )
+        } else if navigation.selectedMessageID == nil, !navigation.isTodaySmartViewSelected,
+                  navigation.isSmartViewSelected || navigation.selectedSavedSearchID != nil
+                  || navigation.isSubscriptionsSelected || navigation.isAllAttachmentsSelected {
+            if hasSelectableSmartViewRows { readingPaneContent() } else { Color.clear }
         } else if navigation.selectedMessageID == nil,
                   !navigation.isAwaitingFolderHeaders,
                   hasValidSelectedSourceBackend,
@@ -3164,6 +3185,7 @@ public struct BrevMailRootView: View {
         // Each list owns its header inset and blur, keeping the footer outside
         // the scroll viewport and the controls above the passing rows.
         #if os(macOS)
+            .onPreferenceChange(SmartViewRowsAvailable.self) { hasSelectableSmartViewRows = $0 }
             // Edit > Search Mail has to open the collapsed bar, not just
             // ask an unrendered field for focus.
             .onChange(of: navigation.searchFocusRequestID) {
@@ -3450,7 +3472,8 @@ public struct BrevMailRootView: View {
     #if os(macOS)
     /// Columns in the current split view, for the sidebar toggle's states.
     private var mailSplitColumnCount: Int {
-        MailRootSidebarTogglePolicy.columnCount(
+        if showsStandaloneBrowser { return 2 }
+        return MailRootSidebarTogglePolicy.columnCount(
             isAssistantSelected: navigation.isAssistantSelected,
             readingPane: readingPanePresentation
         )
@@ -5047,7 +5070,7 @@ public struct BrevMailRootView: View {
             splitViewVisibility: splitViewVisibility
         )
         #else
-        MailPaneColumnWidthPolicy.messageList(platform: mailPanePlatform)
+        showsStandaloneBrowser ? nil : MailPaneColumnWidthPolicy.messageList(platform: mailPanePlatform)
         #endif
     }
 

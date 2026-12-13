@@ -44,7 +44,7 @@ struct MailHostedControl {
         return try #require(match, "Missing accessible content: \(text)")
     }
 
-    private static func find(in view: NSView?, containing text: String, role: NSAccessibility.Role?) -> Self? {
+    static func find(in view: NSView?, containing text: String, role: NSAccessibility.Role? = nil) -> Self? {
         guard let view else { return nil }
         var queue: [AnyObject] = [view]
         var visited = Set<ObjectIdentifier>()

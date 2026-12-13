@@ -129,23 +129,31 @@ public struct LoginView: View {
     }
 
     private var providerPicker: some View {
-        VStack(spacing: BrevSpacing.lg) {
-            BrevBrandIcon(size: 72, cornerRadius: BrevRadius.lg)
-            VStack(spacing: BrevSpacing.sm) {
-                Text(closePicker == nil ? "Welcome to Brev" : "Add mail account", bundle: .module)
-                    .brevFont(.largeTitle)
+        let singleRoute = emailOnly && closePicker != nil
+        return VStack(spacing: singleRoute ? BrevSpacing.md : BrevSpacing.lg) {
+            if singleRoute {
+                Text("Add mail account", bundle: .module)
+                    .brevFont(.title)
                     .foregroundStyle(theme.textPrimary.color)
-                Group {
-                    if emailOnly {
-                        Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
-                    } else {
-                        Text("Choose your email provider to get started.", bundle: .module)
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                BrevBrandIcon(size: 72, cornerRadius: BrevRadius.lg)
+                VStack(spacing: BrevSpacing.sm) {
+                    Text(closePicker == nil ? "Welcome to Brev" : "Add mail account", bundle: .module)
+                        .brevFont(.largeTitle)
+                        .foregroundStyle(theme.textPrimary.color)
+                    Group {
+                        if emailOnly {
+                            Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
+                        } else {
+                            Text("Choose your email provider to get started.", bundle: .module)
+                        }
                     }
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
                 }
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
+                .multilineTextAlignment(.center)
             }
-            .multilineTextAlignment(.center)
             restoreFailureStatus
             if session.canStartGoogleSignIn || session.canStartMicrosoftSignIn || offersOtherAccount {
                 VStack(spacing: 0) {
@@ -217,7 +225,7 @@ public struct LoginView: View {
         #if os(iOS)
         .padding(BrevSpacing.lg)
         #else
-        .padding(BrevSpacing.xxl)
+        .padding(singleRoute ? BrevSpacing.xl : BrevSpacing.xxl)
         #endif
         .frame(maxWidth: 440)
         .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))

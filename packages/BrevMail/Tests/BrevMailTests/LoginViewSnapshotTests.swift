@@ -41,6 +41,22 @@ struct LoginViewSnapshotTests {
         )
     }
 
+    @Test("The single email route keeps setup and Cancel together", arguments: [false, true])
+    func emailOnlyPicker(dark: Bool) {
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(), tokenStore: SnapshotTokenStore(),
+            imapAccountDiscoveryCoordinator: { _ in fatalError("snapshot") }
+        )
+        let view = MailAccountSetupSheet(session: session, onClose: {})
+            .brevTheme(dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        #expect(host.view.fittingSize.height <= 200)
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 440, height: 180)),
+                       named: dark ? "dark" : "light",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("Unavailable Outlook sign-in exposes manual setup", arguments: [false, true])
     func outlookRecovery(dark: Bool) {
         let view = OutlookRecoveryView(emailAddress: "person@outlook.com", edit: {}, setUpManually: {}) {

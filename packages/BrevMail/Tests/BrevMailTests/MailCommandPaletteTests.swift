@@ -162,7 +162,7 @@ struct MailCommandPaletteTests {
 
         addMenu("Brev", items: [
             ("About Brev", "", []),
-            ("Settings…", ",", .command),
+            ("Preferences...", "", []),
             ("Hide Brev", "h", .command),
             ("Hide Others", "h", [.command, .option]),
             ("Show All", "", []),
@@ -209,6 +209,7 @@ struct MailCommandPaletteTests {
         let assistantIdx = try #require(titles.firstIndex(of: "Assistant"))
         let todayIdx = try #require(titles.firstIndex(of: "Today"))
         let settingsIdx = try #require(titles.firstIndex(of: "Settings…"))
+        #expect(ranked[settingsIdx].matches("Preferences"))
         let aboutIdx = try #require(titles.firstIndex(of: "About Brev"))
         let hideIdx = try #require(titles.firstIndex(of: "Hide Brev"))
         let quitIdx = try #require(titles.firstIndex(of: "Quit Brev"))

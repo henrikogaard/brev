@@ -99,9 +99,10 @@ struct MailStatusCopyLocalizationTests {
         "Messages you receive will appear here.",
         "Messages received today will appear here.",
         "Flagged messages will appear here.",
-        "Snoozed messages will appear here.",
-        "Messages marked done will appear here.",
-        "Messages from your VIP senders will appear here.",
+        "Snooze a message to keep it here until the time you choose.",
+        "Mark a message as done to find it here.",
+        "Add a sender to VIP to see their messages here.",
+        "Set a no-reply reminder when you send a message to track it here.",
         "Waiting",
         // Calendar/Contacts/Tasks kept-cache banner
         "Showing cached data",

@@ -213,7 +213,8 @@ public struct IMAPAccountSetupSheet: View {
             }
         }
         #else
-        let isExpanded = showsAccountDetails || isAdvancedSetupExpanded
+        // The shortcut row fits at its intrinsic height. Only the detailed form needs scrolling.
+        let isExpanded = showsAccountDetails || showsAdvancedServerFields
         VStack(spacing: 0) {
             Group {
                 if isExpanded {

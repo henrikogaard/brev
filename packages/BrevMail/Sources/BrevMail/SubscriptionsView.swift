@@ -317,78 +317,17 @@ struct SubscriptionsView: View {
 
     private func row(for group: SubscriptionSenderGroup) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            HStack(alignment: .center, spacing: BrevSpacing.md) {
-                Text(verbatim: InitialsAvatar.initials(displayName: group.senderName, email: group.senderEmail))
-                    .brevFont(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(width: avatarSize, height: avatarSize)
-                    .background(Circle().fill(theme.bgTertiary.color))
-                    .accessibilityHidden(true)
-
-                Button {
-                    if let latest = group.headers.first {
-                        onSelectMessage(group.sourceID, latest)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: group.senderName)
-                            .brevFont(.body)
-                            .fontWeight(.medium)
-                            .foregroundStyle(theme.textPrimary.color)
-                            .lineLimit(1)
-                        Text(verbatim: subtitle(for: group))
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: BrevSpacing.md) {
+                    sender(for: group).frame(minWidth: 280)
+                    actions(for: group)
                 }
-                .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    sender(for: group)
+                    actions(for: group)
+                        .padding(.leading, avatarSize + BrevSpacing.md)
+                }
             }
-
-            HStack(spacing: BrevSpacing.xs) {
-                Button {
-                    pendingConfirmationGroup = group
-                } label: {
-                    Text("Unsubscribe", bundle: .module)
-                        .brevFont(.caption)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(group.primaryUnsubscribeAction == nil)
-
-                if canArchive(group) {
-                    Button {
-                        Task {
-                            archiveErrorGroupID = nil
-                            let succeeded = await onArchiveAll(group)
-                            if succeeded {
-                                groups.removeAll { $0.id == group.id }
-                            } else {
-                                archiveErrorGroupID = group.id
-                                let reloaded = await load()
-                                guard !Task.isCancelled else { return }
-                                groups = reloaded
-                            }
-                        }
-                    } label: {
-                        Text("Archive all", bundle: .module)
-                            .brevFont(.caption)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, avatarSize + BrevSpacing.md)
-
             if archiveErrorGroupID == group.id {
                 Text("Couldn't archive all messages from this sender.", bundle: .module)
                     .brevFont(.caption)
@@ -398,6 +337,79 @@ struct SubscriptionsView: View {
             }
         }
         .padding(.vertical, BrevSpacing.sm)
+    }
+
+    private func sender(for group: SubscriptionSenderGroup) -> some View {
+        HStack(alignment: .center, spacing: BrevSpacing.md) {
+            Text(verbatim: InitialsAvatar.initials(displayName: group.senderName, email: group.senderEmail))
+                .brevFont(.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textSecondary.color)
+                .frame(width: avatarSize, height: avatarSize)
+                .background(Circle().fill(theme.bgTertiary.color))
+                .accessibilityHidden(true)
+
+            Button {
+                if let latest = group.headers.first {
+                    onSelectMessage(group.sourceID, latest)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: group.senderName)
+                        .brevFont(.body)
+                        .fontWeight(.medium)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                    Text(verbatim: subtitle(for: group))
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func actions(for group: SubscriptionSenderGroup) -> some View {
+        HStack(spacing: BrevSpacing.xs) {
+            Button {
+                pendingConfirmationGroup = group
+            } label: {
+                Text("Unsubscribe", bundle: .module)
+                    .brevFont(.caption)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(group.primaryUnsubscribeAction == nil)
+
+            if canArchive(group) {
+                Button {
+                    Task {
+                        archiveErrorGroupID = nil
+                        let succeeded = await onArchiveAll(group)
+                        if succeeded {
+                            groups.removeAll { $0.id == group.id }
+                        } else {
+                            archiveErrorGroupID = group.id
+                            let reloaded = await load()
+                            guard !Task.isCancelled else { return }
+                            groups = reloaded
+                        }
+                    }
+                } label: {
+                    Text("Archive all", bundle: .module)
+                        .brevFont(.caption)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
     }
 
     private func subtitle(for group: SubscriptionSenderGroup) -> String {

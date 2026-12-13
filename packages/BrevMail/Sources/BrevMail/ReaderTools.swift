@@ -189,7 +189,6 @@ struct ReaderTools: ViewModifier {
     let navigation: MailNavigationState
     @State private var query: String
     @State private var appliedQuery: String
-    @FocusState private var searching: Bool
     @State private var groups: [ReaderMatchGroup] = []
     @State private var cursor = 0
 
@@ -207,23 +206,23 @@ struct ReaderTools: ViewModifier {
             if navigation.isFindingInMessage || navigation.isReadingFocused {
                 HStack(spacing: BrevSpacing.sm) {
                     if navigation.isFindingInMessage {
-                        Image(systemName: "magnifyingglass").accessibilityHidden(true)
-                        TextField(String(localized: "Find in Message", bundle: .module), text: $query)
-                            .textFieldStyle(.roundedBorder)
-                            .autocorrectionDisabled()
-                            .focused($searching)
-                            .onAppear { searching = true }
-                            .onSubmit {
-                                guard let matches else { return }
-                                cursor = matches.offset(cursor + (NSEvent.modifierFlags.contains(.shift) ? -1 : 1))
-                                searching = true
+                        BrevSearchField(
+                            text: $query,
+                            prompt: String(localized: "Find in Message", bundle: .module),
+                            focusRequestID: 1,
+                            onCommand: { command in
+                                if command == #selector(NSResponder.cancelOperation(_:)) {
+                                    navigation.isFindingInMessage = false
+                                    return true
+                                }
+                                guard command == #selector(NSResponder.insertNewline(_:))
+                                    || command == #selector(NSResponder.insertLineBreak(_:)) else { return false }
+                                if let matches {
+                                    cursor = matches.offset(cursor + (NSEvent.modifierFlags.contains(.shift) ? -1 : 1))
+                                }
+                                return true
                             }
-                            .onKeyPress(.return, phases: .down) { event in
-                                guard event.modifiers.contains(.shift), let matches else { return .ignored }
-                                cursor = matches.offset(cursor - 1)
-                                return .handled
-                            }
-                            .onExitCommand { navigation.isFindingInMessage = false }
+                        )
                         if let matches {
                             if matches.count == 0 {
                                 Text("No matches", bundle: .module).brevFont(.caption)

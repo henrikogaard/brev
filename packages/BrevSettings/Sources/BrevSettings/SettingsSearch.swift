@@ -53,6 +53,13 @@ struct SettingsSearchResult: Identifiable {
     let title: String
     let target: String?
     var id: String { section.rawValue + ":" + title }
+
+    /// A result already names the leaf. Some panes also share their category's title.
+    var path: String {
+        let category = section.category.title
+        let names = category == section.title ? [category] : [category, section.title]
+        return names.filter { $0 != title }.joined(separator: " › ")
+    }
 }
 
 extension SettingsSection {
@@ -177,6 +184,8 @@ extension SettingsSection {
         case .rules: return [
                 String(localized: "Rules", bundle: .module),
                 String(localized: "Server rules", bundle: .module),
+                String(localized: "Account support", bundle: .module),
+                String(localized: "Automatic filtering", bundle: .module),
                 String(localized: "Configured rules", bundle: .module),
                 String(localized: "Local rules", bundle: .module),
                 String(localized: "Run local rules automatically", bundle: .module),
@@ -349,6 +358,14 @@ extension SettingsSection {
     }
 
     func searchScrollTarget(for controlTitle: String) -> String {
+        if self == .rules {
+            if controlTitle == String(localized: "Account support", bundle: .module) {
+                return String(localized: "Server rules", bundle: .module)
+            }
+            if controlTitle == String(localized: "Automatic filtering", bundle: .module) {
+                return String(localized: "Local rules", bundle: .module)
+            }
+        }
         guard self == .notifications else { return controlTitle }
         // The row is only there while background checking is on, so the
         // switch that shows it is always a place to land.

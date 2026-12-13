@@ -186,7 +186,7 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No messages",
             icon: "star",
-            subtitle: "Messages from your VIP senders will appear here.",
+            subtitle: "Add a sender to VIP to see their messages here.",
             actionTitle: nil
         ))
         #expect(MessageListPresentation.emptyStatus(
@@ -198,6 +198,16 @@ struct MessageListPresentationTests {
             subtitle: "Flag a message to find it here.",
             actionTitle: nil
         ))
+    }
+
+    @Test("empty workflow lists explain how to put mail there")
+    func workflowGuidance() {
+        #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .snoozed).subtitle
+            == "Snooze a message to keep it here until the time you choose.")
+        #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .done).subtitle
+            == "Mark a message as done to find it here.")
+        #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .waiting).subtitle
+            == "Set a no-reply reminder when you send a message to track it here.")
     }
 
     @Test("the account Flagged folder uses the same empty state as the smart view")

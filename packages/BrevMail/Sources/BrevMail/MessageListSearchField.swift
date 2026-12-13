@@ -216,8 +216,6 @@ import SwiftUI
 /// Keep the native editor inside the list column so opening the AI sidebar
 /// cannot collapse search into a toolbar icon.
 struct MessageListSearchField: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.colorSchemeContrast) private var contrast
     @Binding var text: String
     let prompt: String
     /// Changes to this value pull focus into the field. Supplied by
@@ -231,218 +229,18 @@ struct MessageListSearchField: View {
     var onEndEditing: (() -> Void)?
     /// Called when Escape is pressed while the field is already empty.
     var onCancel: (() -> Void)?
-    private let configuration = MessageListSearchFieldPolicy.configuration(platform: .macOS)
-
     var body: some View {
-        NativeSearchField(
+        BrevSearchField(
             text: $text,
             prompt: prompt,
+            size: .full,
+            help: String(localized: "Search, like “from Maya last week”", bundle: .module),
             focusRequestID: focusRequestID,
             onBeginEditing: onBeginEditing,
             onEndEditing: onEndEditing,
             onCancel: onCancel
         )
-        .frame(height: configuration.chromeHeight)
-        .controlSize(.large)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-            shape.fill(theme.textPrimary.color.opacity(theme.mode == .dark ? 0.065 : 0.045))
-                .overlay {
-                    shape.strokeBorder(theme.textPrimary.color.opacity(contrast == .increased ? 0.42 : 0.14))
-                }
-        }
         .dynamicTypeSize(MailDenseChromeDynamicType.compactRange)
-    }
-}
-
-/// AppKit's standard bezel stays pill-sized even in a taller frame. Draw only
-/// its contents so the editor, buttons and hit testing share the full bounds.
-private final class MailSearchCell: NSSearchFieldCell {
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        drawInterior(withFrame: cellFrame, in: controlView)
-    }
-
-    override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
-        super.searchButtonRect(forBounds: rect).offsetBy(dx: BrevSpacing.xxs, dy: 0)
-    }
-
-    override func searchTextRect(forBounds rect: NSRect) -> NSRect {
-        super.searchTextRect(forBounds: rect).insetBy(dx: BrevSpacing.xxs, dy: 0)
-    }
-}
-
-private final class MailSearchField: NSSearchField {
-    override static var cellClass: AnyClass? {
-        get { MailSearchCell.self }
-        set {}
-    }
-
-    override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: BrevRadius.md, yRadius: BrevRadius.md).fill()
-    }
-}
-
-private struct NativeSearchField: NSViewRepresentable {
-    private static let font = NSFont.systemFont(ofSize: 15)
-    private static let magnifier = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
-    @Environment(\.brevTheme) private var theme
-    @Binding var text: String
-    let prompt: String
-    let focusRequestID: Int
-    let onBeginEditing: (() -> Void)?
-    let onEndEditing: (() -> Void)?
-    let onCancel: (() -> Void)?
-
-    func makeNSView(context: Context) -> NSSearchField {
-        let searchField = MailSearchField()
-        searchField.delegate = context.coordinator
-        context.coordinator.startMonitoringOutsideClicks(of: searchField)
-        searchField.font = Self.font
-        searchField.drawsBackground = false
-        let hint = String(localized: "Search, like “from Maya last week”", bundle: .module)
-        searchField.toolTip = hint
-        searchField.setAccessibilityHelp(hint)
-        searchField.sendsSearchStringImmediately = true
-        // Debouncing already happens downstream in the search task; AppKit's
-        // own throttle would only add a second, invisible delay.
-        searchField.sendsWholeSearchString = false
-        searchField.focusRingType = .default
-        return searchField
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSearchField, context: Context) -> CGSize? {
-        guard let width = proposal.width, width.isFinite, let height = proposal.height, height.isFinite else { return nil }
-        return CGSize(width: width, height: height)
-    }
-
-    func updateNSView(_ searchField: NSSearchField, context: Context) {
-        if searchField.stringValue != text {
-            searchField.stringValue = text
-        }
-        let cell = searchField.cell as? NSSearchFieldCell
-        cell?.searchButtonCell?.image = Self.magnifier
-        searchField.textColor = NSColor(theme.textPrimary.color)
-        searchField.placeholderAttributedString = NSAttributedString(
-            string: prompt,
-            attributes: [.font: Self.font, .foregroundColor: NSColor(theme.textSecondary.color)]
-        )
-        searchField.setAccessibilityLabel(prompt)
-        context.coordinator.onBeginEditing = onBeginEditing
-        context.coordinator.onEndEditing = onEndEditing
-        context.coordinator.onCancel = onCancel
-        guard focusRequestID != context.coordinator.lastHandledFocusRequestID else { return }
-        context.coordinator.lastHandledFocusRequestID = focusRequestID
-        guard focusRequestID > 0 else { return }
-        // Deferred: the window may still be laying out the column that owns
-        // this field when the menu command fires.
-        DispatchQueue.main.async {
-            searchField.window?.makeFirstResponder(searchField)
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            text: $text,
-            onBeginEditing: onBeginEditing,
-            onEndEditing: onEndEditing,
-            onCancel: onCancel
-        )
-    }
-
-    static func dismantleNSView(_: NSSearchField, coordinator: Coordinator) {
-        coordinator.stopMonitoringOutsideClicks()
-    }
-
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
-        @Binding private var text: String
-        var lastHandledFocusRequestID = 0
-        var onBeginEditing: (() -> Void)?
-        var onEndEditing: (() -> Void)?
-        var onCancel: (() -> Void)?
-        private var outsideClickMonitor: Any?
-
-        init(
-            text: Binding<String>,
-            onBeginEditing: (() -> Void)?,
-            onEndEditing: (() -> Void)?,
-            onCancel: (() -> Void)?
-        ) {
-            _text = text
-            self.onBeginEditing = onBeginEditing
-            self.onEndEditing = onEndEditing
-            self.onCancel = onCancel
-        }
-
-        func controlTextDidBeginEditing(_: Notification) {
-            onBeginEditing?()
-        }
-
-        func controlTextDidEndEditing(_: Notification) {
-            onEndEditing?()
-        }
-
-        func control(
-            _ control: NSControl,
-            textView _: NSTextView,
-            doCommandBy commandSelector: Selector
-        ) -> Bool {
-            guard commandSelector == #selector(NSResponder.cancelOperation(_:)),
-                  let searchField = control as? NSSearchField,
-                  searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return false
-            }
-            searchField.window?.makeFirstResponder(nil)
-            onCancel?()
-            return true
-        }
-
-        /// Clicking a message row does not resign first responder from the
-        /// field — SwiftUI's list rows do not take it — so ending the edit on a
-        /// click elsewhere needs an explicit monitor rather than the delegate
-        /// callback alone.
-        ///
-        /// The hit test runs in screen coordinates so clicks in toolbar windows
-        /// and split columns compare reliably against the field's bounds.
-        func startMonitoringOutsideClicks(of searchField: NSSearchField) {
-            stopMonitoringOutsideClicks()
-            // A mouse-down may be aimed at a message immediately below the
-            // field. Keep that row stationary until AppKit delivers the click.
-            outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.leftMouseUp, .rightMouseUp]
-            ) { [weak self, weak searchField] event in
-                guard let self, let searchField, let window = searchField.window else { return event }
-                let screenPoint = event.window?.convertPoint(toScreen: event.locationInWindow)
-                    ?? NSEvent.mouseLocation
-                let fieldFrame = window.convertToScreen(searchField.convert(searchField.bounds, to: nil))
-                guard !fieldFrame.contains(screenPoint) else { return event }
-                DispatchQueue.main.async { [weak self, weak searchField] in
-                    guard let searchField, let window = searchField.window else { return }
-                    if let editor = searchField.currentEditor(), window.firstResponder === editor {
-                        window.makeFirstResponder(nil)
-                    } else {
-                        self?.onEndEditing?()
-                    }
-                }
-                return event
-            }
-        }
-
-        func stopMonitoringOutsideClicks() {
-            guard let outsideClickMonitor else { return }
-            NSEvent.removeMonitor(outsideClickMonitor)
-            self.outsideClickMonitor = nil
-        }
-
-        deinit {
-            guard let outsideClickMonitor else { return }
-            NSEvent.removeMonitor(outsideClickMonitor)
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            guard let searchField = notification.object as? NSSearchField else { return }
-            text = searchField.stringValue
-        }
     }
 }
 #endif

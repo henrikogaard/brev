@@ -288,9 +288,7 @@ public struct MCPApprovalSheetView: View {
     private var approvalLabel: String {
         switch request.toolName {
         case "archive_messages":
-            return request.messageCount == 1
-                ? String(localized: "Archive 1 message", bundle: .module)
-                : String(localized: "Archive \(request.messageCount) messages", bundle: .module)
+            return MessageCommandPresentation.archiveTitle(count: request.messageCount)
         case "label_messages":
             return request.messageCount == 1
                 ? String(localized: "Move 1 message", bundle: .module)

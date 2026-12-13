@@ -216,6 +216,39 @@ struct MacListSearchBarTests {
         #expect(Self.firstView(of: NSSearchField.self, in: host.view) != nil)
     }
 
+    @Test("Standalone browsers fill the workspace and return to three columns for mail")
+    func browserColumns() async throws {
+        let suiteName = "BrowserColumns-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let navigation = MailNavigationState()
+        let root = BrevMailRootView(testingBackend: MockBackend(), navigation: navigation,
+                                    settingsStore: SettingsPersistenceStore(defaults: defaults), onChangeTheme: { _ in })
+            .brevTheme(.brevMonoDark).defaultAppStorage(defaults)
+        let host = NSHostingController(rootView: root)
+        let window = NSWindow(contentViewController: host)
+        window.setContentSize(NSSize(width: 1200, height: 740))
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 3 }
+        navigation.selectAllAttachmentsSmartView()
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 2 }
+        let field = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        #expect(field.bounds.height == 32)
+        #expect(field.bounds.width > 600)
+        navigation.selectSubscriptionsSmartView()
+        await Self.waitUntil(in: window) { Self.firstView(of: NSSearchField.self, in: host.view) == nil }
+        #expect(Self.sortedMailColumns(in: host.view).count == 2)
+        navigation.selectSnoozedSmartView()
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 3 }
+        #expect(Self.sortedMailColumns(in: host.view).count == 3)
+        _ = try await MailHostedControl.element(in: window, containing: "Snooze a message to keep it here")
+        #expect(MailHostedControl.find(in: host.view, containing: "No message selected") == nil)
+        #expect(MailHostedControl.find(in: host.view, containing: "Choose a conversation from the list") == nil)
+    }
+
     private static func waitUntil(
         in window: NSWindow,
         maxSteps: Int = 80,

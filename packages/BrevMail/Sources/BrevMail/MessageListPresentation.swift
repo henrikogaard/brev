@@ -472,11 +472,13 @@ enum MessageListPresentation {
         case MailboxSmartView.today.id:
             subtitle = String(localized: "Messages received today will appear here.", bundle: .module)
         case MailboxSmartView.snoozed.id:
-            subtitle = String(localized: "Snoozed messages will appear here.", bundle: .module)
+            subtitle = String(localized: "Snooze a message to keep it here until the time you choose.", bundle: .module)
         case MailboxSmartView.done.id:
-            subtitle = String(localized: "Messages marked done will appear here.", bundle: .module)
+            subtitle = String(localized: "Mark a message as done to find it here.", bundle: .module)
         case MailboxSmartView.vip.id:
-            subtitle = String(localized: "Messages from your VIP senders will appear here.", bundle: .module)
+            subtitle = String(localized: "Add a sender to VIP to see their messages here.", bundle: .module)
+        case MailboxSmartView.waiting.id:
+            subtitle = String(localized: "Set a no-reply reminder when you send a message to track it here.", bundle: .module)
         default:
             subtitle = String(localized: "Messages you receive will appear here.", bundle: .module)
         }

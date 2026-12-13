@@ -25,6 +25,14 @@ import AppKit
 import UIKit
 #endif
 
+#if os(macOS)
+/// Source-specific headers are installed only after selecting a row in a merged list.
+struct SmartViewRowsAvailable: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+#endif
+
 private enum UnifiedInboxInitialLoadResult: Sendable {
     case page(
         section: MailSourceSection,
@@ -706,6 +714,12 @@ struct UnifiedInboxListView: View {
             }
             #endif
         }
+        #if os(macOS)
+        .preference(
+            key: SmartViewRowsAvailable.self,
+            value: (smartView != nil || savedSearchID != nil) && !presentation.visibleItems.isEmpty
+        )
+        #endif
         .onReceive(navigation.unifiedInboxChange) { applyWindowChange($0) }
         .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
             applyLocalReadStateMutation(mutation)
