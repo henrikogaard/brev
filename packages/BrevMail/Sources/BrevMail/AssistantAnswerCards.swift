@@ -194,10 +194,13 @@ enum AssistantAnswerCardsBuilder {
 
         var summaryChips: [String] = []
         if !needsYou.isEmpty {
+            // SwiftPM can copy the catalog without compiling its plural tables.
+            let count = needsYou.count
             summaryChips.append(String(
-                format: String(localized: "%lld need you", bundle: .module, locale: locale),
-                locale: locale,
-                Int64(needsYou.count)
+                localized: "%lld need you",
+                defaultValue: count == 1 ? "\(count) needs you" : "\(count) need you",
+                bundle: .module,
+                locale: locale
             ))
         }
         if !worthALook.isEmpty {
