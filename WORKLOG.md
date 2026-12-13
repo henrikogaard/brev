@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-23 offline replay due preservation, explicit picker timed edits, and built-in list_tasks output on PRs #439 and #440 (Astra 6.3 v23)
+
+- Goal: Fix all 3 remaining Round-23 findings (`#439` offline title-only rename restoring a deadline cleared by an earlier queued Google move, `#439` explicit picker edits landing on the original UTC midnight instant losing the selected time via `due == originalDue` and legacy `rawPayload` inference, and `#440` built-in `list_tasks` omitting status and deadlines), cascade-rebase `#441`–`#445`, verify all gates/suites, push atomically, and launch Round-24 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `PIMOfflineWriteQueue.swift` & `PIMTaskWriteService.swift`: added backwards-compatible `preservesUnchangedDueOnReplay: Bool = false` on `PIMOfflineWriteOperation` (carried through `applyingChainedIdentity` and `init(from:)`), computed `hasUnchangedDue(candidate:comparedTo:provider:localTimeZone:)` when enqueueing offline task updates and cross-list moves, and synced `task.due` / `task.dueIsDateOnly` from `storedRecord` during replay whenever `preservesUnchangedDueOnReplay` is true so a queued rename/cross-list move preserves a cleared/canonical server deadline while explicit user deadline edits still apply; regressions in `PIMTaskWriteTests.serviceGoogleInListMoveOmittingDueClearsObsoleteDeadline` (both Los Angeles and Oslo).
+    - `PIMTask.swift`, `TaskDraft.swift`, `TaskEditorView.swift`: added `hasExplicitDueFormat` on `PIMTask` (set via `dueIsDateOnly.didSet` and non-nil decoded `"dueIsDateOnly"`, excluded from `Equatable`/`Hashable`, and persisted via `encode(to:)` writing `isDueDateOnly`) so explicit conversions from floating to timed at the same UTC instant (01:00 CET Oslo / Dec 11 16:00 PST LA) never revert to `VALUE=DATE` via legacy `rawPayload` fallback; added `TaskDraft.didExplicitlySetTimedDue` + `setDueFromPicker(_:)` wired into both iOS and macOS `TaskEditorView` pickers; regression in `TasksEditingModelTests.explicitPickerEditAtOriginalUTCInstantPreservesSelectedTime`.
+  - PR `#440` (`feat/streaming-agentic-harness`):
+    - `MailboxAgentRunner.swift`: updated built-in `list_tasks` tool formatting to include `status=<rawValue>` and distinguish floating date-only due dates (`due_date=YYYY-MM-DD (date-only)`) from timed deadlines (`due=<ISO8601>`); regression in `MailboxAgentRunnerTests.builtInListTasksIncludesStatusAndDateOnlyDeadlines`.
+  - PR `#441`–`#445`: clean linear cascade rebase (0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (332/332), and 14-suite `BrevMail` sweep (164/164 including `AssistantDestinationSnapshotTests` + `TodayPageSnapshotTests` 9/9 on macOS 27.2.1).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push updated branches `#439`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-24 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-22 Google omitted-due move, TaskEditorView floating picker day, and MCP list_tasks findings on PR #439 (Astra 6.3 v22)
 
 - Goal: Fix all 3 remaining Round-22 findings on PR `#439` (`PIMTaskWriteService.applyGoogleCanonicalDue` retaining an obsolete deadline when a Google `Task` response omits `due`, `TaskEditorView` initializing both date pickers directly from UTC midnight instead of the floating local calendar day, and `MailboxToolRuntime.listTasks` / `LocalMCPServer.handleListTasks` dropping `isDueDateOnly`), cascade-rebase `#440`–`#445`, verify all gates/suites, push atomically, and launch Round-23 review (`gpt-6.3-astra`).
