@@ -196,12 +196,20 @@ public struct AgentMemoryMutationReceipt: Identifiable, Equatable, Sendable {
     public let entry: AgentMemoryEntry
     /// Prior entry overwritten by a deduplicated update, or `nil` when newly inserted.
     public let previousEntry: AgentMemoryEntry?
+    /// Pre-existing active entries evicted by capacity enforcement during this insert, restored on Undo.
+    public let evictedEntries: [AgentMemoryEntry]
 
     /// Creates a memory mutation receipt.
-    public init(id: UUID = UUID(), entry: AgentMemoryEntry, previousEntry: AgentMemoryEntry?) {
+    public init(
+        id: UUID = UUID(),
+        entry: AgentMemoryEntry,
+        previousEntry: AgentMemoryEntry?,
+        evictedEntries: [AgentMemoryEntry] = []
+    ) {
         self.id = id
         self.entry = entry
         self.previousEntry = previousEntry
+        self.evictedEntries = evictedEntries
     }
 }
 
@@ -330,17 +338,33 @@ public actor AgentMemoryStore {
             Self.normalizedComparisonKey($0.fact) == normalizedNew
         }) {
             let previous = state.entries[existingIndex]
+            let wasExpired = previous.isExpired(at: now)
             var updated = previous
             updated.category = category
             updated.updatedAt = now
-            updated.expiresAt = expiresAt ?? updated.expiresAt
-            updated.isPinned = updated.isPinned || isPinned
-            if provenance == .userExplicit {
-                updated.provenance = .userExplicit
+            if wasExpired {
+                // Treat an expired match as a freshly remembered fact rather than preserving its past expiry.
+                updated.fact = cleaned
+                updated.createdAt = now
+                updated.expiresAt = expiresAt
+                updated.isPinned = isPinned
+                updated.provenance = provenance
+            } else {
+                updated.expiresAt = expiresAt ?? updated.expiresAt
+                updated.isPinned = updated.isPinned || isPinned
+                if provenance == .userExplicit {
+                    updated.provenance = .userExplicit
+                }
             }
             state.entries[existingIndex] = updated
+            let evicted = Self.enforceCapacity(&state.entries, now: now)
+                .filter { $0.id != updated.id }
             try persist(state)
-            return AgentMemoryMutationReceipt(entry: updated, previousEntry: previous)
+            return AgentMemoryMutationReceipt(
+                entry: updated,
+                previousEntry: previous,
+                evictedEntries: evicted
+            )
         }
 
         let entry = AgentMemoryEntry(
@@ -353,13 +377,18 @@ public actor AgentMemoryStore {
             isPinned: isPinned
         )
         state.entries.append(entry)
-        Self.enforceCapacity(&state.entries, now: now)
+        let evicted = Self.enforceCapacity(&state.entries, now: now)
+            .filter { $0.id != entry.id }
         try persist(state)
-        return AgentMemoryMutationReceipt(entry: entry, previousEntry: nil)
+        return AgentMemoryMutationReceipt(
+            entry: entry,
+            previousEntry: nil,
+            evictedEntries: evicted
+        )
     }
 
-    /// Reverts a previous `rememberWithReceipt` mutation: restores `previousEntry` for updates or removes an insert,
-    /// rejecting stale Undo attempts when the stored entry has changed since `receipt` was recorded.
+    /// Reverts a previous `rememberWithReceipt` mutation: restores `previousEntry` for updates or removes an insert
+    /// and restores any capacity-evicted entries, rejecting stale Undo attempts when the stored entry changed.
     public func undoRemember(_ receipt: AgentMemoryMutationReceipt) throws {
         var state = try loadState()
         guard let index = state.entries.firstIndex(where: { $0.id == receipt.entry.id }),
@@ -371,6 +400,18 @@ public actor AgentMemoryStore {
             state.entries[index] = previous
         } else {
             state.entries.remove(at: index)
+        }
+        if !receipt.evictedEntries.isEmpty {
+            var existingIDs = Set(state.entries.map(\.id))
+            var existingKeys = Set(state.entries.map { Self.normalizedComparisonKey($0.fact) })
+            for evicted in receipt.evictedEntries {
+                guard state.entries.count < Self.maxEntryCount else { break }
+                let key = Self.normalizedComparisonKey(evicted.fact)
+                guard existingIDs.insert(evicted.id).inserted,
+                      existingKeys.insert(key).inserted
+                else { continue }
+                state.entries.append(evicted)
+            }
         }
         try persist(state)
     }
@@ -628,11 +669,13 @@ public actor AgentMemoryStore {
         return lhs.id.uuidString < rhs.id.uuidString
     }
 
-    private static func enforceCapacity(_ entries: inout [AgentMemoryEntry], now: Date) {
-        guard entries.count > maxEntryCount else { return }
+    @discardableResult
+    private static func enforceCapacity(_ entries: inout [AgentMemoryEntry], now: Date) -> [AgentMemoryEntry] {
+        guard entries.count > maxEntryCount else { return [] }
         entries.removeAll { $0.isExpired(at: now) }
-        guard entries.count > maxEntryCount else { return }
+        guard entries.count > maxEntryCount else { return [] }
         let sorted = entries.sorted(by: sortEntries)
         entries = Array(sorted.prefix(maxEntryCount))
+        return Array(sorted.dropFirst(maxEntryCount))
     }
 }

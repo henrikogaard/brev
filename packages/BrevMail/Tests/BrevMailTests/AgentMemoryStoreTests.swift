@@ -292,4 +292,75 @@ struct AgentMemoryStoreTests {
         let afterManualEdit = try await store.entries(now: t3)
         #expect(afterManualEdit.first?.fact == "Prefer concise Norwegian replies")
     }
+
+    @Test("remembering an expired fact without explicit expiry renews it as active")
+    func rememberingExpiredFactRenewsIt() async throws {
+        let store = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let t0 = Date(timeIntervalSince1970: 1_770_000_000)
+        let expiry = t0.addingTimeInterval(60)
+        let afterExpiry = t0.addingTimeInterval(120)
+
+        _ = try await store.remember(
+            "Traveling to Bergen",
+            category: .activeProjects,
+            expiresAt: expiry,
+            now: t0
+        )
+        #expect(try await store.entries(now: afterExpiry).isEmpty)
+
+        let renewedReceipt = try await store.rememberWithReceipt(
+            "Traveling to Bergen",
+            category: .schedulingPreferences,
+            expiresAt: nil,
+            now: afterExpiry
+        )
+        #expect(renewedReceipt.entry.expiresAt == nil)
+        #expect(renewedReceipt.entry.category == .schedulingPreferences)
+
+        let active = try await store.entries(now: afterExpiry)
+        #expect(active.count == 1)
+        #expect(active.first?.fact == "Traveling to Bergen")
+        #expect(active.first?.expiresAt == nil)
+        let summary = try await store.promptSummary(now: afterExpiry)
+        #expect(summary.contains("Traveling to Bergen"))
+
+        // Undoing the renewal restores the prior expired entry, returning active entries to empty.
+        try await store.undoRemember(renewedReceipt)
+        #expect(try await store.entries(now: afterExpiry).isEmpty)
+    }
+
+    @Test("undoRemember restores capacity-evicted entries when store is at 200-entry limit")
+    func undoRememberRestoresCapacityEvictedEntry() async throws {
+        let store = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let base = Date(timeIntervalSince1970: 1_770_000_000)
+
+        for i in 0 ..< AgentMemoryStore.maxEntryCount {
+            _ = try await store.remember(
+                "Stored preference number \(i)",
+                category: .activeProjects,
+                now: base.addingTimeInterval(Double(i))
+            )
+        }
+        let fullBefore = try await store.entries(now: base.addingTimeInterval(500))
+        #expect(fullBefore.count == AgentMemoryStore.maxEntryCount)
+        #expect(fullBefore.contains(where: { $0.fact == "Stored preference number 0" }))
+
+        let overflowReceipt = try await store.rememberWithReceipt(
+            "Newest overflow preference",
+            category: .activeProjects,
+            now: base.addingTimeInterval(500)
+        )
+        #expect(overflowReceipt.evictedEntries.map(\.fact) == ["Stored preference number 0"])
+
+        let afterInsert = try await store.entries(now: base.addingTimeInterval(501))
+        #expect(afterInsert.count == AgentMemoryStore.maxEntryCount)
+        #expect(afterInsert.contains(where: { $0.fact == "Newest overflow preference" }))
+        #expect(!afterInsert.contains(where: { $0.fact == "Stored preference number 0" }))
+
+        try await store.undoRemember(overflowReceipt)
+        let afterUndo = try await store.entries(now: base.addingTimeInterval(502))
+        #expect(afterUndo.count == AgentMemoryStore.maxEntryCount)
+        #expect(!afterUndo.contains(where: { $0.fact == "Newest overflow preference" }))
+        #expect(afterUndo.contains(where: { $0.fact == "Stored preference number 0" }))
+    }
 }
