@@ -1,5 +1,18 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-34 one-sided search date range bounds guard on PR #438 (Astra 6.3 v34)
+
+- Goal: Fix the sole remaining Round-34 P2 finding on PR `#438` (`MailboxToolRuntime.searchMessages` constructing one-sided `after ... Date.distantFuture` / `Date.distantPast ... before` `ClosedRange<Date>` without guarding `after <= Date.distantFuture` and `before >= Date.distantPast`, which could trap when strict ISO-8601 parsing accepted dates beyond Foundation's finite bounds like `9999-12-31T23:59:59Z` or `0001-01-01T00:00:00+02:00`), cascade-rebase cleanly through `#445`, verify all gates/suites fresh, push atomically, and launch Round-35 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`):
+    - `MailboxToolRuntime.swift`: guarded one-sided `filter.after` with `after <= Date.distantFuture` and one-sided `filter.before` with `before >= Date.distantPast`, throwing `MailboxToolError.invalidArgument` before constructing `ClosedRange<Date>` so MCP `search_messages` catches it via `MailboxToolError`, returns `-32602`, and records one redacted `.denied` audit entry.
+    - `MailboxToolRuntimeTests.swift`: extended `freeSlotsUseRuntimeTimeZoneAndMCPRejectsMalformedISO8601` to verify `parseStrictISO8601Timestamp("9999-12-31T23:59:59Z") > Date.distantFuture` and `parseStrictISO8601Timestamp("0001-01-01T00:00:00+02:00") < Date.distantPast`, assert direct `searchMessages` throws `MailboxToolError`, and assert MCP `search_messages` returns `-32602` with exactly one redacted `.denied` audit entry for out-of-range one-sided `after`/`before` and reversed two-sided ranges.
+  - PR `#439`–`#445`: clean linear cascade rebase via `git rebase --onto` (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh` (0/1653 formatting diffs, `swiftlint --strict`, coverage self-test), `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, fresh `BrevCalendar` (339/339 in 31 suites), fresh `BrevAI` (135/135 in 18 suites), fresh `BrevSettings` AI/Agent suites (41/41 in 6 suites including snapshots), and fresh 17-suite `BrevMail` sweep (197/197 including snapshots on macOS 27.2.1).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified passing in Round-34 reviewer environment).
+- Next: Push all 8 updated branches `#438`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-35 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-33 PIM directory/file read error propagation and complete MCP error audit logging on PR #438 (Astra 6.3 v33)
 
 - Goal: Fix both remaining Round-33 P2 findings on PR `#438` (`JSONPIMEventStore.events(for:)` / `JSONPIMTaskStore.tasks(for:)` silently swallowing non-`ENOENT` directory enumeration errors into `[]` and `LocalMCPServer.swift` returning `-32602`/`-32003` errors without recording `.denied` audit entries on `#438`–`#444`), plus add direct `Asia/Tokyo` free-slot working-hours test coverage, cascade-rebase cleanly through `#445`, verify all gates/suites fresh, push atomically, and launch Round-34 review (`gpt-6.3-astra`).
