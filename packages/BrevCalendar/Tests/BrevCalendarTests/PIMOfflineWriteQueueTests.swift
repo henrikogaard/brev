@@ -1271,6 +1271,7 @@ struct PIMOfflineWriteQueueTests {
                 try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
             }
         )
+        #expect(createCBody["title"] as? String == "Buy oat milk")
         #expect(createCBody["due"] == nil || createCBody["due"] is NSNull)
 
         let deleteBReq = transport.requests[7]
@@ -1282,6 +1283,7 @@ struct PIMOfflineWriteQueueTests {
         let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
         #expect(listCTasks.count == 1)
         #expect(listCTasks[0].providerItemKey == "srv-dest-c")
+        #expect(listCTasks[0].title == "Buy oat milk")
         #expect(listCTasks[0].due == nil)
     }
 
@@ -1378,5 +1380,135 @@ struct PIMOfflineWriteQueueTests {
         let renameICS = try #require(renamePUT.httpBody.flatMap { String(data: $0, encoding: .utf8) })
         #expect(renameICS.contains("UID:\(canonicalBUID)"))
         #expect(!renameICS.contains("UID:\(optimisticUID)"))
+        #expect(renameICS.contains("SUMMARY:Ship final report"))
+
+        let createCPUT = transport.requests[6]
+        #expect(createCPUT.httpMethod == "PUT")
+        let createCICS = try #require(createCPUT.httpBody.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(createCICS.contains("SUMMARY:Ship final report"))
+        #expect(!createCICS.contains("SUMMARY:Ship report\r\n"))
+
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listA.id).isEmpty)
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listB.id).isEmpty)
+        let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(listCTasks.count == 1)
+        #expect(listCTasks[0].title == "Ship final report")
+    }
+
+    @Test(
+        "explicit title edit during offline B->C move beats an earlier deferred rename in B while preserving canonical null due"
+    )
+    func googleOfflineCrossListMoveExplicitRenameBeatsEarlierDeferredRename() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(
+            utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0))
+        )
+
+        let source = PIMSource(
+            id: "gtasks-abc-explicit",
+            kind: .tasks,
+            provider: .google,
+            linkedAccountID: "acct-google",
+            displayName: "Google Tasks",
+            enabledCapabilities: [.read, .write],
+            status: .ready,
+            createdAt: Self.fixedNow,
+            updatedAt: Self.fixedNow
+        )
+        let listA = Self.collection(source: source, key: "list-a")
+        let listB = Self.collection(source: source, key: "list-b")
+        let listC = Self.collection(source: source, key: "list-c")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([listA, listB, listC], for: source.id)
+        let taskStore = InMemoryTaskStore()
+
+        let existing = PIMTask(
+            id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "srv-orig-a"),
+            sourceID: source.id,
+            collectionID: listA.id,
+            providerItemKey: "srv-orig-a",
+            providerVersion: "\"a-1\"",
+            uid: "srv-orig-a",
+            title: "Buy milk",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true
+        )
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        let transport = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)), // A->B queues
+            .response(
+                200,
+                body: #"{"id":"srv-dest-b","etag":"\"b-1\"","title":"Buy milk","status":"needsAction"}"#
+            ),
+            .response(204),
+            .error(URLError(.timedOut)), // Deferred rename in B
+            .error(URLError(.notConnectedToInternet)), // Explicit rename + move B->C queues
+            .response(
+                200,
+                body: #"{"id":"srv-dest-b","etag":"\"b-2\"","title":"Buy oat milk","status":"needsAction"}"#
+            ),
+            .response(
+                200,
+                body: #"{"id":"srv-dest-c","etag":"\"c-1\"","title":"Buy almond milk","status":"needsAction"}"#
+            ),
+            .response(204),
+        ])
+
+        let queue = PIMOfflineWriteQueue(rootURL: root, now: { Self.fixedNow })
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue
+        )
+        let service = PIMTaskWriteService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: InMemoryCredentialStore(),
+            googleWriter: GoogleTaskWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let replayer = PIMOfflineWriteReplayer(
+            queue: queue,
+            coordinator: coordinator,
+            taskWriteService: service
+        )
+
+        var movedB = try await service.move(existing, to: listB, in: listA, source: source)
+        movedB.title = "Buy oat milk"
+        _ = try await service.update(movedB, in: listB, source: source)
+
+        let pass1 = await replayer.replayPendingWrites(for: source.id)
+        #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
+
+        var editedMoveToC = try #require(try await taskStore.tasks(for: source.id, collectionID: listB.id).first)
+        editedMoveToC.title = "Buy almond milk"
+        _ = try await service.move(editedMoveToC, to: listC, in: listB, source: source)
+
+        let pass2 = await replayer.replayPendingWrites(for: source.id)
+        #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+
+        let createCBody = try #require(
+            transport.requests[6].httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+        )
+        #expect(createCBody["title"] as? String == "Buy almond milk")
+        #expect(createCBody["due"] == nil || createCBody["due"] is NSNull)
+        let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(listCTasks.count == 1)
+        #expect(listCTasks[0].title == "Buy almond milk")
+        #expect(listCTasks[0].due == nil)
     }
 }
