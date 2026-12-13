@@ -1,5 +1,9 @@
 # Worklog
 
+## 2026-12-13 — Connected services
+
+Linked the Brev register from the handover draft and explained which optional connections can involve processing outside the EEA. Publish the register before the app and website notices.
+
 ## 2026-12-10 — Operator handover draft
 
 Prepared the controller details for Ogard Labs AS in the policy, design reference and unreleased notes. Coordinate the effective date and publication with the Brev website after registration and handover.
