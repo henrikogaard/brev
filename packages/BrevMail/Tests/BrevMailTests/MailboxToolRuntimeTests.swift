@@ -2290,6 +2290,63 @@ struct MailboxToolRuntimeTests {
         #expect(!reversedEntry.parameterSummary.contains("2026-12-15"))
     }
 
+    @Test("MCP optional read handlers recheck current consent after async reads and fail closed when revoked mid-flight")
+    @MainActor
+    func mcpOptionalReadHandlersRecheckConsentAfterAsyncRead() async throws {
+        var liveSettings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: ["acct-opt-consent"],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: true
+        )
+        let auditStore = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let client = MCPClientContext(processName: "midflight-revoke-client", pid: 86)
+
+        // Calendar & Tasks handlers: revoke `allowCalendarAndTasksRead` while `calendarProvider()` executes.
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { liveSettings },
+            auditStore: auditStore,
+            calendarProvider: {
+                liveSettings.allowCalendarAndTasksRead = false
+                return .empty
+            },
+            memoryStore: memoryStore,
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+
+        let calendarTools: [(String, [String: Any])] = [
+            ("list_calendar_events", ["start": "2026-12-14T08:00:00Z", "end": "2026-12-14T18:00:00Z"]),
+            ("find_scheduling_conflicts", ["start": "2026-12-14T08:00:00Z", "end": "2026-12-14T18:00:00Z"]),
+            ("find_free_slots", ["start": "2026-12-14T08:00:00Z", "end": "2026-12-14T18:00:00Z"]),
+            ("list_tasks", [:]),
+        ]
+        for (toolName, args) in calendarTools {
+            liveSettings.allowCalendarAndTasksRead = true
+            let countBefore = auditStore.entries().count
+            let req: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": "revoke-\(toolName)",
+                "method": "tools/call",
+                "params": ["name": toolName, "arguments": args],
+            ]
+            let data = try #require(
+                try await broker.handleJSONRPCData(
+                    JSONSerialization.data(withJSONObject: req),
+                    client: client
+                )
+            )
+            let response = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect((response["error"] as? [String: Any])?["code"] as? Int == -32001)
+            #expect(auditStore.entries().count == countBefore + 1)
+            let entry = try #require(auditStore.entries().first)
+            #expect(entry.toolName == toolName)
+            #expect(entry.outcome == .blockedDisabled)
+            #expect(entry.parameterSummary == "consent_revoked")
+        }
+    }
+
     @Test("analyzeSchedulingConflicts and MCP find_scheduling_conflicts propagate incomplete recurrence coverage")
     func schedulingConflictsPropagateIncompleteRecurrenceCoverage() async throws {
         var utc = Calendar(identifier: .gregorian)

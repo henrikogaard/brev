@@ -693,6 +693,16 @@ public final class LocalMCPBroker {
 
         do {
             let folders = try await backend.folders()
+            guard settingsProvider().isAccountEnabled(accountID) else {
+                recordAudit(
+                    client: client,
+                    toolName: "list_folders",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let serialized = folders.map { folder -> [String: Any] in
                 [
                     "folder_id": folder.id,
@@ -881,6 +891,16 @@ public final class LocalMCPBroker {
                 accountID: accountID,
                 scope: .externalAgent(settings: settings)
             )
+            guard settingsProvider().isAccountEnabled(accountID) else {
+                recordAudit(
+                    client: client,
+                    toolName: "get_cache_coverage",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let folderPayloads: [[String: Any]] = coverage.folders.map { folder in
                 [
@@ -1059,6 +1079,16 @@ public final class LocalMCPBroker {
                 end: end,
                 scope: .externalAgent(settings: settings)
             )
+            guard settingsProvider().canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "list_calendar_events",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = events.map { Self.serializedCalendarEvent($0, formatter: formatter) }
             recordAudit(
@@ -1128,6 +1158,16 @@ public final class LocalMCPBroker {
                 end: end,
                 scope: .externalAgent(settings: settings)
             )
+            guard settingsProvider().canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "find_scheduling_conflicts",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = report.conflicts.map { conflict in
                 [
@@ -1225,6 +1265,16 @@ public final class LocalMCPBroker {
                 maxSuggestions: maxSuggestions,
                 scope: .externalAgent(settings: settings)
             )
+            guard settingsProvider().canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "find_free_slots",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = report.slots.map { slot in
                 [
@@ -1299,6 +1349,16 @@ public final class LocalMCPBroker {
                 includeCompleted: includeCompleted,
                 scope: .externalAgent(settings: settings)
             )
+            guard settingsProvider().canReadCalendarAndTasks else {
+                recordAudit(
+                    client: client,
+                    toolName: "list_tasks",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let formatter = ISO8601DateFormatter()
             let rows: [[String: Any]] = tasks.map { task in
                 var dict: [String: Any] = [
@@ -1383,6 +1443,16 @@ public final class LocalMCPBroker {
                 category: category,
                 scope: .externalAgent(settings: settings)
             )
+            guard settingsProvider().canReadAgentMemory else {
+                recordAudit(
+                    client: client,
+                    toolName: "read_user_memory",
+                    accountID: "none",
+                    parameterSummary: "consent_revoked",
+                    outcome: .blockedDisabled
+                )
+                return errorResponse(id: id, code: -32001, message: "Agent access was disabled before completion.")
+            }
             let rows: [[String: Any]] = result.entries.map { entry in
                 [
                     "category": entry.category.rawValue,
