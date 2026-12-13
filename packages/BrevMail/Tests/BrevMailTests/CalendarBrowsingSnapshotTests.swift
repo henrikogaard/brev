@@ -55,6 +55,22 @@ struct CalendarBrowsingSnapshotTests {
         )
     }
 
+    @Test("a disconnected calendar offers a clear route to Settings", arguments: ["light", "dark"])
+    func noSources(mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let view = PIMNoSourcesView(kind: .calendar, symbol: "calendar.badge.plus", onOpenSettings: { _ in })
+            .frame(width: 520, height: 340)
+            .brevTheme(theme)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 520, height: 340)),
+            named: "no-sources-\(mode)",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("agenda rows render time, title, and status", arguments: ["light", "dark"])
     func agendaRow(mode: String) {
         // Rows render standalone — List cells never materialize inside a

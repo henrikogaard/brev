@@ -19,16 +19,16 @@ import Testing
 
 @Suite("Folder sidebar chrome presentation")
 struct FolderSidebarChromePresentationTests {
-    @Test("macOS row icons use soft muted tertiary at rest and secondary when selected across light and dark themes")
+    @Test("macOS row icons use secondary at rest and primary when selected across light and dark themes")
     func macOSRowIconColors() {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(
                 FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme)
-                    == theme.textTertiary.color.opacity(0.68)
+                    == theme.textSecondary.color
             )
             #expect(
                 FolderSidebarIconTint.macOSRowColor(isSelected: true, in: theme)
-                    == theme.textSecondary.color
+                    == theme.textPrimary.color
             )
         }
     }
@@ -38,19 +38,19 @@ struct FolderSidebarChromePresentationTests {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(MailAccentHierarchyPolicy.isAchromatic(theme.accent))
             #expect(MailAccentHierarchyPolicy.semanticAccentToken(in: theme) == theme.info)
-            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.textTertiary.color.opacity(0.68))
-            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.textSecondary.color)
+            #expect(FolderSidebarIconTint.iOSRowColor(in: theme) == theme.textSecondary.color)
+            #expect(FolderSidebarIconTint.iOSRowColor(isSelected: true, in: theme) == theme.textPrimary.color)
             #expect(
                 MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme)
-                    == theme.textTertiary.color.opacity(0.62)
+                    == theme.textSecondary.color
             )
             #expect(
                 MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: false, in: theme)
-                    == theme.textTertiary.color.opacity(0.68)
+                    == theme.textSecondary.color
             )
             #expect(
                 MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: true, in: theme)
-                    == theme.textSecondary.color
+                    == theme.textPrimary.color
             )
             #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.selection.color)
             #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.info.color)
@@ -101,21 +101,32 @@ struct FolderSidebarChromePresentationTests {
         #expect(FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: true))
     }
 
-    @Test("macOS sidebar headers, counts, selection pills, and spacing harmonize with iOS/iPadOS")
+    @Test("macOS sidebar uses legible counts, themed selections and desktop spacing")
     func macOSSectionHeaderTitleColors() {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(
                 FolderSidebarSectionHeaderStyle.titleColor(in: theme)
-                    == theme.textTertiary.color.opacity(0.62)
+                    == theme.textSecondary.color
             )
             #expect(
                 FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: false, in: theme)
-                    == theme.textTertiary.color.opacity(0.68)
+                    == theme.textSecondary.color
             )
             #expect(
                 FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: true, in: theme)
-                    == theme.textSecondary.color
+                    == theme.textPrimary.color
             )
+            let opacity = theme.mode == .dark ? 0.31 : 0.22
+            #expect(
+                FolderSidebarSectionHeaderStyle.macOSSelectionFill(isFocused: true, in: theme)
+                    == theme.info.color.opacity(opacity)
+            )
+            #expect(
+                FolderSidebarSectionHeaderStyle.macOSSelectionFill(isFocused: false, in: theme)
+                    == theme.info.color.opacity(opacity * 0.68)
+            )
+        }
+        for theme in [BrevTheme.brevPaper, .brevForest, .brevSlate] {
             #expect(
                 FolderSidebarSectionHeaderStyle.macOSSelectionFill(isFocused: true, in: theme)
                     == theme.selection.color
@@ -126,8 +137,8 @@ struct FolderSidebarChromePresentationTests {
             )
         }
         let macMetrics = FolderSidebarPresentation.layoutMetrics(for: .macOS)
-        #expect(macMetrics.folderRowMinimumHeight == FolderSidebarIOSPresentation.rowMinimumHeight)
-        #expect(macMetrics.sourceHeaderMinimumHeight == FolderSidebarIOSPresentation.sectionHeaderMinimumHeight)
+        #expect(macMetrics.folderRowMinimumHeight == 32)
+        #expect(macMetrics.sourceHeaderMinimumHeight == 26)
         #expect(macMetrics.sectionSpacing == FolderSidebarIOSPresentation.sectionSpacing)
 
         let account = BrevAccount.preview

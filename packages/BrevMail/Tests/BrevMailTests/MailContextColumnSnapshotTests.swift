@@ -214,7 +214,11 @@ struct MailContextColumnSnapshotTests {
                     subject: "Newest",
                     date: Self.date(day: 5),
                     folderName: "Inbox",
-                    sourceID: MailSourceID(accountID: "acct", mailboxID: "primary")
+                    sourceID: MailSourceID(accountID: "acct", mailboxID: "primary"),
+                    header: MessageHeader(
+                        id: "inbox-1", threadID: "newest", folderID: "inbox", from: header.from,
+                        subject: "Newest", snippet: "", date: Self.date(day: 5), hasAttachments: true
+                    )
                 ),
                 SenderContextRecentItem(
                     id: "archive-1",
@@ -236,22 +240,80 @@ struct MailContextColumnSnapshotTests {
                 forward: { _ in }
             ),
             onOpenMessage: { _ in },
-            onShowAllFromSender: { _ in }
+            onShowAllFromSender: { _ in },
+            onOpenCalendar: {},
+            onOpenContacts: {}
         )
-        .frame(width: 320, height: 320)
+        .frame(width: 320, height: 380)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.locale, Locale(identifier: "en_US"))
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 320)
+        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 380)
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 320, height: 320)),
+            as: .image(size: CGSize(width: 320, height: 380)),
             named: "sender-panel-loaded",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
+    }
+
+    @Test("Sender shortcuts fit the narrowest inspector and retain the message source")
+    func senderActionRouting() async throws {
+        let source = MailSourceID(accountID: "work", mailboxID: "primary")
+        let header = MessageHeader(
+            id: "selected", threadID: "conversation", folderID: "inbox",
+            from: Correspondent(name: "Ada Lovelace", email: "ada@example.com"),
+            subject: "Re: Plans", snippet: "See you soon", date: Self.date(day: 2)
+        )
+        var replySource: MailSourceID?
+        var openedCalendar = false
+        var openedContacts = false
+        let panel = SenderContextPanel(
+            state: .empty(header),
+            sourceID: source,
+            composeActions: MailComposePresentationActions(
+                newMessage: {},
+                reply: { message, source in
+                    #expect(message.id == header.id)
+                    replySource = source
+                },
+                replyAll: { _, _ in },
+                forward: { _, _ in },
+                openDraft: { _, _ in }
+            ),
+            onOpenMessage: { _ in },
+            onShowAllFromSender: { _ in },
+            onOpenCalendar: { openedCalendar = true },
+            onOpenContacts: { openedContacts = true }
+        )
+        .frame(width: 240, height: 380)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: panel))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 240, height: 380))
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        let reply = try await MailHostedControl.element(in: window, containing: String(localized: "Reply", bundle: .module))
+        let calendar = try await MailHostedControl.element(in: window, containing: String(localized: "Calendar", bundle: .module))
+        let contacts = try await MailHostedControl.element(in: window, containing: String(localized: "Contacts", bundle: .module))
+        let details = try await MailHostedControl.element(
+            in: window,
+            containing: String(localized: "Sender details", bundle: .module)
+        )
+        #expect(reply.frame.maxX < calendar.frame.minX)
+        #expect(calendar.frame.maxX < contacts.frame.minX)
+        #expect(contacts.frame.maxX < details.frame.minX)
+        #expect(window.contentView?.bounds.width == 240)
+        #expect(reply.frame.minX >= window.frame.minX)
+        #expect(details.frame.maxX <= window.frame.maxX)
+        #expect(reply.press())
+        #expect(calendar.press())
+        #expect(contacts.press())
+        #expect(replySource == source)
+        #expect(openedCalendar && openedContacts)
     }
 
     @Test("Mailbox chat action review renders")

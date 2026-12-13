@@ -289,6 +289,8 @@ public struct ThreadConversationView: View {
         MailDenseChromeDynamicType.compactRange
     }
 
+    private static let columnWidth: CGFloat = 840
+
     // MARK: - Body
 
     public var body: some View {
@@ -298,7 +300,7 @@ public struct ThreadConversationView: View {
                     // Thread subject header
                     if let subject = threadHeaders.last?.subject {
                         Text(subject)
-                            .brevFont(.title, desktopSize: 23)
+                            .brevFont(.title, desktopSize: 26)
                             .foregroundStyle(theme.textPrimary.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, BrevSpacing.md)
@@ -386,7 +388,7 @@ public struct ThreadConversationView: View {
                     }
                 }
                 .padding(.bottom, BrevSpacing.lg)
-                .frame(maxWidth: 840)
+                .frame(maxWidth: Self.columnWidth)
                 // #306 slice 4: the capped column sits centred in a wide reader.
                 .frame(maxWidth: .infinity, alignment: .top)
                 .padding(.leading, readerHingeInsets.leading)
@@ -400,11 +402,15 @@ public struct ThreadConversationView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if let quickReplyFooter {
                         quickReplyFooter
-                            .padding(.leading, readerHingeInsets.leading)
-                            .padding(.trailing, readerHingeInsets.trailing)
-                            .background {
-                                ReaderQuickReplyBottomFade()
-                            }
+                        #if os(macOS)
+                        .frame(maxWidth: Self.columnWidth)
+                        .frame(maxWidth: .infinity)
+                        #endif
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
+                        .background {
+                            ReaderQuickReplyBottomFade()
+                        }
                     } else if let readerFooter {
                         readerFooter
                             .padding(.leading, readerHingeInsets.leading)

@@ -167,8 +167,10 @@ public enum MailMessageCommandStatePolicy {
         } ?? false
 
         return MailMessageCommandState(
-            readToggleTitle: selectedHeader.map(MessageCommandPresentation.readToggleTitle) ?? "Mark as Read",
-            flagToggleTitle: selectedHeader.map(MessageCommandPresentation.flagToggleTitle) ?? "Flag",
+            readToggleTitle: selectedHeader.map(MessageCommandPresentation.readToggleTitle)
+                ?? String(localized: "Mark as Read", bundle: .module),
+            flagToggleTitle: selectedHeader.map(MessageCommandPresentation.flagToggleTitle)
+                ?? String(localized: "Flag", bundle: .module),
             canReply: hasSelection && composePresentationAvailable,
             canReplyAll: hasSelection && composePresentationAvailable,
             canForward: hasSelection && composePresentationAvailable,

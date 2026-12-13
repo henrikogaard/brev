@@ -203,6 +203,10 @@ struct FolderSidebarPresentationTests {
         #expect(compact.folderRowVerticalPadding == MailboxListDensity.compact.sidebarRowVerticalPadding)
         #expect(spacious.folderRowVerticalPadding == MailboxListDensity.spacious.sidebarRowVerticalPadding)
         #expect(compact.folderRowMinimumHeight < spacious.folderRowMinimumHeight)
+        let standard = FolderSidebarPresentation.layoutMetrics(for: .macOS, density: .comfortable)
+        #expect(standard.folderRowMinimumHeight == 32)
+        #expect(standard.sourceHeaderMinimumHeight >= 26)
+        #expect(standard.folderRowMinimumHeight < spacious.folderRowMinimumHeight)
     }
 
     @Test("touch sidebar density preserves minimum control targets")

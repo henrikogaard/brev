@@ -28,10 +28,10 @@ import Testing
 struct MessageListRefreshSnapshotTests {
     @Test("header subtitle joins the account and the unread count")
     func subtitle() {
-        #expect(MailListTitle.subtitle(context: "Personal", unreadCount: 67) == "Personal · 67 unread")
-        #expect(MailListTitle.subtitle(context: nil, unreadCount: 3) == "3 unread")
-        #expect(MailListTitle.subtitle(context: "Personal", unreadCount: 0) == "Personal")
-        #expect(MailListTitle.subtitle(context: "", unreadCount: nil) == nil)
+        #expect(MailRootMessageListTitlePolicy.subtitle(context: "Personal", unreadCount: 67) == "Personal · 67 unread")
+        #expect(MailRootMessageListTitlePolicy.subtitle(context: nil, unreadCount: 3) == "3 unread")
+        #expect(MailRootMessageListTitlePolicy.subtitle(context: "Personal", unreadCount: 0) == "Personal")
+        #expect(MailRootMessageListTitlePolicy.subtitle(context: "", unreadCount: nil) == nil)
     }
 
     @Test("list header, tabs and rows across light and dark themes", arguments: [

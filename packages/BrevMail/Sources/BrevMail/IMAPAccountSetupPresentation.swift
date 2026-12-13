@@ -347,7 +347,7 @@ enum IMAPAccountSetupPresentation {
         return discovery.requiresManualReview ? .editable : .summaryOnly
     }
 
-    static func authenticationWarning(_ state: State) -> String? {
+    static func authenticationWarning(_ state: State, oauthAvailable: Bool = true) -> String? {
         let candidates: [(label: String, authentication: MailServerAuthentication)] = [
             (String(localized: "Incoming IMAP", bundle: .module), state.incomingAuthentication),
             (String(localized: "Outgoing SMTP", bundle: .module), state.outgoingAuthentication),
@@ -358,6 +358,12 @@ enum IMAPAccountSetupPresentation {
 
         switch unsupported.authentication {
         case .xoauth2:
+            if !oauthAvailable {
+                return String(
+                    localized: "OAuth2 sign-in is unavailable. Choose Password or App Password only if your provider supports it.",
+                    bundle: .module
+                )
+            }
             return oauthWarning(
                 provider: providerKind(forEmailAddress: state.emailAddress),
                 componentLabel: unsupported.label
@@ -379,6 +385,13 @@ enum IMAPAccountSetupPresentation {
             return String(localized: "Password or app password contains an invalid character.", bundle: .module)
         }
         return nil
+    }
+
+    static func usernamePreview(_ template: String, server: MailServerSettings?, emailAddress: String) -> String? {
+        guard var server else { return nil }
+        server.usernameTemplate = usernameTemplate(template)
+        let username = server.resolvedUsername(for: trimmed(emailAddress))
+        return username.isEmpty ? nil : username
     }
 
     static func usernameTemplateWarning(_ state: State) -> String? {

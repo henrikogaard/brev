@@ -127,7 +127,7 @@ struct RecipientChipField<Accessory: View>: View {
                 }
                 TextField("", text: $inputText, prompt: recipientPrompt)
                     .textFieldStyle(.plain)
-                    .brevFont(.body)
+                    .brevFont(.body, desktopSize: 14)
                     .foregroundStyle(theme.textPrimary.color)
                     .modifier(RecipientFocusModifier(own: $ownFocus, external: focusedField, field: field))
                     .accessibilityLabel(label)
@@ -254,7 +254,7 @@ struct RecipientChipField<Accessory: View>: View {
         #else
         HStack(spacing: BrevSpacing.xxs) {
             Text(address)
-                .brevFont(.footnote)
+                .brevFont(.footnote, desktopSize: 13)
                 .foregroundStyle(isValid ? theme.textPrimary.color : theme.danger.color)
                 .lineLimit(1)
                 .truncationMode(.middle)

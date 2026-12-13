@@ -155,15 +155,14 @@ struct SectionScaffold<Content: View>: View {
     }
 }
 
-/// The name at the top of a Settings pane on macOS, in the size the mail
-/// window uses for the open mailbox (#405). Group titles stay a step below.
+/// The page heading shared by standalone and tabbed Mac settings panes.
 struct SettingsPaneTitle: View {
     @Environment(\.brevTheme) private var theme
     let title: String
 
     var body: some View {
         Text(title)
-            .brevFont(.title, desktopSize: 22)
+            .brevFont(.title, desktopSize: 28)
             .fontWeight(.bold)
             .foregroundStyle(theme.textPrimary.color)
             .accessibilityAddTraits(.isHeader)

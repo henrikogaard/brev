@@ -78,8 +78,12 @@ struct MailCommandPaletteTests {
         }
         let home = source("home"), work = source("work")
         var routed: MailSourceID?
-        let rows = MailPaletteEntry.mailDestinations(in: [home, work]) { source, _ in routed = source }
-        let match = try #require(rows.first { $0.title == "Inbox" && $0.matches("work inbox") })
+        let aliases = FolderAliasPreferencesPolicy.settingAlias("Projects", folderID: "inbox", sourceID: work.id, in: .defaults)
+        let rows = MailPaletteEntry.mailDestinations(in: [home, work], aliases: aliases) { source, _ in routed = source }
+        let match = try #require(rows.first { $0.title == "Projects" && $0.matches("work inbox") })
+        #expect(match.matches("work projects"))
+        let inboxTitle = FolderAliasPreferencesPolicy.standardDisplayName(for: .inbox)
+        #expect(rows.contains { $0.title == inboxTitle && $0.matches("home inbox") })
         match.run()
         #expect(routed == work.id)
         let account = try #require(rows.first { $0.title == "Home" })
@@ -228,6 +232,23 @@ struct MailCommandPaletteTests {
         #expect(sections.map(\.category) == [.mailActions, .jumpTo, .appAndWindow])
     }
 
+    @Test("Norwegian mail commands keep their keyboard palette ranking")
+    func localizedCommandRank() {
+        for (title, translation) in [
+            ("Import Mail…", "Importer e-post …"),
+            ("Export Mail…", "Eksporter e-post …"),
+            ("Search Mail", "Søk i e-post"),
+            ("Reply All", "Svar til alle"),
+            ("Message Viewer", "Meldings\u{AD}visning"),
+        ] {
+            let isViewer = title == "Message Viewer"
+            let english = MailPaletteEntry(title, detail: isViewer ? "Window" : "File") {}
+            let norwegian = MailPaletteEntry(translation, detail: isViewer ? "Vindu" : "Fil") {}
+            #expect(norwegian.category == english.category)
+            #expect(norwegian.emptyQueryPriority == english.emptyQueryPriority)
+        }
+    }
+
     @Test("new palette copy has Norwegian translations")
     func copy() throws {
         let strings = try LocalizationCatalogTestSupport.loadCatalogStrings()
@@ -245,7 +266,8 @@ struct MailCommandPaletteTests {
         ] {
             let entry = try #require(strings[key] as? [String: Any])
             let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]
-            #expect((nb?["stringUnit"] as? [String: Any])?["value"] as? String != nil)
+            let value = (nb?["stringUnit"] as? [String: Any])?["value"] as? String
+            #expect(value?.isEmpty == false)
         }
     }
 }

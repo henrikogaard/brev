@@ -10,6 +10,10 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 import BrevBackend
 @testable import BrevMail
 import Foundation
@@ -17,6 +21,64 @@ import Testing
 
 @Suite("ThreadMessageBodyPresentation")
 struct ThreadMessageBodyPresentationTests {
+    #if os(macOS)
+    private actor BodyRequests {
+        private(set) var calls: [SourceMessageID] = []
+
+        func load(_ messageID: String, sourceID: MailSourceID) throws -> MessageBody {
+            calls.append(SourceMessageID(sourceID: sourceID, messageID: messageID))
+            if calls.count == 1 { throw URLError(.timedOut) }
+            return MessageBody(messageID: messageID, plainText: "Recovered thread body")
+        }
+    }
+
+    @Test("Retry in an expanded message reloads the same mailbox and message after timeout")
+    @MainActor
+    func retryAfterTimeout() async throws {
+        let header = try #require(MockBackend.previewMessages["inbox"]?.first)
+        let sourceID = MailSourceID(accountID: BrevAccount.preview.id, mailboxID: "second")
+        let requests = BodyRequests()
+        let backend = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: [:]) {
+            try await requests.load($0, sourceID: $1)
+        }
+        var loadedMessageID: MessageHeader.ID?
+        let card = ThreadMessageCard(
+            header: header, isExpanded: true, backend: backend, sourceID: sourceID, showsAvatar: false,
+            onBodyLoaded: { id, _ in loadedMessageID = id },
+            onToggle: { Issue.record("Retry must leave the message expanded") }
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: card.frame(width: 360, height: 360)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+
+        // Mounting and pressing Retry both schedule a SwiftUI task. Give each
+        // load its own time to run before starting the accessibility lookup.
+        func waitForLoad(until ready: @MainActor () async -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < deadline {
+                if await ready() { return }
+                window.layoutIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(25))
+            }
+        }
+
+        try await waitForLoad { await requests.calls.count > 0 }
+        try #require(await requests.calls.count == 1)
+        let title = try #require(MessageDetailPresentation.bodyLoadErrorStatus("").actionTitle)
+        let retry = try await MailHostedControl.element(in: window, containing: title, role: .button)
+        try #require(retry.press())
+        try await waitForLoad { loadedMessageID != nil }
+        try #require(loadedMessageID == header.id)
+        _ = try await MailHostedControl.element(in: window, containing: "Recovered thread body")
+        let expected = SourceMessageID(sourceID: sourceID, messageID: header.id)
+        let calls = await requests.calls
+        #expect(calls == [expected, expected])
+    }
+    #endif
+
     @Test("HTML import fallback preserves the provided plain-text paragraphs")
     func importFallbackPreservesPlainText() {
         let plain = "Hello team,\n\nThe launch is ready."

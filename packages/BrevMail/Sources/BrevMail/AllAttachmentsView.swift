@@ -78,7 +78,7 @@ struct AllAttachmentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            AttachmentSearchFilterBar(filter: $filter)
+            AttachmentSearchFilterBar(filter: $filter, focusRequestID: navigation.searchFocusRequestID)
             if !hasResults || (!isLoaded && rows.isEmpty) {
                 ProgressView(String(localized: "Loading attachments…", bundle: .module))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,8 +96,10 @@ struct AllAttachmentsView: View {
                     AttachmentSearchRowView(row: row)
                         .contentShape(Rectangle())
                         .onTapGesture { onOpen(row.route) }
+                        .messageListThemedRowBackground()
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .background(theme.bgPrimary.color)
@@ -163,6 +165,8 @@ struct AllAttachmentsView: View {
 struct AttachmentSearchFilterBar: View {
     @Environment(\.brevTheme) private var theme
     @Binding var filter: AttachmentSearchFilter
+    let focusRequestID: Int
+    @FocusState private var isQueryFocused: Bool
 
     var body: some View {
         HStack(spacing: BrevSpacing.sm) {
@@ -173,6 +177,14 @@ struct AttachmentSearchFilterBar: View {
                     .textFieldStyle(.plain)
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
+                    .focused($isQueryFocused)
+                    .onChange(of: focusRequestID) { isQueryFocused = true }
+                #if os(iOS)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .frame(minHeight: 36)
+                #endif
             }
             .padding(.horizontal, BrevSpacing.sm)
             .padding(.vertical, BrevSpacing.xs)
