@@ -33,6 +33,7 @@ struct AIWriterSection: View {
     private let localModelDownloadManager: LocalModelDownloadManager
     private let isLocalModelPlatformSupported: Bool
     private let isLocalInferenceRuntimeInstalled: Bool
+    private let agentMemoryController: AgentMemorySettingsController?
     private let onProviderConfigurationChanged: () async -> Void
 
     init(
@@ -43,6 +44,7 @@ struct AIWriterSection: View {
         localModelDownloadManager: LocalModelDownloadManager = .shared,
         isLocalModelPlatformSupported: Bool = DefaultLocalModelInferenceRuntime.isPlatformSupported,
         isLocalInferenceRuntimeInstalled: Bool = LocalDownloadedModelAIBackend.isInferenceRuntimeInstalled,
+        agentMemoryController: AgentMemorySettingsController? = nil,
         onProviderConfigurationChanged: @escaping () async -> Void = {}
     ) {
         self.settingsStore = settingsStore
@@ -52,6 +54,7 @@ struct AIWriterSection: View {
         self.localModelDownloadManager = localModelDownloadManager
         self.isLocalModelPlatformSupported = isLocalModelPlatformSupported
         self.isLocalInferenceRuntimeInstalled = isLocalInferenceRuntimeInstalled
+        self.agentMemoryController = agentMemoryController
         self.onProviderConfigurationChanged = onProviderConfigurationChanged
         _settings = State(initialValue: settingsStore.aiWriterSettings())
         _providerSummary = State(
@@ -147,6 +150,10 @@ struct AIWriterSection: View {
                         installedModelsRevision += 1
                     }
                 )
+
+                if let agentMemoryController {
+                    AgentMemorySettingsGroup(controller: agentMemoryController)
+                }
 
                 #if os(macOS)
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {

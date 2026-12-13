@@ -36,7 +36,7 @@ public actor AnthropicMessagesBackend: AIBackend {
         apiKey: String,
         modelID: String = "claude-sonnet-4-5",
         profileID: String? = nil,
-        urlSession: URLSession = .shared
+        urlSession: URLSession = AIProviderModelDiscovery.sharedInferenceSession
     ) {
         let profilePart = profileID.map { "#\($0)" } ?? ""
         identifier = "anthropic-\(baseURL.absoluteString)#\(modelID)\(profilePart)"
@@ -185,6 +185,9 @@ public actor AnthropicMessagesBackend: AIBackend {
             payload["tools"] = tools
         }
 
+        guard AIProviderConfiguration.isAllowedEndpointURL(baseURL) else {
+            throw AIBackendError.unavailable("Remote AI endpoints require HTTPS; plaintext HTTP is only allowed for localhost.")
+        }
         httpRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         do {

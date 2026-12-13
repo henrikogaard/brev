@@ -73,6 +73,7 @@ public struct SettingsView: View {
     private let linkedSourcesProvider: @MainActor (BrevAccount.ID) async -> [PIMSource]
     private let onSignInRestoredAccount: (AccountBackupEntry) -> Void
     private let onAIProviderConfigurationChanged: () async -> Void
+    private let agentMemoryController: AgentMemorySettingsController?
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
     private let backgroundIndexingModel: BackgroundIndexingStatusModel?
     private let onClose: (() -> Void)?
@@ -112,6 +113,7 @@ public struct SettingsView: View {
         linkedSourcesProvider: @MainActor @escaping (BrevAccount.ID) async -> [PIMSource] = { _ in [] },
         onSignInRestoredAccount: @escaping (AccountBackupEntry) -> Void = { _ in },
         onAIProviderConfigurationChanged: @escaping () async -> Void = {},
+        agentMemoryController: AgentMemorySettingsController? = nil,
         onSignInCodeConsentChanged: @escaping (BrevAccount.ID) -> Void = { _ in },
         backgroundIndexingModel: BackgroundIndexingStatusModel? = nil,
         onClose: (() -> Void)? = nil
@@ -171,6 +173,7 @@ public struct SettingsView: View {
         }
         self.linkedSourcesProvider = linkedSourcesProvider
         self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
+        self.agentMemoryController = agentMemoryController
         self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
         self.backgroundIndexingModel = backgroundIndexingModel
         self.onSignInRestoredAccount = onSignInRestoredAccount
@@ -864,6 +867,7 @@ public struct SettingsView: View {
             AIWriterSection(
                 settingsStore: settingsStore,
                 accounts: accounts,
+                agentMemoryController: agentMemoryController,
                 onProviderConfigurationChanged: onAIProviderConfigurationChanged
             )
         case .developer:
