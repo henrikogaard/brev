@@ -161,9 +161,16 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         }
 
         /// Returns a copy of this payload with a chained server-assigned item
-        /// key and/or ETag applied to its target record so queued dependent
-        /// operations stay valid across interrupted replay passes and restarts.
-        func applying(itemKey: String?, version: String?) -> Payload {
+        /// key, ETag, canonical UID, and unchanged task deadline applied to its
+        /// target record so queued dependent operations stay valid across
+        /// interrupted replay passes, cache evictions, and restarts.
+        func applying(
+            itemKey: String?,
+            version: String?,
+            canonicalUID: String? = nil,
+            canonicalTaskDue: PIMOfflineChainedTaskDue? = nil,
+            preservesUnchangedDue: Bool = false
+        ) -> Payload {
             func apply(
                 toKey key: inout String,
                 version currentVersion: inout String?
@@ -177,6 +184,20 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                     }
                 } else if let version {
                     currentVersion = version
+                }
+            }
+
+            func applyTaskCanonical(
+                to task: inout PIMTask,
+                applyDue: Bool
+            ) {
+                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                if let canonicalUID {
+                    task.uid = canonicalUID
+                }
+                if applyDue, let canonicalTaskDue {
+                    task.due = canonicalTaskDue.due
+                    task.dueIsDateOnly = canonicalTaskDue.isDueDateOnly
                 }
             }
 
@@ -211,13 +232,16 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                 apply(toKey: &contact.providerItemKey, version: &contact.providerVersion)
                 return .deleteContact(contact: contact)
             case .updateTask(var task, let collection):
-                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                applyTaskCanonical(to: &task, applyDue: preservesUnchangedDue)
                 return .updateTask(task: task, collection: collection)
             case .deleteTask(var task, let collection):
                 apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                if let canonicalUID {
+                    task.uid = canonicalUID
+                }
                 return .deleteTask(task: task, collection: collection)
             case .moveTask(var task, let parent, let previous, let collection):
-                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                applyTaskCanonical(to: &task, applyDue: true)
                 return .moveTask(
                     task: task,
                     parent: parent,
@@ -225,7 +249,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                     collection: collection
                 )
             case .moveTaskCollection(var task, let to, let from):
-                apply(toKey: &task.providerItemKey, version: &task.providerVersion)
+                applyTaskCanonical(to: &task, applyDue: preservesUnchangedDue)
                 return .moveTaskCollection(task: task, to: to, from: from)
             }
         }
@@ -319,12 +343,20 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
 
     func applyingChainedIdentity(
         itemKey: String?,
-        version: String?
+        version: String?,
+        canonicalUID: String? = nil,
+        canonicalTaskDue: PIMOfflineChainedTaskDue? = nil
     ) -> PIMOfflineWriteOperation {
         PIMOfflineWriteOperation(
             id: id,
             sourceID: sourceID,
-            payload: payload.applying(itemKey: itemKey, version: version),
+            payload: payload.applying(
+                itemKey: itemKey,
+                version: version,
+                canonicalUID: canonicalUID,
+                canonicalTaskDue: canonicalTaskDue,
+                preservesUnchangedDue: preservesUnchangedDueOnReplay
+            ),
             localItemID: localItemID,
             originLocalItemID: originLocalItemID,
             itemTitle: itemTitle,
@@ -387,8 +419,24 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
     }
 }
 
+/// Canonical server-returned deadline state for a task propagated to dependent
+/// queued operations that did not modify the task's deadline.
+public struct PIMOfflineChainedTaskDue: Sendable, Equatable {
+    /// Canonical server deadline, or `nil` when the server omitted or cleared it.
+    public let due: Date?
+    /// Whether `due` represents a floating calendar date rather than a timed instant.
+    public let isDueDateOnly: Bool
+
+    /// Creates a chained task-deadline snapshot.
+    public init(due: Date?, isDueDateOnly: Bool) {
+        self.due = due
+        self.isDueDateOnly = isDueDateOnly
+    }
+}
+
 /// Context passed into an operation replay executor carrying re-resolved server
-/// identities and ETags produced by earlier FIFO operations in the same pass.
+/// identities, ETags, and canonical task state produced by earlier FIFO operations
+/// in the same pass.
 public struct PIMOfflineWriteReplayContext: Sendable, Equatable {
     /// Server-assigned `providerItemKey` produced when an earlier queued create
     /// for the same `localItemID` succeeded during this replay pass.
@@ -396,6 +444,12 @@ public struct PIMOfflineWriteReplayContext: Sendable, Equatable {
     /// Latest server-returned `providerVersion` (ETag) produced by an earlier
     /// queued write on the same item during this replay pass.
     public let updatedVersion: String?
+    /// Latest server-assigned canonical UID produced by an earlier queued write
+    /// on the same item during this replay pass.
+    public let canonicalUID: String?
+    /// Latest canonical server deadline produced by an earlier queued task write
+    /// on the same item during this replay pass.
+    public let canonicalTaskDue: PIMOfflineChainedTaskDue?
     /// Whether the user explicitly retried a conflict and asked to re-resolve
     /// the latest synced ETag from the local cache.
     public let resolveLatestPrecondition: Bool
@@ -403,10 +457,14 @@ public struct PIMOfflineWriteReplayContext: Sendable, Equatable {
     public init(
         rekeyedItemKey: String? = nil,
         updatedVersion: String? = nil,
+        canonicalUID: String? = nil,
+        canonicalTaskDue: PIMOfflineChainedTaskDue? = nil,
         resolveLatestPrecondition: Bool = false
     ) {
         self.rekeyedItemKey = rekeyedItemKey
         self.updatedVersion = updatedVersion
+        self.canonicalUID = canonicalUID
+        self.canonicalTaskDue = canonicalTaskDue
         self.resolveLatestPrecondition = resolveLatestPrecondition
     }
 }
@@ -414,8 +472,13 @@ public struct PIMOfflineWriteReplayContext: Sendable, Equatable {
 /// Result of attempting to replay a single queued operation.
 public enum PIMOfflineWriteReplayOutcome: Sendable, Equatable {
     /// Committed remotely; removes the op from the queue and propagates any
-    /// new provider key/ETag to dependent FIFO operations.
-    case succeeded(rekeyedItemKey: String? = nil, updatedVersion: String? = nil)
+    /// new provider key, ETag, canonical UID, and task deadline to dependent FIFO operations.
+    case succeeded(
+        rekeyedItemKey: String? = nil,
+        updatedVersion: String? = nil,
+        canonicalUID: String? = nil,
+        canonicalTaskDue: PIMOfflineChainedTaskDue? = nil
+    )
     /// Still offline or transient transport error; keeps the op queued and
     /// stops FIFO replay for this source until next reconnect.
     case deferred(errorMessage: String)
@@ -709,9 +772,16 @@ public actor PIMOfflineWriteQueue {
             return PIMOfflineWriteReplaySummary()
         }
 
+        struct ChainedState {
+            var itemKey: String?
+            var version: String?
+            var canonicalUID: String?
+            var canonicalTaskDue: PIMOfflineChainedTaskDue?
+        }
+
         var summary = PIMOfflineWriteReplaySummary()
-        var rekeyedByLocalID: [String: (itemKey: String, version: String?)] = [:]
-        var versionByItemKey: [String: String] = [:]
+        var chainedByLocalID: [String: ChainedState] = [:]
+        var chainedByItemKey: [String: ChainedState] = [:]
         var conflictedLocalIDs: Set<String> = []
         var mutated = false
 
@@ -748,13 +818,14 @@ public actor PIMOfflineWriteQueue {
                 continue
             }
 
-            let rekeyed = op.originLocalItemID.flatMap { rekeyedByLocalID[$0] }
-                ?? rekeyedByLocalID[op.localItemID]
-            let chainedVersion = rekeyed?.version
-                ?? op.payload.targetProviderItemKey.flatMap { versionByItemKey[$0] }
+            let byLocal = op.originLocalItemID.flatMap { chainedByLocalID[$0] }
+                ?? chainedByLocalID[op.localItemID]
+            let byKey = op.payload.targetProviderItemKey.flatMap { chainedByItemKey[$0] }
             let context = PIMOfflineWriteReplayContext(
-                rekeyedItemKey: rekeyed?.itemKey,
-                updatedVersion: chainedVersion,
+                rekeyedItemKey: byLocal?.itemKey,
+                updatedVersion: byLocal?.version ?? byKey?.version,
+                canonicalUID: byLocal?.canonicalUID ?? byKey?.canonicalUID,
+                canonicalTaskDue: byLocal?.canonicalTaskDue ?? byKey?.canonicalTaskDue,
                 resolveLatestPrecondition: op.resolveLatestPrecondition
             )
 
@@ -766,30 +837,33 @@ public actor PIMOfflineWriteQueue {
             }
 
             switch outcome {
-            case .succeeded(let newKey, let newVersion):
-                // Persist resolved server identities and ETags into remaining
-                // dependent operations atomically alongside removing `op`, so
-                // an interrupted replay pass or app restart never reverts to
-                // temporary `offline-pending-` keys or stale ETags.
+            case .succeeded(let newKey, let newVersion, let canonicalUID, let canonicalTaskDue):
+                // Persist resolved server identities, ETags, canonical UIDs, and
+                // unchanged task deadlines into remaining dependent operations
+                // atomically alongside removing `op`, so an interrupted replay
+                // pass, cache eviction, or app restart never reverts to stale state.
                 try? completePendingAndPropagateWithoutBroadcast(
                     completed: op,
                     newKey: newKey,
-                    newVersion: newVersion
+                    newVersion: newVersion,
+                    canonicalUID: canonicalUID,
+                    canonicalTaskDue: canonicalTaskDue
                 )
-                if let newKey {
-                    rekeyedByLocalID[op.localItemID] = (newKey, newVersion)
-                    if let newVersion {
-                        versionByItemKey[newKey] = newVersion
-                    }
-                } else if let newVersion {
-                    if let existingRekeyed = rekeyedByLocalID[op.localItemID] {
-                        rekeyedByLocalID[op.localItemID] = (
-                            existingRekeyed.itemKey,
-                            newVersion
-                        )
-                        versionByItemKey[existingRekeyed.itemKey] = newVersion
-                    } else if let targetKey = op.payload.targetProviderItemKey {
-                        versionByItemKey[targetKey] = newVersion
+                let existingLocal = chainedByLocalID[op.localItemID]
+                let resolvedKey = newKey ?? existingLocal?.itemKey
+                let resolvedVersion = newVersion ?? existingLocal?.version
+                let resolvedUID = canonicalUID ?? existingLocal?.canonicalUID
+                let resolvedDue = canonicalTaskDue ?? existingLocal?.canonicalTaskDue
+                if resolvedKey != nil || resolvedVersion != nil || resolvedUID != nil || resolvedDue != nil {
+                    let state = ChainedState(
+                        itemKey: resolvedKey,
+                        version: resolvedVersion,
+                        canonicalUID: resolvedUID,
+                        canonicalTaskDue: resolvedDue
+                    )
+                    chainedByLocalID[op.localItemID] = state
+                    if let keyForMap = resolvedKey ?? op.payload.targetProviderItemKey {
+                        chainedByItemKey[keyForMap] = state
                     }
                 }
                 summary.succeededCount += 1
@@ -858,11 +932,13 @@ public actor PIMOfflineWriteQueue {
     private func completePendingAndPropagateWithoutBroadcast(
         completed: PIMOfflineWriteOperation,
         newKey: String?,
-        newVersion: String?
+        newVersion: String?,
+        canonicalUID: String?,
+        canonicalTaskDue: PIMOfflineChainedTaskDue?
     ) throws {
         var list = try loadPending(for: completed.sourceID)
         list.removeAll { $0.id == completed.id }
-        if newKey != nil || newVersion != nil {
+        if newKey != nil || newVersion != nil || canonicalUID != nil || canonicalTaskDue != nil {
             let previousKey = completed.payload.targetProviderItemKey
             let effectiveKey = newKey ?? previousKey
             let isCrossItemMove = completed.payload.isCrossItemMove
@@ -886,7 +962,9 @@ public actor PIMOfflineWriteQueue {
                 if matchesLocalID || matchesOriginID || matchesProviderKey {
                     list[index] = candidate.applyingChainedIdentity(
                         itemKey: newKey,
-                        version: newVersion
+                        version: newVersion,
+                        canonicalUID: canonicalUID,
+                        canonicalTaskDue: canonicalTaskDue
                     )
                 }
             }

@@ -1020,7 +1020,12 @@ public actor PIMTaskWriteService {
                 )
                 return .succeeded(
                     rekeyedItemKey: created.providerItemKey,
-                    updatedVersion: created.providerVersion
+                    updatedVersion: created.providerVersion,
+                    canonicalUID: created.uid,
+                    canonicalTaskDue: PIMOfflineChainedTaskDue(
+                        due: created.due,
+                        isDueDateOnly: created.isDueDateOnly
+                    )
                 )
 
             case .updateTask(var task, let collection):
@@ -1039,6 +1044,14 @@ public actor PIMTaskWriteService {
                     task.providerVersion = stored.providerVersion
                     staleID = stored.id
                 }
+                if let canonicalUID = context.canonicalUID {
+                    task.uid = canonicalUID
+                }
+                if operation.preservesUnchangedDueOnReplay,
+                   let canonicalTaskDue = context.canonicalTaskDue {
+                    task.due = canonicalTaskDue.due
+                    task.dueIsDateOnly = canonicalTaskDue.isDueDateOnly
+                }
                 if let latestStored = try await storedRecord(matching: task, in: collection) {
                     if let latestUID = latestStored.uid {
                         task.uid = latestUID
@@ -1056,7 +1069,12 @@ public actor PIMTaskWriteService {
                 )
                 return .succeeded(
                     rekeyedItemKey: saved.providerItemKey,
-                    updatedVersion: saved.providerVersion
+                    updatedVersion: saved.providerVersion,
+                    canonicalUID: saved.uid,
+                    canonicalTaskDue: PIMOfflineChainedTaskDue(
+                        due: saved.due,
+                        isDueDateOnly: saved.isDueDateOnly
+                    )
                 )
 
             case .moveTask(var task, let parent, let previous, let collection):
@@ -1075,9 +1093,19 @@ public actor PIMTaskWriteService {
                     task.providerVersion = stored.providerVersion
                     staleID = stored.id
                 }
-                if let latestStored = try await storedRecord(matching: task, in: collection),
-                   let latestUID = latestStored.uid {
-                    task.uid = latestUID
+                if let canonicalUID = context.canonicalUID {
+                    task.uid = canonicalUID
+                }
+                if let canonicalTaskDue = context.canonicalTaskDue {
+                    task.due = canonicalTaskDue.due
+                    task.dueIsDateOnly = canonicalTaskDue.isDueDateOnly
+                }
+                if let latestStored = try await storedRecord(matching: task, in: collection) {
+                    if let latestUID = latestStored.uid {
+                        task.uid = latestUID
+                    }
+                    task.due = latestStored.due
+                    task.dueIsDateOnly = latestStored.isDueDateOnly
                 }
                 let saved = try await performMove(
                     task,
@@ -1089,7 +1117,12 @@ public actor PIMTaskWriteService {
                 )
                 return .succeeded(
                     rekeyedItemKey: saved.providerItemKey,
-                    updatedVersion: saved.providerVersion
+                    updatedVersion: saved.providerVersion,
+                    canonicalUID: saved.uid,
+                    canonicalTaskDue: PIMOfflineChainedTaskDue(
+                        due: saved.due,
+                        isDueDateOnly: saved.isDueDateOnly
+                    )
                 )
 
             case .moveTaskCollection(var task, let target, let origin):
@@ -1110,6 +1143,14 @@ public actor PIMTaskWriteService {
                     task.providerVersion = stored.providerVersion
                     extraOriginIDs.append(stored.id)
                 }
+                if let canonicalUID = context.canonicalUID {
+                    task.uid = canonicalUID
+                }
+                if operation.preservesUnchangedDueOnReplay,
+                   let canonicalTaskDue = context.canonicalTaskDue {
+                    task.due = canonicalTaskDue.due
+                    task.dueIsDateOnly = canonicalTaskDue.isDueDateOnly
+                }
                 if operation.preservesUnchangedDueOnReplay,
                    let latestStored = try await storedRecord(matching: task, in: origin) {
                     task.due = latestStored.due
@@ -1125,7 +1166,12 @@ public actor PIMTaskWriteService {
                 )
                 return .succeeded(
                     rekeyedItemKey: created.providerItemKey,
-                    updatedVersion: created.providerVersion
+                    updatedVersion: created.providerVersion,
+                    canonicalUID: created.uid,
+                    canonicalTaskDue: PIMOfflineChainedTaskDue(
+                        due: created.due,
+                        isDueDateOnly: created.isDueDateOnly
+                    )
                 )
 
             case .deleteTask(var task, let collection):
