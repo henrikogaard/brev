@@ -1235,24 +1235,55 @@ public final class MailboxAgentRunner {
                 let scopedMessages = thread.messages.filter {
                     Self.messageDetailMatchesScope($0, activeContext: activeContext)
                 }
-                if scopedMessages.contains(where: { $0.id == selectedID }) {
+                if let selectedIndex = scopedMessages.firstIndex(where: { $0.id == selectedID }) {
                     let citationSourceID = await resolvedSourceID(
                         for: accountID,
                         activeContext: activeContext,
                         scope: scope
                     )
                     let maxSelectedBytes = 3000
-                    var usedBytes = 0
-                    var blocks: [String] = []
-                    for msg in scopedMessages {
-                        let remaining = maxSelectedBytes - usedBytes
+                    let separatorBytes = 5 // "\n---\n"
+                    let selectedMsg = scopedMessages[selectedIndex]
+                    // Reserve space for the selected message first so an earlier long message in the
+                    // thread can never crowd out the message the user asked about.
+                    let reservedSelectedBudget = scopedMessages.count == 1 ? maxSelectedBytes : 2200
+                    let selectedPrefix = "[\(selectedMsg.id)] From: \(selectedMsg.from) | Subject: \(selectedMsg.subject) | Date: \(Self.isoString(selectedMsg.date))\n"
+                    let selectedBodyBudget = max(0, reservedSelectedBudget - selectedPrefix.utf8.count)
+                    let selectedBlock = selectedPrefix + Self.truncateUTF8Bytes(
+                        selectedMsg.bodyText,
+                        maxBytes: selectedBodyBudget
+                    )
+
+                    var blockByIndex: [Int: String] = [selectedIndex: selectedBlock]
+                    var includedIndices: [Int] = [selectedIndex]
+                    var usedBytes = selectedBlock.utf8.count
+
+                    let neighborIndices = scopedMessages.indices
+                        .filter { $0 != selectedIndex }
+                        .sorted { lhs, rhs in
+                            let lhsDistance = abs(lhs - selectedIndex)
+                            let rhsDistance = abs(rhs - selectedIndex)
+                            return lhsDistance != rhsDistance ? lhsDistance < rhsDistance : lhs < rhs
+                        }
+                    for idx in neighborIndices {
+                        let remaining = maxSelectedBytes - usedBytes - separatorBytes
                         guard remaining > 120 else { break }
+                        let msg = scopedMessages[idx]
                         let headerPrefix = "[\(msg.id)] From: \(msg.from) | Subject: \(msg.subject) | Date: \(Self.isoString(msg.date))\n"
-                        let bodyBudget = max(0, remaining - headerPrefix.utf8.count - (blocks.isEmpty ? 0 : 5))
+                        let bodyBudget = max(0, remaining - headerPrefix.utf8.count)
                         let boundedBody = Self.truncateUTF8Bytes(msg.bodyText, maxBytes: bodyBudget)
                         let block = headerPrefix + boundedBody
+                        blockByIndex[idx] = block
+                        includedIndices.append(idx)
+                        usedBytes += block.utf8.count + separatorBytes
+                    }
+
+                    includedIndices.sort()
+                    var blocks: [String] = []
+                    for idx in includedIndices {
+                        guard let block = blockByIndex[idx] else { continue }
+                        let msg = scopedMessages[idx]
                         blocks.append(block)
-                        usedBytes += block.utf8.count + (blocks.count > 1 ? 5 : 0)
                         let summary = MailboxToolMessageSummary(
                             id: msg.id,
                             threadID: msg.threadID,

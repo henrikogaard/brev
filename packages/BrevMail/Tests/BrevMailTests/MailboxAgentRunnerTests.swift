@@ -2267,6 +2267,152 @@ struct MailboxAgentRunnerTests {
         #expect(outcome.pendingCleanupPlan?.mode == .deletePermanently)
         #expect(outcome.pendingCleanupPlan?.messageIDs == ["m-trash-1"])
     }
+
+    @Test("non-tool backend reserves thread prefetch space for selected message even after a long earlier message")
+    func nonToolBackendReservesPrefetchSpaceForSelectedMessage() async throws {
+        let account = BrevAccount(id: "acct-long-thread", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let firstMessage = MessageHeader(
+            id: "thr-msg-1",
+            threadID: "thr-long",
+            folderID: "INBOX",
+            from: Correspondent(name: "Alice", email: "alice@example.com"),
+            subject: "Quarterly roadmap",
+            snippet: "Very long initial message",
+            date: baseDate,
+            isRead: true
+        )
+        let selectedLaterMessage = MessageHeader(
+            id: "thr-msg-2",
+            threadID: "thr-long",
+            folderID: "INBOX",
+            from: Correspondent(name: "Bob", email: "bob@example.com"),
+            subject: "Re: Quarterly roadmap",
+            snippet: "Final decision inside",
+            date: baseDate.addingTimeInterval(3600),
+            isRead: false
+        )
+        let hugeFirstBody = String(repeating: "Historical context line for roadmap planning. ", count: 120)
+        let selectedBody = "SELECTED_DECISION_TOKEN: Launch date moved to October 19."
+        let backend = CachedBodyTestBackend(
+            account: account,
+            folders: [inbox],
+            messagesByFolder: ["INBOX": [firstMessage, selectedLaterMessage]],
+            bodiesByID: [
+                "thr-msg-1": MessageBody(messageID: "thr-msg-1", html: nil, plainText: hugeFirstBody),
+                "thr-msg-2": MessageBody(messageID: "thr-msg-2", html: nil, plainText: selectedBody),
+            ]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let appleLikeAI = BudgetedStreamingOnlyAIBackend(
+            budget: AIBackendContextBudget(maxSourceMessages: 12, maxTotalContextBytes: 8192),
+            chunks: ["The launch date moved to October 19."]
+        )
+
+        let outcome = try await runner.runTurn(
+            userText: "Summarize this message",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+                selectedMessageID: "thr-msg-2"
+            ),
+            aiBackend: appleLikeAI
+        )
+
+        let sentPrompt = await appleLikeAI.recordedRequests.first?.messages.compactMap { msg -> String? in
+            if case .user(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n") ?? ""
+        #expect(sentPrompt.contains("SELECTED_DECISION_TOKEN: Launch date moved to October 19."))
+        #expect(outcome.citations.contains(where: { $0.id == "thr-msg-2" }))
+    }
+
+    @Test("MailboxChatController preserves deterministic action routing for mark-read and arbitrary-folder moves")
+    @MainActor
+    func chatControllerPreservesDeterministicActionRouteForUnsupportedAgentOperations() async throws {
+        let account = BrevAccount(id: "acct-route", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let receipts = Folder(id: "Receipts", name: "Receipts", role: .custom)
+        let alertHeader = MessageHeader(
+            id: "m-alert-1",
+            threadID: "t-alert-1",
+            folderID: "INBOX",
+            from: Correspondent(name: "Alerts", email: "alerts@example.com"),
+            subject: "Build green",
+            snippet: "All checks passed",
+            date: Date(),
+            isRead: false
+        )
+        let supportHeader = MessageHeader(
+            id: "m-support-1",
+            threadID: "t-support-1",
+            folderID: "INBOX",
+            from: Correspondent(name: "Support", email: "support@example.com"),
+            subject: "Your invoice receipt",
+            snippet: "Attached receipt",
+            date: Date(),
+            isRead: true
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, receipts],
+            messagesByFolder: ["INBOX": [alertHeader, supportHeader], "Receipts": []]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let streamingAI = ScriptedAgentAIBackend(rounds: [[.textDelta("Unexpected LLM response"), .completed(usage: nil)]])
+        let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
+
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: sourceID,
+            aiBackend: streamingAI,
+            actionFolders: [inbox, receipts],
+            focusedFolder: inbox,
+            executeAction: { _ in "Done" },
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            activeContext: MailboxAgentActiveContext(accountID: account.id, sourceID: sourceID),
+            search: { query, _ in
+                if query.from == "alerts@example.com" { return [alertHeader] }
+                if query.from == "support@example.com" { return [supportHeader] }
+                return []
+            }
+        )
+
+        await controller.send(userText: "mark all mails from alerts@example.com as read")
+        try await waitUntilChatNotSending(controller)
+        let markReadPlan = controller.turns.compactMap { turn -> MailboxActionAgentPlan? in
+            if case .actionReview(let plan, _) = turn { return plan }
+            return nil
+        }.last
+        #expect(markReadPlan?.operation == .markRead)
+        #expect(markReadPlan?.matchingMessageIDs == ["m-alert-1"])
+
+        await controller.send(userText: "move all mails from support@example.com to Receipts")
+        try await waitUntilChatNotSending(controller)
+        let movePlan = controller.turns.compactMap { turn -> MailboxActionAgentPlan? in
+            if case .actionReview(let plan, _) = turn { return plan }
+            return nil
+        }.last
+        #expect(movePlan?.operation == .move(to: receipts))
+        #expect(movePlan?.matchingMessageIDs == ["m-support-1"])
+        // Neither deterministic planner action should have fallen through to the streaming LLM backend.
+        #expect(await streamingAI.recordedRequests.isEmpty)
+    }
+
+    @MainActor
+    private func waitUntilChatNotSending(_ controller: MailboxChatController) async throws {
+        let deadline = Date().addingTimeInterval(3)
+        while controller.isSending, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(!controller.isSending)
+    }
 }
 
 private final class CachedBodyTestBackend: MailBackend, CachedMessageBodyProviding, @unchecked Sendable {

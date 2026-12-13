@@ -199,6 +199,12 @@ final class MailboxChatController: ObservableObject {
         turns.append(.user(message))
 
         if starterIntent == nil,
+           shouldPreserveDeterministicActionRoute(for: message) {
+            await sendAction(message: message)
+            return
+        }
+
+        if starterIntent == nil,
            let toolRuntime,
            let aiBackend,
            aiBackend.capabilities.contains(.toolCalling)
@@ -448,6 +454,38 @@ final class MailboxChatController: ObservableObject {
                 text: MailboxActionAgentClarificationPresentation.message(for: clarification),
                 providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
             ))
+        }
+    }
+
+    private func shouldPreserveDeterministicActionRoute(for message: String) -> Bool {
+        // Keep sender-cleanup workflows (trash, spam, archive, permanent delete) on the agentic runner.
+        if MailboxAgentCleanupIntentParser.parse(userText: message, activeContext: activeContext) != nil {
+            return false
+        }
+        let preliminary = MailboxActionAgentPlanner().plan(
+            request: message,
+            headers: [],
+            folders: actionFolders,
+            focusedFolder: focusedFolder,
+            sourceScope: actionSourceScope,
+            supportsAllMailArchive: supportsAllMailArchive
+        )
+        switch preliminary {
+        case .planned(let plan):
+            switch plan.operation {
+            case .markRead, .markUnread, .flag, .unflag:
+                return true
+            case .move(let targetFolder):
+                return targetFolder.role != .trash
+                    && targetFolder.role != .spam
+                    && targetFolder.role != .archive
+            case .delete, .archive:
+                return false
+            }
+        case .clarificationRequired(.ambiguousFolder):
+            return true
+        case .clarificationRequired:
+            return false
         }
     }
 
