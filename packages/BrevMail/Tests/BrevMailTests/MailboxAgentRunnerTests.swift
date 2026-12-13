@@ -2108,6 +2108,229 @@ struct MailboxAgentRunnerTests {
         #expect(plan.messageCount == 2)
         #expect(Set(plan.messageIDs) == ["msg-spam-1", "msg-spam-2"])
     }
+
+    @Test("streaming-only backend prefetches bounded, scope-checked selected thread for selection-relative questions")
+    func streamingOnlyBackendPrefetchesSelectedConversation() async throws {
+        let account = BrevAccount(id: "acct-sel", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let work = Folder(id: "Work", name: "Work", role: .custom)
+        let now = Date()
+
+        // 8 newer unrelated messages so the selected older thread is outside the 6-recent fallback.
+        var inboxHeaders: [MessageHeader] = (1 ... 8).map { i in
+            MessageHeader(
+                id: "recent-\(i)",
+                threadID: "t-recent-\(i)",
+                folderID: "INBOX",
+                from: Correspondent(name: "News \(i)", email: "news\(i)@example.org"),
+                subject: "Recent update \(i)",
+                snippet: "Recent snippet \(i)",
+                date: now.addingTimeInterval(-Double(i * 60)),
+                isRead: true
+            )
+        }
+        let selectedHeader = MessageHeader(
+            id: "old-selected",
+            threadID: "t-selected",
+            folderID: "INBOX",
+            from: Correspondent(name: "Astrid", email: "astrid@nordic.example"),
+            subject: "Q4 Oslo Launch Timeline",
+            snippet: "Short preview only",
+            date: now.addingTimeInterval(-86400 * 30),
+            isRead: true
+        )
+        let selectedReply = MessageHeader(
+            id: "old-selected-2",
+            threadID: "t-selected",
+            folderID: "INBOX",
+            from: Correspondent(name: "Astrid", email: "astrid@nordic.example"),
+            subject: "Re: Q4 Oslo Launch Timeline",
+            snippet: "Security note",
+            date: now.addingTimeInterval(-86400 * 30 + 60),
+            isRead: true
+        )
+        inboxHeaders.append(selectedHeader)
+        inboxHeaders.append(selectedReply)
+        let selectedBody = MessageBody(
+            messageID: "old-selected",
+            html: nil,
+            plainText: "Full thread detail: Ship milestone alpha on November 12."
+        )
+        let selectedReplyBody = MessageBody(
+            messageID: "old-selected-2",
+            html: nil,
+            plainText: "Your verification code is 847291."
+        )
+        let backend = CachedBodyTestBackend(
+            account: account,
+            folders: [inbox, work],
+            messagesByFolder: ["INBOX": inboxHeaders, "Work": []],
+            bodiesByID: ["old-selected": selectedBody, "old-selected-2": selectedReplyBody]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()))
+        let ai = BudgetedStreamingOnlyAIBackend(
+            budget: AIBackendContextBudget(maxSourceMessages: 12, maxTotalContextBytes: 8192),
+            chunks: ["Milestone alpha ships November 12."]
+        )
+
+        let outcome = try await runner.runTurn(
+            userText: "Summarize this thread",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+                selectedMessageID: "old-selected"
+            ),
+            aiBackend: ai
+        )
+        let reqs = await ai.recordedRequests
+        let userContent = reqs.first?.messages.compactMap { msg -> String? in
+            if case .user(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n") ?? ""
+
+        #expect(userContent.contains("Ship milestone alpha on November 12"))
+        #expect(!userContent.contains("847291"))
+        #expect(!userContent.contains("Recent update 1"))
+        #expect(outcome.citations.map(\.id) == ["old-selected", "old-selected-2"])
+
+        // Out-of-scope folder restriction must NOT prefetch the out-of-scope selected message.
+        let scopedAI = BudgetedStreamingOnlyAIBackend(
+            budget: AIBackendContextBudget(maxSourceMessages: 12, maxTotalContextBytes: 8192),
+            chunks: ["Nothing in Work."]
+        )
+        let scopedOutcome = try await runner.runTurn(
+            userText: "Summarize this message",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+                selectedMessageID: "old-selected",
+                restrictedFolderID: "Work"
+            ),
+            aiBackend: scopedAI
+        )
+        let scopedContent = await scopedAI.recordedRequests.first?.messages.compactMap { msg -> String? in
+            if case .user(let text) = msg { return text }
+            return nil
+        }.joined(separator: "\n") ?? ""
+        #expect(!scopedContent.contains("Ship milestone alpha on November 12"))
+        #expect(scopedOutcome.citations.isEmpty)
+    }
+
+    @Test("tool-calling backends advertise delete_permanently and stage typed confirmation for Trash mail")
+    func toolCallingBackendAdvertisesDeletePermanently() async throws {
+        let account = BrevAccount(id: "acct-perm", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "Trash", name: "Trash", role: .trash)
+        let trashMsg = MessageHeader(
+            id: "m-trash-1",
+            threadID: "t-trash-1",
+            folderID: "Trash",
+            from: Correspondent(name: "Spammer", email: "junk@spammer.example"),
+            subject: "Old spam in trash",
+            snippet: "Already trashed",
+            date: Date(),
+            isRead: true
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, trash],
+            messagesByFolder: ["INBOX": [], "Trash": [trashMsg]]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-perm-del",
+                    name: "delete_permanently",
+                    argumentsJSON: #"{"sender_email":"junk@spammer.example"}"#
+                )),
+                .completed(usage: nil),
+            ]
+        ])
+
+        let outcome = try await runner.runTurn(
+            userText: "Permanently delete junk@spammer.example from Trash",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id),
+            aiBackend: ai
+        )
+        let advertisedNames = await ai.recordedRequests.first?.tools.map(\.name) ?? []
+        #expect(advertisedNames.contains("delete_permanently"))
+        #expect(outcome.pendingCleanupPlan?.mode == .deletePermanently)
+        #expect(outcome.pendingCleanupPlan?.messageIDs == ["m-trash-1"])
+    }
+}
+
+private final class CachedBodyTestBackend: MailBackend, CachedMessageBodyProviding, @unchecked Sendable {
+    let account: BrevAccount
+    private let wrapped: MockBackend
+    private let bodiesByID: [String: MessageBody]
+
+    init(
+        account: BrevAccount,
+        folders: [Folder],
+        messagesByFolder: [String: [MessageHeader]],
+        bodiesByID: [String: MessageBody]
+    ) {
+        self.account = account
+        wrapped = MockBackend(account: account, folders: folders, messagesByFolder: messagesByFolder)
+        self.bodiesByID = bodiesByID
+    }
+
+    var capabilities: BackendCapabilities { wrapped.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
+        if serviceType == CachedMessageBodyProviding.self {
+            return self as? Service
+        }
+        return wrapped.extensionService(serviceType)
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func folders() async throws -> [Folder] { try await wrapped.folders() }
+    func refresh(folder: Folder) async throws { try await wrapped.refresh(folder: folder) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await wrapped.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody {
+        if let custom = bodiesByID[messageID] { return custom }
+        return try await wrapped.body(for: messageID)
+    }
+
+    func cachedBody(for messageID: MessageHeader.ID, sourceID _: MailSourceID?) async -> MessageBody? {
+        bodiesByID[messageID]
+    }
+
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws { try await wrapped.setRead(isRead, for: messageIDs) }
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws { try await wrapped.setFlagged(
+        isFlagged,
+        for: messageIDs
+    ) }
+    func move(messageIDs: [String], to folder: Folder) async throws { try await wrapped.move(messageIDs: messageIDs, to: folder) }
+    func delete(messageIDs: [String]) async throws { try await wrapped.delete(messageIDs: messageIDs) }
+    func save(draft: Draft) async throws -> Draft { try await wrapped.save(draft: draft) }
+    func discard(draftID: String) async throws { try await wrapped.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await wrapped.search(query) }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent { try await wrapped
+        .calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await wrapped.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { wrapped.subscribeToChanges() }
 }
 
 private actor BudgetedStreamingOnlyAIBackend: AIBackend {

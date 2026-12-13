@@ -1224,51 +1224,112 @@ public final class MailboxAgentRunner {
     ) async -> String? {
         var sections: [String] = []
         if let accountID = resolveAccountID(explicit: nil, activeContext: activeContext, scope: scope) {
-            var matchedMessages: [MailboxToolMessageSummary] = []
-            if let direct = try? await toolRuntime.searchMessages(
-                accountID: accountID,
-                filter: MailboxToolSearchFilter(
-                    query: query,
-                    exactFromEmail: activeContext.restrictedSenderEmail,
-                    folderID: activeContext.restrictedFolderID,
-                    limit: 6
-                ),
-                scope: scope
-            ), !direct.messages.isEmpty {
-                matchedMessages = direct.messages
-            } else {
-                let keywords = query
-                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { $0.count >= 4 }
-                    .sorted { $0.count > $1.count }
-                for keyword in keywords.prefix(3) {
-                    if let hit = try? await toolRuntime.searchMessages(
-                        accountID: accountID,
-                        filter: MailboxToolSearchFilter(
-                            query: keyword,
-                            exactFromEmail: activeContext.restrictedSenderEmail,
-                            folderID: activeContext.restrictedFolderID,
-                            limit: 6
-                        ),
+            var prefetchedSelectedConversation = false
+            if let selectedID = Self.nonEmptyTrimmed(activeContext.selectedMessageID),
+               Self.isSelectionRelativeQuery(query),
+               let thread = try? await toolRuntime.readThread(
+                   accountID: accountID,
+                   messageID: selectedID,
+                   scope: scope
+               ) {
+                let scopedMessages = thread.messages.filter {
+                    Self.messageDetailMatchesScope($0, activeContext: activeContext)
+                }
+                if scopedMessages.contains(where: { $0.id == selectedID }) {
+                    let citationSourceID = await resolvedSourceID(
+                        for: accountID,
+                        activeContext: activeContext,
                         scope: scope
-                    ), !hit.messages.isEmpty {
-                        matchedMessages = hit.messages
-                        break
+                    )
+                    let maxSelectedBytes = 3000
+                    var usedBytes = 0
+                    var blocks: [String] = []
+                    for msg in scopedMessages {
+                        let remaining = maxSelectedBytes - usedBytes
+                        guard remaining > 120 else { break }
+                        let headerPrefix = "[\(msg.id)] From: \(msg.from) | Subject: \(msg.subject) | Date: \(Self.isoString(msg.date))\n"
+                        let bodyBudget = max(0, remaining - headerPrefix.utf8.count - (blocks.isEmpty ? 0 : 5))
+                        let boundedBody = Self.truncateUTF8Bytes(msg.bodyText, maxBytes: bodyBudget)
+                        let block = headerPrefix + boundedBody
+                        blocks.append(block)
+                        usedBytes += block.utf8.count + (blocks.count > 1 ? 5 : 0)
+                        let summary = MailboxToolMessageSummary(
+                            id: msg.id,
+                            threadID: msg.threadID,
+                            folderID: msg.folderID,
+                            from: msg.from,
+                            fromEmail: msg.fromEmail,
+                            to: msg.to,
+                            subject: msg.subject,
+                            snippet: String(msg.bodyText.prefix(180)),
+                            date: msg.date,
+                            isRead: true,
+                            isFlagged: false,
+                            hasAttachments: !msg.attachments.isEmpty
+                        )
+                        recordCitation(
+                            from: summary,
+                            sourceID: citationSourceID,
+                            into: &verifiedCitationsByID,
+                            order: &citationOrder
+                        )
+                    }
+                    if !blocks.isEmpty {
+                        sections.append(
+                            "Selected conversation:\n\(Self.wrapUntrusted(blocks.joined(separator: "\n---\n")))"
+                        )
+                        prefetchedSelectedConversation = true
                     }
                 }
-                if matchedMessages.isEmpty,
-                   let recent = try? await toolRuntime.searchMessages(
-                       accountID: accountID,
-                       filter: MailboxToolSearchFilter(
-                           query: "",
-                           exactFromEmail: activeContext.restrictedSenderEmail,
-                           folderID: activeContext.restrictedFolderID,
-                           limit: 6
-                       ),
-                       scope: scope
-                   ) {
-                    matchedMessages = recent.messages
+            }
+
+            var matchedMessages: [MailboxToolMessageSummary] = []
+            if !prefetchedSelectedConversation {
+                if let direct = try? await toolRuntime.searchMessages(
+                    accountID: accountID,
+                    filter: MailboxToolSearchFilter(
+                        query: query,
+                        exactFromEmail: activeContext.restrictedSenderEmail,
+                        folderID: activeContext.restrictedFolderID,
+                        limit: 6
+                    ),
+                    scope: scope
+                ), !direct.messages.isEmpty {
+                    matchedMessages = direct.messages
+                } else {
+                    let keywords = query
+                        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { $0.count >= 4 }
+                        .sorted { $0.count > $1.count }
+                    for keyword in keywords.prefix(3) {
+                        if let hit = try? await toolRuntime.searchMessages(
+                            accountID: accountID,
+                            filter: MailboxToolSearchFilter(
+                                query: keyword,
+                                exactFromEmail: activeContext.restrictedSenderEmail,
+                                folderID: activeContext.restrictedFolderID,
+                                limit: 6
+                            ),
+                            scope: scope
+                        ), !hit.messages.isEmpty {
+                            matchedMessages = hit.messages
+                            break
+                        }
+                    }
+                    if matchedMessages.isEmpty,
+                       let recent = try? await toolRuntime.searchMessages(
+                           accountID: accountID,
+                           filter: MailboxToolSearchFilter(
+                               query: "",
+                               exactFromEmail: activeContext.restrictedSenderEmail,
+                               folderID: activeContext.restrictedFolderID,
+                               limit: 6
+                           ),
+                           scope: scope
+                       ) {
+                        matchedMessages = recent.messages
+                    }
                 }
             }
             if !matchedMessages.isEmpty {
@@ -1310,6 +1371,41 @@ public final class MailboxAgentRunner {
 
     /// Compacts conversation history while preserving `(assistant toolCalls, toolResults...)` as
     /// indivisible units and using UTF-8 byte-aware truncation on earlier tool outputs.
+    private static func isSelectionRelativeQuery(_ query: String) -> Bool {
+        let normalized = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        guard !normalized.isEmpty else { return false }
+
+        let strippedPunctuation = normalized.trimmingCharacters(in: .punctuationCharacters)
+        let exactImperatives: Set<String> = [
+            "summarize", "summarise", "summary", "tldr", "tl;dr", "reply",
+            "oppsummer", "oppsummering", "svar",
+        ]
+        if exactImperatives.contains(strippedPunctuation) {
+            return true
+        }
+
+        let phrases = [
+            "this message", "this email", "this e-mail", "this mail",
+            "this thread", "this conversation", "this letter",
+            "selected message", "selected email", "selected thread", "selected conversation",
+            "current message", "current email", "current thread", "current conversation",
+            "above message", "above email", "above thread",
+            "summarize this", "summarise this", "summary of this",
+            "explain this", "translate this", "reply to this", "respond to this",
+            "draft a reply", "write a reply",
+            "what does it say", "what is it about", "what did they say",
+            "summarize it", "summarise it",
+            "denne e-posten", "denne eposten", "denne meldingen", "denne tråden", "denne samtalen",
+            "oppsummer denne", "svar på denne", "forklar denne", "oversett denne",
+            "hva står i denne", "hva handler denne om",
+        ]
+        return phrases.contains(where: { normalized.contains($0) })
+    }
+
     private static func nonEmptyTrimmed(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty
@@ -1739,6 +1835,11 @@ public final class MailboxAgentRunner {
             AIToolDefinition(
                 name: "archive_messages",
                 description: "Stage an approval card to archive all matched mail from a sender (reversible).",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"},"older_than_days":{"type":"integer","minimum":1,"maximum":36500}}}"#
+            ),
+            AIToolDefinition(
+                name: "delete_permanently",
+                description: "Stage a typed-confirmation approval card to permanently delete matched messages already in Trash (irreversible).",
                 parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"sender_email":{"type":"string"},"sender_domain":{"type":"string"},"older_than_days":{"type":"integer","minimum":1,"maximum":36500}}}"#
             ),
             AIToolDefinition(
