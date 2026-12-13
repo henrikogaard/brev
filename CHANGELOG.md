@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Mac inboxes now start with Comfortable spacing and two preview lines. Saved choices still apply. Larger mailbox and conversation titles, clearer sender names and a roomier search field carry through to the revised Settings typography and mail preview. A subtle divider separates the list and reader, and the selected row shows keyboard focus without a bright frame around the pane.
+
+- First launch and Add Account share a provider picker on Mac and iPhone. Accounts puts Add Account above the account list. When Microsoft sign-in is unavailable, Outlook setup explains the limitation and offers manual IMAP settings.
+- Mail lists emphasize the sender. Mac adds New Message to the sidebar and shows sender details by default unless you’ve hidden the panel. iPhone puts search above the inbox and quick reply in the reader. On an unfolded iPhone Duo, mailboxes and messages share one half while the reader uses the other. An unsent quick reply follows the selected message across folds.
+
 - On Mac, use the arrow beside a conversation to show or hide replies. Date headings stay visible when collapsed, and the first heading offers Collapse All or Expand All when there are multiple sections.
 - Folder lists reuse the existing conversation counts and sorted rows when you open or close date groups.
 - Confirming Delete keeps the selected message through dialog dismissal in both individual and unified inboxes.

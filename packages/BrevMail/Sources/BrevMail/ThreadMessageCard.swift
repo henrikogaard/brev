@@ -449,12 +449,12 @@ struct ThreadMessageCard: View {
     #endif
 
     private var desktopCardHeader: some View {
-        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+        HStack(alignment: .top, spacing: BrevSpacing.md) {
             if showsAvatar {
                 BrevAvatarView(
                     email: header.from.email,
                     displayName: header.from.name,
-                    size: 32
+                    size: isExpanded ? 44 : 32
                 )
             }
 
@@ -466,8 +466,8 @@ struct ThreadMessageCard: View {
                     if isExpanded {
                         Text(header.from.displayName)
                             .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.listTitlePointSize,
-                                weight: .medium
+                                size: mailboxTextSize.bodyPointSize,
+                                weight: .semibold
                             ))
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
@@ -477,7 +477,7 @@ struct ThreadMessageCard: View {
                             .lineLimit(1)
                     } else {
                         Text(header.from.name ?? header.from.email)
-                            .brevFont(.subheadline)
+                            .brevFont(.subheadline, desktopSize: 14)
                             .fontWeight(.semibold)
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
@@ -487,18 +487,18 @@ struct ThreadMessageCard: View {
 
                     if let dateTextOverride {
                         Text(dateTextOverride)
-                            .brevFont(.footnote)
+                            .brevFont(.callout)
                             .foregroundStyle(theme.textTertiary.color)
                     } else {
                         Text(MessageListDatePresentation.label(for: header.date, showsAbsoluteArrivalTime: true))
-                            .brevFont(.footnote)
+                            .brevFont(.callout)
                             .foregroundStyle(theme.textTertiary.color)
                     }
                 }
 
                 if !isExpanded {
                     Text(header.snippet)
-                        .brevFont(.footnote)
+                        .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 } else {

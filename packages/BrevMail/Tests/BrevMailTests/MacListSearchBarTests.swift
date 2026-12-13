@@ -72,7 +72,7 @@ struct MacListSearchBarTests {
         #expect(cancelCount == 1)
     }
 
-    @Test("in-pane search bar stays hidden at rest and mounts inside the mail list column when active")
+    @Test("in-pane search starts visible, collapses on Escape and reopens inside the mail list column")
     func inPaneSearchBarMountsOverMailListColumn() async throws {
         let suiteName = "MacListSearchBar-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -104,7 +104,15 @@ struct MacListSearchBarTests {
                 && Self.sortedMailColumns(in: host.view).count >= 3
         }
 
-        // At rest (no query, not toggled open): no NSSearchField is mounted in the window.
+        let initialField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        #expect(initialField.stringValue.isEmpty)
+        let handled = initialField.delegate?.control?(
+            initialField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))
+        )
+        #expect(handled == true)
+        await Self.waitUntil(in: window) {
+            Self.firstView(of: NSSearchField.self, in: host.view) == nil
+        }
         #expect(Self.firstView(of: NSSearchField.self, in: host.view) == nil)
 
         // Verify Search lives in the mail list toolbar section (strictly to the

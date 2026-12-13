@@ -19,13 +19,9 @@ import SwiftUI
 
 @Suite("Mailbox list density")
 struct MailboxListDensityTests {
-    @Test("platform default density follows the platform")
+    @Test("fresh mailboxes have room for avatars and sender details")
     func platformDefaultMatchesPlatform() {
-        #if os(macOS)
-        #expect(MailboxListDensity.platformDefault == .compact)
-        #else
         #expect(MailboxListDensity.platformDefault == .comfortable)
-        #endif
     }
 
     #if os(macOS)

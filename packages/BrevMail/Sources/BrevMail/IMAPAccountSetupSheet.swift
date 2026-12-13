@@ -38,6 +38,7 @@ public struct IMAPAccountSetupSheet: View {
     @State private var manageSieveHost = ""
     @State private var manageSievePort = "4190"
     @State private var manageSieveTLSMode = MailServerTLSMode.implicit
+    @State private var editingOutlook = false
     @State private var isDiscovering = false
     @State private var isTestingConnection = false
     @State private var localStatus: SetupStatus?
@@ -87,7 +88,7 @@ public struct IMAPAccountSetupSheet: View {
                             onClose()
                         }
                     }
-                    if IMAPAccountSetupPresentation.showsToolbarAddAction(
+                    if showsAccountDetails, IMAPAccountSetupPresentation.showsToolbarAddAction(
                         showsOAuthPrimary: showsOAuthPrimary
                     ) {
                         ToolbarItem(placement: .confirmationAction) {
@@ -110,17 +111,46 @@ public struct IMAPAccountSetupSheet: View {
 
     private var scrollableContent: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-            if !hidesHeader {
-                header
-            }
-            accountFields
-            advancedSetupSection
-            if didStartDiscoveryProbe || setupPath != .undiscovered {
-                statusAndGuidanceSection
+            if showsOutlookRecovery, let action = oauthAction {
+                outlookRecovery(action)
+            } else {
+                if !hidesHeader { header }
+                accountFields
+                advancedSetupSection
+                if didStartDiscoveryProbe || setupPath != .undiscovered {
+                    statusAndGuidanceSection
+                }
             }
         }
         .frame(maxWidth: setupContentMaxWidth, alignment: .leading)
         .frame(maxWidth: .infinity)
+    }
+
+    private var showsOutlookRecovery: Bool {
+        !editingOutlook && showsOAuthPrimary && oauthAction?.needsOutlookRecovery == true
+    }
+
+    private func outlookRecovery(_ action: IMAPAccountSetupPresentation.OAuthAction) -> some View {
+        OutlookRecoveryView(
+            emailAddress: emailAddress,
+            edit: isReauthentication ? nil : {
+                editingOutlook = true
+                focusedField = .email
+            },
+            setUpManually: {
+                // Keep the discovered hosts and any edits. Authentication stays explicit.
+                editingOutlook = true
+                showServerFields = true
+                isAdvancedSetupExpanded = true
+            }
+        ) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                Text(verbatim: action.helpText)
+                Text(verbatim: IMAPAccountSetupPresentation.privacyDisclosure)
+                nativeExchangeGuidanceSection
+                statusView
+            }
+        }
     }
 
     /// The latest status, pinned outside the scroll content: the scrollable
@@ -266,7 +296,7 @@ public struct IMAPAccountSetupSheet: View {
                 #if os(macOS)
                 HStack(alignment: .center, spacing: BrevSpacing.sm) {
                     emailAddressField
-                    findSettingsButton
+                    if showsAccountDetails { findSettingsButton() }
                 }
                 #else
                 emailAddressField
@@ -274,7 +304,7 @@ public struct IMAPAccountSetupSheet: View {
             }
 
             #if os(iOS)
-            findSettingsButton
+            findSettingsButton()
                 .frame(maxWidth: .infinity, alignment: .leading)
             #endif
 
@@ -306,7 +336,7 @@ public struct IMAPAccountSetupSheet: View {
                     }
                 }
 
-                if showsOAuthPrimary, let oauthAction {
+                if showsOAuthPrimary, let oauthAction, !oauthAction.needsOutlookRecovery {
                     oauthPrimaryButton(oauthAction)
                 }
 
@@ -484,12 +514,12 @@ public struct IMAPAccountSetupSheet: View {
         }
     }
 
-    private var findSettingsButton: some View {
+    private func findSettingsButton(style: BrevButtonStyle = .secondary) -> some View {
         BrevButton(
             verbatim: isDiscovering
                 ? String(localized: "Finding...", bundle: .module)
                 : String(localized: "Find settings", bundle: .module),
-            style: .secondary
+            style: style
         ) {
             discover(asPath: .discovered)
         }
@@ -735,21 +765,17 @@ public struct IMAPAccountSetupSheet: View {
 
     #if os(macOS)
     private var actions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.sm) {
-                cancelButton
-                Spacer()
-                testConnectionButton
+        HStack(spacing: BrevSpacing.sm) {
+            cancelButton
+            Spacer()
+            if !showsAccountDetails {
+                findSettingsButton(style: .primary)
+                    .keyboardShortcut(.defaultAction)
+            } else if !showsOAuthPrimary {
+                if session.canValidateIMAPAccountSetup && isAdvancedSetupExpanded {
+                    testConnectionButton
+                }
                 addAccountButton
-            }
-
-            VStack(spacing: BrevSpacing.sm) {
-                addAccountButton
-                    .frame(maxWidth: .infinity)
-                testConnectionButton
-                    .frame(maxWidth: .infinity)
-                cancelButton
-                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -947,6 +973,9 @@ public struct IMAPAccountSetupSheet: View {
             let providerName = discovery.displayName ?? String(localized: "your provider", bundle: .module)
             return String(localized: "Found \(providerName) from your domain's mail records.", bundle: .module)
         case .manualFallback:
+            if isAdvancedSetupExpanded {
+                return String(localized: "Review the IMAP and SMTP settings before adding the account.", bundle: .module)
+            }
             return String(
                 localized: "Couldn't find settings automatically. Open Advanced setup to enter IMAP and SMTP details.",
                 bundle: .module
@@ -1362,11 +1391,15 @@ public struct IMAPAccountSetupSheet: View {
         _ result: MailAccountDiscoveryResult,
         path: IMAPAccountSetupPresentation.SetupPath
     ) {
+        editingOutlook = false
         discovery = result
         setupPath = path
         // Keep the common path clean: only auto-expand the server fields when
         // the result needs manual review or the user chose Manual.
         showServerFields = path == .manual || result.requiresManualReview
+        #if os(macOS)
+        if showServerFields { isAdvancedSetupExpanded = true }
+        #endif
         if displayName.isEmpty,
            let discoveredName = result.displayName,
            path != .google, path != .outlook {
@@ -1474,5 +1507,55 @@ private extension View {
                 RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
                     .strokeBorder(theme.border.color, lineWidth: 1)
             }
+    }
+}
+
+struct OutlookRecoveryView<Details: View>: View {
+    @Environment(\.brevTheme) private var theme
+    let emailAddress: String
+    let edit: (() -> Void)?
+    let setUpManually: () -> Void
+    @ViewBuilder let details: Details
+
+    var body: some View {
+        VStack(spacing: BrevSpacing.lg) {
+            Image("MicrosoftMark", bundle: .module)
+                .resizable()
+                .frame(width: 40, height: 40)
+                .accessibilityHidden(true)
+            Text("Connect to Outlook", bundle: .module)
+                .brevFont(.largeTitle)
+                .foregroundStyle(theme.textPrimary.color)
+            HStack {
+                Text(verbatim: emailAddress)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                if let edit {
+                    Button(String(localized: "Edit", bundle: .module), action: edit)
+                        .buttonStyle(.borderless)
+                        .imapSetupTouchTarget()
+                }
+            }
+            BrevInlineStatus(
+                message: String(
+                    localized: "Microsoft sign-in isn’t available in this build. You can set up IMAP manually if your provider allows it.",
+                    bundle: .module
+                ),
+                tone: .warning,
+                lineLimit: nil
+            )
+            DisclosureGroup {
+                details
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .padding(.top, BrevSpacing.sm)
+            } label: {
+                Text("Technical details", bundle: .module)
+            }
+            BrevButton("Set up manually", bundle: .module, expands: true) { setUpManually() }
+                .imapSetupTouchTarget()
+        }
+        .frame(maxWidth: .infinity)
     }
 }

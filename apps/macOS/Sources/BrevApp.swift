@@ -226,6 +226,7 @@ struct BrevApp: App {
                     isShowingAddAccountSheet = false
                     addAccountPrefillEmail = ""
                 }
+                .brevRootAppearance(session: session)
             }
             .sheet(
                 isPresented: $isShowingPrivacyOnboardingSheet,

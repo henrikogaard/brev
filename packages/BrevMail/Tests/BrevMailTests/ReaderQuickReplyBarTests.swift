@@ -22,6 +22,22 @@ import UIKit
 
 @Suite("ReaderQuickReplyBar")
 struct ReaderQuickReplyBarTests {
+    @Test("folding preserves the draft for the same message and isolates other sending accounts")
+    @MainActor
+    func draftContinuity() {
+        let draft = ReaderReplyDraft()
+        let outer = draft.binding(messageID: "1", folderID: "inbox", owner: nil, sender: "a")
+        outer.wrappedValue = "Unsent"
+        let inner = draft.binding(messageID: "1", folderID: "inbox", owner: nil, sender: "a")
+        #expect(inner.wrappedValue == "Unsent")
+        #expect(draft.binding(messageID: "2", folderID: "inbox", owner: nil, sender: "a").wrappedValue.isEmpty)
+        let other = draft.binding(messageID: "1", folderID: "inbox", owner: nil, sender: "b")
+        #expect(other.wrappedValue.isEmpty)
+        other.wrappedValue = "Other"
+        outer.wrappedValue = ""
+        #expect(other.wrappedValue == "Other")
+    }
+
     @Test("send and auxiliary button targets match platform HIG sizes")
     func buttonTargetSizes() {
         #expect(ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false) == 34)

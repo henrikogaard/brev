@@ -33,7 +33,7 @@ struct MailRootStatusRailSnapshotTests {
             Divider()
             MessageListEmptyStateView(status: status)
                 .padding(12)
-                .mailPaneFocus(true)
+                .mailPaneFocus(true, hasSelection: false)
         }
         .frame(width: size.width, height: size.height)
         .background(theme.bgPrimary.color).brevTheme(theme)
@@ -75,18 +75,28 @@ struct MailRootStatusRailSnapshotTests {
 
             NavigationSplitView {
                 Text("Folders")
-                    .frame(minWidth: 200)
+                    .frame(minWidth: 200, maxHeight: .infinity)
+                    .mailPaneFocus(true, hasSelection: true)
+                    .environment(\.controlActiveState, .key)
             } content: {
                 Text("Messages")
                     .frame(minWidth: 280)
             } detail: {
                 Text("Reader")
                     .frame(minWidth: 400)
+                    .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
             }
+            .overlayPreferenceValue(ReaderEdgeKey.self) { edge in
+                if let edge {
+                    ReaderSplitHairline(edge: edge)
+                }
+            }
+            .foregroundStyle(theme.textPrimary.color)
         }
         .frame(width: 960, height: 600)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 960, height: 600)

@@ -27,7 +27,7 @@ import UIKit
 private typealias BodyTestFont = UIFont
 #endif
 
-@Suite("MessageBodyStyle")
+@Suite("MessageBodyStyle", .serialized)
 @MainActor
 struct MessageBodyStyleTests {
     @Test("Repeated renders reuse quote parsing and fold only long trailing history")
@@ -120,8 +120,10 @@ struct MessageBodyStyleTests {
         defer { window.close() }
         for (query, counts) in [("First", [1, 0, 1, 0]), ("Second", [0, 1, 0, 2])] {
             if query == "Second" { host.rootView = content(query) }
-            let deadline = ContinuousClock.now + .seconds(5)
-            while ReaderMatchList(query: query, groups: groups) == nil, ContinuousClock.now < deadline {
+            // The async matcher publishes a pending group first. Count display
+            // passes so other suites occupying the main actor don't consume the wait.
+            for _ in 0 ..< 200 {
+                if ReaderMatchList(query: query, groups: groups) != nil { break }
                 window.layoutIfNeeded()
                 window.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(25))

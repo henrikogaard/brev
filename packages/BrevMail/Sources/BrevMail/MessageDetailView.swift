@@ -734,7 +734,7 @@ public struct MessageDetailView: View {
                         #else
                         Text(header.subject)
                             .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.bodyPointSize + 7,
+                                size: mailboxTextSize.bodyPointSize + 8,
                                 weight: .semibold
                             ))
                             .foregroundStyle(theme.textPrimary.color)
@@ -743,7 +743,7 @@ public struct MessageDetailView: View {
                                 BrevAvatarView(
                                     email: header.from.email,
                                     displayName: header.from.name,
-                                    size: mailboxListDensity.avatarSize + BrevSpacing.xs
+                                    size: mailboxListDensity.avatarSize + BrevSpacing.md
                                 )
                             }
                             VStack(alignment: .leading, spacing: 2) {
@@ -757,7 +757,7 @@ public struct MessageDetailView: View {
                                             Text(header.from.displayName)
                                         }
                                     }
-                                    .font(mailboxFontFamily.font(size: mailboxTextSize.listTitlePointSize, weight: .medium))
+                                    .font(mailboxFontFamily.font(size: mailboxTextSize.bodyPointSize, weight: .semibold))
                                     .foregroundStyle(theme.textPrimary.color)
                                     Text(verbatim: "<\(header.from.email)>")
                                         .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
