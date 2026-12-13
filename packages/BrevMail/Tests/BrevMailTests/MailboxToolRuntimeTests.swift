@@ -1690,6 +1690,192 @@ struct MailboxToolRuntimeTests {
         #expect(snapshot.taskListNamesByCollectionID[hiddenTasks.id] == nil)
     }
 
+    @Test(
+        "MailboxToolCalendarSnapshot.loadCached fails closed when collection index read fails while keeping empty-discovery and healthy sources"
+    )
+    func loadCachedFailsClosedOnCollectionStoreReadError() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-loadcached-corrupt-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let localData = FilePIMSourceLocalDataStore(rootURL: tempDir)
+        let sourceStore = JSONPIMSourceStore(fileURL: tempDir.appendingPathComponent("sources.json"))
+        let collectionStore = JSONPIMCollectionStore(localDataStore: localData)
+        let eventStore = JSONPIMEventStore(localDataStore: localData)
+        let taskStore = JSONPIMTaskStore(localDataStore: localData)
+        let cursorStore = JSONPIMSyncCursorStore(localDataStore: localData)
+        let creds = NoopPIMCredentialStore()
+
+        let healthyCalSource = PIMSource(
+            id: "src-cal-healthy",
+            kind: .calendar,
+            provider: .calDAV,
+            displayName: "Healthy Cal",
+            status: .ready
+        )
+        let corruptCalSource = PIMSource(
+            id: "src-cal-corrupt",
+            kind: .calendar,
+            provider: .calDAV,
+            displayName: "Corrupt Cal",
+            status: .ready
+        )
+        let corruptTaskSource = PIMSource(
+            id: "src-task-corrupt",
+            kind: .tasks,
+            provider: .calDAV,
+            displayName: "Corrupt Tasks",
+            status: .ready
+        )
+        let undiscoveredCalSource = PIMSource(
+            id: "src-cal-empty-discovery",
+            kind: .calendar,
+            provider: .calDAV,
+            displayName: "Undiscovered Cal",
+            status: .ready
+        )
+        for source in [healthyCalSource, corruptCalSource, corruptTaskSource, undiscoveredCalSource] {
+            try await sourceStore.save(source)
+        }
+
+        let visibleCal = PIMCollection(
+            id: "\(healthyCalSource.id)|visible",
+            sourceID: healthyCalSource.id,
+            kind: .calendar,
+            displayName: "Visible",
+            providerKey: "visible",
+            isVisible: true
+        )
+        let hiddenCal = PIMCollection(
+            id: "\(healthyCalSource.id)|hidden",
+            sourceID: healthyCalSource.id,
+            kind: .calendar,
+            displayName: "Hidden",
+            providerKey: "hidden",
+            isVisible: false
+        )
+        try await collectionStore.saveCollections([visibleCal, hiddenCal], for: healthyCalSource.id)
+
+        // Write unreadable JSON for the corrupt calendar and task sources so collections(for:) throws.
+        for corruptID in [corruptCalSource.id, corruptTaskSource.id] {
+            let corruptURL = await collectionStore.fileURL(for: corruptID)
+            try FileManager.default.createDirectory(
+                at: corruptURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data("{not valid json".utf8).write(to: corruptURL, options: .atomic)
+        }
+
+        let start = Date(timeIntervalSince1970: 1_797_000_000)
+        let end = start.addingTimeInterval(3600)
+        try await eventStore.saveEvents([
+            PIMEvent(
+                id: "\(visibleCal.id)|e-ok",
+                sourceID: healthyCalSource.id,
+                collectionID: visibleCal.id,
+                providerItemKey: "e-ok",
+                summary: "Healthy Visible Event",
+                start: start,
+                end: end,
+                status: .confirmed
+            ),
+        ], for: healthyCalSource.id, collectionID: visibleCal.id)
+        try await eventStore.saveEvents([
+            PIMEvent(
+                id: "\(hiddenCal.id)|e-hidden",
+                sourceID: healthyCalSource.id,
+                collectionID: hiddenCal.id,
+                providerItemKey: "e-hidden",
+                summary: "Healthy Hidden Event",
+                start: start,
+                end: end,
+                status: .confirmed
+            ),
+        ], for: healthyCalSource.id, collectionID: hiddenCal.id)
+        try await eventStore.saveEvents([
+            PIMEvent(
+                id: "\(corruptCalSource.id)|secret|e-corrupt",
+                sourceID: corruptCalSource.id,
+                collectionID: "\(corruptCalSource.id)|secret",
+                providerItemKey: "e-corrupt",
+                summary: "Corrupt Source Hidden Event",
+                start: start,
+                end: end,
+                status: .confirmed
+            ),
+        ], for: corruptCalSource.id, collectionID: "\(corruptCalSource.id)|secret")
+        try await taskStore.saveTasks([
+            PIMTask(
+                id: "\(corruptTaskSource.id)|secret|t-corrupt",
+                sourceID: corruptTaskSource.id,
+                collectionID: "\(corruptTaskSource.id)|secret",
+                providerItemKey: "t-corrupt",
+                title: "Corrupt Source Hidden Task",
+                status: .needsAction
+            ),
+        ], for: corruptTaskSource.id, collectionID: "\(corruptTaskSource.id)|secret")
+        try await eventStore.saveEvents([
+            PIMEvent(
+                id: "\(undiscoveredCalSource.id)|default|e-empty-discovery",
+                sourceID: undiscoveredCalSource.id,
+                collectionID: "\(undiscoveredCalSource.id)|default",
+                providerItemKey: "e-empty-discovery",
+                summary: "Empty Discovery Event",
+                start: start,
+                end: end,
+                status: .confirmed
+            ),
+        ], for: undiscoveredCalSource.id, collectionID: "\(undiscoveredCalSource.id)|default")
+
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: creds,
+            localData: localData
+        )
+        let collectionService = PIMCollectionService(
+            coordinator: coordinator,
+            store: collectionStore,
+            credentials: creds
+        )
+        let eventSyncService = PIMEventSyncService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            eventStore: eventStore,
+            cursorStore: cursorStore,
+            credentials: creds
+        )
+        let taskSyncService = PIMTaskSyncService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            cursorStore: cursorStore,
+            credentials: creds
+        )
+
+        let snapshot = await MailboxToolCalendarSnapshot.loadCached(
+            coordinator: coordinator,
+            collectionService: collectionService,
+            eventSyncService: eventSyncService,
+            taskSyncService: taskSyncService,
+            userEmails: ["henrik@ogard.no"]
+        )
+        let summaries = Set(snapshot.events.compactMap(\.summary))
+        #expect(summaries == ["Healthy Visible Event", "Empty Discovery Event"])
+        #expect(snapshot.tasks.isEmpty)
+
+        // Missing collection service fails closed rather than treating visibility as unrestricted.
+        let nilServiceSnapshot = await MailboxToolCalendarSnapshot.loadCached(
+            coordinator: coordinator,
+            collectionService: nil,
+            eventSyncService: eventSyncService,
+            taskSyncService: taskSyncService,
+            userEmails: ["henrik@ogard.no"]
+        )
+        #expect(nilServiceSnapshot.events.isEmpty)
+        #expect(nilServiceSnapshot.tasks.isEmpty)
+    }
+
     @Test("analyzeSchedulingConflicts and MCP find_scheduling_conflicts propagate incomplete recurrence coverage")
     func schedulingConflictsPropagateIncompleteRecurrenceCoverage() async throws {
         var utc = Calendar(identifier: .gregorian)

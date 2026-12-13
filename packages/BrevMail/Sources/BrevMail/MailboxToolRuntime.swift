@@ -89,7 +89,7 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
         taskSyncService: PIMTaskSyncService?,
         userEmails: Set<String>
     ) async -> MailboxToolCalendarSnapshot {
-        guard let coordinator else {
+        guard let coordinator, let collectionService else {
             return MailboxToolCalendarSnapshot(userEmails: userEmails)
         }
         let sources = await (try? coordinator.allSources()) ?? []
@@ -99,23 +99,29 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
         var taskListNames: [PIMCollection.ID: String] = [:]
 
         for source in sources {
+            let collections: [PIMCollection]
+            do {
+                collections = try await collectionService.collections(for: source.id)
+            } catch {
+                // Fail closed for this source when its collection visibility index
+                // cannot be read so hidden calendars/task lists never leak cached items.
+                continue
+            }
             var hiddenCollectionIDs = Set<PIMCollection.ID>()
-            if let collections = try? await collectionService?.collections(for: source.id) {
-                for collection in collections {
-                    // Match Calendar and Tasks browsing: hidden collections retain stale
-                    // cached items by design and must never reappear in assistant surfaces.
-                    if !collection.isVisible {
-                        hiddenCollectionIDs.insert(collection.id)
-                        continue
-                    }
-                    switch collection.kind {
-                    case .calendar:
-                        calendarNames[collection.id] = collection.displayName
-                    case .tasks:
-                        taskListNames[collection.id] = collection.displayName
-                    case .contacts:
-                        break
-                    }
+            for collection in collections {
+                // Match Calendar and Tasks browsing: hidden collections retain stale
+                // cached items by design and must never reappear in assistant surfaces.
+                if !collection.isVisible {
+                    hiddenCollectionIDs.insert(collection.id)
+                    continue
+                }
+                switch collection.kind {
+                case .calendar:
+                    calendarNames[collection.id] = collection.displayName
+                case .tasks:
+                    taskListNames[collection.id] = collection.displayName
+                case .contacts:
+                    break
                 }
             }
             if source.kind == .calendar, let events = try? await eventSyncService?.events(for: source.id) {
@@ -537,6 +543,11 @@ public final class MailboxToolRuntime {
         self.memoryStore = memoryStore
         self.now = now
         self.timeZone = timeZone
+    }
+
+    /// Current time zone configured on this runtime for calendar-day arithmetic and floating all-day projection.
+    public nonisolated var currentTimeZone: TimeZone {
+        timeZone()
     }
 
     // MARK: - Mail Read Tools
@@ -1355,6 +1366,37 @@ public final class MailboxToolRuntime {
         }
     }
 
+    /// Counts busy incomplete recurring series in `report` that could affect conflict detection
+    /// inside `interval` (excluding all-day, cancelled, post-window, and user-declined series).
+    public nonisolated static func blockingIncompleteRecurrenceSeriesCount(
+        in report: CalendarConflictReport,
+        interval: DateInterval,
+        userEmails: Set<String>
+    ) -> Int {
+        let normalizedUsers = Set(
+            userEmails
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        return report.incompleteSeries.filter { series in
+            let event = series.event
+            guard !event.isAllDay, event.status != .cancelled else { return false }
+            if let eventStart = event.start, eventStart >= interval.end {
+                return false
+            }
+            if !normalizedUsers.isEmpty {
+                let declinedByUser = event.attendees.contains { attendee in
+                    attendee.rsvp == .declined
+                        && normalizedUsers.contains(
+                            attendee.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        )
+                }
+                if declinedByUser { return false }
+            }
+            return true
+        }.count
+    }
+
     /// Finds overlapping meetings and duplicate bookings inside `[start, end)` together with
     /// recurrence-coverage completeness so callers never report false certainty when busy
     /// recurring series cannot be projected.
@@ -1385,28 +1427,11 @@ public final class MailboxToolRuntime {
                 isCrossCalendar: conflict.isCrossCalendar
             )
         }
-        let normalizedUsers = Set(
-            snapshot.userEmails
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty }
+        let blockingIncompleteCount = Self.blockingIncompleteRecurrenceSeriesCount(
+            in: report,
+            interval: interval,
+            userEmails: snapshot.userEmails
         )
-        let blockingIncompleteCount = report.incompleteSeries.filter { series in
-            let event = series.event
-            guard !event.isAllDay, event.status != .cancelled else { return false }
-            if let eventStart = event.start, eventStart >= interval.end {
-                return false
-            }
-            if !normalizedUsers.isEmpty {
-                let declinedByUser = event.attendees.contains { attendee in
-                    attendee.rsvp == .declined
-                        && normalizedUsers.contains(
-                            attendee.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        )
-                }
-                if declinedByUser { return false }
-            }
-            return true
-        }.count
         return MailboxToolConflictAnalysisReport(
             conflicts: conflicts,
             incompleteRecurrenceSeriesCount: blockingIncompleteCount
