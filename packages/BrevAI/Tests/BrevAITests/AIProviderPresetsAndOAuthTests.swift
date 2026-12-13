@@ -177,6 +177,7 @@ struct AIProviderPresetsAndOAuthTests {
 
         let openCodeBackend = try #require(await resolver.backend(for: openCodeID))
         #expect(openCodeBackend is OpenAICompatibleBackend)
+        #expect(AIProviderKind.openCode.defaultModelID == "big-pickle")
 
         let chatGPTBackend = try #require(await resolver.backend(for: chatGPTID))
         #expect(chatGPTBackend is OpenAIResponsesBackend)

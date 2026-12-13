@@ -120,7 +120,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         case .openRouter:
             return "anthropic/claude-sonnet-4.5"
         case .openCode:
-            return "opencode/big-pickle"
+            return "big-pickle"
         case .chatGPTOAuth, .openAIResponses:
             return "gpt-5-mini"
         case .openAICompatible:
