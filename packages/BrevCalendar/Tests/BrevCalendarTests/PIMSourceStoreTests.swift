@@ -178,6 +178,76 @@ struct PIMSourceStoreTests {
         }
     }
 
+    @Test("event and task JSON stores distinguish missing directories from unreadable directories and files")
+    func eventAndTaskStoresPropagateDirectoryReadFailures() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let localData = FilePIMSourceLocalDataStore(rootURL: root)
+        let eventStore = JSONPIMEventStore(localDataStore: localData)
+        let taskStore = JSONPIMTaskStore(localDataStore: localData)
+        let collectionStore = JSONPIMCollectionStore(localDataStore: localData)
+
+        // 1. Genuinely missing cache directories return [] cleanly.
+        #expect(try await eventStore.events(for: "missing-src").isEmpty)
+        #expect(try await taskStore.tasks(for: "missing-src").isEmpty)
+        #expect(try await collectionStore.collections(for: "missing-src").isEmpty)
+
+        // 2. Non-directory file where `events` or `tasks` directory belongs must throw (not return []).
+        let notDirCache = localData.cacheDirectory(for: "not-dir-src")
+        try FileManager.default.createDirectory(at: notDirCache, withIntermediateDirectories: true)
+        try Data("not-a-directory".utf8).write(to: notDirCache.appendingPathComponent("events"))
+        try Data("not-a-directory".utf8).write(to: notDirCache.appendingPathComponent("tasks"))
+
+        await #expect(throws: Error.self) {
+            _ = try await eventStore.events(for: "not-dir-src")
+        }
+        await #expect(throws: Error.self) {
+            _ = try await taskStore.tasks(for: "not-dir-src")
+        }
+
+        // 3. Unreadable `events` and `tasks` directories (chmod 000) must propagate read errors.
+        let lockedCache = localData.cacheDirectory(for: "locked-src")
+        let lockedEventsDir = lockedCache.appendingPathComponent("events", isDirectory: true)
+        let lockedTasksDir = lockedCache.appendingPathComponent("tasks", isDirectory: true)
+        try FileManager.default.createDirectory(at: lockedEventsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: lockedTasksDir, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedEventsDir.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedTasksDir.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedEventsDir.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedTasksDir.path)
+        }
+
+        if geteuid() != 0 {
+            await #expect(throws: Error.self) {
+                _ = try await eventStore.events(for: "locked-src")
+            }
+            await #expect(throws: Error.self) {
+                _ = try await taskStore.tasks(for: "locked-src")
+            }
+        }
+
+        // 4. Unreadable parent cache directory must also throw on collection and per-collection loads.
+        let lockedParentCache = localData.cacheDirectory(for: "locked-parent-src")
+        try FileManager.default.createDirectory(at: lockedParentCache, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedParentCache.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedParentCache.path)
+        }
+
+        if geteuid() != 0 {
+            await #expect(throws: Error.self) {
+                _ = try await collectionStore.collections(for: "locked-parent-src")
+            }
+            await #expect(throws: Error.self) {
+                _ = try await eventStore.events(for: "locked-parent-src", collectionID: "c1")
+            }
+            await #expect(throws: Error.self) {
+                _ = try await taskStore.tasks(for: "locked-parent-src", collectionID: "t1")
+            }
+        }
+    }
+
     @Test("actionable states match the source lifecycle contract")
     func statusActionability() {
         let actionable: Set<PIMSourceStatus> = [

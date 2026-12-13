@@ -86,11 +86,13 @@ public actor JSONPIMSourceStore: PIMSourceStore {
 
     private func load() throws -> [PIMSource] {
         if let cache { return cache }
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch where isPIMStoreMissingPathError(error) {
             cache = []
             return []
         }
-        let data = try Data(contentsOf: fileURL)
         guard let records = try? JSONDecoder.pimSourceStore.decode([PIMSource].self, from: data) else {
             throw PIMSourceStoreError.unreadableStore
         }
@@ -107,6 +109,21 @@ public actor JSONPIMSourceStore: PIMSourceStore {
         let data = try JSONEncoder.pimSourceStore.encode(records)
         try data.write(to: fileURL, options: .atomic)
     }
+}
+
+/// Returns true only when `error` represents a genuinely absent file or directory (`ENOENT`),
+/// never when permissions (`EACCES`), non-directory path collisions (`ENOTDIR`), or other
+/// filesystem read errors occurred.
+func isPIMStoreMissingPathError(_ error: Error) -> Bool {
+    let nsError = error as NSError
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError,
+       underlying.domain == NSPOSIXErrorDomain {
+        return underlying.code == Int(ENOENT)
+    }
+    if nsError.domain == NSPOSIXErrorDomain {
+        return nsError.code == Int(ENOENT)
+    }
+    return nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError
 }
 
 private extension JSONEncoder {

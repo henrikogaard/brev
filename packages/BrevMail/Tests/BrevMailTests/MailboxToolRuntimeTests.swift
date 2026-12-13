@@ -1950,6 +1950,115 @@ struct MailboxToolRuntimeTests {
         #expect(freePayload["unreadable_calendar_source_count"] as? Int == 1)
         #expect((freePayload["slots"] as? [[String: Any]])?.isEmpty == true)
         #expect((freePayload["warning"] as? String)?.contains("could not be read") == true)
+
+        // Unreadable event/task cache directories (e.g. non-directory file or chmod 000) must also
+        // increment unreadable source counts and block free-slot suggestions.
+        let dirErrTemp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-pim-dir-err-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirErrTemp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dirErrTemp) }
+
+        let dirErrLocalData = FilePIMSourceLocalDataStore(rootURL: dirErrTemp)
+        let dirErrSourceStore = JSONPIMSourceStore(fileURL: dirErrTemp.appendingPathComponent("sources.json"))
+        let dirErrCollectionStore = JSONPIMCollectionStore(localDataStore: dirErrLocalData)
+        let dirErrEventStore = JSONPIMEventStore(localDataStore: dirErrLocalData)
+        let dirErrTaskStore = JSONPIMTaskStore(localDataStore: dirErrLocalData)
+        let dirErrCursorStore = JSONPIMSyncCursorStore(localDataStore: dirErrLocalData)
+
+        let dirErrCalSource = PIMSource(
+            id: "src-cal-dir-err",
+            kind: .calendar,
+            provider: .calDAV,
+            displayName: "Unreadable Events Dir",
+            status: .ready
+        )
+        let dirErrTaskSource = PIMSource(
+            id: "src-tasks-dir-err",
+            kind: .tasks,
+            provider: .calDAV,
+            displayName: "Unreadable Tasks Dir",
+            status: .ready
+        )
+        try await dirErrSourceStore.save(dirErrCalSource)
+        try await dirErrSourceStore.save(dirErrTaskSource)
+        try await dirErrCollectionStore.saveCollections([
+            PIMCollection(
+                id: "src-cal-dir-err|work",
+                sourceID: dirErrCalSource.id,
+                kind: .calendar,
+                displayName: "Work",
+                providerKey: "work",
+                isVisible: true
+            ),
+        ], for: dirErrCalSource.id)
+        try await dirErrCollectionStore.saveCollections([
+            PIMCollection(
+                id: "src-tasks-dir-err|work",
+                sourceID: dirErrTaskSource.id,
+                kind: .tasks,
+                displayName: "Work",
+                providerKey: "work",
+                isVisible: true
+            ),
+        ], for: dirErrTaskSource.id)
+
+        // Replace `events` and `tasks` cache directory paths with regular files to simulate directory read failure.
+        try Data("not-a-directory".utf8).write(
+            to: dirErrLocalData.cacheDirectory(for: dirErrCalSource.id).appendingPathComponent("events")
+        )
+        try Data("not-a-directory".utf8).write(
+            to: dirErrLocalData.cacheDirectory(for: dirErrTaskSource.id).appendingPathComponent("tasks")
+        )
+
+        let dirErrCoordinator = PIMSourceCoordinator(
+            store: dirErrSourceStore,
+            credentials: creds,
+            localData: dirErrLocalData
+        )
+        let dirErrCollectionService = PIMCollectionService(
+            coordinator: dirErrCoordinator,
+            store: dirErrCollectionStore,
+            credentials: creds
+        )
+        let dirErrEventSync = PIMEventSyncService(
+            coordinator: dirErrCoordinator,
+            collectionStore: dirErrCollectionStore,
+            eventStore: dirErrEventStore,
+            cursorStore: dirErrCursorStore,
+            credentials: creds
+        )
+        let dirErrTaskSync = PIMTaskSyncService(
+            coordinator: dirErrCoordinator,
+            collectionStore: dirErrCollectionStore,
+            taskStore: dirErrTaskStore,
+            cursorStore: dirErrCursorStore,
+            credentials: creds
+        )
+        let dirErrSnapshot = await MailboxToolCalendarSnapshot.loadCached(
+            coordinator: dirErrCoordinator,
+            collectionService: dirErrCollectionService,
+            eventSyncService: dirErrEventSync,
+            taskSyncService: dirErrTaskSync,
+            userEmails: ["henrik@ogard.no"]
+        )
+        #expect(dirErrSnapshot.unreadableCalendarSourceCount == 1)
+        #expect(dirErrSnapshot.unreadableTaskSourceCount == 1)
+
+        let dirErrRuntime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { dirErrSnapshot },
+            memoryStore: memoryStore,
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let dirErrFree = try await dirErrRuntime.analyzeFreeSlots(
+            start: windowStart,
+            end: windowEnd,
+            durationMinutes: 30,
+            scope: .builtInAssistant()
+        )
+        #expect(!dirErrFree.isComplete)
+        #expect(dirErrFree.unreadableCalendarSourceCount == 1)
+        #expect(dirErrFree.slots.isEmpty)
     }
 
     @Test("analyzeFreeSlots defaults working hours to runtime timeZone and MCP rejects malformed ISO-8601 timestamps")
@@ -1985,6 +2094,30 @@ struct MailboxToolRuntimeTests {
         let firstSlot = try #require(report.slots.first)
         #expect(firstSlot.start == expectedFirstSlotStart)
 
+        // Also exercise Asia/Tokyo directly (09:00 JST == 00:00 UTC on Dec 14, 2026).
+        let tokyoTZ = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        var tokyoCal = Calendar(identifier: .gregorian)
+        tokyoCal.timeZone = tokyoTZ
+        let tokyoStart = try #require(tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+        let tokyoEnd = try #require(tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+        let expectedTokyoSlotStart = try #require(
+            tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9))
+        )
+        let tokyoRuntime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { .empty },
+            memoryStore: memoryStore,
+            timeZone: { tokyoTZ }
+        )
+        let tokyoReport = try await tokyoRuntime.analyzeFreeSlots(
+            start: tokyoStart,
+            end: tokyoEnd,
+            durationMinutes: 30,
+            scope: .builtInAssistant()
+        )
+        #expect(tokyoReport.isComplete)
+        #expect(tokyoReport.slots.first?.start == expectedTokyoSlotStart)
+
         // Direct strict parser checks: valid RFC-3339 (including leap day & fractional seconds) pass,
         // while trailing junk and out-of-range calendar dates fail closed.
         #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-12-14T08:00:00Z") != nil)
@@ -1996,23 +2129,37 @@ struct MailboxToolRuntimeTests {
         #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-04-31T08:00:00Z") == nil)
         #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-12-14T24:00:00Z") == nil)
 
-        // MCP must reject trailing junk and non-existent calendar dates like Feb 30.
+        // MCP must reject trailing junk and non-existent calendar dates like Feb 30,
+        // and record a `.denied` audit entry for every rejected call across calendar and mail search.
+        let searchAccount = BrevAccount(
+            id: "acct-strict-iso",
+            displayName: "Henrik",
+            emailAddress: "henrik@ogard.no"
+        )
+        let searchInbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let searchBackend = MockBackend(
+            account: searchAccount,
+            folders: [searchInbox],
+            messagesByFolder: [searchInbox.id: []]
+        )
         let settings = AgentAccessSettings(
             isEnabled: true,
-            enabledAccountIDs: [],
+            enabledAccountIDs: [searchAccount.id],
             allowCalendarAndTasksRead: true,
             allowAgentMemoryRead: false
         )
+        let auditStore = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
         let broker = LocalMCPBroker(
-            backendsProvider: { [] },
+            backendsProvider: { [searchBackend] },
             settingsProvider: { settings },
-            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            auditStore: auditStore,
             calendarProvider: { .empty },
             memoryStore: memoryStore,
             timeZone: { laTZ }
         )
         let client = MCPClientContext(processName: "strict-iso-client", pid: 84)
         for badTimestamp in ["2026-12-14T08:00:00.125Zjunk", "2026-02-30T08:00:00Z", "2025-02-29T08:00:00Z"] {
+            let countBefore = auditStore.entries().count
             let req: [String: Any] = [
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -2034,6 +2181,45 @@ struct MailboxToolRuntimeTests {
             let response = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
             let errorDict = response["error"] as? [String: Any]
             #expect(errorDict?["code"] as? Int == -32602)
+            #expect(auditStore.entries().count == countBefore + 1)
+            #expect(auditStore.entries().first?.toolName == "list_calendar_events")
+            #expect(auditStore.entries().first?.outcome == .denied)
+        }
+
+        // Malformed `after` / `before` on `search_messages` must return -32602 AND record exactly one denied audit entry.
+        for (field, badValue) in [
+            ("after", "2026-02-30T08:00:00Z"),
+            ("before", "2026-12-14T08:00:00.125Zjunk"),
+        ] {
+            let countBefore = auditStore.entries().count
+            let searchReq: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": "search-\(field)",
+                "method": "tools/call",
+                "params": [
+                    "name": "search_messages",
+                    "arguments": [
+                        "account_id": searchAccount.id,
+                        "query": "invoice",
+                        field: badValue,
+                    ],
+                ],
+            ]
+            let data = try #require(
+                try await broker.handleJSONRPCData(
+                    JSONSerialization.data(withJSONObject: searchReq),
+                    client: client
+                )
+            )
+            let response = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let errorDict = response["error"] as? [String: Any]
+            #expect(errorDict?["code"] as? Int == -32602)
+            #expect(auditStore.entries().count == countBefore + 1)
+            let entry = try #require(auditStore.entries().first)
+            #expect(entry.toolName == "search_messages")
+            #expect(entry.accountID == searchAccount.id)
+            #expect(entry.outcome == .denied)
+            #expect(!entry.parameterSummary.contains(badValue))
         }
     }
 

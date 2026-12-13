@@ -671,6 +671,13 @@ public final class LocalMCPBroker {
         client: MCPClientContext
     ) async -> [String: Any] {
         guard let accountID = arguments["account_id"] as? String, !accountID.isEmpty else {
+            recordAudit(
+                client: client,
+                toolName: "list_folders",
+                accountID: "none",
+                parameterSummary: "missing_account_id",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: "Missing required argument 'account_id'.")
         }
         guard let backend = resolveOptedInBackend(accountID: accountID, settings: settings) else {
@@ -703,6 +710,13 @@ public final class LocalMCPBroker {
             )
             return toolSuccessResponse(id: id, payload: ["folders": serialized])
         } catch {
+            recordAudit(
+                client: client,
+                toolName: "list_folders",
+                accountID: accountID,
+                parameterSummary: "folders_read_failed",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32003, message: "Couldn't read local folders.")
         }
     }
@@ -816,6 +830,13 @@ public final class LocalMCPBroker {
                 message: "Searching Trash or Spam is permanently excluded from MCP."
             )
         } catch let error as MailboxToolError {
+            recordAudit(
+                client: client,
+                toolName: "search_messages",
+                accountID: accountID,
+                parameterSummary: "invalid_argument",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: error.localizedDescription)
         } catch {
             recordAudit(
@@ -836,6 +857,13 @@ public final class LocalMCPBroker {
         client: MCPClientContext
     ) async -> [String: Any] {
         guard let accountID = arguments["account_id"] as? String, !accountID.isEmpty else {
+            recordAudit(
+                client: client,
+                toolName: "get_cache_coverage",
+                accountID: "none",
+                parameterSummary: "missing_account_id",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: "Missing required argument 'account_id'.")
         }
         guard resolveOptedInBackend(accountID: accountID, settings: settings) != nil else {
@@ -879,6 +907,13 @@ public final class LocalMCPBroker {
             )
             return toolSuccessResponse(id: id, payload: payload)
         } catch {
+            recordAudit(
+                client: client,
+                toolName: "get_cache_coverage",
+                accountID: accountID,
+                parameterSummary: "coverage_read_failed",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32003, message: "Couldn't inspect local cache coverage.")
         }
     }
@@ -1009,6 +1044,13 @@ public final class LocalMCPBroker {
         guard let start = Self.parseISO8601Date(arguments["start"] as? String),
               let end = Self.parseISO8601Date(arguments["end"] as? String)
         else {
+            recordAudit(
+                client: client,
+                toolName: "list_calendar_events",
+                accountID: "calendar",
+                parameterSummary: "invalid_date_range",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
         }
         do {
@@ -1028,8 +1070,22 @@ public final class LocalMCPBroker {
             )
             return toolSuccessResponse(id: id, payload: ["events": rows])
         } catch let error as MailboxToolError {
+            recordAudit(
+                client: client,
+                toolName: "list_calendar_events",
+                accountID: "calendar",
+                parameterSummary: "invalid_argument",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: error.localizedDescription)
         } catch {
+            recordAudit(
+                client: client,
+                toolName: "list_calendar_events",
+                accountID: "calendar",
+                parameterSummary: "calendar_read_failed",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32003, message: "Couldn't read cached calendar events.")
         }
     }
@@ -1057,6 +1113,13 @@ public final class LocalMCPBroker {
         guard let start = Self.parseISO8601Date(arguments["start"] as? String),
               let end = Self.parseISO8601Date(arguments["end"] as? String)
         else {
+            recordAudit(
+                client: client,
+                toolName: "find_scheduling_conflicts",
+                accountID: "calendar",
+                parameterSummary: "invalid_date_range",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
         }
         do {
@@ -1098,8 +1161,22 @@ public final class LocalMCPBroker {
             )
             return toolSuccessResponse(id: id, payload: payload)
         } catch let error as MailboxToolError {
+            recordAudit(
+                client: client,
+                toolName: "find_scheduling_conflicts",
+                accountID: "calendar",
+                parameterSummary: "invalid_argument",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: error.localizedDescription)
         } catch {
+            recordAudit(
+                client: client,
+                toolName: "find_scheduling_conflicts",
+                accountID: "calendar",
+                parameterSummary: "calendar_read_failed",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32003, message: "Couldn't inspect cached calendar conflicts.")
         }
     }
@@ -1127,6 +1204,13 @@ public final class LocalMCPBroker {
         guard let start = Self.parseISO8601Date(arguments["start"] as? String),
               let end = Self.parseISO8601Date(arguments["end"] as? String)
         else {
+            recordAudit(
+                client: client,
+                toolName: "find_free_slots",
+                accountID: "calendar",
+                parameterSummary: "invalid_date_range",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
         }
         let durationMinutes = arguments["duration_minutes"] as? Int ?? 30
@@ -1169,8 +1253,22 @@ public final class LocalMCPBroker {
             )
             return toolSuccessResponse(id: id, payload: payload)
         } catch let error as MailboxToolError {
+            recordAudit(
+                client: client,
+                toolName: "find_free_slots",
+                accountID: "calendar",
+                parameterSummary: "invalid_argument",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32602, message: error.localizedDescription)
         } catch {
+            recordAudit(
+                client: client,
+                toolName: "find_free_slots",
+                accountID: "calendar",
+                parameterSummary: "calendar_read_failed",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32003, message: "Couldn't compute free calendar slots.")
         }
     }
@@ -1222,6 +1320,13 @@ public final class LocalMCPBroker {
             )
             return toolSuccessResponse(id: id, payload: ["tasks": rows])
         } catch {
+            recordAudit(
+                client: client,
+                toolName: "list_tasks",
+                accountID: "tasks",
+                parameterSummary: "tasks_read_failed",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32003, message: "Couldn't read cached tasks.")
         }
     }
@@ -1249,10 +1354,24 @@ public final class LocalMCPBroker {
         let category: AgentMemoryCategory?
         if let rawValue = arguments["category"], !(rawValue is NSNull) {
             guard let rawCategory = rawValue as? String else {
+                recordAudit(
+                    client: client,
+                    toolName: "read_user_memory",
+                    accountID: "memory",
+                    parameterSummary: "invalid_category",
+                    outcome: .denied
+                )
                 return errorResponse(id: id, code: -32602, message: "Argument 'category' must be a string.")
             }
             let trimmedCategory = rawCategory.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedCategory.isEmpty, let parsed = AgentMemoryCategory(rawValue: trimmedCategory) else {
+                recordAudit(
+                    client: client,
+                    toolName: "read_user_memory",
+                    accountID: "memory",
+                    parameterSummary: "invalid_category",
+                    outcome: .denied
+                )
                 return errorResponse(id: id, code: -32602, message: "Unknown memory category '\(rawCategory)'.")
             }
             category = parsed
@@ -1283,6 +1402,13 @@ public final class LocalMCPBroker {
                 "entries": rows
             ])
         } catch {
+            recordAudit(
+                client: client,
+                toolName: "read_user_memory",
+                accountID: "memory",
+                parameterSummary: "memory_read_failed",
+                outcome: .denied
+            )
             return errorResponse(id: id, code: -32003, message: "Couldn't read shared agent memory.")
         }
     }
