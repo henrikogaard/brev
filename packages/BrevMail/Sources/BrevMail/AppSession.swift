@@ -119,6 +119,10 @@ public final class AppSession {
     /// actions (#307, ADR-0075). Works even when no mail window is open.
     public let notificationActionExecutor: NotificationActionExecutor
     #if os(macOS)
+    /// App-sandbox-safe reverse-mux Unix domain socket host for `brev-agent-bridge` (Slice 5).
+    /// Inert until explicitly started by the user's Local CLI Agents workflow.
+    public let acpBridgeHost = ACPBridgeHost()
+
     /// Sweeps unlocked/abandoned private local-AI prompt temp directories on macOS launch (#304).
     public static func cleanupAbandonedLocalAIPromptFiles() {
         DefaultLocalModelInferenceRuntime.cleanupAbandonedPromptDirectories()

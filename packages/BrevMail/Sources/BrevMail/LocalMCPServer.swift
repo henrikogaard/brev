@@ -404,11 +404,24 @@ public struct MCPClientContext: Equatable, Sendable {
     public let processName: String
     public let pid: Int32?
     public let clientInfoName: String?
+    /// Optional session-scoped account allowlist bound to an internal ACP session token.
+    /// Always intersected with current `AgentAccessSettings.enabledAccountIDs`; `nil` for standalone MCP clients.
+    public let sessionAllowedAccountIDs: Set<String>?
+    /// Optional server-issued ACP session token re-resolved against live grants on every check.
+    public let sessionToken: String?
 
-    public init(processName: String, pid: Int32? = nil, clientInfoName: String? = nil) {
+    public init(
+        processName: String,
+        pid: Int32? = nil,
+        clientInfoName: String? = nil,
+        sessionAllowedAccountIDs: Set<String>? = nil,
+        sessionToken: String? = nil
+    ) {
         self.processName = processName
         self.pid = pid
         self.clientInfoName = clientInfoName
+        self.sessionAllowedAccountIDs = sessionAllowedAccountIDs
+        self.sessionToken = sessionToken
     }
 
     /// Display label recorded in the audit log and approval sheet.
@@ -464,6 +477,8 @@ public final class LocalMCPBroker {
     private let approvalTimeoutSeconds: TimeInterval
     private let now: @Sendable () -> Date
     private let toolRuntime: MailboxToolRuntime
+    /// Server-side capability tokens binding ACP-spawned `brev-mcp` helpers to a specific account scope.
+    private var sessionAllowedAccountsByToken: [String: Set<String>] = [:]
 
     /// Creates a local MCP broker operating strictly on Brev's in-memory `MailBackend` instances.
     @MainActor
@@ -493,12 +508,85 @@ public final class LocalMCPBroker {
         )
     }
 
+    /// Registers a server-side session token restricting an ACP-spawned `brev-mcp` helper to `allowedAccountIDs`
+    /// (always intersected with current `AgentAccessSettings.enabledAccountIDs`).
+    public func registerSessionScope(allowedAccountIDs: Set<String>) -> String {
+        let token = UUID().uuidString.lowercased() + "-" + UUID().uuidString.lowercased()
+        sessionAllowedAccountsByToken[token] = allowedAccountIDs
+        return token
+    }
+
+    /// Revokes one previously issued ACP session scope token so future requests fail closed.
+    public func revokeSessionScope(token: String) {
+        sessionAllowedAccountsByToken.removeValue(forKey: token)
+    }
+
+    /// Revokes every ACP session scope token that includes `accountID` (e.g. when consent changes).
+    public func revokeSessionScopes(forAccountID accountID: String) {
+        sessionAllowedAccountsByToken = sessionAllowedAccountsByToken.filter { _, accounts in
+            !accounts.contains(accountID)
+        }
+    }
+
+    /// Revokes all registered ACP session scope tokens (e.g. when Agent Access master consent turns off).
+    public func revokeAllSessionScopes() {
+        sessionAllowedAccountsByToken.removeAll()
+    }
+
+    private func resolvedClientContext(
+        from client: MCPClientContext,
+        sessionToken: String?
+    ) -> MCPClientContext {
+        guard let sessionToken, !sessionToken.isEmpty else {
+            return client
+        }
+        // Fail closed when a session token is unknown or has been revoked.
+        let tokenAccounts = sessionAllowedAccountsByToken[sessionToken] ?? []
+        let combined: Set<String> = if let existing = client.sessionAllowedAccountIDs {
+            existing.intersection(tokenAccounts)
+        } else {
+            tokenAccounts
+        }
+        return MCPClientContext(
+            processName: client.processName,
+            pid: client.pid,
+            clientInfoName: client.clientInfoName,
+            sessionAllowedAccountIDs: combined,
+            sessionToken: sessionToken
+        )
+    }
+
+    private func effectiveSettings(for client: MCPClientContext) -> AgentAccessSettings {
+        var settings = settingsProvider()
+        var effectiveAllowedAccounts = client.sessionAllowedAccountIDs
+        if let token = client.sessionToken, !token.isEmpty {
+            // Re-resolve the live session token grant on every check so revoking the token
+            // mid-flight (during a search, read, calendar query, or approval wait) fails closed.
+            let liveTokenAccounts = sessionAllowedAccountsByToken[token] ?? []
+            effectiveAllowedAccounts = effectiveAllowedAccounts.map { $0.intersection(liveTokenAccounts) }
+                ?? liveTokenAccounts
+        }
+        if let scopedAccounts = effectiveAllowedAccounts {
+            settings.enabledAccountIDs = settings.enabledAccountIDs.intersection(scopedAccounts)
+            // When a session-scoped ACP client's account is no longer opted in (or its token was revoked),
+            // fail closed on cross-account optional scopes (calendar/tasks and memory) as well.
+            if settings.enabledAccountIDs.isEmpty {
+                settings.allowCalendarAndTasksRead = false
+                settings.allowAgentMemoryRead = false
+            }
+        }
+        return settings
+    }
+
     /// Handles one JSON-RPC 2.0 MCP payload and returns the serialized JSON-RPC response,
     /// or `nil` for JSON-RPC notifications with no `id`.
     public func handleJSONRPCData(_ data: Data, client: MCPClientContext) async -> Data? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return encodeJSON(errorResponse(id: NSNull(), code: -32700, message: "Parse error"))
         }
+
+        let sessionToken = object["_brevSessionToken"] as? String
+        let scopedClient = resolvedClientContext(from: client, sessionToken: sessionToken)
 
         let id = object["id"]
         guard let method = object["method"] as? String else {
@@ -534,7 +622,7 @@ public final class LocalMCPBroker {
 
         case "tools/list":
             guard let id else { return nil }
-            let tools = Self.toolDefinitions(for: settingsProvider())
+            let tools = Self.toolDefinitions(for: effectiveSettings(for: scopedClient))
             return encodeJSON(successResponse(id: id, result: ["tools": tools]))
 
         case "tools/call":
@@ -545,7 +633,7 @@ public final class LocalMCPBroker {
                 id: id,
                 toolName: toolName,
                 arguments: arguments,
-                client: client
+                client: scopedClient
             )
             return encodeJSON(response)
 
@@ -561,7 +649,7 @@ public final class LocalMCPBroker {
         arguments: [String: Any],
         client: MCPClientContext
     ) async -> [String: Any] {
-        let settings = settingsProvider()
+        let settings = effectiveSettings(for: client)
         guard settings.isEnabled else {
             recordAudit(
                 client: client,
@@ -693,7 +781,7 @@ public final class LocalMCPBroker {
 
         do {
             let folders = try await backend.folders()
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "list_folders",
@@ -790,7 +878,7 @@ public final class LocalMCPBroker {
                 filter: filter,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "search_messages",
@@ -891,7 +979,7 @@ public final class LocalMCPBroker {
                 accountID: accountID,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "get_cache_coverage",
@@ -972,7 +1060,7 @@ public final class LocalMCPBroker {
                 messageID: messageID,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "read_thread",
@@ -1079,7 +1167,7 @@ public final class LocalMCPBroker {
                 end: end,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().canReadCalendarAndTasks else {
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
                 recordAudit(
                     client: client,
                     toolName: "list_calendar_events",
@@ -1158,7 +1246,7 @@ public final class LocalMCPBroker {
                 end: end,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().canReadCalendarAndTasks else {
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
                 recordAudit(
                     client: client,
                     toolName: "find_scheduling_conflicts",
@@ -1275,7 +1363,7 @@ public final class LocalMCPBroker {
                 maxSuggestions: maxSuggestions,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().canReadCalendarAndTasks else {
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
                 recordAudit(
                     client: client,
                     toolName: "find_free_slots",
@@ -1359,7 +1447,7 @@ public final class LocalMCPBroker {
                 includeCompleted: includeCompleted,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().canReadCalendarAndTasks else {
+            guard effectiveSettings(for: client).canReadCalendarAndTasks else {
                 recordAudit(
                     client: client,
                     toolName: "list_tasks",
@@ -1459,7 +1547,7 @@ public final class LocalMCPBroker {
                 category: category,
                 scope: .externalAgent(settings: settings)
             )
-            guard settingsProvider().canReadAgentMemory else {
+            guard effectiveSettings(for: client).canReadAgentMemory else {
                 recordAudit(
                     client: client,
                     toolName: "read_user_memory",
@@ -1636,7 +1724,7 @@ public final class LocalMCPBroker {
                     message: "Message body is not in Brev's local cache."
                 )
             }
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: "read_message",
@@ -1853,8 +1941,8 @@ public final class LocalMCPBroker {
 
         switch decision {
         case .approved:
-            // Re-verify opt-in before mutating in case Settings changed while waiting.
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            // Re-verify opt-in and live session grant before mutating in case Settings or ACP sessions changed while waiting.
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: toolName,
@@ -2188,8 +2276,8 @@ public final class LocalMCPBroker {
 
         switch decision {
         case .approved:
-            // Re-verify opt-in before saving in case Settings changed while waiting.
-            guard settingsProvider().isAccountEnabled(accountID) else {
+            // Re-verify opt-in and live session grant before saving in case Settings or ACP sessions changed while waiting.
+            guard effectiveSettings(for: client).isAccountEnabled(accountID) else {
                 recordAudit(
                     client: client,
                     toolName: toolName,

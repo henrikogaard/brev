@@ -14,6 +14,20 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B6B3FF447E4D2DC2AE659CCA"
+               BuildableName = "brev-agent-bridge"
+               BlueprintName = "BrevAgentBridge"
+               ReferencedContainer = "container:apps/macOS/BrevMacOS.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "321E62F0C3254D3D45A8656D"
                BuildableName = "BrevIOS.app"
                BlueprintName = "BrevIOS"
@@ -153,10 +167,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "321E62F0C3254D3D45A8656D"
-            BuildableName = "BrevIOS.app"
-            BlueprintName = "BrevIOS"
-            ReferencedContainer = "container:apps/iOS/BrevIOS.xcodeproj">
+            BlueprintIdentifier = "B6B3FF447E4D2DC2AE659CCA"
+            BuildableName = "brev-agent-bridge"
+            BlueprintName = "BrevAgentBridge"
+            ReferencedContainer = "container:apps/macOS/BrevMacOS.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -170,10 +184,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "321E62F0C3254D3D45A8656D"
-            BuildableName = "BrevIOS.app"
-            BlueprintName = "BrevIOS"
-            ReferencedContainer = "container:apps/iOS/BrevIOS.xcodeproj">
+            BlueprintIdentifier = "B6B3FF447E4D2DC2AE659CCA"
+            BuildableName = "brev-agent-bridge"
+            BlueprintName = "BrevAgentBridge"
+            ReferencedContainer = "container:apps/macOS/BrevMacOS.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>
