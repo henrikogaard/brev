@@ -663,10 +663,17 @@ public final class MailNavigationState {
         selectSmartView(folderID: Self.allAttachmentsSmartViewFolderID)
     }
 
+    /// Message selected immediately prior to opening the full-pane Assistant destination,
+    /// preserved so phrases like "this sender" or "this thread" stay grounded after navigation.
+    public private(set) var assistantAnchorHeader: MessageHeader?
+
     /// Selects the full-pane Assistant destination in the sidebar while
-    /// preserving a concrete mailbox source for account-scoped queries (#294).
+    /// preserving a concrete mailbox source and the currently selected message context (#294).
     public func selectAssistantDestination(preserving sourceID: MailSourceID? = nil) {
         assistantSourceID = sourceID ?? selectedSourceID ?? assistantSourceID
+        if !isAssistantSelected {
+            assistantAnchorHeader = selectedHeader
+        }
         selectSmartView(folderID: Self.assistantDestinationFolderID)
     }
 
@@ -694,6 +701,9 @@ public final class MailNavigationState {
     // appearance; clearing here keeps a previous view's query from leaking
     // into the next list (and vice versa).
     func selectSmartView(folderID: Folder.ID) {
+        if folderID != Self.assistantDestinationFolderID {
+            assistantAnchorHeader = nil
+        }
         selectedCollectionFolderID = nil
         searchOriginSourceFolderID = nil
         searchFieldScope = .all
@@ -710,6 +720,7 @@ public final class MailNavigationState {
 
     /// Select a folder within a specific account/mailbox source.
     public func selectFolder(_ folderID: Folder.ID?, in sourceID: MailSourceID?) {
+        assistantAnchorHeader = nil
         selectedCollectionFolderID = nil
         searchOriginSourceFolderID = nil
         searchFieldScope = .all

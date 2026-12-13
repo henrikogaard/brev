@@ -1,5 +1,26 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 3 (streaming & multi-step tool-calling built-in harness)
+
+- Goal: Upgrade `BrevAI` and `BrevMail`'s built-in assistant into a streaming, multi-step tool-calling agent harness with zero third-party LLM SDK dependencies, strict untrusted-email prompt-injection boundaries, and inline reversible approval cards (Slice 3 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #439 `feat/proactive-today-and-assistant-briefing`).
+- Changed:
+  - `BrevAI`:
+    - Extended `AIBackend` with `AICapabilities`, `AIToolDefinition`, `AIToolCall`, `AIToolResult`, `AITokenUsage`, `AIAgentMessage`, `AIAgentTurnRequest`, `AIStreamEvent`, `AISSEEventParser`, and `streamTurn(_:)` (with single-turn default fallback).
+    - Added native SSE streaming + tool calling to `OpenAICompatibleBackend`, added zero-dependency `AnthropicMessagesBackend` (with `cache_control: ephemeral` prompt caching), `OpenAIResponsesBackend`, and `GeminiGenerateContentBackend` (header-only `x-goog-api-key`), and added macOS/iOS 26+ token streaming to `AppleIntelligenceAIBackend`.
+    - Added `AIBackendStreamingAndToolsTests` covering all 4 streaming adapters and default fallback.
+  - `BrevMail` & App Entry Points:
+    - Added `MailboxAgentRunner` (active-selection anchor, bounded `AgentMemoryStore` prompt summary, max 6 local read-only tool rounds via `MailboxToolRuntime`, `<<<UNTRUSTED_EMAIL_CONTENT>>>` + OTP/verification-link redaction, prompt-injection memory-write guard, verified grounded citations, history compaction, and non-tool-calling spam-cleanup fallback).
+    - Added `MailboxToolRuntime.saveDraft(...)` (plain-text HTML-escaped draft save; never sends) and `MailboxAgentApprovalCards` (`MailboxAgentStreamingTurnView`, `MailboxAgentCleanupReviewCard`, `MailboxAgentMemoryReviewCard`, `MailboxAgentMemorySavedPill`, `MailboxAgentDraftReviewCard`).
+    - Wired streaming harness, active selection context, `MailboxToolRuntime`, `AgentMemoryStore`, and `UndoQueue` through `MailboxChatModels`, `MailboxChatController`, `MailboxChatPanel`, `AssistantDestinationView`, `MailContextColumn`, `BrevMailRootView`, `apps/macOS/Sources/BrevApp.swift`, and `apps/iOS/Sources/BrevApp.swift`, with Norwegian Bokmål (`nb`) translations in `Localizable.xcstrings`.
+    - Added `MailboxAgentRunnerTests` and `AssistantDestinationSnapshotTests.assistantAgentApprovalCards` (light/dark PNG baselines visually inspected).
+  - Docs: updated `docs/design/ai-and-agents.md`, `docs/design/privacy-and-security.md`, `PRIVACY.md`, and `CHANGELOG.md`.
+- Verification:
+  - `swift test --package-path packages/BrevAI` (101 tests in 14 suites passed).
+  - `swift test --package-path packages/BrevMail --filter "MailboxAgentRunnerTests|MailboxChatControllerTests|MailboxToolRuntimeTests|AssistantDestinationSnapshotTests"` (33 tests in 4 suites passed, including light/dark approval card snapshots).
+  - `mise exec -- swiftformat --lint`, `mise exec -- swiftlint lint --strict`, and `scripts/test-swiftlint-coverage.sh` passed cleanly across all touched Swift files.
+  - Manual privacy & literal-color `grep -rnE` checks passed (`rg` not installed locally; CI runs full `scripts/privacy-audit.sh` and `tuist build BrevMacOS` / `tuist build BrevIOS`).
+- Next: open PR 3 targeting `feat/proactive-today-and-assistant-briefing`, then branch Slice 4 (`feat/provider-presets-oauth-memory-ui`) off `feat/streaming-agentic-harness`.
+
 ## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 2 (proactive Today & Assistant briefing, cleaner People filtering, Quick Sweep)
 
 - Goal: Power Brev's Today (`I dag`) overview and Assistant welcome screen with zero-network proactive local intelligence (Slice 2 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #438 `feat/expand-agent-harness`).
