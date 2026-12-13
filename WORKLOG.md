@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-27 percent-encoded URL sanitization and atomic task completion replay on PRs #438 and #439 (Astra 6.3 v27)
+
+- Goal: Fix both remaining Round-27 High findings (`#438` `MailboxToolRuntime.safeTaskIdentifier` checking decoded `URLComponents` properties where non-UTF-8 percent-encoded components return `nil`, and `#439` `PIMTaskWriteService.unchangedTaskFields` preserving `completedAt` independently of explicit `status` changes on B→C replay), cascade-rebase `#440`–`#445`, verify all gates/suites, push atomically, and launch Round-28 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`):
+    - `MailboxToolRuntime.swift`: updated `safeTaskIdentifier(_:)` to inspect and clear `percentEncodedUser`, `percentEncodedPassword`, `percentEncodedQuery`, and `percentEncodedFragment` (and fail closed if `?`/`#` survive) while preserving clean CalDAV `@`-in-path URLs verbatim; extended `MailboxToolRuntimeTests.listTasksSanitizesCalDAVIdentifiersAcrossRuntimeAndMCP` with non-UTF-8 `%FF`/`%FE` query, fragment, and userinfo URLs plus clean `@`-path CalDAV URLs across both direct runtime and external MCP.
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `PIMTaskWriteService.swift` & `PIMOfflineWriteQueue.swift`: updated `unchangedTaskFields` and `PIMOfflineChainedTaskState.applying(to:preservedFields:)` to treat `.status` and `.completedAt` atomically so an explicit status change on a B→C move never restores a deferred `completedAt` (and vice versa); added `PIMOfflineWriteQueueTests.calDAVDeferredCompletionFollowedByExplicitInProcessBToCMoveDoesNotRestoreCompletedAt` covering explicit `.inProcess` override, pure B→C completion preservation, and defense-in-depth split-field probe.
+  - PR `#440`–`#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (338/338 in 31 suites), and 14-suite `BrevMail` sweep (167/167 including `AssistantDestinationSnapshotTests` + `TodayPageSnapshotTests` 9/9 on macOS 27.2.1).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified passing in Round-27 reviewer environment).
+- Next: Push all 8 updated branches `#438`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-28 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-26 shared MCP/runtime task ID sanitization and B->C deferred-rename propagation on PRs #438, #439, and #440 (Astra 6.3 v26)
 
 - Goal: Fix both remaining Round-26 High findings (`#438` external MCP `list_tasks` serializing unsanitized CalDAV identifiers instead of sanitizing at the shared `MailboxToolRuntime` boundary, and `#439` deferred renames in B being lost when a queued offline B→C move replays with stale cached title), deduplicate `safeTaskIdentifier` on `#440`, cascade-rebase `#441`–`#445`, verify all gates/suites, push atomically, and launch Round-27 review (`gpt-6.3-astra`).
