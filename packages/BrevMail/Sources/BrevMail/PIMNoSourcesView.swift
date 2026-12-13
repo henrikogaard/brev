@@ -61,7 +61,7 @@ struct PIMNoSourcesView: View {
                     .foregroundStyle(theme.textPrimary.color)
             } icon: {
                 Image(systemName: symbol)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .foregroundStyle(theme.semanticAccent.color)
             }
         } description: {
             Text(copy.message)
@@ -74,8 +74,8 @@ struct PIMNoSourcesView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .frame(minHeight: 44)
-                .tint(theme.accent.color)
-                .foregroundStyle(theme.bgPrimary.color)
+                .tint(theme.semanticAccent.color)
+                .foregroundStyle(theme.semanticAccent.contrastingForeground.color)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

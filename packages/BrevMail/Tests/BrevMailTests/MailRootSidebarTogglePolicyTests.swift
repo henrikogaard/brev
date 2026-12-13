@@ -16,15 +16,19 @@ import Testing
 
 @Suite("Mail window sidebar toggle (#405)")
 struct MailRootSidebarTogglePolicyTests {
-    @Test("macOS starts with every column explicitly shown, since SwiftUI equates automatic with double-column")
+    @Test("a fresh iPad shows the inbox beside the reader and a phone follows its compact route")
+    func mobileInitialVisibility() {
+        #expect(MailRootSidebarTogglePolicy.initialVisibility(for: .pad) == .doubleColumn)
+        #expect(MailRootSidebarTogglePolicy.initialVisibility(for: .phone) == .automatic)
+    }
+
+    #if os(macOS)
+    @Test("macOS starts with every column explicitly shown")
     func initialVisibility() {
-        // The reason for the explicit start: SwiftUI's own equality.
-        #expect(NavigationSplitViewVisibility.automatic == .doubleColumn)
-        #if os(macOS)
         #expect(MailRootSidebarTogglePolicy.initialVisibility == .all)
         #expect(!MailRootSidebarTogglePolicy.isSidebarHidden(MailRootSidebarTogglePolicy.initialVisibility, columnCount: 3))
-        #endif
     }
+    #endif
 
     @Test("in the three-column window only detail-only and double-column hide the mailboxes")
     func threeColumnHiddenStates() {

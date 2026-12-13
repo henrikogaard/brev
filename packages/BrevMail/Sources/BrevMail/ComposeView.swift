@@ -1580,6 +1580,7 @@ public struct ComposeView: View {
                         .brevFont(.headline)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .accessibilityAddTraits(.isHeader)
                         .allowsHitTesting(false)
                 }
@@ -2254,6 +2255,8 @@ public struct ComposeView: View {
             isScheduled: scheduledSendDate != nil,
             isEnabled: canPresentScheduleSend,
             hitTargetSize: toolbarMetrics.hitTargetSize,
+            compactDiameter: composeLayoutPlatform == .regularIOS
+                ? nil : ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform),
             action: presentScheduleSendSheet
         )
     }
@@ -2606,21 +2609,41 @@ public struct ComposeView: View {
         }
         .frame(minHeight: headerRowMinHeight, alignment: .leading)
         #else
-        HStack(alignment: .center, spacing: BrevSpacing.sm) {
+        let layout = isAccessibilityFieldLayout
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xs))
+            : AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
+        layout {
             Button(action: expandOptionalFields) {
-                Text(String(localized: "Cc/Bcc, From: \(currentFromEmail)", bundle: .module))
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                Group {
+                    if isAccessibilityFieldLayout {
+                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                            Text("Cc/Bcc", bundle: .module)
+                                .brevFont(.subheadline)
+                                .foregroundStyle(theme.semanticAccent.color)
+                            Text(verbatim: currentFromEmail)
+                                .brevFont(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text(String(localized: "Cc/Bcc, From: \(currentFromEmail)", bundle: .module))
+                            .brevFont(.subheadline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .foregroundStyle(theme.textSecondary.color)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: headerRowMinHeight, alignment: .leading)
+                // Include the row's existing divider spacing in the tap target.
+                .padding(.vertical, fieldVerticalPadding)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.vertical, -fieldVerticalPadding)
             .accessibilityLabel(String(localized: "Cc/Bcc, From: \(currentFromEmail)", bundle: .module))
             if showsSignaturePickerInFoldedRow {
                 fromRowSignaturePicker
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         // Rows stack at accessibility sizes, so only their content sets the height.
@@ -2845,7 +2868,7 @@ public struct ComposeView: View {
                         .foregroundStyle(theme.textTertiary.color)
                 }
                 .brevFont(.footnote)
-                .frame(height: ComposeLayout.fieldAccessorySize)
+                .frame(minHeight: ComposeLayout.fieldAccessorySize)
             }
             .menuStyle(.borderlessButton)
             .lineLimit(1)

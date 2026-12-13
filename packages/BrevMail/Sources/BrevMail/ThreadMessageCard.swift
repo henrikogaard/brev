@@ -202,9 +202,6 @@ struct ThreadMessageCard: View {
     #else
     private var headerLayoutAlignment: VerticalAlignment { .threadCardHeaderMetadata }
     private var headerLayoutSpacing: CGFloat { 0 }
-    private var bodyLeadingInset: CGFloat {
-        showsAvatar && !dynamicTypeSize.isAccessibilitySize ? 32 + 2 * BrevSpacing.sm : BrevSpacing.sm
-    }
 
     private var showsOverflowMenu: Bool {
         showsPerCardDisplayMenu && isExpanded && renderedBody?.html?.isEmpty == false
@@ -264,10 +261,15 @@ struct ThreadMessageCard: View {
 
             if isExpanded {
                 cardBody
-                    .padding(.leading, bodyLeadingInset)
-                    .padding(.trailing, BrevSpacing.lg)
-                    .padding(.bottom, interfaceDensity.desktopSpacing(BrevSpacing.lg))
-                    .padding(.top, BrevSpacing.xxs)
+                #if os(iOS)
+                // The avatar belongs to the header. Keep the whole column for the message.
+                .padding(.horizontal, BrevSpacing.xs)
+                #else
+                .padding(.leading, bodyLeadingInset)
+                .padding(.trailing, BrevSpacing.lg)
+                #endif
+                .padding(.bottom, interfaceDensity.desktopSpacing(BrevSpacing.lg))
+                .padding(.top, BrevSpacing.xxs)
             }
         }
         .overlay(alignment: .top) {

@@ -64,6 +64,15 @@ public struct BrevColor: Codable, Sendable, Hashable {
         return (max(first, second) + 0.05) / (min(first, second) + 0.05)
     }
 
+    /// Highest-contrast neutral ink for small labels on an opaque swatch.
+    public var contrastingForeground: BrevColor {
+        let black = BrevColor("#000000")
+        let white = BrevColor("#FFFFFF")
+        return contrastRatio(against: black) >= contrastRatio(against: white)
+            ? black
+            : white
+    }
+
     var sRGBComponents: (red: Double, green: Double, blue: Double) {
         var stripped = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if stripped.hasPrefix("#") {

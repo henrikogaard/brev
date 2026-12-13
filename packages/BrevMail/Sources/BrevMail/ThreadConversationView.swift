@@ -408,15 +408,13 @@ public struct ThreadConversationView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if let quickReplyFooter {
                         quickReplyFooter
-                        #if os(macOS)
-                        .frame(maxWidth: Self.columnWidth)
-                        .frame(maxWidth: .infinity)
-                        #endif
-                        .padding(.leading, readerHingeInsets.leading)
-                        .padding(.trailing, readerHingeInsets.trailing)
-                        .background {
-                            ReaderQuickReplyBottomFade()
-                        }
+                            .frame(maxWidth: Self.columnWidth)
+                            .frame(maxWidth: .infinity)
+                            .padding(.leading, readerHingeInsets.leading)
+                            .padding(.trailing, readerHingeInsets.trailing)
+                            .background {
+                                ReaderQuickReplyBottomFade()
+                            }
                     } else if let readerFooter {
                         readerFooter
                             .padding(.leading, readerHingeInsets.leading)

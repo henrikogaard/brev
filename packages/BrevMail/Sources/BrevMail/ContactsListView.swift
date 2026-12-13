@@ -70,6 +70,7 @@ public struct ContactsListView: View {
 public struct ContactRowView: View {
     @Environment(\.brevTheme) private var theme
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let contact: PIMContact
 
     public init(contact: PIMContact) {
@@ -78,31 +79,50 @@ public struct ContactRowView: View {
 
     public var body: some View {
         HStack(spacing: BrevSpacing.md) {
-            Text(ContactPresentation.initials(for: contact))
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.bgPrimary.color)
-                .frame(width: 32, height: 32)
-                .background(
-                    Circle().fill(theme.accentMuted.color)
-                )
-                .accessibilityHidden(true)
+            ContactMonogram(contact: contact, diameter: 32)
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(contact.displayName)
                     .brevFont(.subheadline)
                     .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 if let subtitle = ContactPresentation.subtitle(
                     for: contact
                 ) {
                     Text(subtitle)
                         .brevFont(.caption)
                         .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 }
             }
         }
         .padding(.vertical, BrevSpacing.xxs)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Keep the same monogram and contrast in the directory and contact header.
+struct ContactMonogram: View {
+    @Environment(\.brevTheme) private var theme
+    let contact: PIMContact
+    let diameter: CGFloat
+
+    var body: some View {
+        Text(ContactPresentation.initials(for: contact))
+            .brevFont(diameter > 32 ? .title : .subheadline)
+        #if os(iOS)
+            .fontWeight(.semibold)
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .foregroundStyle(theme.accentTextOnTint(opacity: 0.14).color)
+            .frame(width: diameter, height: diameter)
+            .background(Circle().fill(theme.accent.color.opacity(0.14)))
+        #else
+            .foregroundStyle(theme.bgPrimary.color)
+            .frame(width: diameter, height: diameter)
+            .background(Circle().fill(theme.accentMuted.color))
+        #endif
+            .accessibilityHidden(true)
     }
 }

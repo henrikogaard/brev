@@ -89,6 +89,15 @@ struct BuiltInThemeTests {
         }
     }
 
+    @Test("avatar initials stay legible on every built-in swatch",
+          arguments: BrevTheme.brevBuiltIns)
+    func avatarInitialsContrast(theme: BrevTheme) {
+        for swatch in theme.avatarPalette + [theme.accent] {
+            #expect(swatch.contrastingForeground.contrastRatio(against: swatch) >= 4.5,
+                    "\(theme.id): \(swatch.hex)")
+        }
+    }
+
     @Test("accent text on its own tint reaches 4.5:1 on every built-in theme",
           arguments: BrevTheme.brevBuiltIns)
     func accentTextOnTintContrast(theme: BrevTheme) {

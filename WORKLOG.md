@@ -10921,3 +10921,11 @@ buttons, and package-aware localization.
   - `#445`: Push `excludedMessageIDs` through `LocalAttachmentTextIndexing` / `MailLocalSearchIndex` / `SQLiteSyncStore.searchIndexedAttachments` before `LIMIT` (using SQL `NOT IN` up to 400 IDs and streamed cursor filtering above 400) so moved-to-Trash/Spam rows with stale `folder_id` cannot starve valid attachment matches.
 - Verification run on macOS 27.2.1: `scripts/lint.sh`, `scripts/privacy-audit.sh`, linear ancestry + zero-merge check, and targeted regression suites across `BrevSyncEngine`, `BrevGmail`, `BrevBackend`, `BrevAI`, and `BrevMail`.
 - Skipped verification: Full iOS Simulator test execution and macOS 26 CI snapshot host verification run in GitHub Actions CI across all 8 PRs.
+
+## 2026-12-14 — Agent — iOS adaptive polish and PR #450
+
+- Merged #450 after 24 successful checks. Built internal-only 0.3.0 (108) from `df24f8c5` with approved notes. Confirmed internal testing and no external group distribution. The following UI changes are separate.
+- Reviewed mock mail on iPhone 18 Pro, iPhone Duo and iPad Pro 11-inch on macmini-devbox. Improved Mailboxes, message and reply widths, compact compose, account setup, Settings navigation, assistant controls and disconnected Calendar, Contacts and Tasks. Fixed portrait iPad launch showing only an empty reader. Retained theme, transparency and consent paths.
+- Xcode 27.2 built BrevIOS. Focused checks passed (76 Mail tests, two launch and unfold stack tests, five Settings tests and 29 theme tests). Checked 52 changed or new references, including theme-specific snapshots, accessibility layouts and attachment states. SwiftFormat, strict lint, snapshot metadata and diff checks passed.
+- Broader comparisons on iOS 27.2 still differed from checked-in images in 24 Mail and 12 Settings cases. The rendered files matched the unmodified base byte for byte. No 27.0 runtime on the mini. Physical Duo, live providers, external keyboard and spoken accessibility remain unverified. See [surface results](docs/qa/results/2026-12-14-ios-adaptive-polish.md) for the test matrix and limits.
+- Review the UI separately from build 108. Changelog and snapshot notes updated. No changes to architecture, privacy, external calls, setup, release procedure or repository workflow.
