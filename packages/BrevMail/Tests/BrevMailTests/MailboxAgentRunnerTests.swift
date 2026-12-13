@@ -2534,6 +2534,102 @@ struct MailboxAgentRunnerTests {
         #expect(updatesSection.cards.first?.senderName == "Service")
     }
 
+    @Test("direct read_message and read_thread tool calls register grounded citations with resolved sourceID")
+    @MainActor
+    func directReadMessageAndReadThreadRegisterCitations() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let account = BrevAccount(id: "acct-direct-read", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let first = MessageHeader(
+            id: "m-read-1",
+            threadID: "t-read",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya Okafor", email: "maya@northwind.example"),
+            to: [Correspondent(email: "henrik@ogard.no")],
+            subject: "Q4 Budget Plan",
+            snippet: "Initial numbers attached.",
+            date: now.addingTimeInterval(-3600),
+            isRead: false
+        )
+        let second = MessageHeader(
+            id: "m-read-2",
+            threadID: "t-read",
+            folderID: "inbox",
+            from: Correspondent(name: "Daniel Reyes", email: "daniel@northwind.example"),
+            to: [Correspondent(email: "henrik@ogard.no")],
+            subject: "Re: Q4 Budget Plan",
+            snippet: "Looks good to me.",
+            date: now.addingTimeInterval(-1800),
+            isRead: false
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox],
+            messagesByFolder: ["inbox": [first, second]]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore, now: { now })
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore, now: { now })
+        let expectedSourceID = await runtime.resolvedSourceID(accountID: account.id, scope: .builtInAssistant())
+
+        let readMessageAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-read-msg",
+                    name: "read_message",
+                    argumentsJSON: #"{"account_id":"acct-direct-read","message_id":"m-read-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Maya shared the initial Q4 budget plan."),
+                .completed(usage: nil),
+            ],
+        ])
+        let msgOutcome = try await runner.runTurn(
+            userText: "Summarize this message",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                selectedMessageID: "m-read-1",
+                selectedFolderID: "inbox"
+            ),
+            aiBackend: readMessageAI
+        )
+        #expect(msgOutcome.citations.map(\.id) == ["m-read-1"])
+        #expect(msgOutcome.citations.first?.senderName == "Maya Okafor")
+        #expect(msgOutcome.citations.first?.senderEmail == "maya@northwind.example")
+        #expect(msgOutcome.citations.first?.sourceID == expectedSourceID)
+
+        let readThreadAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-read-thread",
+                    name: "read_thread",
+                    argumentsJSON: #"{"account_id":"acct-direct-read","message_id":"m-read-1"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Maya shared the Q4 budget plan and Daniel approved it."),
+                .completed(usage: nil),
+            ],
+        ])
+        let threadOutcome = try await runner.runTurn(
+            userText: "Summarize this thread",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                selectedMessageID: "m-read-1",
+                selectedFolderID: "inbox"
+            ),
+            aiBackend: readThreadAI
+        )
+        #expect(threadOutcome.citations.map(\.id) == ["m-read-1", "m-read-2"])
+        #expect(threadOutcome.citations.map(\.senderEmail) == ["maya@northwind.example", "daniel@northwind.example"])
+        #expect(threadOutcome.citations.allSatisfy { $0.sourceID == expectedSourceID })
+    }
+
     @MainActor
     private func waitUntilChatNotSending(_ controller: MailboxChatController) async throws {
         let deadline = Date().addingTimeInterval(3)

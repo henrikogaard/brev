@@ -735,6 +735,13 @@ public final class MailboxAgentRunner {
                 let messageID = (args["message_id"] as? String) ?? activeContext.selectedMessageID ?? ""
                 let detail = try await toolRuntime.readMessage(accountID: accountID, messageID: messageID, scope: scope)
                 try Self.validateMessageDetailScope(detail, activeContext: activeContext)
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
+                recordCitation(
+                    from: Self.summary(from: detail),
+                    sourceID: citationSourceID,
+                    into: &verifiedCitationsByID,
+                    order: &citationOrder
+                )
                 let payload = """
                 Message ID: \(detail.id)
                 From: \(detail.from)
@@ -753,6 +760,15 @@ public final class MailboxAgentRunner {
                 let scopedMessages = thread.messages.filter { Self.messageDetailMatchesScope($0, activeContext: activeContext) }
                 guard !scopedMessages.isEmpty else {
                     throw MailboxToolError.scopeNotPermitted("Requested thread is outside the active chat scope.")
+                }
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
+                for msg in scopedMessages {
+                    recordCitation(
+                        from: Self.summary(from: msg),
+                        sourceID: citationSourceID,
+                        into: &verifiedCitationsByID,
+                        order: &citationOrder
+                    )
                 }
                 let payload = scopedMessages.map { msg in
                     "[\(msg.id)] \(msg.from) (\(Self.isoString(msg.date)))\nSubject: \(msg.subject)\n\(msg.bodyText)"
@@ -1228,6 +1244,23 @@ public final class MailboxAgentRunner {
             return resolved
         }
         return MailSourceID(accountID: accountID, mailboxID: accountID)
+    }
+
+    private static func summary(from detail: MailboxToolMessageDetail) -> MailboxToolMessageSummary {
+        MailboxToolMessageSummary(
+            id: detail.id,
+            threadID: detail.threadID,
+            folderID: detail.folderID,
+            from: detail.from,
+            fromEmail: detail.fromEmail,
+            to: detail.to,
+            subject: detail.subject,
+            snippet: String(detail.bodyText.prefix(180)),
+            date: detail.date,
+            isRead: true,
+            isFlagged: false,
+            hasAttachments: !detail.attachments.isEmpty
+        )
     }
 
     private func recordCitation(
