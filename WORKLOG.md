@@ -1,5 +1,22 @@
 # Worklog
 
+## 2026-12-13 — Agent — Address all 4 Round-6 Codex P2 review findings across PRs #439, #440, #444, and #445
+
+- Goal: Resolve all 4 remaining Round-6 `chatgpt-codex-connector` P2 findings (while `#438`, `#441`, `#442`, and `#443` already passed Codex cleanly), cascade-rebase `#439`–`#445` linearly above untouched `#438` (`d529dec0`), verify locally, push `#439`–`#445` atomically, resolve all 4 threads, and request fresh `@codex review`.
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `BrevMailRootView.swift`: extracted `QuickSweepOutcomeToastPolicy` and surfaced an explicit localized warning toast whenever Quick Sweep moves complete without provider undo receipts (`missingUndoCount > 0`); added `quickSweepOutcomeToastWarnsWhenUndoUnavailable`.
+  - PR `#440` (`feat/streaming-agentic-harness`):
+    - `MailboxAgentRunner.swift`: registered grounded citations (with resolved account `sourceID`, bare `senderEmail`, and display `senderName`) for direct `read_message` and `read_thread` tool calls; added `directReadMessageAndReadThreadRegisterCitations`.
+  - PR `#444` (`feat/smart-mailbox-workflows`):
+    - `ThreadAISummary.swift`: included normalized non-user `event.organizer?.email` alongside `event.attendees` in `ThreadCalendarSummaryContext` participant matching so organizer-only 1:1 meetings and their conflicts match the thread while unrelated external organizers remain hidden; added `threadCalendarSummaryContextMatchesOrganizerOnlyMeetings`.
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`):
+    - `MailboxToolRuntime.swift`: required every returned attachment excerpt (for both `query` search and direct `message_id` lookup) to belong to a currently eligible cached parent message before applying `limit`, preventing disclosure of orphaned rows from permanently deleted messages; added `readAttachmentTextExcludesDeletedOrphanedAttachmentRows`.
+    - `GmailAPIBackend.swift`: purged `localSearchIndex?.removeAttachmentText` for `delta.removedMessageIDs` inside `applyStoreDelta` so Gmail permanent deletions remove stale attachment FTS rows immediately; added `permanentDeletePurgesIndexedAttachmentTextRows`.
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/privacy-audit.sh`, `git diff --check origin/main..HEAD`, strict linear ancestry check (`0` merges), `BrevGmail` (`GmailAttachmentIndexTests`), and `BrevMail` (`ProactiveAssistantEngineTests`, `MailboxAgentRunnerTests`, `SmartMailboxWorkflowsTests`, `AttachmentQA`).
+- Next: Push `#439`–`#445` atomically (leaving `#438` untouched), resolve all 4 Round-6 Codex threads, request fresh `@codex review` on `#439`, `#440`, `#444`, and `#445`, and watch CI + reviews to completion.
+
 ## 2026-12-13 — Agent — Address all 8 Round-5 Codex P2 review findings across PRs #439–#444
 
 - Goal: Resolve all 8 remaining Round-5 `chatgpt-codex-connector` P2 findings across PRs `#439`, `#440`, `#441`, `#442`, and `#444` (keeping `#438` `d529dec0`, which passed Round-5 Codex cleanly, untouched), cascade-rebase cleanly through `#445`, verify locally, push `#439`–`#445` atomically, resolve all 8 threads, and trigger fresh `@codex review`.

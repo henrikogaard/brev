@@ -702,7 +702,7 @@ private actor ThrowingTransport: GmailAPITransporting {
 /// Minimal local-index stub supporting attachment FTS storage, quoted-phrase
 /// adjacency, token-wise fallback matching, and call recording so tests prove
 /// operator/negation guards block local attachment lookup.
-private actor StubLocalSearchIndex: MailLocalSearchIndex {
+actor StubLocalSearchIndex: MailLocalSearchIndex {
     private var attachments: [String: [(folderID: String, attachmentID: String, name: String, text: String)]] = [:]
     private var queryHistory: [String] = []
 
@@ -741,6 +741,16 @@ private actor StubLocalSearchIndex: MailLocalSearchIndex {
 
     func indexedAttachmentIDs(accountID _: String) async -> [MessageHeader.ID: Set<String>] {
         attachments.mapValues { Set($0.map(\.attachmentID)) }
+    }
+
+    func indexedAttachmentMessageIDs(accountID _: String) async -> Set<MessageHeader.ID> {
+        Set(attachments.keys)
+    }
+
+    func removeAttachmentText(accountID _: String, messageIDs: [MessageHeader.ID]) async throws {
+        for messageID in messageIDs {
+            attachments.removeValue(forKey: messageID)
+        }
     }
 
     func indexedAttachmentTexts(

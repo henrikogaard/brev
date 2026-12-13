@@ -872,35 +872,38 @@ public final class MailboxToolRuntime {
         }
 
         let boundedLimit = min(max(1, limit), 10)
-        let eligibleScopedIDs: Set<MessageHeader.ID>?
-        if trimmedFolderID != nil || normalizedSenderEmail != nil {
-            let scopeQuery = SearchQuery(
+        var eligibleParentIDs = Set<MessageHeader.ID>()
+        let candidateFolderIDs: [Folder.ID] = if let trimmedFolderID {
+            [trimmedFolderID]
+        } else {
+            folders.filter { !excludedFolderIDs.contains($0.id) }.map(\.id)
+        }
+        for candidateFolderID in candidateFolderIDs {
+            let scopedHeaders = try await backend.search(SearchQuery(
                 text: "",
-                folderID: trimmedFolderID,
+                folderID: candidateFolderID,
                 from: normalizedSenderEmail,
                 execution: .cacheOnly
-            )
-            let scopedHeaders = try await backend.search(scopeQuery)
+            ))
             guard attachmentIndex.isAttachmentTextReadingEnabled else {
                 return []
             }
-            let eligible = scopedHeaders.filter { header in
+            for header in scopedHeaders {
                 guard !excludedFolderIDs.contains(header.folderID),
                       !excludedIDs.contains(header.id)
-                else { return false }
-                if let normalizedSenderEmail {
-                    return header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedSenderEmail
+                else { continue }
+                if let normalizedSenderEmail,
+                   header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != normalizedSenderEmail {
+                    continue
                 }
-                return true
+                eligibleParentIDs.insert(header.id)
             }
-            eligibleScopedIDs = Set(eligible.map(\.id))
-        } else {
-            eligibleScopedIDs = nil
         }
 
         let rawRows: [LocalIndexedAttachmentText]
         if let targetID = trimmedMessageID {
-            if let eligibleScopedIDs, !eligibleScopedIDs.contains(targetID) {
+            if trimmedFolderID != nil || normalizedSenderEmail != nil,
+               !eligibleParentIDs.contains(targetID) {
                 throw MailboxToolError.scopeNotPermitted("Requested attachment is outside the active chat scope.")
             }
             let rows = await attachmentIndex.indexedAttachmentTexts(for: targetID)
@@ -910,6 +913,10 @@ public final class MailboxToolRuntime {
             if rows.contains(where: { excludedFolderIDs.contains($0.folderID) }) {
                 throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
             }
+            // Never expose orphaned attachment rows whose canonical parent message was deleted.
+            guard eligibleParentIDs.contains(targetID) else {
+                return []
+            }
             if let filterQuery = trimmedQuery?.lowercased() {
                 rawRows = rows.filter {
                     $0.filename.lowercased().contains(filterQuery) || $0.text.lowercased().contains(filterQuery)
@@ -918,7 +925,12 @@ public final class MailboxToolRuntime {
                 rawRows = rows
             }
         } else if let searchQuery = trimmedQuery {
-            if let eligibleScopedIDs, eligibleScopedIDs.isEmpty {
+            let indexedIDs = await attachmentIndex.indexedAttachmentMessageIDs()
+            guard attachmentIndex.isAttachmentTextReadingEnabled else {
+                return []
+            }
+            let eligibleIndexedParentIDs = eligibleParentIDs.intersection(indexedIDs)
+            if eligibleIndexedParentIDs.isEmpty {
                 return []
             }
             rawRows = await attachmentIndex.searchIndexedAttachments(
@@ -926,7 +938,7 @@ public final class MailboxToolRuntime {
                 excludedFolderIDs: excludedFolderIDs,
                 excludedMessageIDs: excludedIDs,
                 allowedFolderID: nil,
-                allowedMessageIDs: eligibleScopedIDs,
+                allowedMessageIDs: eligibleIndexedParentIDs,
                 limit: boundedLimit
             )
             guard attachmentIndex.isAttachmentTextReadingEnabled else {
@@ -937,7 +949,11 @@ public final class MailboxToolRuntime {
         }
 
         return rawRows
-            .filter { !excludedFolderIDs.contains($0.folderID) && !excludedIDs.contains($0.messageID) }
+            .filter {
+                eligibleParentIDs.contains($0.messageID)
+                    && !excludedFolderIDs.contains($0.folderID)
+                    && !excludedIDs.contains($0.messageID)
+            }
             .prefix(boundedLimit)
             .map { row in
                 let redacted = Self.redactSignInCodes(row.text)

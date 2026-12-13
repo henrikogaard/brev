@@ -2717,6 +2717,74 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(excerpts.map(\.filename) == ["Z-Active-Receipt.pdf"])
         #expect(excerpts.first?.excerpt.contains("250 EUR") == true)
     }
+
+    @Test("readAttachmentText excludes orphaned attachment rows whose parent message was permanently deleted")
+    func readAttachmentTextExcludesDeletedOrphanedAttachmentRows() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let account = BrevAccount(id: "acct-deleted-orphan", displayName: "Henrik", emailAddress: "henrik@example.org")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+
+        // 5 orphaned rows from permanently deleted messages (not in Inbox, not in Trash)
+        // alphabetically ahead of the 1 surviving Inbox message.
+        var indexed: [LocalIndexedAttachmentText] = []
+        for idx in 1 ... 5 {
+            indexed.append(LocalIndexedAttachmentText(
+                messageID: "deleted-\(idx)",
+                folderID: "INBOX",
+                attachmentID: "att-del-\(idx)",
+                filename: "A\(idx)-Deleted-Contract.pdf",
+                text: "Deleted contract confidential clause \(idx)"
+            ))
+        }
+        let activeHeader = MessageHeader(
+            id: "active-contract",
+            threadID: "t-active",
+            folderID: "INBOX",
+            from: Correspondent(name: "Legal", email: "legal@acme.example"),
+            subject: "Active contract",
+            snippet: "Active PDF",
+            date: now,
+            hasAttachments: true
+        )
+        indexed.append(LocalIndexedAttachmentText(
+            messageID: activeHeader.id,
+            folderID: "INBOX",
+            attachmentID: "att-active",
+            filename: "Z-Active-Contract.pdf",
+            text: "Active contract clause 42"
+        ))
+
+        let backend = DisconnectedCachedFoldersBackend(
+            account: account,
+            cachedFolderList: [inbox, trash],
+            headersByFolder: ["INBOX": [activeHeader], "TRASH": []],
+            indexedAttachments: indexed
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            memoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        )
+
+        // 1. Unscoped query search excludes all 5 deleted orphans BEFORE applying limit 5.
+        let searchExcerpts = try await runtime.readAttachmentText(
+            accountID: account.id,
+            messageID: nil,
+            query: "contract",
+            limit: 5,
+            scope: .builtInAssistant()
+        )
+        #expect(searchExcerpts.map(\.messageID) == ["active-contract"])
+        #expect(searchExcerpts.map(\.filename) == ["Z-Active-Contract.pdf"])
+
+        // 2. Direct message_id lookup for a permanently deleted message returns empty (never discloses stale text).
+        let directDeletedExcerpts = try await runtime.readAttachmentText(
+            accountID: account.id,
+            messageID: "deleted-1",
+            scope: .builtInAssistant()
+        )
+        #expect(directDeletedExcerpts.isEmpty)
+    }
 }
 
 private final class DisconnectedCachedFoldersBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {
