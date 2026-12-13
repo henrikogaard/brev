@@ -571,10 +571,11 @@ public final class MailboxAgentRunner {
                     limit: min(max(1, args["limit"] as? Int ?? 15), 50)
                 )
                 let result = try await toolRuntime.searchMessages(accountID: accountID, filter: filter, scope: scope)
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
                 for summary in result.messages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
@@ -640,10 +641,11 @@ public final class MailboxAgentRunner {
                     olderThanDays: olderThanDays,
                     scope: scope
                 )
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
                 for summary in preview.sampleMessages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )
@@ -1068,6 +1070,20 @@ public final class MailboxAgentRunner {
         return id
     }
 
+    private func resolvedSourceID(
+        for accountID: String,
+        activeContext: MailboxAgentActiveContext,
+        scope: MailboxToolCallerScope
+    ) async -> MailSourceID {
+        if let activeSource = activeContext.sourceID, activeSource.accountID == accountID {
+            return activeSource
+        }
+        if let resolved = await toolRuntime.resolvedSourceID(accountID: accountID, scope: scope) {
+            return resolved
+        }
+        return MailSourceID(accountID: accountID, mailboxID: accountID)
+    }
+
     private func recordCitation(
         from summary: MailboxToolMessageSummary,
         sourceID: MailSourceID?,
@@ -1246,10 +1262,11 @@ public final class MailboxAgentRunner {
                 }
             }
             if !matchedMessages.isEmpty {
+                let citationSourceID = await resolvedSourceID(for: accountID, activeContext: activeContext, scope: scope)
                 for summary in matchedMessages {
                     recordCitation(
                         from: summary,
-                        sourceID: activeContext.sourceID,
+                        sourceID: citationSourceID,
                         into: &verifiedCitationsByID,
                         order: &citationOrder
                     )

@@ -764,6 +764,21 @@ public final class MailboxToolRuntime {
         )
     }
 
+    /// Resolves the live `MailSourceID` for `accountID` so cross-account citations open the
+    /// queried mailbox rather than whichever mailbox happened to be selected.
+    public func resolvedSourceID(
+        accountID: String,
+        scope: MailboxToolCallerScope
+    ) async -> MailSourceID? {
+        guard let backend = try? resolveBackend(accountID: accountID, scope: scope) else {
+            return nil
+        }
+        if let mailbox = try? await backend.currentMailbox() {
+            return backend.sourceID(for: mailbox)
+        }
+        return MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+    }
+
     /// Reads one cached message body as sanitized, OTP-redacted plain text without hitting the network.
     public func readMessage(
         accountID: String,

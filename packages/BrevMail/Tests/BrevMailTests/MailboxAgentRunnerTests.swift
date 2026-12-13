@@ -1897,6 +1897,79 @@ struct MailboxAgentRunnerTests {
         #expect(!conflictsMsg.contains("No scheduling conflicts found"))
         #expect(!conflictsMsg.contains("0 recurring calendar series"))
     }
+
+    @Test("cross-account search_messages and find_sender_messages assign citations the queried account sourceID")
+    @MainActor
+    func crossAccountCitationsUseQueriedAccountSourceID() async throws {
+        let accountA = BrevAccount(id: "acct-cite-a", displayName: "Work", emailAddress: "work@example.com")
+        let accountB = BrevAccount(id: "acct-cite-b", displayName: "Personal", emailAddress: "personal@example.com")
+        let inboxA = Folder(id: "inbox-a", name: "Inbox", role: .inbox)
+        let inboxB = Folder(id: "inbox-b", name: "Inbox", role: .inbox)
+        let msgB1 = MessageHeader(
+            id: "msg-b-search",
+            threadID: "t-b-1",
+            folderID: inboxB.id,
+            from: Correspondent(name: "Billing", email: "billing@vendor.example"),
+            to: [Correspondent(name: "Personal", email: accountB.emailAddress)],
+            subject: "Invoice 2026-12",
+            snippet: "Your personal invoice is ready.",
+            date: Date()
+        )
+        let msgB2 = MessageHeader(
+            id: "msg-b-sender",
+            threadID: "t-b-2",
+            folderID: inboxB.id,
+            from: Correspondent(name: "News", email: "news@promo.example"),
+            to: [Correspondent(name: "Personal", email: accountB.emailAddress)],
+            subject: "Weekly Promo",
+            snippet: "Latest offers.",
+            date: Date()
+        )
+        let backendA = MockBackend(account: accountA, folders: [inboxA], messagesByFolder: [inboxA.id: []])
+        let backendB = MockBackend(account: accountB, folders: [inboxB], messagesByFolder: [inboxB.id: [msgB1, msgB2]])
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backendA, backendB] },
+            calendarProvider: { .empty },
+            memoryStore: memoryStore
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-search-b",
+                    name: "search_messages",
+                    argumentsJSON: #"{"account_id":"acct-cite-b","query":"Invoice"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "c-sender-b",
+                    name: "find_sender_messages",
+                    argumentsJSON: #"{"account_id":"acct-cite-b","sender_email":"news@promo.example"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Checked your personal mailbox."),
+                .completed(usage: nil),
+            ],
+        ])
+
+        // Active UI selection is anchored to Account A's sourceID, while Assistant is unscoped across accounts.
+        let sourceA = MailSourceID(accountID: accountA.id, mailboxID: accountA.id)
+        let outcome = try await runner.runTurn(
+            userText: "Check my personal account for invoices and promo mail",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: nil, sourceID: sourceA),
+            aiBackend: ai
+        )
+        let citeByMessageID = Dictionary(uniqueKeysWithValues: outcome.citations.map { ($0.id, $0) })
+        let searchCitation = try #require(citeByMessageID["msg-b-search"])
+        let senderCitation = try #require(citeByMessageID["msg-b-sender"])
+        #expect(searchCitation.sourceID?.accountID == accountB.id)
+        #expect(senderCitation.sourceID?.accountID == accountB.id)
+        #expect(searchCitation.sourceID != sourceA)
+        #expect(senderCitation.sourceID != sourceA)
+    }
 }
 
 private final class SlowDraftSaveBackend: MailBackend, @unchecked Sendable {
