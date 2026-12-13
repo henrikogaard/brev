@@ -32,6 +32,28 @@ struct ScheduleSendDateResolverTests {
         return utc.date(from: components) ?? Date(timeIntervalSince1970: 1_750_000_000)
     }()
 
+    @Test("Matching instants appear once, including Sunday across daylight saving")
+    func uniqueQuickPicks() throws {
+        var calendar = Self.utc
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        for month in [3, 10] {
+            let sunday = try #require(calendar.date(from: DateComponents(
+                year: 2026,
+                month: month,
+                day: month == 3 ? 29 : 25,
+                hour: 1
+            )))
+            let options = ScheduleSendDateResolver.options(now: sunday, calendar: calendar)
+            #expect(options == [.sendNow, .inOneHour, .tonightEight, .tomorrowNine, .custom])
+            let monday = try #require(calendar.date(byAdding: .day, value: 1, to: sunday))
+            #expect(ScheduleSendDateResolver.options(now: monday, calendar: calendar) == ScheduleSendDateResolver.Option.allCases)
+        }
+        let evening = try #require(Self.utc.date(bySettingHour: 19, minute: 0, second: 0, of: Self.mondayMorningUTC))
+        let picks = ScheduleSendDateResolver.options(now: evening, calendar: Self.utc)
+        #expect(picks.contains(.inOneHour))
+        #expect(!picks.contains(.tonightEight))
+    }
+
     @Test("send now resolves to nil")
     func sendNowResolvesToNil() {
         #expect(ScheduleSendDateResolver.date(for: .sendNow, now: Date()) == nil)

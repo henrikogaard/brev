@@ -218,20 +218,61 @@ enum MailRootMessageListTitlePolicy {
     }
 }
 
-enum MailRootQuickReplyPolicy {
-    static func target(
+/// The same message, quoting source and From identity drive the bar, Send and expansion.
+struct MailRootReplyTarget {
+    let header: MessageHeader
+    let routing: ComposeReplyAccountRouting
+    let senderEmail: String
+    let recipients: [String]
+
+    /// Both the text binding and the footer's pending Send/Undo state must
+    /// change together. Provider IDs are only unique inside one mailbox.
+    var draftID: String {
+        let owner = routing.quotedMessageSourceID
+        let sender = routing.sendingSourceID
+        let components = [
+            owner?.accountID ?? "", owner?.mailboxID ?? "", header.folderID, header.id,
+            sender?.accountID ?? "", sender?.mailboxID ?? "", senderEmail
+        ] + recipients
+        return components.map { "\($0.utf8.count):\($0)" }.joined()
+    }
+}
+
+struct MailRootQuickReplyPolicy {
+    let sections: [MailSourceSection]
+    let owner: MailSourceID?
+    let defaultSourceID: MailSourceID?
+    let accountEmail: String
+
+    /// An explicit selection must never fall through to another participant.
+    func target(
         in headers: [MessageHeader],
-        accountEmail: String
-    ) -> MessageHeader? {
-        headers
-            .filter {
-                !ComposeReplyResolver.recipients(
-                    for: $0,
-                    mode: .sender,
-                    accountEmail: accountEmail
-                ).isEmpty
-            }
-            .max { $0.date < $1.date }
+        anchor: MessageHeader,
+        explicitID: MessageHeader.ID? = nil,
+        pinned: MessageHeader? = nil,
+        mode: ComposeReplyMode = .sender
+    ) -> MailRootReplyTarget? {
+        if explicitID == anchor.id { return reply(to: anchor, mode: mode) }
+        if let pinned { return reply(to: pinned, mode: mode) }
+        if headers.isEmpty { return reply(to: anchor, mode: mode) }
+        return headers.lazy.compactMap { reply(to: $0, mode: mode) }.max { $0.header.date < $1.header.date }
+    }
+
+    func reply(to header: MessageHeader, mode: ComposeReplyMode = .sender) -> MailRootReplyTarget? {
+        let routing = ComposeReplyAccountRouting.resolve(
+            replyingTo: header, in: sections, messageOwnerSourceID: owner, defaultSourceID: defaultSourceID
+        )
+        // Compose excludes the actual From mailbox, which can differ from its account's primary address.
+        let sender = sections.first { $0.id == routing.sendingSourceID }?.mailbox.email ?? accountEmail
+        let recipients = ComposeReplyResolver.recipients(for: header, mode: mode, accountEmail: sender)
+        guard !recipients.isEmpty, recipients.allSatisfy(RecipientAddressValidator.isLikelyEmailAddress) else {
+            return nil
+        }
+        return MailRootReplyTarget(header: header, routing: routing, senderEmail: sender, recipients: recipients)
+    }
+
+    static var invalidRecipientMessage: String {
+        String(localized: "This message has no valid reply address.", bundle: .module)
     }
 }
 

@@ -225,35 +225,11 @@ public struct MCPApprovalSheetView: View {
                 }
                 .frame(maxHeight: 260)
             } else {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    ForEach(request.previews.prefix(5)) { preview in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(preview.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : preview.subject)
-                                .brevFont(.subheadline)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .lineLimit(1)
-                            Text(preview.sender)
-                                .brevFont(.caption)
-                                .foregroundStyle(theme.textSecondary.color)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(BrevSpacing.xs)
-                        .background(theme.bgSecondary.color)
-                        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
-                    }
-                    let shownPreviewCount = min(request.previews.count, 5)
-                    if request.messageCount > shownPreviewCount {
-                        Text(
-                            String(
-                                format: String(localized: "and %d more messages", bundle: .module),
-                                request.messageCount - shownPreviewCount
-                            )
-                        )
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                    }
+                ViewThatFits(in: .vertical) {
+                    messagePreviews.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { messagePreviews }
                 }
+                .frame(maxHeight: 246)
             }
 
             if request.toolName == "create_draft" {
@@ -276,7 +252,7 @@ public struct MCPApprovalSheetView: View {
                 Spacer()
                 Button(String(localized: "Deny", bundle: .module), role: .cancel, action: onDeny)
                     .keyboardShortcut(.cancelAction)
-                Button(String(localized: "Approve", bundle: .module), action: onApprove)
+                Button(approvalLabel, action: onApprove)
                     .buttonStyle(.borderedProminent)
                     .tint(theme.accent.color)
                     .keyboardShortcut(.defaultAction)
@@ -286,6 +262,42 @@ public struct MCPApprovalSheetView: View {
         .frame(width: 440)
         .background(theme.bgPrimary.color)
         .brevSheetAppearance(theme)
+    }
+
+    private var messagePreviews: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            ForEach(request.previews) { preview in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(preview.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : preview.subject)
+                        .brevFont(.subheadline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(preview.sender)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(BrevSpacing.xs)
+                .background(theme.bgSecondary.color)
+                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+            }
+        }
+    }
+
+    private var approvalLabel: String {
+        switch request.toolName {
+        case "archive_messages":
+            return request.messageCount == 1
+                ? String(localized: "Archive 1 message", bundle: .module)
+                : String(localized: "Archive \(request.messageCount) messages", bundle: .module)
+        case "label_messages":
+            return request.messageCount == 1
+                ? String(localized: "Move 1 message", bundle: .module)
+                : String(localized: "Move \(request.messageCount) messages", bundle: .module)
+        default:
+            return String(localized: "Approve", bundle: .module)
+        }
     }
 
     private func draftPreviewCard(_ draft: MCPApprovalRequest.DraftPreview) -> some View {
@@ -372,17 +384,15 @@ public struct MCPApprovalSheetView: View {
         }
         if let folder = request.targetFolderName {
             return String(
-                format: String(localized: "%@ wants to move %d message(s) in %@ to %@.", bundle: .module),
+                format: String(localized: "%@ wants to move messages in %@ to %@.", bundle: .module),
                 request.clientName,
-                request.messageCount,
                 request.accountLabel,
                 folder
             )
         }
         return String(
-            format: String(localized: "%@ wants to archive %d message(s) in %@.", bundle: .module),
+            format: String(localized: "%@ wants to archive messages in %@.", bundle: .module),
             request.clientName,
-            request.messageCount,
             request.accountLabel
         )
     }
@@ -1041,15 +1051,14 @@ public final class LocalMCPBroker {
         }
 
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
-        let previewIDs = Array(messageIDs.prefix(5))
         let previewHeaders = await (try? findHeaders(
-            messageIDs: Set(previewIDs),
+            messageIDs: Set(messageIDs),
             in: backend,
             folders: folders,
             excludedFolderIDs: excludedFolderIDs,
             excludedMessageIDs: nil
         )) ?? [:]
-        let previews: [MCPApprovalRequest.MessagePreview] = previewIDs.map { messageID in
+        let previews: [MCPApprovalRequest.MessagePreview] = messageIDs.map { messageID in
             if let header = previewHeaders[messageID] {
                 return MCPApprovalRequest.MessagePreview(
                     id: messageID,

@@ -228,10 +228,12 @@ struct MacMailAuxiliaryWindowConfigurationTests {
             defer: false
         )
 
+        window.title = "Project update"
         DetachedMessageWindowChrome.apply(to: window)
+        #expect(window.title == "Project update")
 
         #expect(window.styleMask.contains(.fullSizeContentView))
-        #expect(window.titleVisibility == .visible)
+        #expect(window.titleVisibility == .hidden)
         #expect(window.titlebarAppearsTransparent)
         #expect(window.titlebarSeparatorStyle == .none)
         #expect(window.toolbarStyle == .automatic)

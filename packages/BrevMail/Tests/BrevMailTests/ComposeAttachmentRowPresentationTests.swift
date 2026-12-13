@@ -16,6 +16,26 @@ import Testing
 
 @Suite("ComposeAttachmentRowPresentation")
 struct ComposeAttachmentRowPresentationTests {
+    @Test("Previews of same-named files use the exact staged draft bytes and clean up independently")
+    func previewIdentity() async throws {
+        let a = PendingAttachment(filename: "../brief.pdf", mimeType: "application/pdf", data: Data("first".utf8))
+        let b = PendingAttachment(
+            filename: "../brief.pdf", mimeType: "application/pdf", data: Data("second".utf8),
+            uploadedAttachmentID: "restored"
+        )
+        let first = try await a.stagePreview()
+        defer { AttachmentShareStaging.cleanupStagedFile(at: first) }
+        let second = try await b.stagePreview()
+        defer { AttachmentShareStaging.cleanupStagedFile(at: second) }
+        #expect(first != second)
+        #expect(first.lastPathComponent == second.lastPathComponent)
+        #expect(first.pathExtension == "pdf")
+        #expect(try Data(contentsOf: first) == a.data)
+        AttachmentShareStaging.cleanupStagedFile(at: first)
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        #expect(try Data(contentsOf: second) == b.data)
+    }
+
     @Test("failed attachment rows expose retry and remove affordances")
     func failedRowsExposeRetryAndRemove() {
         let attachment = ComposeAttachmentUploadState.markFailed(

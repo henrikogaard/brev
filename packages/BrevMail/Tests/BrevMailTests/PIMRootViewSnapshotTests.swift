@@ -18,29 +18,45 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// Compact-layout coverage for the iOS PIM covers — `CalendarRootView`,
+/// Layout coverage for the iOS PIM covers — `CalendarRootView`,
 /// `ContactsRootView`, `TasksRootView` are presented as full-screen
 /// covers from the mailbox surface. The views carry a macOS window
 /// minimum (`minWidth: 760`); on iPhone that minimum must not apply or
 /// the cover lays out wider than the screen and pushes its own Done
 /// affordance offscreen-left (2026-09-27 UI/UX review N-H1).
-@Suite("PIM root view compact snapshots")
+@Suite("PIM root view snapshots")
 @MainActor
 struct PIMRootViewSnapshotTests {
     private func snapshot(
         _ view: some View,
-        named name: String
+        named name: String,
+        on device: ViewImageConfig = .iPhone13Pro
     ) {
         let theme = BrevTheme.brevPaper
         let host = UIHostingController(rootView: view.brevTheme(theme))
         host.view.backgroundColor = .clear
         assertSnapshot(
             of: host,
-            as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+            as: .image(on: device, traits: .init(displayScale: 2)),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
-                ? .all : nil
+                ? .all : nil,
+            testName: "snapshot(_:named:)"
         )
+    }
+
+    @Test("unfolded covers place setup and Done together without a sidebar")
+    func unfoldedCovers() {
+        let duo = ViewImageConfig(
+            size: CGSize(width: 669, height: 951),
+            traits: UITraitCollection(horizontalSizeClass: .regular)
+        )
+        snapshot(CalendarRootView(model: CalendarBrowsingModel(), onDismiss: {}, onOpenSettings: { _ in }),
+                 named: "calendar-cover-duo", on: duo)
+        snapshot(ContactsRootView(model: ContactsBrowsingModel(), onDismiss: {}, onOpenSettings: { _ in }),
+                 named: "contacts-cover-duo", on: duo)
+        snapshot(TasksRootView(model: TasksBrowsingModel(), onDismiss: {}, onOpenSettings: { _ in }),
+                 named: "tasks-cover-duo", on: duo)
     }
 
     @Test("Calendar cover lays out within iPhone bounds")

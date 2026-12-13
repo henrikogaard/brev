@@ -409,6 +409,9 @@ public struct MessageDetailView: View {
                     VStack(spacing: 0) {
                         windowActionBar(for: header)
                         content(for: header)
+                        #if os(macOS)
+                        detachedReplyButton(for: header)
+                        #endif
                     }
                 } else {
                     content(for: header)
@@ -1401,6 +1404,42 @@ public struct MessageDetailView: View {
         .padding(.vertical, mailboxListDensity.chromeVerticalPadding)
         .overlay(alignment: .bottom) { BrevDivider() }
     }
+
+    #if os(macOS)
+    /// Use the detached command owner so a reply cannot accidentally follow the main window selection.
+    @ViewBuilder
+    private func detachedReplyButton(for header: MessageHeader) -> some View {
+        if backend.capabilities.contains(.smtpOAuth),
+           let recipient = ComposeReplyResolver.recipients(
+               for: header, mode: .sender, accountEmail: backend.account.emailAddress
+           ).first {
+            let name = (header.replyTo + [header.from]).first {
+                $0.email.caseInsensitiveCompare(recipient) == .orderedSame
+            }?.displayName ?? recipient
+            Button {
+                readerCommandAction?(.init(command: .reply, header: header, sourceID: sourceID))
+            } label: {
+                HStack(spacing: BrevSpacing.md) {
+                    Image(systemName: "arrowshape.turn.up.left")
+                    Text(String(localized: "Reply to \(name)…", bundle: .module))
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                }
+                .brevFont(.body)
+                .foregroundStyle(theme.textSecondary.color)
+                .padding(.horizontal, BrevSpacing.md)
+                .frame(minHeight: ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false))
+                .contentShape(Rectangle())
+                .brevGlassSurface(cornerRadius: BrevRadius.lg, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(areActionsBlocked || readerCommandAction == nil)
+            .padding(.horizontal, BrevSpacing.md)
+            .padding(.vertical, BrevSpacing.sm)
+        }
+    }
+    #endif
 
     private func windowActionButton(
         _ title: String,

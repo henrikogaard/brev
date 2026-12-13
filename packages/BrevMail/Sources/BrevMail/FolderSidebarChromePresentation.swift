@@ -179,15 +179,8 @@ enum FolderSidebarIOSPresentation {
     /// Inner leading rail for folder/favorite rows indented cleanly beneath
     /// their section header (#398).
     static let folderRowLeadingInset: CGFloat = BrevSpacing.md + BrevSpacing.sm
-    /// Crisp compact vertical height for iOS/iPadOS folder rows matching Apple
-    /// Mail's dense, scannable sidebar rhythm (~26 pt pitch, #398).
-    static let rowMinimumHeight: CGFloat = 26
-    /// Compact vertical height for flush-left section header rows (`Favorites`,
-    /// `Smart Views`, and per-account headers) so headers hug their folders.
-    static let sectionHeaderMinimumHeight: CGFloat = 20
-    /// Generous inter-section vertical gap between sidebar groups (Favorites,
-    /// Smart Views, and accounts) so groupings separate cleanly while rows
-    /// inside each group stay compact (#398).
+    /// Vertical gap between groups. Row and disclosure sizes come from
+    /// the same touch metrics as the rest of the sidebar.
     static let sectionSpacing: CGFloat = BrevSpacing.lg
 
     /// Leaf destinations never show a trailing navigation chevron; disclosure

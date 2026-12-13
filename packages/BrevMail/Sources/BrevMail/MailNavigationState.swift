@@ -1028,7 +1028,10 @@ public final class MailNavigationState {
         } else {
             target = currentFolderHeaders.first?.id
         }
-        if target != selectedMessageID { selectedMessageID = target }
+        if target != selectedMessageID {
+            readerExpansionSelectionID = target
+            selectedMessageID = target
+        }
     }
 
     /// Move the reading-pane selection for a Home / End / Page Up / Page Down
@@ -1040,6 +1043,7 @@ public final class MailNavigationState {
             current: current,
             count: currentFolderHeaders.count
         ) else { return }
+        readerExpansionSelectionID = currentFolderHeaders[target].id
         selectedMessageID = currentFolderHeaders[target].id
     }
 

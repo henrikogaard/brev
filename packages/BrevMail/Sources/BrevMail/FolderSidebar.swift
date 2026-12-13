@@ -672,7 +672,6 @@ public struct FolderSidebar: View {
         .scrollContentBackground(.hidden)
         .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
         .brevIOSSoftScrollEdge()
-        .environment(\.defaultMinListRowHeight, 1)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
                 FolderSidebarUtilityDock(
@@ -706,16 +705,18 @@ public struct FolderSidebar: View {
         let headerTitle = listSectionHeader(String(localized: "Favorites", bundle: .module))
         Group {
             if FolderSidebarIOSPresentation.showsInlineFavoritesEditButton, !sourceSections.isEmpty {
-                let editButton = Button(String(localized: "Edit", bundle: .module)) {
+                let editButton = Button {
                     showsFavoritesEditor = true
+                } label: {
+                    Text("Edit", bundle: .module)
+                        .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
+                        .contentShape(Rectangle())
                 }
                 .brevFont(.footnote)
                 .fontWeight(.medium)
                 .foregroundStyle(theme.textTertiary.color.opacity(0.75))
                 .buttonStyle(.plain)
                 .textCase(nil)
-                .padding(.vertical, BrevSpacing.xxs)
-                .contentShape(Rectangle())
                 .accessibilityLabel(String(localized: "Edit Favorites", bundle: .module))
                 .accessibilityHint(String(localized: "Reorder or hide your favorites.", bundle: .module))
 
@@ -735,7 +736,7 @@ public struct FolderSidebar: View {
                 headerTitle
             }
         }
-        .frame(maxWidth: .infinity, minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: sidebarMetrics.sourceHeaderMinimumHeight, alignment: .leading)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(
@@ -788,7 +789,7 @@ public struct FolderSidebar: View {
             depth: depth,
             showsChevron: showsChevron,
             iconWidth: sidebarMetrics.iconWidth,
-            minHeight: FolderSidebarIOSPresentation.rowMinimumHeight,
+            minHeight: sidebarMetrics.folderRowMinimumHeight,
             action: action,
             accessory: accessory()
         )
@@ -887,7 +888,7 @@ public struct FolderSidebar: View {
                 spokenHint: isExpanded
                     ? String(localized: "Collapse Smart Views", bundle: .module)
                     : String(localized: "Expand Smart Views", bundle: .module),
-                minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight,
+                minHeight: sidebarMetrics.sourceHeaderMinimumHeight,
                 action: {
                     smartViewsUserExpanded = FolderSidebarSmartViewPresentation.toggled(
                         userExpanded: smartViewsUserExpanded,
@@ -1086,7 +1087,7 @@ public struct FolderSidebar: View {
                 isExpanded: isExpanded,
                 unreadCount: inboxUnread
             ),
-            minHeight: FolderSidebarIOSPresentation.sectionHeaderMinimumHeight,
+            minHeight: sidebarMetrics.sourceHeaderMinimumHeight,
             action: {
                 let toggled = FolderSidebarSourceExpansionPolicy.toggling(section.id, in: expandedSourceIDs)
                 expandedSourceIDs = toggled
@@ -2576,10 +2577,10 @@ public struct FolderSidebar: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
                 .frame(
-                    width: FolderSidebarIOSPresentation.rowMinimumHeight,
-                    height: FolderSidebarIOSPresentation.rowMinimumHeight,
-                    alignment: .trailing
+                    width: sidebarMetrics.disclosureHitSize,
+                    height: sidebarMetrics.disclosureHitSize
                 )
+                .contentShape(Rectangle())
             #endif
         }
         .buttonStyle(.plain)
@@ -3415,7 +3416,7 @@ private struct MailboxListRow<Accessory: View>: View {
         }
         // Large text needs breathing room the 44 pt minimum no longer provides.
         .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? BrevSpacing.xs : 0)
-        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+        .frame(minWidth: 44, maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
         .contentShape(Rectangle())
     }
 }

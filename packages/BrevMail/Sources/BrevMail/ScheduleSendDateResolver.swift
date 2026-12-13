@@ -64,6 +64,15 @@ enum ScheduleSendDateResolver {
         var isQuickPick: Bool { self != .custom }
     }
 
+    /// Keep the first name for each time. Send Now and Custom have no fixed date.
+    static func options(now: Date, calendar: Calendar) -> [Option] {
+        var times = Set<Date>()
+        return Option.allCases.filter { option in
+            guard let time = date(for: option, now: now, calendar: calendar) else { return true }
+            return times.insert(time).inserted
+        }
+    }
+
     /// Resolves a quick-pick option to a concrete `Date` in the
     /// supplied calendar relative to `now`. `Option.custom` returns
     /// `nil` because the sheet handles custom dates via the

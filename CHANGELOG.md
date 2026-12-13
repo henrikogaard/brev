@@ -4,6 +4,12 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Reply and Quick Reply now follow a selected message within a conversation. Brev keeps unsent text with its intended recipient and warns if the selected message has no usable reply address. Narrow Mac windows show the inspector over the reader when requested and restore the wider layout when space permits.
+- On iPhone Duo, Search and Quick Reply keep focus while the keyboard opens and the display folds or rotates. Calendar, Contacts and Tasks keep setup and Done accessible without a connected account. Mailbox rows and disclosure buttons have separate 44 pt touch targets.
+- Preview an attachment from the draft before sending. Use the image button on Mac or the paperclip menu on iPhone to insert an image into rich text. Files can still be attached separately, including the same image.
+- Detached Mac readers now offer Reply at the bottom. Quick Reply, inline editing and compose windows use the paper plane for Send. Schedule Send shows a given time only once.
+- Agent approval sheets show every requested message in a scrollable list. Archive and Move buttons name the action and number of messages.
+
 - On Mac, right-click an expanded thread’s reply to act on that specific message. Double-click to open it in a separate window. Search now groups scope, match count and Filters together, including in narrow columns.
 - Schedule Send labels the next 8 PM correctly after 8 PM has passed. The confirmation button now uses the Norwegian translation.
 - Mac search has a taller field and a short prompt that matches the search scope. Hover over the field for an example query.

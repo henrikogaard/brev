@@ -13,6 +13,7 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
 import BrevThemes
@@ -41,15 +42,70 @@ struct ReaderToolbarSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("resizing keeps the account cards and restores the preferred inspector", arguments: [true, false])
+    func adaptiveInspector(_ compact: Bool) async throws {
+        let suite = "MailInspectorResize-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "mail.aiSidebar.presented")
+        defaults.set(MailboxTextSize.large.rawValue, forKey: MailboxViewPreferenceKey.textSize)
+        defaults.set((compact ? MailboxListDensity.compact : .comfortable).rawValue, forKey: MailboxViewPreferenceKey.listDensity)
+        defaults.set((compact ? WindowTranslucencyMode.solid : .glass).rawValue, forKey: WindowAppearancePreferenceKey.mode)
+        let navigation = MailNavigationState()
+        let root = BrevMailRootView(
+            testingBackend: MockBackend(), navigation: navigation, settingsStore: SettingsPersistenceStore(defaults: defaults)
+        )
+        .defaultAppStorage(defaults)
+        .brevTheme(compact ? .brevMonoDark : .brevPaper)
+        .environment(\.locale, .init(identifier: "nb_NO"))
+        let host = NSHostingController(rootView: root)
+        host.sceneBridgingOptions = [.toolbars]
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1280, height: 720))
+        window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
+        window.orderBack(nil)
+        defer { window.close() }
+        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let headers = navigation.currentFolderHeaders
+        let header = try #require(headers.first { $0.id == "m18" })
+        navigation.selectMessage(header, from: headers)
+        // Cross the threshold during the drag before proposing a size below
+        // the four-column minimum that AppKit currently imposes on the window.
+        for width: CGFloat in [1280, 1080, 1000, 1024, 1100] {
+            window.setContentSize(NSSize(width: width, height: 720))
+            let title = width < 1100
+                ? MailContextColumnVisibility.toolbarLabel
+                : String(localized: "Hide AI Sidebar", bundle: .module)
+            for _ in 0 ..< 100 where window.toolbar?.items.contains(where: { $0.label == title }) != true {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            await Self.settle(seconds: 0.4)
+            window.layoutIfNeeded()
+            #expect(window.toolbar?.items.contains { $0.label == title } == true)
+            #expect(window.contentView?.bounds.width == width)
+            #expect(navigation.selectedHeader?.id == header.id)
+            #expect(defaults.bool(forKey: "mail.aiSidebar.presented"))
+            for label in ["(private)", "(work)"] {
+                let card = try await MailHostedControl.element(in: window, containing: label, role: .button)
+                #expect(card.frame.minX >= window.frame.minX)
+                #expect(card.frame.maxX <= window.frame.maxX)
+            }
+        }
+    }
+
     /// Hosts the real root view with a mock message open, then crops the
     /// window's titlebar, where SwiftUI bridges the toolbar.
     private static func renderToolbar(windowWidth: CGFloat, dark: Bool) async throws -> NSImage {
         let suiteName = "ReaderToolbarSnapshotTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        // Exercise overflow in a narrow three-column window and the sender
-        // tabs in a wide four-column window, independent of saved preferences.
-        defaults.set(windowWidth > 1000, forKey: "mail.aiSidebar.presented")
+        // Request the inspector at both widths. Narrow windows must still
+        // render the three-column toolbar, wide windows the sender tabs.
+        defaults.set(true, forKey: "mail.aiSidebar.presented")
         let navigation = MailNavigationState()
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
         let root = BrevMailRootView(
