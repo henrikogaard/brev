@@ -1545,4 +1545,144 @@ struct PIMTaskWriteTests {
         #expect(cached.first?.dueIsDateOnly == true)
         #expect(cached.first?.rawPayload?.contains("2026-12-12T00:00:00.000Z") == true)
     }
+
+    @Test(
+        "Google in-list move omitting due clears obsolete deadline online and on offline replay, and follow-up rename sends null due"
+    )
+    func serviceGoogleInListMoveOmittingDueClearsObsoleteDeadline() async throws {
+        for tzID in ["America/Los_Angeles", "Europe/Oslo"] {
+            let tz = try #require(TimeZone(identifier: tzID))
+            let sourceStore = InMemorySourceStore()
+            let collectionStore = InMemoryCollectionStore()
+            let taskStore = InMemoryTaskStore()
+            let credentials = InMemoryCredentialStore()
+            let source = Self.source(provider: .google)
+            try await sourceStore.save(source)
+            var collection = Self.collection(providerKey: "list-1")
+            collection.kind = .tasks
+            try await collectionStore.saveCollections([collection], for: source.id)
+
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0)!
+            let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+            var task = Self.task(collectionID: collection.id, providerItemKey: "g-clear", etag: "\"v1\"")
+            task.due = dec12MidnightUTC
+            task.dueIsDateOnly = true
+            task.rawPayload = #"{"id":"g-clear","title":"Buy milk","due":"2026-12-12T00:00:00.000Z"}"#
+            try await taskStore.saveTasks([task], for: source.id, collectionID: collection.id)
+
+            // 1. Online move whose canonical Google Task response omits `due`, followed by rename.
+            let onlineTransport = ScriptedTransport(steps: [
+                .response(
+                    200,
+                    body: #"{"id":"g-clear","etag":"\"v2\"","title":"Buy milk","position":"0002","parent":"g-p"}"#
+                ),
+                .response(
+                    200,
+                    body: #"{"id":"g-clear","etag":"\"v3\"","title":"Buy oat milk","position":"0002","parent":"g-p"}"#
+                ),
+            ])
+            let onlineService = PIMTaskWriteService(
+                coordinator: PIMSourceCoordinator(
+                    store: sourceStore,
+                    credentials: credentials,
+                    localData: InMemoryLocalDataStore()
+                ),
+                collectionStore: collectionStore,
+                taskStore: taskStore,
+                credentials: credentials,
+                googleWriter: GoogleTaskWriter(transport: { try await onlineTransport.send($0) }),
+                davWriter: PIMDAVTaskWriter(transport: { _ in fatalError("unexpected DAV") }),
+                googleAccessToken: { _ in "token" },
+                now: { Date(timeIntervalSince1970: 1_800_000_000) },
+                localTimeZone: { tz }
+            )
+            let moved = try await onlineService.move(
+                task,
+                in: collection,
+                source: source,
+                parent: "g-p",
+                previous: nil
+            )
+            #expect(moved.due == nil)
+            #expect(moved.dueIsDateOnly == false)
+            #expect(moved.isDueDateOnly == false)
+
+            var renamed = moved
+            renamed.title = "Buy oat milk"
+            let savedRename = try await onlineService.update(renamed, in: collection, source: source)
+            #expect(savedRename.due == nil)
+            #expect(savedRename.dueIsDateOnly == false)
+            let patchBody = onlineTransport.requests.last?.httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+            #expect(patchBody?["due"] is NSNull)
+
+            // 2. Offline move queued while task still had a deadline, then replayed when Google omits `due`.
+            try await taskStore.saveTasks([task], for: source.id, collectionID: collection.id)
+            let queue = PIMOfflineWriteQueue.inMemory(now: { Date(timeIntervalSince1970: 1_800_000_000) })
+            let offlineCoordinator = PIMSourceCoordinator(
+                store: sourceStore,
+                credentials: credentials,
+                localData: InMemoryLocalDataStore(),
+                offlineWriteQueue: queue
+            )
+            let replayTransport = ScriptedTransport(steps: [
+                .response(
+                    200,
+                    body: #"{"id":"g-clear","etag":"\"v4\"","title":"Buy milk","position":"0003","parent":"g-p2"}"#
+                ),
+            ])
+            let offlineToggle = OfflineFlag()
+            let replayService = PIMTaskWriteService(
+                coordinator: offlineCoordinator,
+                collectionStore: collectionStore,
+                taskStore: taskStore,
+                credentials: credentials,
+                googleWriter: GoogleTaskWriter(transport: { req in
+                    if offlineToggle.isOffline {
+                        throw URLError(.notConnectedToInternet)
+                    }
+                    return try await replayTransport.send(req)
+                }),
+                davWriter: PIMDAVTaskWriter(transport: { _ in fatalError("unexpected DAV") }),
+                offlineQueue: queue,
+                googleAccessToken: { _ in "token" },
+                now: { Date(timeIntervalSince1970: 1_800_000_000) },
+                localTimeZone: { tz }
+            )
+            _ = try await replayService.move(
+                task,
+                in: collection,
+                source: source,
+                parent: "g-p2",
+                previous: nil
+            )
+            offlineToggle.setOffline(false)
+            let replayer = PIMOfflineWriteReplayer(
+                queue: queue,
+                coordinator: offlineCoordinator,
+                taskWriteService: replayService
+            )
+            _ = await replayer.replayAllPendingWrites()
+            let replayedCached = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+            #expect(replayedCached.first?.due == nil)
+            #expect(replayedCached.first?.dueIsDateOnly == false)
+            #expect(replayedCached.first?.isDueDateOnly == false)
+        }
+    }
+
+    private final class OfflineFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var offline = true
+
+        var isOffline: Bool {
+            lock.withLock { offline }
+        }
+
+        func setOffline(_ value: Bool) {
+            lock.withLock { offline = value }
+        }
+    }
 }

@@ -564,7 +564,31 @@ public struct MailboxToolTaskSummary: Identifiable, Equatable, Sendable {
     public let title: String
     public let notes: String?
     public let due: Date?
+    public let dueIsDateOnly: Bool
     public let status: PIMTaskStatus
+
+    /// Creates a redacted task summary.
+    public init(
+        id: String,
+        sourceID: PIMSource.ID,
+        collectionID: PIMCollection.ID,
+        listName: String?,
+        title: String,
+        notes: String?,
+        due: Date?,
+        dueIsDateOnly: Bool = false,
+        status: PIMTaskStatus
+    ) {
+        self.id = id
+        self.sourceID = sourceID
+        self.collectionID = collectionID
+        self.listName = listName
+        self.title = title
+        self.notes = notes
+        self.due = due
+        self.dueIsDateOnly = dueIsDateOnly
+        self.status = status
+    }
 }
 
 /// Shared, cache-only, privacy-enforcing tool runtime used by both Brev's built-in assistant
@@ -1617,6 +1641,7 @@ public final class MailboxToolRuntime {
                     title: Self.redactSignInCodes(task.title ?? ""),
                     notes: task.notes.map { Self.redactSignInCodes($0) },
                     due: task.due,
+                    dueIsDateOnly: task.isDueDateOnly,
                     status: effectiveStatus
                 )
             }

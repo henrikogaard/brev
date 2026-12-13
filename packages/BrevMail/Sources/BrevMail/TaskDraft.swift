@@ -74,6 +74,46 @@ public struct TaskDraft: Sendable, Hashable {
         due != nil && due == originalDue && dueIsDateOnly
     }
 
+    /// Returns the local `Date` a date+time picker should display for `task` (or `defaultDate`
+    /// when creating a task or editing an undated task).
+    ///
+    /// Floating date-only tasks (`DUE;VALUE=DATE:...` / Google Tasks) are stored at UTC midnight;
+    /// presenting that raw instant west of UTC shows the previous calendar day (e.g. Dec 11 16:00
+    /// in Los Angeles for Dec 12). Mapping the floating UTC `(year, month, day)` onto that same
+    /// local calendar day ensures hour-only edits keep the intended day while `draft.due` stays
+    /// untouched until the picker changes.
+    public static func initialPickerDueDate(
+        for task: PIMTask?,
+        calendar: Calendar = .current,
+        defaultDate: Date = Date().addingTimeInterval(86400)
+    ) -> Date {
+        guard let task, let due = task.due else { return defaultDate }
+        guard task.isDueDateOnly else { return due }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let floatingDay = utc.dateComponents([.year, .month, .day], from: due)
+        var localGregorian = Calendar(identifier: .gregorian)
+        localGregorian.timeZone = calendar.timeZone
+        return localGregorian.date(from: floatingDay) ?? due
+    }
+
+    /// Applies the "Add due date" toggle without discarding an untouched floating due date.
+    mutating func setDueEnabled(
+        _ enabled: Bool,
+        pickerDate: Date,
+        initialPickerDate: Date
+    ) {
+        guard enabled else {
+            due = nil
+            return
+        }
+        if pickerDate == initialPickerDate, dueIsDateOnly, let originalDue {
+            due = originalDue
+        } else {
+            due = pickerDate
+        }
+    }
+
     /// Whether the draft has enough to save — a non-empty title.
     public var isSaveEnabled: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

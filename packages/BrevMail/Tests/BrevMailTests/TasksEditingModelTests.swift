@@ -727,4 +727,72 @@ struct TasksEditingModelTests {
         #expect(briefing.schedule.dueTasks.first?.dueIsDateOnly == true)
         #expect(briefing.schedule.dueTasks.first?.isOverdue == false)
     }
+
+    @Test(
+        "TaskDraft picker initializer maps floating due onto its local calendar day west of UTC while preserving untouched draft semantics"
+    )
+    func pickerDueDateMapsFloatingDayInLosAngeles() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+
+        let floatingTask = PIMTask(
+            id: "list1|float-la",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "float-la",
+            title: "Submit report",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true,
+            status: .needsAction
+        )
+
+        let initialPicker = TaskDraft.initialPickerDueDate(for: floatingTask, calendar: la)
+        let pickerDay = la.dateComponents([.year, .month, .day, .hour, .minute], from: initialPicker)
+        #expect(pickerDay.year == 2026)
+        #expect(pickerDay.month == 12)
+        #expect(pickerDay.day == 12)
+        #expect(pickerDay.hour == 0)
+        #expect(pickerDay.minute == 0)
+
+        // Leaving picker untouched (or toggling due off then back on at initial picker value) keeps floating Dec 12.
+        var untouchedDraft = TaskDraft(task: floatingTask)
+        untouchedDraft.title = "Submit report (edited)"
+        #expect(untouchedDraft.due == dec12MidnightUTC)
+        #expect(untouchedDraft.resolvedDueIsDateOnly == true)
+
+        untouchedDraft.setDueEnabled(false, pickerDate: initialPicker, initialPickerDate: initialPicker)
+        #expect(untouchedDraft.due == nil)
+        untouchedDraft.setDueEnabled(true, pickerDate: initialPicker, initialPickerDate: initialPicker)
+        #expect(untouchedDraft.due == dec12MidnightUTC)
+        #expect(untouchedDraft.resolvedDueIsDateOnly == true)
+
+        // Changing only the hour on the picker to 17:00 saves Dec 12 at 17:00 PST (not Dec 11 at 17:00 PST).
+        let changedHour = try #require(la.date(bySettingHour: 17, minute: 0, second: 0, of: initialPicker))
+        let changedParts = la.dateComponents([.year, .month, .day, .hour], from: changedHour)
+        #expect(changedParts.year == 2026)
+        #expect(changedParts.month == 12)
+        #expect(changedParts.day == 12)
+        #expect(changedParts.hour == 17)
+
+        var timedDraft = TaskDraft(task: floatingTask)
+        timedDraft.due = changedHour
+        #expect(timedDraft.resolvedDueIsDateOnly == false)
+
+        // Timed tasks initialize the picker to their exact instant.
+        let timedTask = PIMTask(
+            id: "list1|timed-la",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "timed-la",
+            title: "Call",
+            due: changedHour,
+            dueIsDateOnly: false,
+            status: .needsAction
+        )
+        #expect(TaskDraft.initialPickerDueDate(for: timedTask, calendar: la) == changedHour)
+    }
 }

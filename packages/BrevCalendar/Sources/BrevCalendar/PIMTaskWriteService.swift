@@ -1271,16 +1271,24 @@ public actor PIMTaskWriteService {
     }
 
     /// Normalizes a Google Tasks cached record to Google's date-only `due` semantics:
-    /// prefers the canonical RFC 3339 midnight-UTC date echoed by Google, and falls back
-    /// to preserving the selected local calendar day as midnight UTC when a due date is set.
+    /// when Google returned a canonical `Task` resource (`item != nil`), that resource is
+    /// authoritative — a present `due` adopts Google's midnight-UTC date (`dueIsDateOnly = true`),
+    /// while an omitted `due` clears any obsolete local deadline (`due = nil`, `dueIsDateOnly = false`).
+    /// Only when no canonical resource is present (`item == nil`) does it fall back to preserving
+    /// the selected local calendar day as midnight UTC.
     private static func applyGoogleCanonicalDue(
         from item: GoogleTaskSync.TaskItem?,
         to task: inout PIMTask,
         localTimeZone: TimeZone
     ) {
-        if let item, let canonicalDue = parseRFC3339(item.due) {
-            task.due = canonicalDue
-            task.dueIsDateOnly = true
+        if let item {
+            if let canonicalDue = parseRFC3339(item.due) {
+                task.due = canonicalDue
+                task.dueIsDateOnly = true
+            } else {
+                task.due = nil
+                task.dueIsDateOnly = false
+            }
             return
         }
         normalizeGoogleDueForWrite(&task, localTimeZone: localTimeZone)
