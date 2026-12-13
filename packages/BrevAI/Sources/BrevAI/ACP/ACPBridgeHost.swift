@@ -37,6 +37,11 @@ public actor ACPBridgeHost {
 
     /// Live bridge connection status.
     public private(set) var isBridgeConnected = false
+    /// Monotonic generation identifying the currently attached bridge connection, or `nil` when disconnected.
+    public var activeBridgeConnectionGeneration: UInt64? {
+        activeConnection?.generation
+    }
+
     /// Handshake metadata from the currently connected `brev-agent-bridge` process.
     public private(set) var connectedBridgeHello: ACPBridgeHello?
 

@@ -54,7 +54,6 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
 
     /// Streams one conversational turn through an account- and scope-partitioned external ACP session.
     public func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
-        let promptText = Self.composePrompt(from: request)
         let key = ACPSessionKey(
             accountID: request.sessionAccountID,
             partitionKey: request.sessionPartitionKey ?? request.sessionAccountID ?? "default"
@@ -64,7 +63,7 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
                 do {
                     try await streamPromptWithSessionRecovery(
                         key: key,
-                        promptText: promptText
+                        request: request
                     ) { event in
                         continuation.yield(event)
                     }
@@ -139,11 +138,13 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
 
     private func streamPromptWithSessionRecovery(
         key: ACPSessionKey,
-        promptText: String,
+        request: AIAgentTurnRequest,
         onEvent: (AIStreamEvent) -> Void
     ) async throws {
         let turnEpoch = await sessionCoordinator.invalidationEpoch(for: key)
         var sessionID = try await sessionCoordinator.ensureSession(for: key, expectedEpoch: turnEpoch)
+        var includeHistory = await sessionCoordinator.consumeFreshSession(sessionID)
+        var promptText = Self.composePrompt(from: request, includeConversationHistory: includeHistory)
         var didEmitAnyEvent = false
         do {
             for try await event in client.prompt(sessionID: sessionID, text: promptText) {
@@ -156,9 +157,12 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
                 throw ACPError.sessionNotInitialized
             }
             // Prior cancelled prompt invalidated the session while this turn waited;
-            // replace with a clean ACP session once under the SAME turnEpoch so stale consent can never recover.
+            // replace with a clean ACP session once under the SAME turnEpoch so stale consent can never recover,
+            // and replay supplied conversation history into the replacement session.
             await sessionCoordinator.invalidateIfMatching(sessionID, for: key)
             sessionID = try await sessionCoordinator.ensureSession(for: key, expectedEpoch: turnEpoch)
+            includeHistory = await sessionCoordinator.consumeFreshSession(sessionID)
+            promptText = Self.composePrompt(from: request, includeConversationHistory: includeHistory)
             for try await event in client.prompt(sessionID: sessionID, text: promptText) {
                 onEvent(event)
             }
@@ -170,7 +174,10 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
         await sessionCoordinator.setBeforeUsabilityCheckForTesting(hook)
     }
 
-    private static func composePrompt(from request: AIAgentTurnRequest) -> String {
+    private static func composePrompt(
+        from request: AIAgentTurnRequest,
+        includeConversationHistory: Bool
+    ) -> String {
         var sections: [String] = []
         for message in request.messages {
             if case .system(let text) = message,
@@ -178,12 +185,34 @@ public final class ACPAgentBackend: AIBackend, @unchecked Sendable {
                 sections.append(text)
             }
         }
-        for message in request.messages.reversed() {
-            if case .user(let text) = message,
-               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                sections.append(text)
-                break
+        let latestUserIndex = request.messages.lastIndex { message in
+            if case .user(let text) = message {
+                return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
+            return false
+        }
+        if includeConversationHistory, let latestUserIndex {
+            let priorTurns: [String] = request.messages[..<latestUserIndex].compactMap { message in
+                switch message {
+                case .user(let text):
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : "User: \(trimmed)"
+                case .assistant(let text, _):
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : "Assistant: \(trimmed)"
+                case .system, .toolResult:
+                    return nil
+                }
+            }
+            if !priorTurns.isEmpty {
+                sections.append(
+                    "Prior conversation history (restored for continuity after session reset):\n"
+                        + priorTurns.joined(separator: "\n")
+                )
+            }
+        }
+        if let latestUserIndex, case .user(let text) = request.messages[latestUserIndex] {
+            sections.append(text)
         }
         return sections.joined(separator: "\n\n")
     }
@@ -221,6 +250,7 @@ private actor ACPSessionCoordinator {
     private let sessionCWD: String
     private let mcpServerProvider: @Sendable (String?) async -> ACPMCPServerSpec
     private var cachedSessions: [ACPSessionKey: String] = [:]
+    private var freshSessionIDs: Set<String> = []
     private var inFlightInitializations: [ACPSessionKey: InFlightInitialization] = [:]
     private var globalInvalidationEpoch: UInt64 = 0
     private var accountInvalidationEpoch: [String: UInt64] = [:]
@@ -246,10 +276,15 @@ private actor ACPSessionCoordinator {
         return ACPInvalidationEpoch(global: globalInvalidationEpoch, account: accountEpoch)
     }
 
+    func consumeFreshSession(_ sessionID: String) -> Bool {
+        freshSessionIDs.remove(sessionID) != nil
+    }
+
     func invalidateIfMatching(_ sessionID: String, for key: ACPSessionKey) {
         if cachedSessions[key] == sessionID {
             cachedSessions.removeValue(forKey: key)
         }
+        freshSessionIDs.remove(sessionID)
     }
 
     func invalidateSessions(forAccountID accountID: String) async {
@@ -267,6 +302,7 @@ private actor ACPSessionCoordinator {
         let affectedCached = cachedSessions.keys.filter { $0.accountID == normalized }
         for key in affectedCached {
             if let sessionID = cachedSessions.removeValue(forKey: key) {
+                freshSessionIDs.remove(sessionID)
                 await client.invalidateSession(sessionID)
             }
         }
@@ -283,6 +319,7 @@ private actor ACPSessionCoordinator {
 
         let allSessions = Array(cachedSessions.values)
         cachedSessions.removeAll()
+        freshSessionIDs.removeAll()
         for sessionID in allSessions {
             await client.invalidateSession(sessionID)
         }
@@ -324,6 +361,7 @@ private actor ACPSessionCoordinator {
             if cachedSessions[key] == cachedSessionID {
                 cachedSessions.removeValue(forKey: key)
             }
+            freshSessionIDs.remove(cachedSessionID)
         }
         guard invalidationEpoch(for: key) == expectedEpoch else {
             throw ACPError.sessionNotInitialized
@@ -339,6 +377,7 @@ private actor ACPSessionCoordinator {
             }
             if cachedSessions[key] == nil {
                 cachedSessions[key] = sessionID
+                freshSessionIDs.insert(sessionID)
             }
             return sessionID
         }
@@ -375,6 +414,7 @@ private actor ACPSessionCoordinator {
                 throw ACPError.sessionNotInitialized
             }
             cachedSessions[key] = sessionID
+            freshSessionIDs.insert(sessionID)
             return sessionID
         } catch {
             if inFlightInitializations[key]?.generation == initGeneration {

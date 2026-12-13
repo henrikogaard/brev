@@ -1000,6 +1000,212 @@ struct ACPClientAndBridgeTests {
         await host.stop()
     }
     #endif
+
+    @Test(
+        "ACPAgentBackend restores prior conversation history when replacing a tainted session while staying incremental on reuse"
+    )
+    func acpAgentBackendRestoresHistoryOnSessionReplacementOnly() async throws {
+        let transport = HistoryRecordingReplacementACPTransport()
+        let client = ACPClient(transport: transport, cancelDrainTimeoutNanoseconds: 60_000_000)
+        let backend = ACPAgentBackend(
+            identifier: "acp-history-test",
+            displayName: "History Agent",
+            client: client,
+            sessionCWD: "/tmp/scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+        )
+
+        func collect(_ request: AIAgentTurnRequest) async throws -> String {
+            var out = ""
+            for try await event in backend.streamTurn(request) {
+                if case .textDelta(let d) = event { out += d }
+            }
+            return out
+        }
+
+        // Turn 1: fresh session, no prior turns.
+        let r1 = try await collect(AIAgentTurnRequest(
+            messages: [.system("System rules."), .user("Find the Oslo invoice.")],
+            sessionPartitionKey: "p-1",
+            sessionAccountID: "acct-1"
+        ))
+        #expect(r1 == "ok")
+
+        // Turn 2: reuses sess-1 -> MUST stay incremental (must NOT duplicate turn 1 history).
+        let r2 = try await collect(AIAgentTurnRequest(
+            messages: [
+                .system("System rules."),
+                .user("Find the Oslo invoice."),
+                .assistant(text: "Found invoice #42 for 500 NOK.", toolCalls: []),
+                .user("What is the due date?"),
+            ],
+            sessionPartitionKey: "p-1",
+            sessionAccountID: "acct-1"
+        ))
+        #expect(r2 == "ok")
+
+        // Turn 3: stalls on cancel so client taints sess-1 after drain timeout.
+        await transport.setStallNextPrompt(true)
+        let cancelledTask = Task {
+            for try await _ in backend.streamTurn(AIAgentTurnRequest(
+                messages: [
+                    .system("System rules."),
+                    .user("Find the Oslo invoice."),
+                    .assistant(text: "Found invoice #42 for 500 NOK.", toolCalls: []),
+                    .user("What is the due date?"),
+                    .assistant(text: "Due June 30.", toolCalls: []),
+                    .user("STALL_TURN"),
+                ],
+                sessionPartitionKey: "p-1",
+                sessionAccountID: "acct-1"
+            )) {}
+        }
+        await transport.waitForStalledPrompt()
+        cancelledTask.cancel()
+        _ = try? await cancelledTask.value
+
+        // Turn 4: creates replacement sess-2 -> MUST include prior conversation history before the latest user prompt.
+        let r4 = try await collect(AIAgentTurnRequest(
+            messages: [
+                .system("System rules."),
+                .user("Find the Oslo invoice."),
+                .assistant(text: "Found invoice #42 for 500 NOK.", toolCalls: []),
+                .user("What is the due date?"),
+                .assistant(text: "Due June 30.", toolCalls: []),
+                .user("Draft a reply confirming payment for it."),
+            ],
+            sessionPartitionKey: "p-1",
+            sessionAccountID: "acct-1"
+        ))
+        #expect(r4 == "ok")
+
+        // Turn 5: reuses replacement sess-2 -> returns to incremental prompts without re-sending history.
+        let r5 = try await collect(AIAgentTurnRequest(
+            messages: [
+                .system("System rules."),
+                .user("Find the Oslo invoice."),
+                .assistant(text: "Found invoice #42 for 500 NOK.", toolCalls: []),
+                .user("What is the due date?"),
+                .assistant(text: "Due June 30.", toolCalls: []),
+                .user("Draft a reply confirming payment for it."),
+                .assistant(text: "Draft ready.", toolCalls: []),
+                .user("Make it shorter."),
+            ],
+            sessionPartitionKey: "p-1",
+            sessionAccountID: "acct-1"
+        ))
+        #expect(r5 == "ok")
+
+        let prompts = await transport.recordedPrompts()
+        #expect(prompts.count == 5)
+        // Turn 1 (sess-1): fresh, no prior history header.
+        #expect(prompts[0].sessionID == "sess-1")
+        #expect(!prompts[0].text.contains("Prior conversation history"))
+        // Turn 2 (sess-1): incremental only.
+        #expect(prompts[1].sessionID == "sess-1")
+        #expect(!prompts[1].text.contains("Found invoice #42 for 500 NOK."))
+        #expect(prompts[1].text.contains("What is the due date?"))
+        // Turn 4 (sess-2): replacement session restores prior turns + latest prompt.
+        #expect(prompts[3].sessionID == "sess-2")
+        #expect(prompts[3].text.contains("Prior conversation history"))
+        #expect(prompts[3].text.contains("User: Find the Oslo invoice."))
+        #expect(prompts[3].text.contains("Assistant: Found invoice #42 for 500 NOK."))
+        #expect(prompts[3].text.contains("Assistant: Due June 30."))
+        #expect(prompts[3].text.contains("Draft a reply confirming payment for it."))
+        // Turn 5 (sess-2): incremental again.
+        #expect(prompts[4].sessionID == "sess-2")
+        #expect(!prompts[4].text.contains("Prior conversation history"))
+        #expect(!prompts[4].text.contains("Found invoice #42 for 500 NOK."))
+        #expect(prompts[4].text.contains("Make it shorter."))
+    }
+}
+
+private actor HistoryRecordingReplacementACPTransport: ACPTransport {
+    struct RecordedPrompt: Sendable {
+        let sessionID: String
+        let text: String
+    }
+
+    private let stream: AsyncStream<Data>
+    private let continuation: AsyncStream<Data>.Continuation
+    private var nextSessionNumber = 0
+    private var stallNextPrompt = false
+    private var stalledPromptSeen = false
+    private var stallWaiters: [CheckedContinuation<Void, Never>] = []
+    private var prompts: [RecordedPrompt] = []
+
+    init() {
+        var captured: AsyncStream<Data>.Continuation!
+        stream = AsyncStream<Data> { cont in captured = cont }
+        continuation = captured
+    }
+
+    func setStallNextPrompt(_ value: Bool) {
+        stallNextPrompt = value
+    }
+
+    func waitForStalledPrompt() async {
+        if stalledPromptSeen { return }
+        await withCheckedContinuation { stallWaiters.append($0) }
+    }
+
+    func recordedPrompts() -> [RecordedPrompt] {
+        prompts
+    }
+
+    nonisolated func incomingLines() -> AsyncStream<Data> {
+        stream
+    }
+
+    func sendLine(_ data: Data) async throws {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let method = obj["method"] as? String
+        else { return }
+        let id = obj["id"] as? Int
+        switch method {
+        case "initialize":
+            if let id { emit(["jsonrpc": "2.0", "id": id, "result": ["protocolVersion": 1]]) }
+        case "session/new":
+            nextSessionNumber += 1
+            if let id { emit(["jsonrpc": "2.0", "id": id, "result": ["sessionId": "sess-\(nextSessionNumber)"]]) }
+        case "session/prompt":
+            let params = obj["params"] as? [String: Any] ?? [:]
+            let sessionID = params["sessionId"] as? String ?? ""
+            let blocks = params["prompt"] as? [[String: Any]] ?? []
+            let text = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            prompts.append(RecordedPrompt(sessionID: sessionID, text: text))
+            if stallNextPrompt {
+                stallNextPrompt = false
+                stalledPromptSeen = true
+                let waiters = stallWaiters
+                stallWaiters.removeAll()
+                waiters.forEach { $0.resume() }
+                // Intentionally ignore cancel so ACPClient taints this session past the drain timeout.
+                return
+            }
+            emit([
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": [
+                    "sessionId": sessionID,
+                    "update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "ok"]],
+                ],
+            ])
+            if let id { emit(["jsonrpc": "2.0", "id": id, "result": ["stopReason": "end_turn"]]) }
+        default:
+            break
+        }
+    }
+
+    func close() async {
+        continuation.finish()
+    }
+
+    private func emit(_ payload: [String: Any]) {
+        if let encoded = try? JSONSerialization.data(withJSONObject: payload) {
+            continuation.yield(encoded)
+        }
+    }
 }
 
 private final class ClosableNoOpSendTransport: ACPTransport, @unchecked Sendable {
