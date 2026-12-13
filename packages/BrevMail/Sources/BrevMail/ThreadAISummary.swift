@@ -134,7 +134,11 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
         var meetingLines: [String] = []
         var conflictNotes: [String] = []
         if allowCalendarContext, let snapshot = calendarSnapshot, !snapshot.events.isEmpty {
-            let window = DateInterval(start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(7 * 86400))
+            var localGregorian = Calendar(identifier: .gregorian)
+            localGregorian.timeZone = timeZone
+            let windowEnd = localGregorian.date(byAdding: .day, value: 7, to: now)
+                ?? now.addingTimeInterval(7 * 86400)
+            let window = DateInterval(start: now.addingTimeInterval(-3600), end: max(now, windowEnd))
             let occurrences = MailboxToolRuntime.projectActiveOccurrences(
                 from: snapshot.events,
                 in: window,
@@ -231,9 +235,9 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
         )
     }
 
-    /// Loads calendar context for a thread summary while revalidating both calendar consent
-    /// and request liveness across the async calendar-snapshot await boundary.
-    /// Returns `nil` when the originating summary request is no longer active.
+    /// Loads calendar context for a thread summary while revalidating task cancellation,
+    /// calendar consent, and request liveness across the async calendar-snapshot await boundary.
+    /// Returns `nil` when the task is cancelled or the originating summary request is no longer active.
     @MainActor
     public static func loadWithConsentRevalidation(
         headers: [MessageHeader],
@@ -246,12 +250,12 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
         now: Date = Date(),
         timeZone: TimeZone = .current
     ) async -> ThreadCalendarSummaryContext? {
-        guard isRequestStillActive() else { return nil }
+        guard !Task.isCancelled, isRequestStillActive() else { return nil }
         let allowedBefore = isCalendarConsentAllowed()
         let snapshot: MailboxToolCalendarSnapshot? = allowedBefore
             ? await snapshotProvider?()
             : nil
-        guard isRequestStillActive() else { return nil }
+        guard !Task.isCancelled, isRequestStillActive() else { return nil }
         let allowedAfter = isCalendarConsentAllowed()
         return build(
             headers: headers,
@@ -578,8 +582,19 @@ private enum SummarySectionParser {
 }
 
 struct ThreadAISummaryRequest: Equatable, Sendable {
+    let id: UUID
     let threadID: String?
     let messageIDs: [MessageHeader.ID]
+
+    init(
+        id: UUID = UUID(),
+        threadID: String?,
+        messageIDs: [MessageHeader.ID]
+    ) {
+        self.id = id
+        self.threadID = threadID
+        self.messageIDs = messageIDs
+    }
 }
 
 /// Manages manual thread-summary UI state scoped to one conversation identity so

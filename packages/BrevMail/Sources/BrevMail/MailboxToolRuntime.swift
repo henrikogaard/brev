@@ -2668,6 +2668,11 @@ public final class MailboxToolRuntime {
             in: window,
             userEmails: snapshot.userEmails
         )
+        let incompleteRecurrenceCount = Self.blockingIncompleteRecurrenceSeriesCount(
+            in: report,
+            interval: window,
+            userEmails: snapshot.userEmails
+        )
         let folders = try await backend.folders()
         let collected = try await collectCachedEligibleHeaders(
             in: backend,
@@ -2682,7 +2687,8 @@ public final class MailboxToolRuntime {
                 excludedFolderIDs: collected.excludedFolderIDs,
                 tasks: snapshot.tasks,
                 conflicts: report.allConflicts,
-                userEmails: snapshot.userEmails
+                userEmails: snapshot.userEmails,
+                incompleteRecurrenceSeriesCount: incompleteRecurrenceCount
             )
         }
     }

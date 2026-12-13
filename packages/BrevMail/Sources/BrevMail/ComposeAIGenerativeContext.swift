@@ -59,23 +59,40 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
         return lines.joined(separator: "\n")
     }
 
-    /// Loads voice-matching cues strictly from local memory and already-cached Sent headers/snippets (zero network).
-    public static func loadLocal(
-        recipientEmails: [String],
-        memoryStore: AgentMemoryStore?,
-        cachedSentHeaders: [MessageHeader]
-    ) async -> ComposeVoiceStyleContext {
-        let styleFacts: [String]
-        if let memoryStore,
-           let entries = try? await memoryStore.entries(category: .identityAndStyle, includeExpired: false) {
-            styleFacts = entries.map(\.fact)
-        } else {
-            styleFacts = []
-        }
+    /// Resolves actual draft recipients (`To` and `Cc`, including uncommitted text)
+    /// eligible for local voice-style matching — never appending an original `replyingTo.from`
+    /// sender that was replaced or overridden by `Reply-To`.
+    public static func draftRecipientEmails(
+        to: [String],
+        toInputText: String = "",
+        cc: [String] = [],
+        ccInputText: String = ""
+    ) -> [String] {
+        ComposeDraftBuilder.recipientAddresses(from: to + [toInputText])
+            + ComposeDraftBuilder.recipientAddresses(from: cc + [ccInputText])
+    }
 
+    private static func normalizedEmailAddress(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let open = trimmed.lastIndex(of: "<"),
+           let close = trimmed[open...].firstIndex(of: ">"),
+           open < close {
+            return String(trimmed[trimmed.index(after: open) ..< close])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+        }
+        return trimmed.lowercased()
+    }
+
+    /// Synchronously ranks already-cached Sent headers against `recipientEmails`
+    /// (zero network, zero async suspension).
+    private static func rankRecentSentSamples(
+        recipientEmails: [String],
+        cachedSentHeaders: [MessageHeader]
+    ) -> [String] {
         let targetEmails = Set(
             recipientEmails
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .map(normalizedEmailAddress)
                 .filter { !$0.isEmpty }
         )
         let targetDomains = Set(targetEmails.compactMap { email -> String? in
@@ -86,14 +103,12 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
 
         // Never attach unrelated recent Sent mail when no recipient/domain match exists (Hard Rule 5).
         guard !targetEmails.isEmpty || !targetDomains.isEmpty else {
-            return ComposeVoiceStyleContext(styleFacts: styleFacts, recentSentSamples: [])
+            return []
         }
 
-        let rankedSent = cachedSentHeaders
+        return cachedSentHeaders
             .compactMap { header -> (rank: Int, header: MessageHeader)? in
-                let recipients = (header.to + header.cc).map {
-                    $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                }
+                let recipients = (header.to + header.cc).map { normalizedEmailAddress($0.email) }
                 let exactMatch = !targetEmails.isEmpty && recipients.contains(where: { targetEmails.contains($0) })
                 let domainMatch = !targetDomains.isEmpty && recipients.contains(where: { addr in
                     guard let atIdx = addr.lastIndex(of: "@") else { return false }
@@ -112,7 +127,26 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
             }
             .prefix(3)
             .map(\.header.snippet)
+    }
 
+    /// Loads voice-matching cues strictly from local memory and already-cached Sent headers/snippets (zero network).
+    public static func loadLocal(
+        recipientEmails: [String],
+        memoryStore: AgentMemoryStore?,
+        cachedSentHeaders: [MessageHeader]
+    ) async -> ComposeVoiceStyleContext {
+        let styleFacts: [String]
+        if let memoryStore,
+           let entries = try? await memoryStore.entries(category: .identityAndStyle, includeExpired: false) {
+            styleFacts = entries.map(\.fact)
+        } else {
+            styleFacts = []
+        }
+
+        let rankedSent = rankRecentSentSamples(
+            recipientEmails: recipientEmails,
+            cachedSentHeaders: cachedSentHeaders
+        )
         return ComposeVoiceStyleContext(styleFacts: styleFacts, recentSentSamples: rankedSent)
     }
 
@@ -135,7 +169,7 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
     }
 
     /// Loads local Compose voice-matching cues while evaluating live consent and recipients
-    /// both before and after awaiting local stores so revoked consent or edited recipients
+    /// before and after every async suspension so revoked consent or edited recipients
     /// never leak stale Sent snippets or memory facts into an outgoing AI request.
     @MainActor
     public static func loadLocalWithConsentRevalidation(
@@ -150,32 +184,30 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
         let cachedSentHeaders: [MessageHeader] = before.allowSentSamples
             ? await sentHeadersProvider()
             : []
-        let after = consentPolicy()
-        guard after.allowVoiceMatching else { return .empty }
+        let afterSent = consentPolicy()
+        guard afterSent.allowVoiceMatching else { return .empty }
 
-        let effectiveMemoryStore: AgentMemoryStore? = after.allowMemoryFacts ? memoryStore : nil
-        let effectiveSentHeaders: [MessageHeader] = after.allowSentSamples ? cachedSentHeaders : []
-        let loaded = await loadLocal(
-            recipientEmails: recipientEmails(),
-            memoryStore: effectiveMemoryStore,
-            cachedSentHeaders: effectiveSentHeaders
-        )
+        let styleFacts: [String]
+        if afterSent.allowMemoryFacts,
+           let memoryStore,
+           let entries = try? await memoryStore.entries(category: .identityAndStyle, includeExpired: false) {
+            styleFacts = entries.map(\.fact)
+        } else {
+            styleFacts = []
+        }
+
+        // Final synchronous revalidation after the very last suspension point:
+        // zero `await`s occur between reading live consent/recipients and returning.
         let finalConsent = consentPolicy()
         guard finalConsent.allowVoiceMatching else { return .empty }
 
-        let currentRecipients = recipientEmails()
-        let finalMemoryFacts = finalConsent.allowMemoryFacts ? loaded.styleFacts : []
-        let finalSentSamples: [String]
-        if finalConsent.allowSentSamples, !effectiveSentHeaders.isEmpty {
-            let revalidated = await loadLocal(
-                recipientEmails: currentRecipients,
-                memoryStore: nil,
-                cachedSentHeaders: effectiveSentHeaders
+        let finalMemoryFacts = finalConsent.allowMemoryFacts ? styleFacts : []
+        let finalSentSamples: [String] = finalConsent.allowSentSamples
+            ? rankRecentSentSamples(
+                recipientEmails: recipientEmails(),
+                cachedSentHeaders: cachedSentHeaders
             )
-            finalSentSamples = revalidated.recentSentSamples
-        } else {
-            finalSentSamples = []
-        }
+            : []
         return ComposeVoiceStyleContext(
             styleFacts: finalMemoryFacts,
             recentSentSamples: finalSentSamples

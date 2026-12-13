@@ -22,7 +22,14 @@ public struct MeetingPrepBrief: Identifiable, Equatable, Sendable {
     public let relatedMessages: [MessageHeader]
     public let openTasks: [PIMTask]
     public let conflictSummary: String?
+    /// Number of busy recurring calendar series in the prep window that could not be projected.
+    public let incompleteRecurrenceSeriesCount: Int
     public let oneLineSummary: String
+
+    /// True when all busy recurring series in the prep window were projected for conflict detection.
+    public var isConflictCoverageComplete: Bool {
+        incompleteRecurrenceSeriesCount == 0
+    }
 
     /// Creates a meeting preparation brief.
     public init(
@@ -31,6 +38,7 @@ public struct MeetingPrepBrief: Identifiable, Equatable, Sendable {
         relatedMessages: [MessageHeader],
         openTasks: [PIMTask],
         conflictSummary: String?,
+        incompleteRecurrenceSeriesCount: Int = 0,
         oneLineSummary: String
     ) {
         self.event = event
@@ -38,6 +46,7 @@ public struct MeetingPrepBrief: Identifiable, Equatable, Sendable {
         self.relatedMessages = relatedMessages
         self.openTasks = openTasks
         self.conflictSummary = conflictSummary
+        self.incompleteRecurrenceSeriesCount = max(0, incompleteRecurrenceSeriesCount)
         self.oneLineSummary = oneLineSummary
     }
 }
@@ -55,7 +64,8 @@ public enum MeetingPrepBriefBuilder {
         excludedFolderIDs: Set<Folder.ID> = [],
         tasks: [PIMTask] = [],
         conflicts: [CalendarConflict] = [],
-        userEmails: Set<String> = []
+        userEmails: Set<String> = [],
+        incompleteRecurrenceSeriesCount: Int = 0
     ) -> MeetingPrepBrief {
         let normalizedUserEmails = Set(userEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         var attendeeSet: Set<String> = []
@@ -136,6 +146,11 @@ public enum MeetingPrepBriefBuilder {
             }
         }
 
+        let clampedIncompleteCount = max(0, incompleteRecurrenceSeriesCount)
+        let coverageWarning: String? = clampedIncompleteCount > 0
+            ? "Conflict check incomplete (\(clampedIncompleteCount) recurring calendar series could not be fully projected)."
+            : nil
+
         var summaryBits: [String] = []
         if !relatedMessages.isEmpty {
             summaryBits.append("\(relatedMessages.count) recent thread\(relatedMessages.count == 1 ? "" : "s")")
@@ -145,6 +160,9 @@ public enum MeetingPrepBriefBuilder {
         }
         if let conflictSummary {
             summaryBits.append(conflictSummary)
+        }
+        if let coverageWarning {
+            summaryBits.append(coverageWarning)
         }
         let oneLineSummary = summaryBits.isEmpty
             ? "No linked cached threads or conflicts."
@@ -156,6 +174,7 @@ public enum MeetingPrepBriefBuilder {
             relatedMessages: relatedMessages,
             openTasks: openTasks,
             conflictSummary: conflictSummary,
+            incompleteRecurrenceSeriesCount: clampedIncompleteCount,
             oneLineSummary: oneLineSummary
         )
     }

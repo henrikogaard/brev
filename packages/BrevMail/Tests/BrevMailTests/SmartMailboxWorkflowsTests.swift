@@ -1811,6 +1811,305 @@ struct SmartMailboxWorkflowsTests {
         )
         #expect(cancelledMidAwait == nil)
     }
+
+    @Test(
+        "ComposeVoiceStyleContext.loadLocalWithConsentRevalidation performs zero suspensions after final consent check and ThreadCalendarSummaryContext honors Task cancellation"
+    )
+    @MainActor
+    func composeVoiceRevalidationHasNoTrailingSuspensionAndThreadSummaryHonorsTaskCancellation() async throws {
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        _ = try await memoryStore.remember("Keep tone brief", category: .identityAndStyle)
+
+        let aliceSent = MessageHeader(
+            id: "sent-alice-race",
+            threadID: "t-a",
+            folderID: "sent",
+            from: Correspondent(name: "Henrik", email: "henrik@ogard.no"),
+            to: [Correspondent(name: "Alice", email: "alice@northwind.example")],
+            subject: "Re: Q4",
+            snippet: "Hei Alice, confidential-alice-sample!",
+            date: Date()
+        )
+        let bobSent = MessageHeader(
+            id: "sent-bob-race",
+            threadID: "t-b",
+            folderID: "sent",
+            from: Correspondent(name: "Henrik", email: "henrik@ogard.no"),
+            to: [Correspondent(name: "Bob", email: "bob@partner.example")],
+            subject: "Re: Partner",
+            snippet: "Hi Bob, confidential-bob-sample!",
+            date: Date()
+        )
+
+        // Probe: schedule a MainActor mutation immediately when the 3rd (final) consent check runs.
+        // If any suspension still follows the final consent check, that mutation executes before
+        // loadLocalWithConsentRevalidation returns and either leaks stale samples or runs out of order.
+        var consentChecks = 0
+        var mutationRanBeforeReturn = false
+        var currentRecipients = ["alice@northwind.example"]
+        var currentPolicy = ComposeVoiceStyleContext.ConsentPolicy(
+            allowVoiceMatching: true,
+            allowSentSamples: true,
+            allowMemoryFacts: true
+        )
+        let voice = await ComposeVoiceStyleContext.loadLocalWithConsentRevalidation(
+            recipientEmails: { currentRecipients },
+            consentPolicy: {
+                consentChecks += 1
+                if consentChecks == 3 {
+                    Task { @MainActor in
+                        mutationRanBeforeReturn = true
+                        currentPolicy = ComposeVoiceStyleContext.ConsentPolicy(
+                            allowVoiceMatching: false,
+                            allowSentSamples: false,
+                            allowMemoryFacts: false
+                        )
+                        currentRecipients = ["bob@partner.example"]
+                    }
+                }
+                return currentPolicy
+            },
+            memoryStore: memoryStore,
+            sentHeadersProvider: { [aliceSent, bobSent] }
+        )
+        #expect(consentChecks == 3)
+        #expect(!mutationRanBeforeReturn)
+        #expect(voice.recentSentSamples == ["Hei Alice, confidential-alice-sample!"])
+        await Task.yield()
+
+        // Actual draft recipients only: replacing Alice with Bob (or honoring Reply-To)
+        // must never pull Alice's Sent samples.
+        let replyToRecipients = ComposeVoiceStyleContext.draftRecipientEmails(
+            to: ["Support <support@vendor.example>"],
+            cc: []
+        )
+        let replyToVoice = await ComposeVoiceStyleContext.loadLocal(
+            recipientEmails: replyToRecipients,
+            memoryStore: nil,
+            cachedSentHeaders: [aliceSent, bobSent]
+        )
+        #expect(replyToVoice.recentSentSamples.isEmpty)
+
+        let replacedRecipients = ComposeVoiceStyleContext.draftRecipientEmails(
+            to: [],
+            toInputText: "Bob <bob@partner.example>",
+            cc: []
+        )
+        let replacedVoice = await ComposeVoiceStyleContext.loadLocal(
+            recipientEmails: replacedRecipients,
+            memoryStore: nil,
+            cachedSentHeaders: [aliceSent, bobSent]
+        )
+        #expect(replacedVoice.recentSentSamples == ["Hi Bob, confidential-bob-sample!"])
+
+        // Task cancellation during ThreadCalendarSummaryContext snapshot load must return nil
+        // even if the caller's session check has not yet observed the cancellation.
+        let header = MessageHeader(
+            id: "m-cancel-task",
+            threadID: "t-cancel-task",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Board retreat notes",
+            snippet: "See you soon.",
+            date: Date()
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: [],
+            calendarNamesByCollectionID: [:],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let task = Task { @MainActor in
+            await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
+                headers: [header],
+                bodies: [:],
+                userEmail: "henrik@ogard.no",
+                isCalendarConsentAllowed: { true },
+                isRequestStillActive: { true },
+                snapshotProvider: {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    return snapshot
+                },
+                sourceID: nil
+            )
+        }
+        task.cancel()
+        let result = await task.value
+        #expect(result == nil)
+    }
+
+    @Test(
+        "prepareMeetingBriefs and built-in prepare_meeting_brief propagate busy incomplete recurrence coverage and parse fractional ISO-8601"
+    )
+    @MainActor
+    func prepareMeetingBriefsPropagatesIncompleteRecurrenceCoverage() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 8)))
+        let end = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 18)))
+
+        let meeting = PIMEvent(
+            id: "work|client-sync",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "client-sync",
+            summary: "Client Sync",
+            start: start.addingTimeInterval(3600),
+            end: start.addingTimeInterval(7200),
+            isAllDay: false,
+            status: .confirmed
+        )
+        let unprojectedBusySeries = PIMEvent(
+            id: "work|weekly-unprojected",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "weekly-unprojected",
+            summary: "Weekly Staff Meeting",
+            start: start.addingTimeInterval(-7 * 86400 + 3600),
+            end: start.addingTimeInterval(-7 * 86400 + 7200),
+            isAllDay: false,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+        let declinedUnprojectedSeries = PIMEvent(
+            id: "work|declined-unprojected",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "declined-unprojected",
+            summary: "Declined Series",
+            start: start.addingTimeInterval(-7 * 86400 + 3600),
+            end: start.addingTimeInterval(-7 * 86400 + 7200),
+            isAllDay: false,
+            status: .confirmed,
+            attendees: [PIMEventPerson(name: "Henrik", email: "henrik@ogard.no", rsvp: .declined)],
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+
+        let account = BrevAccount(id: "acct-prep-incomplete", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let backend = MockBackend(account: account, folders: [inbox], messagesByFolder: [inbox.id: []])
+
+        let incompleteSnapshot = MailboxToolCalendarSnapshot(
+            events: [meeting, unprojectedBusySeries, declinedUnprojectedSeries],
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { incompleteSnapshot },
+            now: { start },
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+
+        let briefs = try await runtime.prepareMeetingBriefs(
+            accountID: account.id,
+            start: start,
+            end: end,
+            scope: .builtInAssistant()
+        )
+        let brief = try #require(briefs.first)
+        #expect(!brief.isConflictCoverageComplete)
+        #expect(brief.incompleteRecurrenceSeriesCount == 1)
+        #expect(!brief.oneLineSummary.contains("No linked cached threads or conflicts"))
+        #expect(brief.oneLineSummary.contains("Conflict check incomplete"))
+
+        // Declined-only incomplete recurring series must not mark conflict coverage incomplete.
+        let declinedOnlyRuntime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: {
+                MailboxToolCalendarSnapshot(
+                    events: [meeting, declinedUnprojectedSeries],
+                    tasks: [],
+                    calendarNamesByCollectionID: ["work": "Work"],
+                    userEmails: ["henrik@ogard.no"]
+                )
+            },
+            now: { start },
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let completeBriefs = try await declinedOnlyRuntime.prepareMeetingBriefs(
+            accountID: account.id,
+            start: start,
+            end: end,
+            scope: .builtInAssistant()
+        )
+        let completeBrief = try #require(completeBriefs.first)
+        #expect(completeBrief.isConflictCoverageComplete)
+        #expect(completeBrief.incompleteRecurrenceSeriesCount == 0)
+        #expect(completeBrief.oneLineSummary == "No linked cached threads or conflicts.")
+
+        // Built-in prepare_meeting_brief parses fractional ISO-8601 timestamps and emits completeness fields.
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore, now: { start })
+        let recordingAI = RecordingWorkflowAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "prep-1",
+                    name: "prepare_meeting_brief",
+                    argumentsJSON: #"{"account_id":"acct-prep-incomplete","start":"2026-12-14T08:00:00.000Z","end":"2026-12-14T18:00:00.000Z"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Prepared your brief."),
+                .completed(usage: nil),
+            ],
+        ])
+        _ = try await runner.runTurn(
+            userText: "Prepare my meeting brief",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id),
+            aiBackend: recordingAI
+        )
+        let prepRequests = await recordingAI.recordedRequests
+        #expect(prepRequests.count == 2)
+        let prepResult = try #require(prepRequests[1].messages.compactMap { msg -> AIToolResult? in
+            if case .toolResult(let result) = msg, result.toolCallID == "prep-1" { return result }
+            return nil
+        }.first)
+        #expect(!prepResult.isError)
+        #expect(prepResult.content.contains("Client Sync"))
+        #expect(prepResult.content.contains("Conflict check incomplete"))
+        #expect(prepResult.content.contains(#""conflict_coverage_complete":false"#))
+        #expect(prepResult.content.contains(#""incomplete_recurrence_series_count":1"#))
+    }
+}
+
+private actor RecordingWorkflowAIBackend: AIBackend {
+    nonisolated let identifier = "recording-workflow"
+    nonisolated let displayName = "Recording Workflow AI"
+    nonisolated let transparencyLabel = "Sent to: Recording Workflow AI"
+    nonisolated let capabilities: AICapabilities = [.streaming, .toolCalling]
+
+    private let rounds: [[AIStreamEvent]]
+    private var idx = 0
+    private(set) var recordedRequests: [AIAgentTurnRequest] = []
+
+    init(rounds: [[AIStreamEvent]]) {
+        self.rounds = rounds
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse { AIResponse(text: "") }
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse { AIResponse(text: text) }
+    nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                for event in await self.nextEvents(for: request) {
+                    continuation.yield(event)
+                }
+                continuation.finish()
+            }
+        }
+    }
+
+    private func nextEvents(for request: AIAgentTurnRequest) -> [AIStreamEvent] {
+        recordedRequests.append(request)
+        guard idx < rounds.count else { return [.completed(usage: nil)] }
+        let out = rounds[idx]
+        idx += 1
+        return out
+    }
 }
 
 private final class SlowMoveBackend: MailBackend, @unchecked Sendable {

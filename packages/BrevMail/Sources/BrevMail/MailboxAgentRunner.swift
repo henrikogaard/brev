@@ -1116,8 +1116,11 @@ public final class MailboxAgentRunner {
             case "prepare_meeting_brief":
                 readUntrustedContentInSession = true
                 let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
-                let start = Self.parseISO8601(args["start"] as? String) ?? Date()
-                let end = Self.parseISO8601(args["end"] as? String) ?? start.addingTimeInterval(86400)
+                let calendar = localCalendar()
+                let start = try Self.parseOptionalISO8601(args["start"], field: "start") ?? now()
+                let end = try Self.parseOptionalISO8601(args["end"], field: "end")
+                    ?? calendar.date(byAdding: .day, value: 1, to: start)
+                    ?? start.addingTimeInterval(86400)
                 let briefs = try await toolRuntime.prepareMeetingBriefs(
                     accountID: accountID,
                     start: start,
@@ -1126,20 +1129,26 @@ public final class MailboxAgentRunner {
                     restrictedSenderEmail: activeContext.restrictedSenderEmail,
                     scope: scope
                 )
-                let payload = briefs.map { brief in
+                let payload: [[String: Any]] = briefs.map { brief in
                     let startString: String
                     if brief.event.event.isAllDay, let eventStart = brief.event.start {
                         startString = Self.utcDateOnlyString(eventStart)
                     } else {
                         startString = brief.event.start.map(Self.isoString) ?? ""
                     }
-                    return [
+                    var row: [String: Any] = [
                         "title": brief.event.event.summary ?? "",
                         "start": startString,
                         "attendees": brief.attendeeEmails,
                         "summary": brief.oneLineSummary,
                         "relatedSubjects": brief.relatedMessages.map(\.subject),
-                    ] as [String: Any]
+                        "conflict_coverage_complete": brief.isConflictCoverageComplete,
+                        "incomplete_recurrence_series_count": brief.incompleteRecurrenceSeriesCount,
+                    ]
+                    if let conflictSummary = brief.conflictSummary {
+                        row["conflict_summary"] = conflictSummary
+                    }
+                    return row
                 }
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,

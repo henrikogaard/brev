@@ -3997,17 +3997,32 @@ public struct ComposeView: View {
     }
 
     private func currentVoiceStyleRecipients() -> [String] {
-        var recipients = to + cc
-        if let replyFrom = replyingTo?.from.email, !replyFrom.isEmpty {
-            recipients.append(replyFrom)
-        }
-        return recipients
+        // Match strictly against actual draft recipients (To + Cc, including uncommitted text).
+        // Never append `replyingTo?.from.email` so replacing a recipient or honoring Reply-To
+        // never leaks prior Sent samples for the original sender.
+        ComposeVoiceStyleContext.draftRecipientEmails(
+            to: to,
+            toInputText: toInputText,
+            cc: cc,
+            ccInputText: ccInputText
+        )
     }
 
     private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
-        await ComposeVoiceStyleContext.loadLocalWithConsentRevalidation(
+        let startingAccountID = selectedComposeBackend.account.id
+        return await ComposeVoiceStyleContext.loadLocalWithConsentRevalidation(
             recipientEmails: { currentVoiceStyleRecipients() },
-            consentPolicy: { currentVoiceStyleConsentPolicy(for: aiBackend) },
+            consentPolicy: {
+                let policy = currentVoiceStyleConsentPolicy(for: aiBackend)
+                if selectedComposeBackend.account.id != startingAccountID {
+                    return ComposeVoiceStyleContext.ConsentPolicy(
+                        allowVoiceMatching: policy.allowVoiceMatching,
+                        allowSentSamples: false,
+                        allowMemoryFacts: policy.allowMemoryFacts
+                    )
+                }
+                return policy
+            },
             memoryStore: memoryStore,
             sentHeadersProvider: {
                 let folders = await (try? selectedComposeBackend.folders()) ?? []
@@ -4022,9 +4037,13 @@ public struct ComposeView: View {
     }
 
     private func runAIPromptDraft(_ prompt: String, backend: any AIBackend) async {
-        guard disabledReasonForPromptEntry() == nil else { return }
+        guard AIWriterSettings.load(from: .standard).isAvailable,
+              disabledReasonForPromptEntry() == nil
+        else { return }
         let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
-        guard disabledReasonForPromptEntry() == nil else { return }
+        guard AIWriterSettings.load(from: .standard).isAvailable,
+              disabledReasonForPromptEntry() == nil
+        else { return }
         guard let context = ComposeAIGenerativeContext.promptDraft(
             prompt: prompt,
             voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
@@ -4084,7 +4103,9 @@ public struct ComposeView: View {
             return
         }
         guard let context else { return }
-        guard canStartAIAction(action) else { return }
+        guard AIWriterSettings.load(from: .standard).isAvailable,
+              canStartAIAction(action)
+        else { return }
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
@@ -4281,8 +4302,9 @@ public struct ComposeView: View {
             aiPreview = preview.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)
             return
         }
+        nextAIPreviewID += 1
         let loadingPreview = ComposeAIPreviewState(
-            id: preview.id,
+            id: nextAIPreviewID,
             action: preview.action,
             request: preview.request,
             providerLabel: aiBackend.transparencyLabel,

@@ -976,6 +976,10 @@ public struct ThreadConversationView: View {
         do {
             var bodies: [MessageHeader.ID: MessageBody] = [:]
             for header in includedHeaders {
+                try Task.checkCancellation()
+                guard aiSummarySession.isActive(request) else {
+                    return
+                }
                 let loaded = try await body(for: header.id)
                 let rendered = await bodyRenderer.render(loaded)
                 bodies[header.id] = MessageBody(
@@ -986,7 +990,7 @@ public struct ThreadConversationView: View {
                     listUnsubscribe: loaded.listUnsubscribe
                 )
             }
-            guard aiSummarySession.isActive(request) else {
+            guard !Task.isCancelled, aiSummarySession.isActive(request) else {
                 return
             }
             guard let calendarContext = await buildThreadCalendarSummaryContext(
@@ -997,7 +1001,8 @@ public struct ThreadConversationView: View {
             ) else {
                 return
             }
-            guard aiSummarySession.isActive(request),
+            guard !Task.isCancelled,
+                  aiSummarySession.isActive(request),
                   aiEnabled,
                   aiConsentGiven,
                   AIWriterSettings.load(from: .standard).isAvailable
@@ -1024,6 +1029,7 @@ public struct ThreadConversationView: View {
                 )
                 return
             }
+            try Task.checkCancellation()
             let response = try await aiBackend.generateReply(
                 to: context.messages,
                 instruction: context.instruction
