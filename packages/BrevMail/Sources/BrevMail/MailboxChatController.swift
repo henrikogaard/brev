@@ -622,7 +622,9 @@ private struct MailboxChatAnswerContext {
                 prefixLines.append("Cc: \(formattedCorrespondents(header.cc))")
             }
         }
-        prefixLines.append("Subject: \(sanitized(header.subject, fallback: "(No subject)"))")
+        prefixLines.append(
+            "Subject: \(sanitized(MailboxToolRuntime.redactSignInCodes(header.subject), fallback: "(No subject)"))"
+        )
         if let statusNote, !statusNote.isEmpty {
             prefixLines.append("Reply status: \(statusNote)")
         }
@@ -635,7 +637,7 @@ private struct MailboxChatAnswerContext {
             - snippetPrefix.lengthOfBytes(using: .utf8)
 
         let snippet = truncatedSnippet(
-            sanitized(header.snippet, fallback: "(No cached snippet)"),
+            sanitized(MailboxToolRuntime.redactSignInCodes(header.snippet), fallback: "(No cached snippet)"),
             maxBytes: max(availableSnippetBytes, 0)
         )
 

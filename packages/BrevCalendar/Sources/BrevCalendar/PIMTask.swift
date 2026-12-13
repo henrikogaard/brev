@@ -186,9 +186,14 @@ public actor JSONPIMTaskStore: PIMTaskStore {
 
     public func tasks(for sourceID: PIMSource.ID) async throws -> [PIMTask] {
         let directory = tasksDirectory(for: sourceID)
-        guard let names = try? FileManager.default.contentsOfDirectory(
-            atPath: directory.path
-        ) else { return [] }
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(
+                atPath: directory.path
+            )
+        } catch where isPIMStoreMissingPathError(error) {
+            return []
+        }
         var all: [PIMTask] = []
         for name in names where name.hasSuffix(".json") {
             let data = try Data(contentsOf: directory.appendingPathComponent(name))
@@ -268,11 +273,13 @@ public actor JSONPIMTaskStore: PIMTaskStore {
         let key = cacheKey(sourceID: sourceID, collectionID: collectionID)
         if let cached = cache[key] { return cached }
         let url = fileURL(for: sourceID, collectionID: collectionID)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch where isPIMStoreMissingPathError(error) {
             cache[key] = []
             return []
         }
-        let data = try Data(contentsOf: url)
         guard let records = try? JSONDecoder.pimTaskStore.decode(
             [PIMTask].self,
             from: data
