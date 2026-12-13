@@ -61,7 +61,7 @@ public struct ReceiptFilingProposal: Equatable, Sendable {
 /// failed payments, unpaid invoices, and paid receipts across cached mail.
 public enum InvoiceRadar {
     private static let amountRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)(?:(?:USD|EUR|NOK|GBP|SEK|DKK|kr\.?|\$|€|£)\s*\d[\d\s.,]*\d|\d[\d\s.,]*\s*(?:USD|EUR|NOK|GBP|SEK|DKK|kr\.?))"#
+        pattern: #"(?i)(?:(?:USD|EUR|NOK|GBP|SEK|DKK|kr\.?|\$|€|£)\s*\d(?:[\d\s.,]*\d)?|\d(?:[\d\s.,]*\d)?\s*(?:USD|EUR|NOK|GBP|SEK|DKK|kr\.?))"#
     )
 
     private static let failureKeywords = [

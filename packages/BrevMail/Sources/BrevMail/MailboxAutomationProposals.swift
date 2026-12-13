@@ -51,6 +51,56 @@ public struct MailboxRuleProposal: Identifiable, Equatable, Sendable {
         self.humanSummary = humanSummary
         self.matchingCachedCount = matchingCachedCount
     }
+
+    /// Localized, user-verifiable descriptions of every match condition on `rule`.
+    public var conditionLabels: [String] {
+        rule.conditions.map(Self.conditionLabel(for:))
+    }
+
+    /// Localized, user-verifiable descriptions of every action on `rule`.
+    public var actionLabels: [String] {
+        rule.actions.map(Self.actionLabel(for:))
+    }
+
+    /// Formats a single `ServerRuleCondition` for confirmation review UI.
+    public static func conditionLabel(for condition: ServerRuleCondition) -> String {
+        switch condition {
+        case .senderContains(let value):
+            String(localized: "Sender contains \"\(value)\"", bundle: .module)
+        case .recipientContains(let value):
+            String(localized: "Recipient contains \"\(value)\"", bundle: .module)
+        case .subjectContains(let value):
+            String(localized: "Subject contains \"\(value)\"", bundle: .module)
+        case .hasAttachment:
+            String(localized: "Has attachment", bundle: .module)
+        case .isUnread:
+            String(localized: "Is unread", bundle: .module)
+        case .providerPredicate(let value):
+            String(localized: "Matches \"\(value)\"", bundle: .module)
+        }
+    }
+
+    /// Formats a single `ServerRuleAction` for confirmation review UI.
+    public static func actionLabel(for action: ServerRuleAction) -> String {
+        switch action {
+        case .moveToFolder(let id):
+            String(localized: "Move to \(id)", bundle: .module)
+        case .archive:
+            String(localized: "Archive", bundle: .module)
+        case .markRead:
+            String(localized: "Mark as read", bundle: .module)
+        case .markUnread:
+            String(localized: "Mark as unread", bundle: .module)
+        case .flag:
+            String(localized: "Flag", bundle: .module)
+        case .delete:
+            String(localized: "Delete", bundle: .module)
+        case .forward(let value):
+            String(localized: "Forward to \(value)", bundle: .module)
+        case .providerAction(let value):
+            String(localized: "Action: \(value)", bundle: .module)
+        }
+    }
 }
 
 /// Validated Smart Mailbox (saved search view) proposal awaiting explicit user confirmation.
@@ -119,7 +169,12 @@ public enum MailboxAutomationProposalBuilder {
             conditions: conditions,
             actions: actions
         )
-        let summary = "Local rule '\(trimmedName)' (\(conditions.count) condition\(conditions.count == 1 ? "" : "s"), \(actions.count) action\(actions.count == 1 ? "" : "s"))."
+        let conditionText = conditions.map(MailboxRuleProposal.conditionLabel(for:)).joined(separator: ", ")
+        let actionText = actions.map(MailboxRuleProposal.actionLabel(for:)).joined(separator: ", ")
+        let summary = String(
+            localized: "When \(conditionText) → \(actionText).",
+            bundle: .module
+        )
         return MailboxRuleProposal(
             rule: rule,
             humanSummary: summary,

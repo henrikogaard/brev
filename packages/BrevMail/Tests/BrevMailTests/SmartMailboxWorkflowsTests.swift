@@ -2427,6 +2427,37 @@ struct SmartMailboxWorkflowsTests {
             _ = try MailboxAutomationProposalBuilder.buildSmartMailboxProposal(name: "Empty View")
         }
     }
+
+    @Test("MailboxRuleProposal exposes concrete condition and action details for review cards before saving")
+    func ruleProposalExposesConcreteConditionsAndActions() throws {
+        let proposal = try MailboxAutomationProposalBuilder.buildRuleProposal(
+            name: "Flag Billing Mail",
+            senderContains: "billing@acme.example",
+            subjectContains: "Invoice",
+            hasAttachment: true,
+            actions: [.flag, .archive]
+        )
+        #expect(proposal.conditionLabels.contains(where: { $0.contains("billing@acme.example") }))
+        #expect(proposal.conditionLabels.contains(where: { $0.contains("Invoice") }))
+        #expect(proposal.conditionLabels.contains(where: { $0.lowercased().contains("attachment") }))
+        #expect(proposal.actionLabels.contains(where: { $0.lowercased().contains("flag") }))
+        #expect(proposal.actionLabels.contains(where: { $0.lowercased().contains("archive") }))
+        #expect(proposal.humanSummary.contains("billing@acme.example"))
+        #expect(proposal.humanSummary.contains("Invoice"))
+        #expect(proposal.humanSummary.lowercased().contains("flag"))
+        #expect(proposal.humanSummary.lowercased().contains("archive"))
+    }
+
+    @Test("InvoiceRadar extracts single-digit currency-prefixed amounts as well as multi-digit and suffixed amounts")
+    func invoiceRadarAcceptsSingleDigitCurrencyPrefixedAmounts() {
+        #expect(InvoiceRadar.extractAmount(in: "Receipt for USD 5 monthly add-on") == "USD 5")
+        #expect(InvoiceRadar.extractAmount(in: "Your $5 subscription receipt") == "$5")
+        #expect(InvoiceRadar.extractAmount(in: "Invoice total: €9") == "€9")
+        #expect(InvoiceRadar.extractAmount(in: "Kvittering kr 7 for parkering") == "kr 7")
+        #expect(InvoiceRadar.extractAmount(in: "Invoice for USD 15 due Friday") == "USD 15")
+        #expect(InvoiceRadar.extractAmount(in: "Paid 5 USD today") == "5 USD")
+        #expect(InvoiceRadar.extractAmount(in: "Total $1,234.56") == "$1,234.56")
+    }
 }
 
 private actor ProbeCounter {

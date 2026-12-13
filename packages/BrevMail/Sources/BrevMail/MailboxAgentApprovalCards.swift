@@ -468,10 +468,56 @@ struct MailboxAgentRuleReviewCard: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(theme.textPrimary.color)
 
-            Text(verbatim: proposal.humanSummary)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                if !proposal.conditionLabels.isEmpty {
+                    Text("When", bundle: .module)
+                        .brevFont(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.textSecondary.color)
+                    ForEach(Array(proposal.conditionLabels.enumerated()), id: \.offset) { _, label in
+                        HStack(alignment: .top, spacing: BrevSpacing.xs) {
+                            Text(verbatim: "•")
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textTertiary.color)
+                                .accessibilityHidden(true)
+                            Text(verbatim: label)
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textPrimary.color)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                if !proposal.actionLabels.isEmpty {
+                    Text("Then", bundle: .module)
+                        .brevFont(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .padding(.top, proposal.conditionLabels.isEmpty ? 0 : BrevSpacing.xxs)
+                    ForEach(Array(proposal.actionLabels.enumerated()), id: \.offset) { _, label in
+                        HStack(alignment: .top, spacing: BrevSpacing.xs) {
+                            Text(verbatim: "•")
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textTertiary.color)
+                                .accessibilityHidden(true)
+                            Text(verbatim: label)
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textPrimary.color)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .padding(BrevSpacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: BrevRadius.sm).fill(theme.bgPrimary.color))
+            .overlay(RoundedRectangle(cornerRadius: BrevRadius.sm).strokeBorder(theme.border.color, lineWidth: 0.5))
+
+            if proposal.conditionLabels.isEmpty, proposal.actionLabels.isEmpty {
+                Text(verbatim: proposal.humanSummary)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(spacing: BrevSpacing.sm) {
                 Button(String(localized: "Cancel", bundle: .module), action: onCancel)
