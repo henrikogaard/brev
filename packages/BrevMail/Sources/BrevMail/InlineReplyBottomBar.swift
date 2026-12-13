@@ -12,8 +12,8 @@
 
 import Foundation
 
-/// The docked reply's bottom bar (#302): Send, Later and Write lead; attach
-/// and format trail. Later and Write appear only when the account can use
+/// The docked reply's bottom bar (#302): Send, Later and Write lead. Formatting
+/// and attachments follow. Later and Write appear only when the account can use
 /// them, so the bar never shows a control that cannot work.
 enum InlineReplyBottomBar {
     enum Item: Hashable, Sendable {
@@ -29,6 +29,6 @@ enum InlineReplyBottomBar {
         var items: [Item] = [.send]
         if canScheduleSend { items.append(.later) }
         if offersAIWriter { items.append(.write) }
-        return items + [.attach, .format]
+        return items + [.format, .attach]
     }
 }

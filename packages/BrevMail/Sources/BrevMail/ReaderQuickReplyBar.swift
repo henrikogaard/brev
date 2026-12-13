@@ -81,26 +81,32 @@ struct ReaderQuickReplyBottomFade: View {
 @MainActor
 @Observable
 final class ReaderReplyDraft {
-    private struct Target: Equatable {
-        let messageID: String
-        let folderID: String
+    var isDelivering = false
+    private var drafts: [String: String] = [:]
+    private struct Conversation: Hashable {
         let owner: MailSourceID?
-        let sender: BrevAccount.ID
+        let threadID: String
     }
 
-    var isDelivering = false
-    private var target: Target?
-    private var text = ""
+    private var threadDrafts: [Conversation: MailRootReplyTarget] = [:]
 
-    func binding(messageID: String, folderID: String, owner: MailSourceID?, sender: BrevAccount.ID) -> Binding<String> {
-        let key = Target(messageID: messageID, folderID: folderID, owner: owner, sender: sender)
+    /// A newly discovered member must not move an in-progress conversation reply.
+    func pinnedHeader(for anchor: MessageHeader, owner: MailSourceID?) -> MessageHeader? {
+        threadDrafts[Conversation(owner: owner, threadID: anchor.threadID)]?.header
+    }
+
+    func binding(to reply: MailRootReplyTarget, isConversation: Bool) -> Binding<String> {
+        let key = reply.draftID
+        let conversation = Conversation(owner: reply.routing.quotedMessageSourceID, threadID: reply.header.threadID)
         return Binding(
-            get: { self.target == key ? self.text : "" },
+            get: { self.drafts[key] ?? "" },
             set: { value in
-                // A delayed send completion may clear only its own draft.
-                guard !value.isEmpty || self.target == key else { return }
-                self.target = key
-                self.text = value
+                self.drafts[key] = value.isEmpty ? nil : value
+                if !value.isEmpty, isConversation {
+                    self.threadDrafts[conversation] = reply
+                } else if value.isEmpty, self.threadDrafts[conversation]?.draftID == key {
+                    self.threadDrafts[conversation] = nil
+                }
             }
         )
     }
@@ -121,6 +127,9 @@ struct ReaderQuickReplyBar: View {
     /// Scales the send glyph with Dynamic Type; 44 pt targets hold it on iOS.
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 17
+    @Environment(\.unfoldedMailEditor) private var unfoldedEditor
+    @Environment(\.isStackedMailReader) private var isStackedMailReader
+    @FocusState private var isReplyFocused: Bool
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
@@ -214,6 +223,19 @@ struct ReaderQuickReplyBar: View {
             prompt: Text(placeholder).foregroundStyle(theme.textSecondary.color),
             axis: .vertical
         )
+        #if os(iOS)
+        .focused($isReplyFocused)
+        .onChange(of: isReplyFocused) { _, focused in
+            if focused {
+                unfoldedEditor?.wrappedValue = .reply
+            } else if unfoldedEditor?.wrappedValue == .reply {
+                unfoldedEditor?.wrappedValue = nil
+            }
+        }
+        .onDisappear {
+            if unfoldedEditor?.wrappedValue == .reply { unfoldedEditor?.wrappedValue = nil }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -293,13 +315,15 @@ struct ReaderQuickReplyBar: View {
                         quickReplyField
                         #if os(macOS)
                         .brevFont(.body, desktopSize: 15)
-                        #endif
                         .lineLimit(1 ... 5)
+                        #else
+                        .lineLimit(1 ... (isStackedMailReader && isReplyFocused ? 2 : 5))
+                        #endif
                         .textFieldStyle(.plain)
                         .foregroundStyle(theme.textPrimary.color)
                         #if os(iOS)
                             // Return sends, as the keyboard's label says; longer replies
-                            // go through "Open in Composer".
+                            // use the expanded composer.
                             .submitLabel(.send)
                             .onSubmit(beginSend)
                         #endif
@@ -310,6 +334,18 @@ struct ReaderQuickReplyBar: View {
                             .focusEffectDisabled()
                         #endif
 
+                        #if os(iOS)
+                        if unfoldedEditor != nil, isReplyFocused {
+                            Button { isReplyFocused = false } label: {
+                                Image(systemName: "keyboard.chevron.compact.down")
+                                    .foregroundStyle(theme.textSecondary.color)
+                                    .frame(width: Self.auxiliaryButtonSize, height: Self.auxiliaryButtonSize)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Done", bundle: .module))
+                        }
+                        #endif
                         Button {
                             onExpand(draftText)
                         } label: {
@@ -320,8 +356,8 @@ struct ReaderQuickReplyBar: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(String(localized: "Open in Composer", bundle: .module))
-                        .accessibilityLabel(String(localized: "Open in Composer", bundle: .module))
+                        .help(String(localized: "Expand reply", bundle: .module))
+                        .accessibilityLabel(String(localized: "Expand reply", bundle: .module))
                         .disabled(isDisabled || isSending)
                         .padding(.trailing, Self.expandInsetPadding)
                         .padding(.bottom, Self.expandInsetPadding)
@@ -333,7 +369,7 @@ struct ReaderQuickReplyBar: View {
                     )
 
                     Button(action: beginSend) {
-                        Image(systemName: "arrow.up")
+                        Image(systemName: "paperplane.fill")
                             .font(.system(size: sendGlyphSize, weight: .semibold))
                             .foregroundStyle(canSend ? theme.onAccent.color : theme.textTertiary.color)
                             .frame(width: Self.sendButtonSize, height: Self.sendButtonSize)

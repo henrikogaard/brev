@@ -70,6 +70,8 @@ struct MailRootReadingPanePresentationPolicyTests {
     func unfoldingFromCompactReaderClearsCompactHeaderAndPreservesSelection() {
         let header = Self.sampleHeader(id: "msg-1")
 
+        // On iOS, .automatic can resolve to .detailOnly. Start with both columns visible
+        // except in the case that explicitly tests restoration from .detailOnly.
         let alreadySelected = MailRootSizeClassTransitionPolicy.transition(
             from: .compact,
             to: .regular,
@@ -77,7 +79,8 @@ struct MailRootReadingPanePresentationPolicyTests {
             selectedHeader: header,
             selectedMessageID: header.id,
             hasSelectedMessageDestination: true,
-            readingPanePresentation: .splitDetailColumn
+            readingPanePresentation: .splitDetailColumn,
+            currentSplitViewVisibility: .doubleColumn
         )
         #expect(alreadySelected == MailRootSizeClassTransitionOutcome(
             selectedMessageIDToPreserve: nil,
@@ -93,7 +96,8 @@ struct MailRootReadingPanePresentationPolicyTests {
             selectedHeader: nil,
             selectedMessageID: nil,
             hasSelectedMessageDestination: true,
-            readingPanePresentation: .splitDetailColumn
+            readingPanePresentation: .splitDetailColumn,
+            currentSplitViewVisibility: .doubleColumn
         )
         #expect(selectionCleared == MailRootSizeClassTransitionOutcome(
             selectedMessageIDToPreserve: "msg-1",
@@ -110,7 +114,8 @@ struct MailRootReadingPanePresentationPolicyTests {
             selectedHeader: restoredHeader,
             selectedMessageID: restoredHeader.id,
             hasSelectedMessageDestination: true,
-            readingPanePresentation: .splitDetailColumn
+            readingPanePresentation: .splitDetailColumn,
+            currentSplitViewVisibility: .doubleColumn
         )
         #expect(undoRestored == MailRootSizeClassTransitionOutcome(
             selectedMessageIDToPreserve: nil,
@@ -143,7 +148,8 @@ struct MailRootReadingPanePresentationPolicyTests {
             selectedHeader: header,
             selectedMessageID: header.id,
             hasSelectedMessageDestination: true,
-            readingPanePresentation: .splitDetailColumn
+            readingPanePresentation: .splitDetailColumn,
+            currentSplitViewVisibility: .doubleColumn
         )
         #expect(nothingOpen == nil)
     }

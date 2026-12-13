@@ -139,6 +139,44 @@ struct ComposeRichTextV2Tests {
         #expect(mime.contains("Content-Disposition: inline"))
     }
 
+    @Test("The same image can be inline and attached after reopening, with a previewable file")
+    func inlineAndAttachedImage() async throws {
+        let backend = MockBackend()
+        let id = UUID().uuidString
+        let cid = "inline-and-file@brev.inline"
+        let inline = try await backend.stageInlineAttachment(
+            draftID: id, contentID: cid, filename: "image.png", mimeType: "image/png", data: Self.minimalPNG
+        )
+        let file = try await backend.uploadAttachment(
+            draftID: id, data: Self.minimalPNG, filename: "image.png", mimeType: "image/png"
+        )
+        let saved = try await backend.save(draft: Draft(
+            id: id,
+            to: [Correspondent(email: "ada@example.invalid")],
+            subject: "Both representations",
+            htmlBody: "Photo <img src=\"cid:\(cid)\">",
+            attachmentIDs: [inline, file]
+        ))
+        let folder = try #require(await backend.folders().first { $0.role == .drafts })
+        let header = try #require(await backend.messages(in: folder, pageToken: nil).0.first { $0.id == saved.remoteID })
+        let restored = try await ComposeDraftRestoration.resolve(header: header, backend: backend, sourceID: nil)
+        let files = ComposeDraftRestoration.pendingAttachments(from: restored.attachments)
+        #expect(files.map(\.uploadedAttachmentID) == [file])
+        let preview = try await #require(files.first).stagePreview()
+        defer { AttachmentShareStaging.cleanupStagedFile(at: preview) }
+        #expect(try Data(contentsOf: preview) == Self.minimalPNG)
+        let data = MIMEMessageBuilder(
+            draft: restored.draft, from: Correspondent(email: "me@example.invalid"),
+            attachments: restored.attachments, boundary: "BOTH"
+        ).build()
+        let mime = String(decoding: data, as: UTF8.self)
+        #expect(mime.contains("multipart/mixed"))
+        #expect(mime.contains("multipart/related"))
+        #expect(mime.contains("Content-ID: <\(cid)>"))
+        #expect(mime.contains("Content-Disposition: inline"))
+        #expect(mime.contains("Content-Disposition: attachment"))
+    }
+
     // MARK: - Tables, Code Blocks, Inline Code, Headings, Strikethrough
 
     @Test("semantic tables, code blocks, inline code, headings, and strikethrough round-trip losslessly")

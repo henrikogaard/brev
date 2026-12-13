@@ -48,6 +48,7 @@ private struct MailListSearchModifier: ViewModifier {
     @Bindable var navigation: MailNavigationState
     let configuration: MailListSearchConfiguration
 
+    @Environment(\.unfoldedMailEditor) private var unfoldedEditor
     @State private var isPresented = false
     @State private var recents = MailRecentSearches.load()
 
@@ -83,7 +84,15 @@ private struct MailListSearchModifier: ViewModifier {
             .onChange(of: navigation.searchFocusRequestID) { isPresented = true }
             // Cancel dismisses search and takes the query, its tokens and the scope with it.
             .onChange(of: isPresented) { _, presented in
-                if !presented { navigation.clearSearch() }
+                if presented {
+                    unfoldedEditor?.wrappedValue = .search
+                } else {
+                    if unfoldedEditor?.wrappedValue == .search { unfoldedEditor?.wrappedValue = nil }
+                    navigation.clearSearch()
+                }
+            }
+            .onDisappear {
+                if unfoldedEditor?.wrappedValue == .search { unfoldedEditor?.wrappedValue = nil }
             }
     }
 

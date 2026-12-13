@@ -26,6 +26,45 @@ import Testing
 @Suite("ComposeView macOS snapshots")
 @MainActor
 struct ComposeViewMacOSSnapshotTests {
+    @Test("One attachment stays a single compact row in a tall editor")
+    func compactAttachmentHeight() {
+        let view = ComposeAttachmentRows(
+            attachments: [PendingAttachment(filename: "Brief.pdf", mimeType: "application/pdf", data: Data(count: 15000))],
+            retry: { _ in },
+            remove: { _ in },
+            onFailure: { _ in }
+        )
+        .brevTheme(.brevMonoDark)
+        let host = NSHostingController(rootView: view)
+        let height = host.sizeThatFits(in: CGSize(width: 680, height: 380)).height
+        #expect((28 ... 44).contains(height))
+    }
+
+    @Test("attachments expose preview and removal independently", arguments: ["light", "dark"])
+    func previewableFiles(mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let rows = ComposeAttachmentRows(
+            attachments: [
+                PendingAttachment(filename: "Brief.pdf", mimeType: "application/pdf", data: Data(count: 12000)),
+                PendingAttachment(filename: "Cabin weekend September.png", mimeType: "image/png", data: Data(count: 80000))
+            ],
+            retry: { _ in },
+            remove: { _ in },
+            onFailure: { _ in }
+        )
+        .frame(width: 440, height: 96)
+        .background(theme.bgPrimary.color)
+        .environment(\.brevTheme, theme)
+        let host = NSHostingController(rootView: rows)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 440, height: 96)),
+            named: "attachment-rows-" + mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("compose header renders aligned optional and subject rows", arguments: ["light", "dark"])
     func composeChrome(mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight

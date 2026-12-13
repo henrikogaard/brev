@@ -17,6 +17,23 @@ import Testing
 
 @Suite("MailPaneHingeLayoutPolicy")
 struct MailPaneHingeLayoutPolicyTests {
+    @Test("the keyboard can shrink the reader below 240 points without removing the portrait split")
+    func portraitKeyboardKeepsSplit() throws {
+        let safeArea = CGRect(x: 0, y: 24, width: 669, height: 906)
+        let hinge = CGRect(x: 0, y: 455.5, width: 669, height: 40)
+        let keyboardTop: CGFloat = 625
+        #expect(keyboardTop - hinge.maxY < MailPaneHingeLayoutPolicy.minimumUsableHalfSpan)
+        let workspace = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: safeArea, windowDivisionRect: hinge
+        )
+        let split = try #require(MailPaneHingeLayoutPolicy.bottomStackSplit(
+            containerSize: workspace.containerSize, divisionRect: workspace.divisionRect
+        ))
+        #expect(split.topPaneHeight == 431)
+        #expect(split.hingeGap == 40)
+        #expect(workspace.containerSize == safeArea.size)
+    }
+
     @Test("unfolded iPhone Duo landscape snaps message list column to vertical hinge")
     func unfoldedDuoLandscapeSnapsListColumnToVerticalHinge() throws {
         let containerSize = CGSize(width: 951, height: 669)

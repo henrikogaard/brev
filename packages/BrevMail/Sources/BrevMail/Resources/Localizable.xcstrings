@@ -1,6 +1,160 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Archive 1 message": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arkiver 1 melding"
+          }
+        }
+      }
+    },
+    "Archive %lld messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arkiver %lld meldinger"
+          }
+        }
+      }
+    },
+    "Move 1 message": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt 1 melding"
+          }
+        }
+      }
+    },
+    "Move %lld messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt %lld meldinger"
+          }
+        }
+      }
+    },
+    "%@ wants to archive messages in %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vil arkivere meldinger i %@."
+          }
+        }
+      }
+    },
+    "%@ wants to move messages in %@ to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vil flytte meldinger i %@ til %@."
+          }
+        }
+      }
+    },
+    "Attach as File": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg ved som fil"
+          }
+        }
+      }
+    },
+    "Attach Photos as Files": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg ved bilder som filer"
+          }
+        }
+      }
+    },
+    "Insert Image Inline": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett inn bilde i teksten"
+          }
+        }
+      }
+    },
+    "Insert Photo Inline": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett inn bilde fra Bilder"
+          }
+        }
+      }
+    },
+    "Insert Image from Files": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett inn bilde fra Filer"
+          }
+        }
+      }
+    },
+    "Preview %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forhåndsvis %@"
+          }
+        }
+      }
+    },
+    "Couldn’t preview %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke forhåndsvise %@."
+          }
+        }
+      }
+    },
+    "Expand reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utvid svar"
+          }
+        }
+      }
+    },
     "OAuth2 sign-in is unavailable. Choose Password or App Password only if your provider supports it.": {
       "extractionState": "manual",
       "localizations": {
@@ -16735,6 +16889,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne meldingen kom fra %1$@, som kan utgi seg for å være %2$@."
+          }
+        }
+      }
+    },
+    "This message has no valid reply address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne meldingen har ingen gyldig svaradresse."
           }
         }
       }

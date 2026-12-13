@@ -24,7 +24,7 @@ enum ComposeAttachMenuItem: String, Identifiable, Equatable, CaseIterable {
 
     var title: String {
         switch self {
-        case .photoLibrary: return String(localized: "Photo Library", bundle: .module)
+        case .photoLibrary: return String(localized: "Attach Photos as Files", bundle: .module)
         case .camera: return String(localized: "Take Photo", bundle: .module)
         case .files: return String(localized: "Attach File", bundle: .module)
         case .scanDocuments: return String(localized: "Scan Documents", bundle: .module)

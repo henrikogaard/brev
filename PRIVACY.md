@@ -368,6 +368,14 @@ that sync is handled by Apple/system account settings, not by Brev.
 **How to disable:** Do not choose the Create Meeting action, or deny
 Calendar permission when macOS/iOS asks.
 
+### Composer attachment previews
+
+Selecting a file in a draft opens a local Quick Look preview of the copy
+in the draft. Brev stages that copy in a separate temporary directory and
+removes it when the preview or composer closes. The next preview or
+attachment share cleans up abandoned directories older than an hour.
+Previewing does not upload a file or read the original again.
+
 ### iOS photo, camera, and document-scan attachments
 
 In the iOS compose sheet the paperclip menu can attach pictures from your
@@ -375,8 +383,9 @@ Photo Library, take a photo with the camera, or scan documents with the
 system document scanner. Photo Library items arrive through Apple's photo
 picker, which gives Brev only the pictures you select. The camera and
 scanner run on the device, and a scan is turned into a PDF on the device.
-The result is added to the message as a normal attachment and travels only
-when you send that message through your own mail server.
+Photos and files can be attached separately. In rich text you can also
+insert an image from Photos or Files in the message body. Images and files
+follow the same draft and delivery settings as the rest of the message.
 
 Brev makes no network request for these actions.
 

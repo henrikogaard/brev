@@ -32,6 +32,52 @@ struct PIMDoneButton: View {
     }
 }
 
+/// A disconnected cover needs one full-width setup page with its notices and
+/// Settings action. Once connected, Done belongs to the detail toolbar and
+/// also to the list when it is the only page visible on a compact display.
+struct PIMNavigation<ListColumn: View, Detail: View>: View {
+    @Binding var columnVisibility: NavigationSplitViewVisibility
+    @Binding var preferredCompactColumn: NavigationSplitViewColumn
+    let hasSources: Bool
+    let onDismiss: (() -> Void)?
+    @ViewBuilder let list: () -> ListColumn
+    @ViewBuilder let detail: () -> Detail
+
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
+        if hasSources {
+            NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
+                list().toolbar {
+                    if horizontalSizeClass == .compact { done }
+                }
+            } detail: {
+                detail().toolbar { done }
+            }
+        } else {
+            NavigationStack {
+                list().toolbar { done }
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var done: some ToolbarContent {
+        if let onDismiss {
+            ToolbarItem(placement: .topBarTrailing) {
+                PIMDoneButton(action: onDismiss)
+            }
+        }
+    }
+    #else
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn,
+                            sidebar: list, detail: detail)
+    }
+    #endif
+}
+
 /// Adds the search field only while it has something to search.
 ///
 /// A surface without a connected source has nothing to filter.

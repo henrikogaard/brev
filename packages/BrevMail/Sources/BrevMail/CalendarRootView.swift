@@ -108,9 +108,11 @@ public struct CalendarRootView: View {
     }
 
     public var body: some View {
-        NavigationSplitView(
+        PIMNavigation(
             columnVisibility: $columnVisibility,
-            preferredCompactColumn: $preferredCompactColumn
+            preferredCompactColumn: $preferredCompactColumn,
+            hasSources: model.hasSources,
+            onDismiss: onDismiss
         ) {
             leadingColumn
             #if os(macOS)
@@ -303,23 +305,7 @@ public struct CalendarRootView: View {
             )
             #endif
         } else if model.days.isEmpty, model.viewMode == .agenda {
-            emptyState(
-                symbol: "calendar",
-                title: String(
-                    localized: "No events",
-                    bundle: .module
-                ),
-                message: model.searchText.isEmpty
-                    ? String(
-                        localized:
-                        "Synced events will appear here. Use Sync Now to refresh the cache.",
-                        bundle: .module
-                    )
-                    : String(
-                        localized: "No events match your search.",
-                        bundle: .module
-                    )
-            )
+            noEvents
         } else {
             switch model.viewMode {
             case .agenda:
@@ -417,9 +403,16 @@ public struct CalendarRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.bgPrimary.color)
         } else {
-            // With nothing to pick from, the leading column already
-            // explains the situation — keep the detail pane blank.
+            #if os(iOS)
+            // The agenda can be entirely hidden on the inner display.
+            noEvents.toolbar {
+                if columnVisibility == .detailOnly {
+                    ToolbarItem(placement: .bottomBar) { syncButton }
+                }
+            }
+            #else
             theme.bgPrimary.color.ignoresSafeArea()
+            #endif
         }
     }
 
@@ -602,14 +595,16 @@ public struct CalendarRootView: View {
 
     // MARK: - Empty state + toolbar
 
-    private func emptyState(
-        symbol: String,
-        title: String,
-        message: String
-    ) -> some View {
-        ContentUnavailableView(
-            title,
-            systemImage: symbol,
+    private var noEvents: some View {
+        let message = model.searchText.isEmpty
+            ? String(
+                localized: "Synced events will appear here. Use Sync Now to refresh the cache.",
+                bundle: .module
+            )
+            : String(localized: "No events match your search.", bundle: .module)
+        return ContentUnavailableView(
+            String(localized: "No events", bundle: .module),
+            systemImage: "calendar",
             description: Text(message)
         )
         .foregroundStyle(theme.textSecondary.color)
@@ -735,7 +730,7 @@ public struct CalendarRootView: View {
     }
 
     /// Layout menu and range title up top, Today / previous / next / sync in
-    /// the bottom bar, + and Done trailing, as in iOS Calendar (audit P2).
+    /// the bottom bar and + trailing, as in iOS Calendar (audit P2).
     @ToolbarContentBuilder
     private var iOSToolbarContent: some ToolbarContent {
         if model.hasSources {
@@ -770,11 +765,6 @@ public struct CalendarRootView: View {
                 .accessibilityLabel(
                     String(localized: "newEvent.lower", bundle: .module)
                 )
-            }
-        }
-        if let onDismiss {
-            ToolbarItem(placement: .topBarTrailing) {
-                PIMDoneButton(action: onDismiss)
             }
         }
         if model.hasSources {

@@ -16,21 +16,21 @@ import Testing
 /// The docked reply's bottom bar (#302 slice 3).
 @Suite("Inline reply bottom bar")
 struct InlineReplyBottomBarTests {
-    @Test("Send, Later, Write, then attach and format")
+    @Test("Send, Later, Write, then format and attach")
     func fullBar() {
         #expect(InlineReplyBottomBar.items(canScheduleSend: true, offersAIWriter: true)
-            == [.send, .later, .write, .attach, .format])
+            == [.send, .later, .write, .format, .attach])
     }
 
     @Test("Later is left out when the account cannot schedule sends")
     func noSchedule() {
         #expect(InlineReplyBottomBar.items(canScheduleSend: false, offersAIWriter: true)
-            == [.send, .write, .attach, .format])
+            == [.send, .write, .format, .attach])
     }
 
     @Test("Write is left out when the account has no AI Writer")
     func noAIWriter() {
         #expect(InlineReplyBottomBar.items(canScheduleSend: true, offersAIWriter: false)
-            == [.send, .later, .attach, .format])
+            == [.send, .later, .format, .attach])
     }
 }

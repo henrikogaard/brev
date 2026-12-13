@@ -257,9 +257,15 @@ public struct BrevMailRootView: View {
     #if os(macOS)
     @SceneStorage("mail.context.tab") private var mailContextTab = MailContextColumnTab.sender
 
+    // Compact presentation belongs to this window. Never write an automatic
+    // collapse back to the user's shared wide-window preference.
+    @State private var usesInspectorOverlay = false
+    @State private var inspectorOverlayPresented = false
+
     private var showsMailInspector: Bool {
-        MailContextColumnVisibility.isPresented(
-            requested: isMailContextColumnPresented && !navigation.isReadingFocused,
+        let requested = usesInspectorOverlay ? inspectorOverlayPresented : isMailContextColumnPresented
+        return MailContextColumnVisibility.isPresented(
+            requested: requested && !navigation.isReadingFocused,
             showsChat: mailContextTab == .chat,
             hasMessage: navigation.hasSelectedMessage
         )
@@ -273,7 +279,11 @@ public struct BrevMailRootView: View {
         }
         guard presented != showsMailInspector else { return }
         if presented, navigation.selectedMessageID == nil { mailContextTab = .chat }
-        isMailContextColumnPresented = presented
+        if usesInspectorOverlay {
+            inspectorOverlayPresented = presented
+        } else {
+            isMailContextColumnPresented = presented
+        }
     }
 
     private func toggleMailInspector() {
@@ -343,6 +353,7 @@ public struct BrevMailRootView: View {
     /// Active foldable-display hinge division observed on the root workspace (#384).
     @State private var rootHingeObservation: HingeDivisionObservation = .empty
     @State private var showsUnfoldedList = true
+    @State private var unfoldedEditor: MailPaneEditor?
     /// Active foldable-display hinge division observed in the regular reader pane (#384).
     @State private var readerHingeObservation: HingeDivisionObservation = .empty
     #endif
@@ -818,7 +829,7 @@ public struct BrevMailRootView: View {
                     from: oldSizeClass,
                     to: newSizeClass,
                     compactReaderHeader: compactReaderHeader,
-                    selectedHeader: navigation.selectedHeader,
+                    selectedHeader: unfoldedEditor == .search ? nil : navigation.selectedHeader,
                     selectedMessageID: navigation.selectedMessageID,
                     hasSelectedMessageDestination: hasSelectedMessageDestination,
                     readingPanePresentation: readingPanePresentation,
@@ -1316,7 +1327,7 @@ public struct BrevMailRootView: View {
             .focusedSceneValue(\.mailFolders, folders)
             .focusedSceneValue(\.refreshSelectedMailFolder, mailRefreshAction)
             .focusedSceneValue(\.mailMessageCommandActions, mailMessageCommandActions)
-            .focusedSceneValue(\.mailComposePresentationActions, composePresentationActions)
+            .focusedSceneValue(\.mailComposePresentationActions, composeActions(forReader: triageSession == nil))
             .focusedSceneValue(\.mailImportAction, mailImportAction)
             .focusedSceneValue(\.mailFolderExportAction, mailFolderExportAction)
             .focusedSceneValue(\.mailContextColumnAction, mailContextCommandAction)
@@ -1398,27 +1409,11 @@ public struct BrevMailRootView: View {
         ZStack {
             if let triageSession {
                 triageWorkspace(triageSession)
-            } else if let division = unfoldedDivision {
-                // The system can overlay even a balanced split on the inner
-                // display. Give each half its own navigation and toolbar.
-                if division.orientation == .vertical {
-                    HStack(spacing: 0) {
-                        unfoldedMailboxPane.frame(width: floor(division.frame.midX))
-                        Divider()
-                        NavigationStack { readingPaneDetailPane }
-                            .frame(maxWidth: .infinity)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        unfoldedMailboxPane.frame(height: floor(division.frame.minY))
-                        Divider().padding(.bottom, division.frame.height)
-                        NavigationStack {
-                            readingPaneDetailPane
-                                .safeAreaPadding(.top, BrevSpacing.sm)
-                                .toolbarBackground(.visible, for: .navigationBar)
-                        }
-                        .frame(maxHeight: .infinity)
-                    }
+            } else if unfoldedDivision != nil || unfoldedEditor != nil {
+                MailHingePanes(division: unfoldedDivision, editor: $unfoldedEditor) {
+                    unfoldedMailboxPane
+                } reader: {
+                    readingPaneDetailPane
                 }
             } else {
                 mailSplitView
@@ -1427,8 +1422,6 @@ public struct BrevMailRootView: View {
         .background {
             nativeToolbarBridge
             #if os(iOS)
-            // Measure in the same safe-area coordinates as the pane frames.
-            // Extending only the observer displaces portrait controls onto the fold.
             HingeDivisionRegionObserver { observation in
                 rootHingeObservation = observation
             }
@@ -2073,7 +2066,10 @@ public struct BrevMailRootView: View {
                 #if os(macOS)
                 mailSplitView
                     .modifier(MailContextInspectorModifier(
-                        isPresented: Binding(get: { showsMailInspector }, set: setMailInspector),
+                        isPresented: Binding(
+                            get: { !usesInspectorOverlay && showsMailInspector },
+                            set: { if !usesInspectorOverlay { setMailInspector($0) } }
+                        ),
                         selectedTab: $mailContextTab,
                         onToggle: toggleMailInspector,
                         platform: mailPanePlatform,
@@ -2094,11 +2090,20 @@ public struct BrevMailRootView: View {
                         onOpenSettings: onOpenSettings,
                         contactActions: senderContactActions,
                         onOpenCalendar: onOpenCalendar,
-                        onOpenContacts: onOpenContacts
+                        onOpenContacts: onOpenContacts,
+                        showsOverlay: usesInspectorOverlay && showsMailInspector
                     ))
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        MailContextColumnVisibility.needsOverlay(
+                            width: proxy.size.width, columnCount: mailSplitColumnCount, sidebarHidden: isMailSidebarHidden
+                        )
+                    } action: { compact in
+                        usesInspectorOverlay = compact
+                        inspectorOverlayPresented = false
+                    }
                     .environment(\.openReaderSender, OpenReaderSenderAction {
                         mailContextTab = .sender
-                        isMailContextColumnPresented = true
+                        setMailInspector(true)
                     })
                 #else
                 mailSplitView
@@ -2327,6 +2332,27 @@ public struct BrevMailRootView: View {
     }
     #endif
 
+    private func replyPolicy(owner: MailSourceID?) -> MailRootQuickReplyPolicy {
+        MailRootQuickReplyPolicy(
+            sections: visibleSourceSections, owner: owner,
+            defaultSourceID: preferredDefaultSection(in: visibleSourceSections)?.id,
+            accountEmail: backend(for: owner).account.emailAddress
+        )
+    }
+
+    private func readerReplyTarget(
+        for anchor: MessageHeader,
+        thread: [MessageHeader],
+        mode: ComposeReplyMode = .sender
+    ) -> MailRootReplyTarget? {
+        let policy = replyPolicy(owner: navigation.selectedSourceID)
+        guard selectedBackend.groupsMessagesIntoThreads else { return policy.reply(to: anchor, mode: mode) }
+        return policy.target(
+            in: thread, anchor: anchor, explicitID: navigation.readerExpansionSelectionID,
+            pinned: quickReplyDraft.pinnedHeader(for: anchor, owner: policy.owner ?? policy.defaultSourceID), mode: mode
+        )
+    }
+
     @ViewBuilder
     private func readingPaneContent(fallbackHeader: MessageHeader? = nil) -> some View {
         VStack(spacing: 0) {
@@ -2334,64 +2360,36 @@ public struct BrevMailRootView: View {
                 loaded: threadHeadersForSelection(fallbackHeader: fallbackHeader)
             )
             let usesThreadReader = selectedBackend.groupsMessagesIntoThreads && threadHeaders.count > 1
-            let quickReplyCandidates = usesThreadReader
-                ? threadHeaders
-                : [navigation.selectedHeader ?? fallbackHeader].compactMap { $0 }
-            let initialQuickReplyBackend: (any MailBackend)? = {
-                guard let selectedSourceID = navigation.selectedSourceID else { return selectedBackend }
-                return connectedBackend(forAccountID: selectedSourceID.accountID)
-            }()
-            let quickReplyTarget = MailRootQuickReplyPolicy.target(
-                in: quickReplyCandidates,
-                accountEmail: initialQuickReplyBackend?.account.emailAddress
-                    ?? selectedBackend.account.emailAddress
-            )
-            let quickReplyRouting = ComposeReplyAccountRouting.resolve(
-                replyingTo: quickReplyTarget,
-                in: visibleSourceSections,
-                messageOwnerSourceID: navigation.selectedSourceID,
-                defaultSourceID: preferredDefaultSection(in: visibleSourceSections)?.id
-            )
-            let quickReplySourceID = quickReplyRouting.sendingSourceID
-            let quickReplyOwnerSourceID = quickReplyRouting.quotedMessageSourceID
-            let quickReplyBackend: (any MailBackend)? = {
-                guard let quickReplySourceID else { return selectedBackend }
-                return connectedBackend(forAccountID: quickReplySourceID.accountID)
-            }()
+            let anchor = navigation.selectedHeader ?? fallbackHeader
+            let reply = anchor.flatMap { readerReplyTarget(for: $0, thread: threadHeaders) }
             let quickReplyFooter: ReaderQuickReplyFooter? = {
-                guard let quickReplyTarget,
-                      let quickReplyBackend,
-                      quickReplyBackend.capabilities.contains(.smtpOAuth),
-                      // One reply surface at a time: the docked reply replaces the bar.
-                      navigation.inlineReply == nil
-                else { return nil }
+                guard let reply, navigation.inlineReply == nil else { return nil }
+                let quickReplyTarget = reply.header
+                let quickReplySourceID = reply.routing.sendingSourceID
+                let quickReplyOwnerSourceID = reply.routing.quotedMessageSourceID
+                let accountID = quickReplySourceID?.accountID ?? selectedBackend.account.id
+                guard let quickReplyBackend = connectedBackend(forAccountID: accountID),
+                      quickReplyBackend.capabilities.contains(.smtpOAuth) else { return nil }
                 let draft = quickReplyDraft.binding(
-                    messageID: quickReplyTarget.id,
-                    folderID: quickReplyTarget.folderID,
-                    owner: quickReplyOwnerSourceID,
-                    sender: quickReplyBackend.account.id
+                    to: reply, isConversation: navigation.readerExpansionSelectionID != anchor?.id
                 )
                 return ReaderQuickReplyFooter(
-                    targetID: quickReplyTarget.id,
+                    targetID: reply.draftID,
                     bar: ReaderQuickReplyBar(
-                        recipientName: quickReplyRecipientName(
-                            for: quickReplyTarget,
-                            accountEmail: quickReplyBackend.account.emailAddress
-                        ),
-                        onSend: { [quickReplyBackend, quickReplySourceID, quickReplyTarget] text in
+                        recipientName: quickReplyRecipientName(for: reply),
+                        onSend: { text in
                             guard !quickReplyDraft.isDelivering else { return false }
                             quickReplyDraft.isDelivering = true
                             defer { quickReplyDraft.isDelivering = false }
                             let result = await sendQuickReply(
                                 text,
-                                header: quickReplyTarget,
-                                sourceID: quickReplySourceID,
+                                reply: reply,
                                 backend: quickReplyBackend
                             )
                             quickReplyDraftWasSaved = result.draftWasSaved
                             return result.sent
                         },
-                        onExpand: { [quickReplySourceID, quickReplyOwnerSourceID, quickReplyTarget] text in
+                        onExpand: { text in
                             guard canPresentCompose() else { return }
                             draft.wrappedValue = ""
                             #if os(macOS)
@@ -2406,11 +2404,7 @@ public struct BrevMailRootView: View {
                                 prefillBodyText: text
                             )
                             #else
-                            presentReply(
-                                to: quickReplyTarget,
-                                sourceID: quickReplyOwnerSourceID,
-                                prefillBodyText: text
-                            )
+                            presentResolvedReply(reply, mode: .sender, prefillBodyText: text)
                             #endif
                         },
                         isDisabled: isCommandMutationBlocked || isComposePresentationBlocked || quickReplyDraft.isDelivering,
@@ -2459,6 +2453,13 @@ public struct BrevMailRootView: View {
                         quickReplyFooter: quickReplyFooter
                     )
                 }
+            }
+            if let anchor, navigation.readerExpansionSelectionID == anchor.id, reply == nil,
+               navigation.inlineReply == nil, hasValidSelectedSourceBackend {
+                Text(MailRootQuickReplyPolicy.invalidRecipientMessage)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .padding(BrevSpacing.sm)
             }
         }
         .modifier(ReaderTools(navigation: navigation))
@@ -2567,7 +2568,7 @@ public struct BrevMailRootView: View {
     @ViewBuilder
     private var backgroundReadingPaneContent: some View {
         #if os(iOS)
-        if compactReaderHeader == nil || horizontalSizeClass == .regular {
+        if compactReaderHeader == nil || horizontalSizeClass == .regular || unfoldedEditor == .reply {
             readingPaneContent()
         } else {
             Color.clear
@@ -2638,8 +2639,7 @@ public struct BrevMailRootView: View {
             load: { publish in await loadTodayDigest(sections, publish: publish) },
             onOpen: { row in
                 navigation.selectFolder(row.header.folderID, in: row.sourceID)
-                navigation.selectedMessageID = row.header.id
-                navigation.endSelection()
+                navigation.selectMessage(row.header, from: [row.header])
             },
             onAsk: selectedAIBackend == nil || navigation.inlineReply != nil ? nil : {
                 navigation.selectAssistantDestination(
@@ -2855,6 +2855,7 @@ public struct BrevMailRootView: View {
 
     /// Pushes the reader for `header` onto the split view's compact stack.
     private func openCompactReader(_ header: MessageHeader) {
+        unfoldedEditor = nil
         compactReaderHeader = header
         preferredCompactColumn = .detail
     }
@@ -3204,10 +3205,10 @@ public struct BrevMailRootView: View {
                         await refreshVisibleMail()
                     },
                     reply: { header in
-                        presentReply(to: header)
+                        presentReaderReply(to: header)
                     },
                     replyAll: { header in
-                        presentReplyAll(to: header)
+                        presentReaderReply(to: header, mode: .all)
                     },
                     forward: { header in
                         presentForward(of: header)
@@ -3437,16 +3438,9 @@ public struct BrevMailRootView: View {
         )
     }
 
-    private func quickReplyRecipientName(
-        for header: MessageHeader,
-        accountEmail: String
-    ) -> String {
-        let recipientEmail = ComposeReplyResolver.recipients(
-            for: header,
-            mode: .sender,
-            accountEmail: accountEmail
-        ).first
-        guard let recipientEmail else { return header.from.displayName }
+    private func quickReplyRecipientName(for reply: MailRootReplyTarget) -> String {
+        let header = reply.header
+        guard let recipientEmail = reply.recipients.first else { return header.from.displayName }
         let recipient = (header.replyTo + [header.from]).first {
             $0.email.caseInsensitiveCompare(recipientEmail) == .orderedSame
         }
@@ -3960,7 +3954,7 @@ public struct BrevMailRootView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Menu {
                         Button {
-                            presentReplyAll(to: header)
+                            presentReaderReply(to: header, mode: .all)
                         } label: {
                             Label(
                                 String(localized: "Reply All", bundle: .module),
@@ -3982,7 +3976,7 @@ public struct BrevMailRootView: View {
                         )
                         .labelStyle(.iconOnly)
                     } primaryAction: {
-                        presentReply(to: header)
+                        presentReaderReply(to: header)
                     }
                     .disabled(!canPresentCompose())
                     .accessibilityLabel(String(localized: "Reply", bundle: .module))
@@ -4210,7 +4204,7 @@ public struct BrevMailRootView: View {
                     .accessibilityLabel(MessageCommandPresentation.flagToggleTitle(for: header))
 
                     Button {
-                        presentReply(to: header)
+                        presentReaderReply(to: header)
                     } label: {
                         Image(systemName: "arrowshape.turn.up.left")
                     }
@@ -4436,13 +4430,13 @@ public struct BrevMailRootView: View {
                     switch replyAction {
                     case .reply:
                         Button {
-                            presentReply(to: header)
+                            presentReaderReply(to: header)
                         } label: {
                             Label(String(localized: "Reply", bundle: .module), systemImage: "arrowshape.turn.up.left")
                         }
                     case .replyAll:
                         Button {
-                            presentReplyAll(to: header)
+                            presentReaderReply(to: header, mode: .all)
                         } label: {
                             Label(String(localized: "Reply All", bundle: .module), systemImage: "arrowshape.turn.up.left.2")
                         }
@@ -4471,6 +4465,7 @@ public struct BrevMailRootView: View {
     private func showCompactReaderMessage(_ id: MessageHeader.ID?) {
         guard let id else { return }
         withAnimation(reduceMotion ? nil : .default) {
+            navigation.readerExpansionSelectionID = id
             navigation.selectedMessageID = id
             compactReaderHeader = navigation.selectedHeader
         }
@@ -5108,23 +5103,37 @@ public struct BrevMailRootView: View {
 
     private var mailPanePlatform: MailPanePlatform {
         #if os(iOS)
-        MailPanePlatformPolicy.iOSPlatform(horizontalSizeClass: horizontalSizeClass)
+        // The width modifier wraps the list in a different view for compact
+        // columns. Keep it stable while the folded editor still owns the stack.
+        unfoldedEditor != nil ? .iPad : MailPanePlatformPolicy.iOSPlatform(horizontalSizeClass: horizontalSizeClass)
         #else
         .macOS
         #endif
     }
 
     private var composePresentationActions: MailComposePresentationActions {
+        composeActions(forReader: false)
+    }
+
+    private func composeActions(forReader: Bool) -> MailComposePresentationActions {
         MailComposePresentationActions(
             isBlocked: isComposePresentationBlocked,
             newMessage: {
                 presentNewMessage()
             },
             reply: { header, sourceID in
-                presentReply(to: header, sourceID: sourceID)
+                if forReader {
+                    presentReaderReply(to: header)
+                } else {
+                    presentReply(to: header, sourceID: sourceID)
+                }
             },
             replyAll: { header, sourceID in
-                presentReplyAll(to: header, sourceID: sourceID)
+                if forReader {
+                    presentReaderReply(to: header, mode: .all)
+                } else {
+                    presentReplyAll(to: header, sourceID: sourceID)
+                }
             },
             forward: { header, sourceID in
                 presentForward(of: header, sourceID: sourceID)
@@ -5225,39 +5234,59 @@ public struct BrevMailRootView: View {
         )
     }
 
-    private func presentReply(
-        to header: MessageHeader,
-        sourceID: MailSourceID? = nil,
+    /// Toolbar and keyboard actions share the footer's target. A row or card menu
+    /// already supplies a specific message and must never be redirected here.
+    private func presentReaderReply(to fallback: MessageHeader, mode: ComposeReplyMode = .sender) {
+        guard canPresentCompose(), !quickReplyDraft.isDelivering else { return }
+        let anchor = navigation.selectedHeader ?? fallback
+        let thread = relatedConversation.mergedThreadHeaders(loaded: threadHeadersForSelection(fallbackHeader: anchor))
+        let reply = readerReplyTarget(for: anchor, thread: thread, mode: mode)
+        // Carry text into Reply only when the full recipient identity matches.
+        // Reply All must never inherit a private note intended for one person.
+        let draft = mode == .sender ? reply.map { quickReplyDraft.binding(to: $0, isConversation: false) } : nil
+        presentResolvedReply(reply, mode: mode, prefillBodyText: draft?.wrappedValue)
+        draft?.wrappedValue = ""
+    }
+
+    private func presentReply(to header: MessageHeader, sourceID: MailSourceID? = nil) {
+        let policy = replyPolicy(owner: sourceID ?? navigation.selectedSourceID)
+        presentResolvedReply(policy.reply(to: header), mode: .sender)
+    }
+
+    private func presentReplyAll(to header: MessageHeader, sourceID: MailSourceID? = nil) {
+        let policy = replyPolicy(owner: sourceID ?? navigation.selectedSourceID)
+        presentResolvedReply(policy.reply(to: header, mode: .all), mode: .all)
+    }
+
+    private func presentResolvedReply(
+        _ reply: MailRootReplyTarget?,
+        mode: ComposeReplyMode,
         prefillBodyText: String? = nil
     ) {
         guard canPresentCompose() else { return }
+        guard let reply else {
+            presentEphemeralToast(MailRootEphemeralToast(
+                message: MailRootQuickReplyPolicy.invalidRecipientMessage, tone: .warning
+            ))
+            return
+        }
+        let sourceID = reply.routing.quotedMessageSourceID
         #if os(iOS)
         if shouldDetachCompose {
             openWindow(value: ComposeWindowPayload(
-                kind: .reply(messageID: header.id, sourceID: sourceID ?? navigation.selectedSourceID),
+                kind: mode == .all
+                    ? .replyAll(messageID: reply.header.id, sourceID: sourceID)
+                    : .reply(messageID: reply.header.id, sourceID: sourceID),
                 prefillBodyText: prefillBodyText
             ))
             return
         }
         #endif
-        navigation.presentReply(
-            to: header,
-            sourceID: sourceID ?? navigation.selectedSourceID,
-            prefillBodyText: prefillBodyText
-        )
-    }
-
-    private func presentReplyAll(to header: MessageHeader, sourceID: MailSourceID? = nil) {
-        guard canPresentCompose() else { return }
-        #if os(iOS)
-        if shouldDetachCompose {
-            openWindow(value: ComposeWindowPayload(
-                kind: .replyAll(messageID: header.id, sourceID: sourceID ?? navigation.selectedSourceID)
-            ))
-            return
+        if mode == .all {
+            navigation.presentReplyAll(to: reply.header, sourceID: sourceID)
+        } else {
+            navigation.presentReply(to: reply.header, sourceID: sourceID, prefillBodyText: prefillBodyText)
         }
-        #endif
-        navigation.presentReplyAll(to: header, sourceID: sourceID ?? navigation.selectedSourceID)
     }
 
     private func presentForward(of header: MessageHeader, sourceID: MailSourceID? = nil) {
@@ -8129,10 +8158,10 @@ public struct BrevMailRootView: View {
 
     private func sendQuickReply(
         _ userText: String,
-        header: MessageHeader,
-        sourceID: MailSourceID?,
+        reply: MailRootReplyTarget,
         backend replyBackend: any MailBackend
     ) async -> (sent: Bool, draftWasSaved: Bool) {
+        let sourceID = reply.routing.sendingSourceID
         guard replyBackend.capabilities.contains(.smtpOAuth) else {
             return (false, false)
         }
@@ -8148,8 +8177,8 @@ public struct BrevMailRootView: View {
         guard let draft = NotificationInlineReplyComposer.draft(
             id: UUID().uuidString,
             userText: userText,
-            header: header,
-            accountEmail: replyBackend.account.emailAddress,
+            header: reply.header,
+            accountEmail: reply.senderEmail,
             signatureBody: signatureBody,
             securityMode: securityMode
         ) else {

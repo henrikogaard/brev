@@ -92,8 +92,12 @@ struct FolderSidebarChromePresentationTests {
             FolderSidebarIOSPresentation.folderRowLeadingInset
                 > FolderSidebarIOSPresentation.sectionHeaderLeadingInset
         )
-        #expect(FolderSidebarIOSPresentation.rowMinimumHeight == 26)
-        #expect(FolderSidebarIOSPresentation.sectionHeaderMinimumHeight == 20)
+        for platform in [FolderSidebarPlatform.iPhone, .iPad] {
+            let metrics = FolderSidebarPresentation.layoutMetrics(for: platform)
+            #expect(metrics.folderRowMinimumHeight >= 44)
+            #expect(metrics.sourceHeaderMinimumHeight >= 44)
+            #expect(metrics.disclosureHitSize >= 44)
+        }
         #expect(FolderSidebarIOSPresentation.sectionSpacing == 16)
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: false))
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: true))

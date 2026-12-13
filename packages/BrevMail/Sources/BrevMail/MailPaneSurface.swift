@@ -102,8 +102,6 @@ enum MailPaneColumnWidthPolicy {
         case .iPhone:
             nil
         case .macOS:
-            // Sized so sidebar + list + reader + inspector fit cleanly inside a
-            // 1,024 pt half-screen window while keeping a generous preferred width.
             MailPaneColumnWidth(minimum: 260, ideal: 360, maximum: 720)
         }
     }
@@ -128,9 +126,8 @@ enum MailPaneColumnWidthPolicy {
 
     /// Narrowest the macOS reader may become.
     ///
-    /// Sized so all four columns (180 + 260 + 300 + 240 = 980 pt) plus split
-    /// dividers fit cleanly inside a 1,024 pt half-screen window without
-    /// triggering an AppKit constraint loop.
+    /// The window also needs room for AppKit chrome before adding a
+    /// fourth column. See MailContextColumnVisibility.needsOverlay.
     static func readerMinimumWidth(platform: MailPanePlatform) -> CGFloat? {
         switch platform {
         case .macOS:
