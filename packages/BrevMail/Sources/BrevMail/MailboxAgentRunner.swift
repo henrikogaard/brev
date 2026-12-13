@@ -1197,6 +1197,8 @@ public final class MailboxAgentRunner {
                     accountID: accountID,
                     messageID: messageID,
                     query: query,
+                    folderID: activeContext.restrictedFolderID,
+                    senderEmail: activeContext.restrictedSenderEmail,
                     limit: limit,
                     scope: scope
                 )

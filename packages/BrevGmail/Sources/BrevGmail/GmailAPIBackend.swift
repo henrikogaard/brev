@@ -768,6 +768,51 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return Self.folders(from: labels, localCounts: localCounts)
     }
 
+    /// Reads cached Gmail label roles without requiring a live connection so offline
+    /// cache-only search retains authoritative folder and Trash/Spam roles.
+    public func cachedFolders() async throws -> [Folder] {
+        let inMemoryLabels = lock.withLock { labelCatalog }
+        let labels: [GmailLabel] = if !inMemoryLabels.isEmpty {
+            inMemoryLabels
+        } else {
+            try await store.labels(accountID: account.id)
+        }
+        guard !labels.isEmpty else {
+            throw MailBackendError.notConnected
+        }
+        let localCounts = await (try? store.labelCounts(accountID: account.id)) ?? [:]
+        var folders = Self.folders(from: labels, localCounts: localCounts)
+        // Always expose Gmail's canonical TRASH and SPAM roles even for partial offline
+        // snapshots so cache-only callers retain fail-closed Trash/Spam exclusion.
+        if !folders.contains(where: { $0.role == .trash }) {
+            let count = localCounts["TRASH"]
+            folders.append(Folder(
+                id: "TRASH",
+                name: "Trash",
+                role: .trash,
+                unreadCount: count?.unread ?? 0,
+                totalCount: count?.total ?? 0
+            ))
+        }
+        if !folders.contains(where: { $0.role == .spam }) {
+            let count = localCounts["SPAM"]
+            folders.append(Folder(
+                id: "SPAM",
+                name: "Spam",
+                role: .spam,
+                unreadCount: count?.unread ?? 0,
+                totalCount: count?.total ?? 0
+            ))
+        }
+        return folders
+    }
+
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try validateSource(sourceID)
+        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
+        return try await cachedFolders()
+    }
+
     public func refresh(folder: Folder) async throws {
         if let syncReconciler {
             try await reconcileExclusive(syncReconciler)
@@ -4900,6 +4945,24 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`,
+    /// optionally constrained to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
         guard isAttachmentTextReadingEnabled else {
             return []
         }
@@ -4907,6 +4970,8 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
             accountID: account.id,
             query: query,
             excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
             limit: limit
         ) ?? []
         guard isAttachmentTextReadingEnabled else {

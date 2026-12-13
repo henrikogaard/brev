@@ -195,6 +195,17 @@ protocol SyncStoreProtocol: Sendable {
         limit: Int
     ) async -> [LocalIndexedAttachmentText]
 
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs`, optionally
+    /// constraining matches to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
+
     // MARK: Search
 
     func searchHeaders(
@@ -835,14 +846,35 @@ actor InMemorySyncStore: SyncStoreProtocol {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let terms = Self.searchTerms(for: trimmed)
         guard !terms.isEmpty, limit > 0 else { return [] }
+        if let allowedMessageIDs, allowedMessageIDs.isEmpty { return [] }
         let prefix = "\(accountID)|"
         var matches: [LocalIndexedAttachmentText] = []
         for (key, rows) in attachmentTexts where key.hasPrefix(prefix) {
             let messageID = String(key.dropFirst(prefix.count))
+            if let allowedMessageIDs, !allowedMessageIDs.contains(messageID) { continue }
             for row in rows where !excludedFolderIDs.contains(row.folderID) {
+                if let allowedFolderID, row.folderID != allowedFolderID { continue }
                 guard Self.attachmentRowMatches(name: row.name, text: row.text, terms: terms) else { continue }
                 matches.append(
                     LocalIndexedAttachmentText(

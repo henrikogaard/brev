@@ -1986,70 +1986,131 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) -> [LocalIndexedAttachmentText] {
+        searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) -> [LocalIndexedAttachmentText] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let ftsQueries = Self.ftsQueries(for: trimmed)
         let boundedLimit = min(max(1, limit), 25)
         guard !ftsQueries.isEmpty else { return [] }
+        if let allowedMessageIDs, allowedMessageIDs.isEmpty { return [] }
 
         let sortedExcluded = excludedFolderIDs.sorted()
+        let folderClause = allowedFolderID == nil ? "" : " AND folder_id = ?"
         let exclusionClause = if sortedExcluded.isEmpty {
             ""
         } else {
             " AND folder_id NOT IN (\(Array(repeating: "?", count: sortedExcluded.count).joined(separator: ", ")))"
         }
 
+        let messageChunks: [[MessageHeader.ID]?]
+        if let allowedMessageIDs {
+            let sortedIDs = allowedMessageIDs.sorted()
+            let chunkSize = 400
+            var chunks: [[MessageHeader.ID]?] = []
+            var start = 0
+            while start < sortedIDs.count {
+                let end = min(start + chunkSize, sortedIDs.count)
+                chunks.append(Array(sortedIDs[start ..< end]))
+                start = end
+            }
+            messageChunks = chunks
+        } else {
+            messageChunks = [nil]
+        }
+
         return lock.withLock {
             var results: [LocalIndexedAttachmentText] = []
             var seenKeys = Set<String>()
-            for ftsQuery in ftsQueries {
-                var stmt: OpaquePointer?
-                let sql = """
-                    SELECT message_id, folder_id, attachment_id, name, content
-                    FROM attachment_search
-                    WHERE attachment_search MATCH ?
-                      AND account_id = ?\(exclusionClause)
-                    ORDER BY name COLLATE NOCASE, message_id, attachment_id
-                    LIMIT ?;
-                """
-                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
-                defer { sqlite3_finalize(stmt) }
-                var bindIndex: Int32 = 1
-                sqlite3_bind_text(stmt, bindIndex, ftsQuery, -1, Self.transient)
-                bindIndex += 1
-                sqlite3_bind_text(stmt, bindIndex, accountID, -1, Self.transient)
-                bindIndex += 1
-                for folderID in sortedExcluded {
-                    sqlite3_bind_text(stmt, bindIndex, folderID, -1, Self.transient)
-                    bindIndex += 1
+            for chunk in messageChunks {
+                let messageClause = if let chunk {
+                    " AND message_id IN (\(Array(repeating: "?", count: chunk.count).joined(separator: ", ")))"
+                } else {
+                    ""
                 }
-                sqlite3_bind_int64(stmt, bindIndex, Int64(boundedLimit))
-                while sqlite3_step(stmt) == SQLITE_ROW {
-                    guard let msgPtr = sqlite3_column_text(stmt, 0),
-                          let folderPtr = sqlite3_column_text(stmt, 1),
-                          let attPtr = sqlite3_column_text(stmt, 2),
-                          let namePtr = sqlite3_column_text(stmt, 3),
-                          let contentPtr = sqlite3_column_text(stmt, 4)
-                    else { continue }
-                    let folderID = String(cString: folderPtr)
-                    let messageID = String(cString: msgPtr)
-                    let attachmentID = String(cString: attPtr)
-                    let dedupeKey = "\(messageID)|\(attachmentID)"
-                    guard seenKeys.insert(dedupeKey).inserted else { continue }
-                    results.append(
-                        LocalIndexedAttachmentText(
-                            messageID: messageID,
-                            folderID: folderID,
-                            attachmentID: attachmentID,
-                            filename: String(cString: namePtr),
-                            text: String(cString: contentPtr)
+                for ftsQuery in ftsQueries {
+                    var stmt: OpaquePointer?
+                    let sql = """
+                        SELECT message_id, folder_id, attachment_id, name, content
+                        FROM attachment_search
+                        WHERE attachment_search MATCH ?
+                          AND account_id = ?\(folderClause)\(exclusionClause)\(messageClause)
+                        ORDER BY name COLLATE NOCASE, message_id, attachment_id
+                        LIMIT ?;
+                    """
+                    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+                    defer { sqlite3_finalize(stmt) }
+                    var bindIndex: Int32 = 1
+                    sqlite3_bind_text(stmt, bindIndex, ftsQuery, -1, Self.transient)
+                    bindIndex += 1
+                    sqlite3_bind_text(stmt, bindIndex, accountID, -1, Self.transient)
+                    bindIndex += 1
+                    if let allowedFolderID {
+                        sqlite3_bind_text(stmt, bindIndex, allowedFolderID, -1, Self.transient)
+                        bindIndex += 1
+                    }
+                    for folderID in sortedExcluded {
+                        sqlite3_bind_text(stmt, bindIndex, folderID, -1, Self.transient)
+                        bindIndex += 1
+                    }
+                    if let chunk {
+                        for messageID in chunk {
+                            sqlite3_bind_text(stmt, bindIndex, messageID, -1, Self.transient)
+                            bindIndex += 1
+                        }
+                    }
+                    sqlite3_bind_int64(stmt, bindIndex, Int64(boundedLimit))
+                    while sqlite3_step(stmt) == SQLITE_ROW {
+                        guard let msgPtr = sqlite3_column_text(stmt, 0),
+                              let folderPtr = sqlite3_column_text(stmt, 1),
+                              let attPtr = sqlite3_column_text(stmt, 2),
+                              let namePtr = sqlite3_column_text(stmt, 3),
+                              let contentPtr = sqlite3_column_text(stmt, 4)
+                        else { continue }
+                        let folderID = String(cString: folderPtr)
+                        let messageID = String(cString: msgPtr)
+                        let attachmentID = String(cString: attPtr)
+                        let dedupeKey = "\(messageID)|\(attachmentID)"
+                        guard seenKeys.insert(dedupeKey).inserted else { continue }
+                        results.append(
+                            LocalIndexedAttachmentText(
+                                messageID: messageID,
+                                folderID: folderID,
+                                attachmentID: attachmentID,
+                                filename: String(cString: namePtr),
+                                text: String(cString: contentPtr)
+                            )
                         )
-                    )
-                    if results.count >= boundedLimit {
-                        return results
+                        if messageChunks.count == 1, results.count >= boundedLimit {
+                            return results
+                        }
                     }
                 }
             }
-            return results
+            if messageChunks.count > 1 {
+                results.sort { lhs, rhs in
+                    let cmp = lhs.filename.localizedCaseInsensitiveCompare(rhs.filename)
+                    if cmp != .orderedSame { return cmp == .orderedAscending }
+                    if lhs.messageID != rhs.messageID { return lhs.messageID < rhs.messageID }
+                    return lhs.attachmentID < rhs.attachmentID
+                }
+            }
+            return Array(results.prefix(boundedLimit))
         }
     }
 

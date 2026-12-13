@@ -160,4 +160,60 @@ struct AttachmentTextReadTests {
         #expect(hits.map(\.messageID) == ["inbox-valid"])
         #expect(hits.map(\.filename) == ["Z-Inbox-Invoice.pdf"])
     }
+
+    @Test("SQLiteSyncStore applies allowedFolderID and allowedMessageIDs in SQL before LIMIT")
+    func sqliteScopePredicatesAppliedBeforeLimit() throws {
+        let url = Self.databaseURL()
+        defer { Self.removeDatabase(at: url) }
+
+        let store = try SQLiteSyncStore(databaseURL: url)
+        for i in 0 ..< 8 {
+            try store.indexAttachmentText(
+                accountID: "acc-1",
+                messageID: "other-\(i)",
+                folderID: "inbox",
+                attachmentID: "att-o-\(i)",
+                name: "A\(i)-Contract.pdf",
+                text: "Contract renewal terms"
+            )
+        }
+        try store.indexAttachmentText(
+            accountID: "acc-1",
+            messageID: "scoped-sender-msg",
+            folderID: "inbox",
+            attachmentID: "att-s",
+            name: "Z-Target-Contract.pdf",
+            text: "Contract renewal terms"
+        )
+        try store.indexAttachmentText(
+            accountID: "acc-1",
+            messageID: "scoped-folder-msg",
+            folderID: "contracts",
+            attachmentID: "att-f",
+            name: "Z-Folder-Contract.pdf",
+            text: "Contract renewal terms"
+        )
+
+        let byMessageIDs = store.searchIndexedAttachments(
+            accountID: "acc-1",
+            query: "Contract",
+            excludedFolderIDs: ["trash", "spam"],
+            allowedFolderID: nil,
+            allowedMessageIDs: ["scoped-sender-msg"],
+            limit: 2
+        )
+        #expect(byMessageIDs.map(\.messageID) == ["scoped-sender-msg"])
+        #expect(byMessageIDs.map(\.filename) == ["Z-Target-Contract.pdf"])
+
+        let byFolder = store.searchIndexedAttachments(
+            accountID: "acc-1",
+            query: "Contract",
+            excludedFolderIDs: ["trash", "spam"],
+            allowedFolderID: "contracts",
+            allowedMessageIDs: nil,
+            limit: 2
+        )
+        #expect(byFolder.map(\.messageID) == ["scoped-folder-msg"])
+        #expect(byFolder.map(\.filename) == ["Z-Folder-Contract.pdf"])
+    }
 }

@@ -830,6 +830,21 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return try await folders()
     }
 
+    public func cachedFolders() async throws -> [Folder] {
+        if let connected = try? await state.requireConnectedFolders(), !connected.isEmpty {
+            return connected
+        }
+        if let cached = await folderCache?.snapshot(accountID: account.id)?.folders, !cached.isEmpty {
+            return cached
+        }
+        throw MailBackendError.notConnected
+    }
+
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try validateSourceID(sourceID)
+        return try await cachedFolders()
+    }
+
     public func refresh(folder: Folder) async throws {
         await state.recordActiveMessageFolder(folder.id)
         try await connect()
@@ -6726,6 +6741,22 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
         guard isAttachmentTextReadingEnabled else {
             return []
         }
@@ -6733,6 +6764,8 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
             accountID: account.id,
             query: query,
             excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
             limit: limit
         ) ?? []
         guard isAttachmentTextReadingEnabled else {

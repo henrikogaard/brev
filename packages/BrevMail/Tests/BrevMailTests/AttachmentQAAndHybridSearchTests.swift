@@ -2308,6 +2308,317 @@ struct AttachmentQAAndHybridSearchTests {
             #expect(!multiHistory.contains("BetaSalary.pdf"))
         }
     }
+
+    @Test("read_attachment_text applies active sender and folder chat scope before limiting matches")
+    @MainActor
+    func readAttachmentTextAppliesActiveChatScopeBeforeLimit() async throws {
+        let account = BrevAccount(id: "acct-scope-limit", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let legal = Folder(id: "Legal", name: "Legal", role: .custom)
+        let trash = Folder(id: "Trash", name: "Trash", role: .trash)
+        let now = Date()
+
+        var headers: [MessageHeader] = []
+        var attachments: [LocalIndexedAttachmentText] = []
+        // Six alphabetically earlier attachments outside both the target sender and target folder.
+        for i in 1 ... 6 {
+            let msgID = "other-\(i)"
+            headers.append(MessageHeader(
+                id: msgID,
+                threadID: "t-\(msgID)",
+                folderID: "INBOX",
+                from: Correspondent(name: "Other \(i)", email: "other\(i)@example.org"),
+                subject: "Renewal \(i)",
+                snippet: "Attached renewal",
+                date: now.addingTimeInterval(-Double(i * 60)),
+                isRead: true,
+                hasAttachments: true
+            ))
+            attachments.append(LocalIndexedAttachmentText(
+                messageID: msgID,
+                folderID: "INBOX",
+                attachmentID: "att-\(msgID)",
+                filename: "A\(i)-Renewal.pdf",
+                text: "Renewal clause 99-other-\(i)"
+            ))
+        }
+        // One alphabetically later attachment from target sender in INBOX.
+        headers.append(MessageHeader(
+            id: "sender-target",
+            threadID: "t-sender-target",
+            folderID: "INBOX",
+            from: Correspondent(name: "Ingrid", email: "ingrid@partner.example"),
+            subject: "Partner Renewal",
+            snippet: "See attached",
+            date: now.addingTimeInterval(-600),
+            isRead: true,
+            hasAttachments: true
+        ))
+        attachments.append(LocalIndexedAttachmentText(
+            messageID: "sender-target",
+            folderID: "INBOX",
+            attachmentID: "att-sender-target",
+            filename: "Z-Partner-Renewal.pdf",
+            text: "Renewal clause 420-partner-secret"
+        ))
+        // One alphabetically later attachment in target Legal folder.
+        headers.append(MessageHeader(
+            id: "folder-target",
+            threadID: "t-folder-target",
+            folderID: "Legal",
+            from: Correspondent(name: "Counsel", email: "counsel@legal.example"),
+            subject: "Legal Renewal",
+            snippet: "See attached",
+            date: now.addingTimeInterval(-900),
+            isRead: true,
+            hasAttachments: true
+        ))
+        attachments.append(LocalIndexedAttachmentText(
+            messageID: "folder-target",
+            folderID: "Legal",
+            attachmentID: "att-folder-target",
+            filename: "Z-Legal-Renewal.pdf",
+            text: "Renewal clause 777-legal-terms"
+        ))
+
+        let backend = AttachmentQATestBackend(
+            account: account,
+            folders: [inbox, legal, trash],
+            headers: headers,
+            indexedAttachments: attachments
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+
+        // 1. Sender-scoped chat (default limit=5) must find Z-Partner-Renewal.pdf despite 6 A1..A6 matches from other senders.
+        let senderAI = ScriptedAttachmentQAAIBackend(
+            rounds: [
+                [
+                    .toolCallRequested(AIToolCall(
+                        id: "c-att-sender",
+                        name: "read_attachment_text",
+                        argumentsJSON: #"{"query":"Renewal"}"#
+                    )),
+                    .completed(usage: nil),
+                ],
+                [
+                    .textDelta("Ingrid's renewal mentions clause 420."),
+                    .completed(usage: nil),
+                ],
+            ]
+        )
+        let senderOutcome = try await runner.runTurn(
+            userText: "Read the renewal attachment",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                restrictedSenderEmail: "ingrid@partner.example"
+            ),
+            aiBackend: senderAI,
+            allowAttachmentReading: true
+        )
+        let senderReqs = await senderAI.recordedRequests
+        let senderToolOut = senderReqs[1].messages.compactMap { msg -> String? in
+            if case .toolResult(let r) = msg, r.name == "read_attachment_text" { return r.content }
+            return nil
+        }.first ?? ""
+        #expect(senderToolOut.contains("Z-Partner-Renewal.pdf"))
+        #expect(senderToolOut.contains("420-partner-secret"))
+        #expect(!senderToolOut.contains("A1-Renewal.pdf"))
+        #expect(senderOutcome.citations.map(\.id) == ["sender-target"])
+
+        // 2. Folder-scoped chat (default limit=5) must find Z-Legal-Renewal.pdf despite 6 A1..A6 matches in INBOX.
+        let folderAI = ScriptedAttachmentQAAIBackend(
+            rounds: [
+                [
+                    .toolCallRequested(AIToolCall(
+                        id: "c-att-folder",
+                        name: "read_attachment_text",
+                        argumentsJSON: #"{"query":"Renewal"}"#
+                    )),
+                    .completed(usage: nil),
+                ],
+                [
+                    .textDelta("Legal folder renewal mentions clause 777."),
+                    .completed(usage: nil),
+                ],
+            ]
+        )
+        let folderOutcome = try await runner.runTurn(
+            userText: "Read the renewal PDF",
+            history: [],
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                restrictedFolderID: "Legal"
+            ),
+            aiBackend: folderAI,
+            allowAttachmentReading: true
+        )
+        let folderReqs = await folderAI.recordedRequests
+        let folderToolOut = folderReqs[1].messages.compactMap { msg -> String? in
+            if case .toolResult(let r) = msg, r.name == "read_attachment_text" { return r.content }
+            return nil
+        }.first ?? ""
+        #expect(folderToolOut.contains("Z-Legal-Renewal.pdf"))
+        #expect(folderToolOut.contains("777-legal-terms"))
+        #expect(!folderToolOut.contains("A1-Renewal.pdf"))
+        #expect(folderOutcome.citations.map(\.id) == ["folder-target"])
+
+        // 3. Direct runtime messageID lookups also enforce folderID and senderEmail scope.
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.readAttachmentText(
+                accountID: account.id,
+                messageID: "other-1",
+                folderID: "Legal",
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await runtime.readAttachmentText(
+                accountID: account.id,
+                messageID: "other-1",
+                senderEmail: "ingrid@partner.example",
+                scope: .builtInAssistant()
+            )
+        }
+    }
+
+    @Test("offline semantic search reads cachedFolders when disconnected folders() throws and still excludes Trash/Spam")
+    @MainActor
+    func offlineSemanticSearchUsesCachedFoldersWhenDisconnected() async throws {
+        let account = BrevAccount(id: "acct-offline-gmail", displayName: "Gmail", emailAddress: "henrik@gmail.com")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+        let now = Date()
+        let boardingPass = MessageHeader(
+            id: "msg-flight",
+            threadID: "t-flight",
+            folderID: "INBOX",
+            from: Correspondent(name: "SAS", email: "no-reply@flysas.com"),
+            subject: "Boarding Pass SK402 Oslo → London",
+            snippet: "Seat 14C Gate D4 PNR H7K2M",
+            date: now,
+            isRead: false
+        )
+        let trashFlight = MessageHeader(
+            id: "msg-trash-flight",
+            threadID: "t-trash",
+            folderID: "TRASH",
+            from: Correspondent(name: "SAS", email: "no-reply@flysas.com"),
+            subject: "Boarding Pass SK999",
+            snippet: "Deleted booking Seat 1A",
+            date: now.addingTimeInterval(-300),
+            isRead: true
+        )
+        let backend = DisconnectedCachedFoldersBackend(
+            account: account,
+            cachedFolderList: [inbox, trash],
+            headersByFolder: ["INBOX": [boardingPass], "TRASH": [trashFlight]]
+        )
+
+        let semanticIndex = LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+
+        // Verify folders() truly throws when disconnected while cachedFolders() succeeds.
+        await #expect(throws: MailBackendError.self) {
+            _ = try await backend.folders()
+        }
+
+        // Conceptual query "flight confirmation" has zero lexical overlap with "Boarding Pass SK402",
+        // so semantic recall MUST use cachedFolders(), find msg-flight, and exclude msg-trash-flight!
+        let results = try await MailSearchExecution.run(
+            backend: backend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheOnly),
+            sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+            semanticIndex: semanticIndex,
+            onUpdate: { _ in }
+        )
+        #expect(results.map(\.id) == ["msg-flight"])
+
+        // When cachedFolders() ALSO fails (no cached catalog), semantic search still fails closed to lexical results.
+        let uncachedBackend = DisconnectedCachedFoldersBackend(
+            account: account,
+            cachedFolderList: nil,
+            headersByFolder: ["INBOX": [boardingPass]]
+        )
+        let failClosedResults = try await MailSearchExecution.run(
+            backend: uncachedBackend,
+            query: SearchQuery(text: "flight confirmation", execution: .cacheOnly),
+            sourceID: MailSourceID(accountID: account.id, mailboxID: account.id),
+            semanticIndex: semanticIndex,
+            onUpdate: { _ in }
+        )
+        #expect(failClosedResults.isEmpty)
+    }
+}
+
+private final class DisconnectedCachedFoldersBackend: MailBackend, @unchecked Sendable {
+    let account: BrevAccount
+    private let cachedFolderList: [Folder]?
+    private let wrapped: MockBackend
+
+    init(account: BrevAccount, cachedFolderList: [Folder]?, headersByFolder: [Folder.ID: [MessageHeader]]) {
+        self.account = account
+        self.cachedFolderList = cachedFolderList
+        wrapped = MockBackend(
+            account: account,
+            folders: cachedFolderList ?? [],
+            messagesByFolder: headersByFolder
+        )
+    }
+
+    var capabilities: BackendCapabilities { wrapped.capabilities }
+    var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? { wrapped.extensionService(serviceType) }
+    func connect() async throws {}
+    func disconnect() async {}
+
+    func folders() async throws -> [Folder] {
+        throw MailBackendError.notConnected
+    }
+
+    func folders(in _: MailSourceID) async throws -> [Folder] {
+        throw MailBackendError.notConnected
+    }
+
+    func cachedFolders() async throws -> [Folder] {
+        guard let cachedFolderList else { throw MailBackendError.notConnected }
+        return cachedFolderList
+    }
+
+    func cachedFolders(in _: MailSourceID) async throws -> [Folder] {
+        try await cachedFolders()
+    }
+
+    func refresh(folder: Folder) async throws { try await wrapped.refresh(folder: folder) }
+    func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        try await wrapped.messages(in: folder, pageToken: pageToken)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { try await wrapped.body(for: messageID) }
+    func setRead(_ isRead: Bool, for messageIDs: [String]) async throws { try await wrapped.setRead(isRead, for: messageIDs) }
+    func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws { try await wrapped.setFlagged(
+        isFlagged,
+        for: messageIDs
+    ) }
+    func move(messageIDs: [String], to folder: Folder) async throws { try await wrapped.move(messageIDs: messageIDs, to: folder) }
+    func delete(messageIDs: [String]) async throws { try await wrapped.delete(messageIDs: messageIDs) }
+    func save(draft: Draft) async throws -> Draft { try await wrapped.save(draft: draft) }
+    func discard(draftID: String) async throws { try await wrapped.discard(draftID: draftID) }
+    func send(draft: Draft) async throws -> SendResult { try await wrapped.send(draft: draft) }
+    func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await wrapped.search(query) }
+    func search(_ query: SearchQuery, sourceID _: MailSourceID) async throws -> [MessageHeader] { try await wrapped.search(query)
+    }
+
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent { try await wrapped
+        .calendarEvent(from: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID: String, response: AttendeeState) async throws {
+        try await wrapped.replyToCalendarInvite(messageID: messageID, response: response)
+    }
+
+    func subscribeToChanges() -> AsyncStream<MailEvent> { wrapped.subscribeToChanges() }
 }
 
 private final class AttachmentQATestBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {

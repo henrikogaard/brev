@@ -1262,6 +1262,44 @@ struct GmailAPIBackendTests {
         #expect(results.first?.folderID == "projects")
     }
 
+    @Test("cachedFolders works disconnected with canonical Trash/Spam roles and fails closed when cache is empty")
+    func cachedFoldersWorksDisconnectedAndFailsClosedWhenEmpty() async throws {
+        // 1. Disconnected with cached labels -> succeeds without calling folders(), includes TRASH & SPAM roles.
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [Self.message(
+            id: "m-inbox",
+            threadID: "t1",
+            labels: ["INBOX"]
+        )]))
+        let disconnectedWithCache = GmailAPIBackend(
+            account: Self.account,
+            transport: StubGmailTransport(),
+            store: store
+        )
+        await #expect(throws: MailBackendError.self) {
+            _ = try await disconnectedWithCache.folders()
+        }
+        let cached = try await disconnectedWithCache.cachedFolders()
+        #expect(cached.contains(where: { $0.id == "INBOX" && $0.role == .inbox }))
+        #expect(cached.contains(where: { $0.role == .trash }))
+        #expect(cached.contains(where: { $0.role == .spam }))
+
+        let sourceID = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let scopedCached = try await disconnectedWithCache.cachedFolders(in: sourceID)
+        #expect(scopedCached.contains(where: { $0.id == "INBOX" }))
+
+        // 2. Disconnected with empty/unsynced store -> throws MailBackendError.notConnected (fail closed).
+        let emptyStore = InMemoryGmailAccountStore()
+        let disconnectedEmpty = GmailAPIBackend(
+            account: Self.account,
+            transport: StubGmailTransport(),
+            store: emptyStore
+        )
+        await #expect(throws: MailBackendError.self) {
+            _ = try await disconnectedEmpty.cachedFolders()
+        }
+    }
+
     @Test("Gmail search returns a match beyond the former five-thousand cap")
     func searchBeyondFormerCap() async throws {
         let messages = (0 ..< 5001).map { Self.message(id: "m\($0)", threadID: "t\($0)", labels: ["INBOX"]) }

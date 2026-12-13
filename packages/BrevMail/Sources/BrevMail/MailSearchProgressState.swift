@@ -364,9 +364,9 @@ enum MailSearchExecution {
         let folders: [Folder]
         do {
             if let sourceID {
-                folders = try await backend.folders(in: sourceID)
+                folders = try await backend.cachedFolders(in: sourceID)
             } else {
-                folders = try await backend.folders()
+                folders = try await backend.cachedFolders()
             }
         } catch {
             // Fail closed: without authoritative folder roles, do not pull extra cached candidates.

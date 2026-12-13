@@ -840,18 +840,25 @@ public final class MailboxToolRuntime {
         accountID: String,
         messageID: String? = nil,
         query: String? = nil,
+        folderID: Folder.ID? = nil,
+        senderEmail: String? = nil,
         limit: Int = 5,
         scope: MailboxToolCallerScope
     ) async throws -> [MailboxToolAttachmentTextExcerpt] {
         let trimmedMessageID = Self.nonEmptyTrimmed(messageID)
         let trimmedQuery = Self.nonEmptyTrimmed(query)
+        let trimmedFolderID = Self.nonEmptyTrimmed(folderID)
+        let normalizedSenderEmail = Self.nonEmptyTrimmed(senderEmail)?.lowercased()
         guard trimmedMessageID != nil || trimmedQuery != nil else {
             throw MailboxToolError.invalidArgument("Provide either 'message_id' or 'query' to read attachment text.")
         }
 
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
+        if let trimmedFolderID, excludedFolderIDs.contains(trimmedFolderID) {
+            throw MailboxToolError.excludedFolder("Reading attachments in Trash or Spam is permanently excluded.")
+        }
         let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
 
         if let targetID = trimmedMessageID, excludedIDs.contains(targetID) {
@@ -865,8 +872,37 @@ public final class MailboxToolRuntime {
         }
 
         let boundedLimit = min(max(1, limit), 10)
+        let eligibleScopedIDs: Set<MessageHeader.ID>?
+        if trimmedFolderID != nil || normalizedSenderEmail != nil {
+            let scopeQuery = SearchQuery(
+                text: "",
+                folderID: trimmedFolderID,
+                from: normalizedSenderEmail,
+                execution: .cacheOnly
+            )
+            let scopedHeaders = try await backend.search(scopeQuery)
+            guard attachmentIndex.isAttachmentTextReadingEnabled else {
+                return []
+            }
+            let eligible = scopedHeaders.filter { header in
+                guard !excludedFolderIDs.contains(header.folderID),
+                      !excludedIDs.contains(header.id)
+                else { return false }
+                if let normalizedSenderEmail {
+                    return header.from.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedSenderEmail
+                }
+                return true
+            }
+            eligibleScopedIDs = Set(eligible.map(\.id))
+        } else {
+            eligibleScopedIDs = nil
+        }
+
         let rawRows: [LocalIndexedAttachmentText]
         if let targetID = trimmedMessageID {
+            if let eligibleScopedIDs, !eligibleScopedIDs.contains(targetID) {
+                throw MailboxToolError.scopeNotPermitted("Requested attachment is outside the active chat scope.")
+            }
             let rows = await attachmentIndex.indexedAttachmentTexts(for: targetID)
             guard attachmentIndex.isAttachmentTextReadingEnabled else {
                 return []
@@ -882,9 +918,14 @@ public final class MailboxToolRuntime {
                 rawRows = rows
             }
         } else if let searchQuery = trimmedQuery {
+            if let eligibleScopedIDs, eligibleScopedIDs.isEmpty {
+                return []
+            }
             rawRows = await attachmentIndex.searchIndexedAttachments(
                 query: searchQuery,
                 excludedFolderIDs: excludedFolderIDs,
+                allowedFolderID: nil,
+                allowedMessageIDs: eligibleScopedIDs,
                 limit: boundedLimit
             )
             guard attachmentIndex.isAttachmentTextReadingEnabled else {

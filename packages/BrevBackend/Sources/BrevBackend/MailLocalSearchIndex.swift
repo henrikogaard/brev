@@ -179,6 +179,17 @@ public protocol MailLocalSearchIndex: Sendable {
         excludedFolderIDs: Set<Folder.ID>,
         limit: Int
     ) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs`, optionally
+    /// restricting results to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
 }
 
 public extension MailLocalSearchIndex {
@@ -260,5 +271,62 @@ public extension MailLocalSearchIndex {
         _ = excludedFolderIDs
         _ = limit
         return []
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        let boundedLimit = min(max(1, limit), 25)
+        if allowedFolderID == nil, allowedMessageIDs == nil {
+            return await searchIndexedAttachments(
+                accountID: accountID,
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                limit: boundedLimit
+            )
+        }
+        let terms = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return [] }
+        if let allowedMessageIDs {
+            guard !allowedMessageIDs.isEmpty else { return [] }
+            var matches: [LocalIndexedAttachmentText] = []
+            for messageID in allowedMessageIDs.sorted() {
+                let rows = await indexedAttachmentTexts(accountID: accountID, messageID: messageID)
+                for row in rows {
+                    if excludedFolderIDs.contains(row.folderID) { continue }
+                    if let allowedFolderID, row.folderID != allowedFolderID { continue }
+                    let nameLower = row.filename.lowercased()
+                    let textLower = row.text.lowercased()
+                    guard terms.allSatisfy({ nameLower.contains($0) || textLower.contains($0) }) else { continue }
+                    matches.append(row)
+                }
+            }
+            matches.sort { lhs, rhs in
+                let cmp = lhs.filename.localizedCaseInsensitiveCompare(rhs.filename)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                if lhs.messageID != rhs.messageID { return lhs.messageID < rhs.messageID }
+                return lhs.attachmentID < rhs.attachmentID
+            }
+            return Array(matches.prefix(boundedLimit))
+        }
+        let rows = await searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            limit: max(boundedLimit, 25)
+        )
+        return Array(
+            rows.filter { !excludedFolderIDs.contains($0.folderID) && (allowedFolderID == nil || $0.folderID == allowedFolderID) }
+                .prefix(boundedLimit)
+        )
     }
 }
