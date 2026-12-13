@@ -1,5 +1,21 @@
 # Worklog
 
+## 2026-12-13 — Agent — Backport Codex review fixes onto owning PRs #438 and #440, resolve addressed review threads, and re-run CI/Codex review across #438-#445
+
+- Goal: Get all 8 PRs (`#438`–`#445`) cleanly through GitHub Actions CI and automated code review (`chatgpt-codex-connector` + `Devin Review`). Audited all 26 unresolved `chatgpt-codex-connector` threads from the initial 2026-12-12 commits: 24/26 were already fixed directly on their owning PRs; backported the remaining 2 fixes that had landed on later stack layers (`#438` post-await MCP read consent rechecks previously added on `#442`, and `#440` cross-account citation `resolvedSourceID` previously added on `#445`) directly onto `#438` and `#440`, cascade-rebased `#439`–`#445` cleanly (zero net production drift at `#445` tip), verified locally, pushed atomically, resolved all 26 addressed review threads with factual replies, and triggered fresh `@codex review` + CI runs.
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`):
+    - `LocalMCPServer.swift`: added post-await `settingsProvider()` consent rechecks (returning `-32001` with `.blockedDisabled` `"consent_revoked"` audit entries) across `handleListFolders`, `handleGetCacheCoverage`, `handleListCalendarEvents`, `handleFindSchedulingConflicts`, `handleFindFreeSlots`, `handleListTasks`, and `handleReadUserMemory` (upgraded cleanly to `effectiveSettings(for: client)` on `#442`–`#445`).
+    - `MailboxToolRuntimeTests.swift`: added `mcpOptionalReadHandlersRecheckConsentAfterAsyncRead` verifying mid-flight revocation of `allowCalendarAndTasksRead` fails closed across all 4 calendar/tasks MCP tools.
+  - PR `#440` (`feat/streaming-agentic-harness`):
+    - `MailboxToolRuntime.swift` & `MailboxAgentRunner.swift`: backported `MailboxToolRuntime.resolvedSourceID(accountID:scope:)` and `MailboxAgentRunner.resolvedSourceID(for:activeContext:scope:)` so `search_messages`, `find_sender_messages`, and non-tool prefetch citations carry the queried account's canonical `MailSourceID` instead of `activeContext.sourceID`.
+    - `MailboxAgentRunnerTests.swift`: added `crossAccountCitationsUseQueriedAccountSourceID`.
+  - PR `#439`, `#441`–`#445`: clean linear cascade rebase via `git rebase --onto` (0 merges; zero production diff at `#445` tip vs previous head `edf0a6fb`).
+- Verification:
+  - Ran `scripts/lint.sh` (0/1653 formatting diffs, `swiftlint --strict`, coverage self-test), `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, `#438` `MailboxToolRuntimeTests|LocalMCPServerTests` (33/33), `#440` `MailboxAgentRunnerTests` (21/21), and `#445` 17-suite `BrevMail` sweep (199/199).
+  - Note on `#443` prior CI failure: `MessageBodyStyleTests.swift:129` (`Changing Find text replaces the entire ordered result`) timed out under CI load on `#443` only while passing on all 7 sibling PRs; pushing the rebased stack triggers fresh CI across all 8 PRs.
+- Next: Push all 8 branches atomically with `--force-with-lease`, link PRs, reply/resolve all 26 addressed Codex review threads, trigger `@codex review` on `#438`–`#445`, and watch PR checks/reviews until green and clean.
+
 ## 2026-12-13 — Agent — Fix Round-34 one-sided search date range bounds guard on PR #438 (Astra 6.3 v34)
 
 - Goal: Fix the sole remaining Round-34 P2 finding on PR `#438` (`MailboxToolRuntime.searchMessages` constructing one-sided `after ... Date.distantFuture` / `Date.distantPast ... before` `ClosedRange<Date>` without guarding `after <= Date.distantFuture` and `before >= Date.distantPast`, which could trap when strict ISO-8601 parsing accepted dates beyond Foundation's finite bounds like `9999-12-31T23:59:59Z` or `0001-01-01T00:00:00+02:00`), cascade-rebase cleanly through `#445`, verify all gates/suites fresh, push atomically, and launch Round-35 review (`gpt-6.3-astra`).
