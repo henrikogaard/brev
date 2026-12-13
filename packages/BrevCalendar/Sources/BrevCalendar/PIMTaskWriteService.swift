@@ -1039,10 +1039,14 @@ public actor PIMTaskWriteService {
                     task.providerVersion = stored.providerVersion
                     staleID = stored.id
                 }
-                if operation.preservesUnchangedDueOnReplay,
-                   let latestStored = try await storedRecord(matching: task, in: collection) {
-                    task.due = latestStored.due
-                    task.dueIsDateOnly = latestStored.isDueDateOnly
+                if let latestStored = try await storedRecord(matching: task, in: collection) {
+                    if let latestUID = latestStored.uid {
+                        task.uid = latestUID
+                    }
+                    if operation.preservesUnchangedDueOnReplay {
+                        task.due = latestStored.due
+                        task.dueIsDateOnly = latestStored.isDueDateOnly
+                    }
                 }
                 let saved = try await performUpdate(
                     task,
@@ -1070,6 +1074,10 @@ public actor PIMTaskWriteService {
                     task.providerItemKey = stored.providerItemKey
                     task.providerVersion = stored.providerVersion
                     staleID = stored.id
+                }
+                if let latestStored = try await storedRecord(matching: task, in: collection),
+                   let latestUID = latestStored.uid {
+                    task.uid = latestUID
                 }
                 let saved = try await performMove(
                     task,
@@ -1222,9 +1230,12 @@ public actor PIMTaskWriteService {
     }
 
     /// The freshest cached record for the item a caller wants to
-    /// write — by record id first, else by uid so an href the server
-    /// renamed still resolves. nil when the cache holds nothing
-    /// matching, e.g. a remote delete sync has not merged.
+    /// write — by propagated provider key first (so chained offline
+    /// replay resolves the canonical destination record even when
+    /// `id` and `uid` still hold the optimistic placeholder), else by
+    /// record id, else by uid so an href the server renamed still
+    /// resolves. nil when the cache holds nothing matching, e.g. a
+    /// remote delete sync has not merged.
     private func storedRecord(
         matching task: PIMTask,
         in collection: PIMCollection
@@ -1233,6 +1244,17 @@ public actor PIMTaskWriteService {
             for: task.sourceID,
             collectionID: collection.id
         )
+        if !task.providerItemKey.isEmpty {
+            let canonicalID = PIMTask.makeID(
+                collectionID: collection.id,
+                providerItemKey: task.providerItemKey
+            )
+            if let byProviderKey = tasks.first(where: {
+                $0.id == canonicalID || $0.providerItemKey == task.providerItemKey
+            }) {
+                return byProviderKey
+            }
+        }
         if let exact = tasks.first(where: { $0.id == task.id }) {
             return exact
         }

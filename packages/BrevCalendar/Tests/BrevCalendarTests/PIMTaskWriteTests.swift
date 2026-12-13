@@ -1755,6 +1755,75 @@ struct PIMTaskWriteTests {
         }
     }
 
+    @Test(
+        "PIMTask equality and hashing compare effective isDueDateOnly across legacy payloads, explicit timed copies, and Codable round-trips"
+    )
+    func taskEqualityAndHashReflectEffectiveDueDateOnlySemantics() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+        let syncedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let vtodoRaw = """
+        BEGIN:VCALENDAR\r
+        VERSION:2.0\r
+        BEGIN:VTODO\r
+        UID:legacy-vtodo-1\r
+        SUMMARY:VAT filing\r
+        DUE;VALUE=DATE:20261212\r
+        END:VTODO\r
+        END:VCALENDAR
+        """
+        let googleRaw = #"{"id":"g-legacy","title":"VAT filing","due":"2026-12-12T00:00:00.000Z"}"#
+
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        for (uid, rawPayload) in [("legacy-vtodo-1", vtodoRaw), ("g-legacy", googleRaw)] {
+            // Simulate a legacy cached task decoded without the `dueIsDateOnly` JSON key.
+            let legacyJSON: [String: Any] = [
+                "id": "col|\(uid)",
+                "sourceID": "src-1",
+                "collectionID": "col",
+                "providerItemKey": uid,
+                "uid": uid,
+                "title": "VAT filing",
+                "due": dec12MidnightUTC.timeIntervalSinceReferenceDate,
+                "status": "needsAction",
+                "links": [],
+                "rawPayload": rawPayload,
+                "syncedAt": syncedAt.timeIntervalSinceReferenceDate,
+            ]
+            let legacyData = try JSONSerialization.data(withJSONObject: legacyJSON)
+            let legacy = try decoder.decode(PIMTask.self, from: legacyData)
+            #expect(legacy.dueIsDateOnly == false)
+            #expect(legacy.isDueDateOnly == true)
+
+            // Explicitly convert to a timed task at the exact same UTC midnight instant.
+            var timed = legacy
+            timed.dueIsDateOnly = false
+            #expect(timed.isDueDateOnly == false)
+
+            // Effective deadline semantics differ -> must NOT compare equal.
+            #expect(legacy != timed)
+            #expect(Set([legacy, timed]).count == 2)
+
+            // Encoding and decoding the legacy floating task must preserve equality and hash.
+            let roundTrippedLegacy = try decoder.decode(PIMTask.self, from: encoder.encode(legacy))
+            #expect(roundTrippedLegacy.isDueDateOnly == true)
+            #expect(roundTrippedLegacy == legacy)
+            #expect(roundTrippedLegacy.hashValue == legacy.hashValue)
+            #expect(roundTrippedLegacy != timed)
+
+            // Encoding and decoding the explicitly timed task must preserve equality and hash.
+            let roundTrippedTimed = try decoder.decode(PIMTask.self, from: encoder.encode(timed))
+            #expect(roundTrippedTimed.isDueDateOnly == false)
+            #expect(roundTrippedTimed == timed)
+            #expect(roundTrippedTimed.hashValue == timed.hashValue)
+            #expect(roundTrippedTimed != legacy)
+        }
+    }
+
     private final class OfflineFlag: @unchecked Sendable {
         private let lock = NSLock()
         private var offline = true

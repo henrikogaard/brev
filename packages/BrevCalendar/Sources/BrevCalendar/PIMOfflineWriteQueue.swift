@@ -870,8 +870,7 @@ public actor PIMOfflineWriteQueue {
                 let candidate = list[index]
                 let matchesLocalID = candidate.localItemID == completed.localItemID
                     && candidate.originLocalItemID == nil
-                let matchesOriginID = !isCrossItemMove
-                    && candidate.originLocalItemID == completed.localItemID
+                let matchesOriginID = candidate.originLocalItemID == completed.localItemID
                 let matchesProviderKey: Bool = {
                     guard !isCrossItemMove,
                           let candidateKey = candidate.payload.targetProviderItemKey

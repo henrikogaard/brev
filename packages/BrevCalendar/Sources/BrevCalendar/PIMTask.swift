@@ -257,7 +257,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
             && lhs.title == rhs.title
             && lhs.notes == rhs.notes
             && lhs.due == rhs.due
-            && lhs.dueIsDateOnly == rhs.dueIsDateOnly
+            && lhs.isDueDateOnly == rhs.isDueDateOnly
             && lhs.completedAt == rhs.completedAt
             && lhs.status == rhs.status
             && lhs.position == rhs.position
@@ -278,7 +278,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         hasher.combine(title)
         hasher.combine(notes)
         hasher.combine(due)
-        hasher.combine(dueIsDateOnly)
+        hasher.combine(isDueDateOnly)
         hasher.combine(completedAt)
         hasher.combine(status)
         hasher.combine(position)
