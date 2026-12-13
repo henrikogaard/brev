@@ -1060,6 +1060,85 @@ struct ProactiveAssistantEngineTests {
         )
         #expect(uncached == nil)
     }
+
+    @Test("TodayDigestLoader builds calendar, task, and memory briefing when all mail reads fail or no sources exist")
+    func todayDigestLoaderBuildsBriefingWithoutMailSources() async throws {
+        let dayStart = Self.utcCalendar.startOfDay(for: Self.now)
+        let eventA = PIMEvent(
+            id: "ev-a",
+            sourceID: "s1",
+            collectionID: "work",
+            providerItemKey: "ev-a",
+            summary: "Design Review",
+            start: dayStart.addingTimeInterval(13 * 3600),
+            end: dayStart.addingTimeInterval(14 * 3600)
+        )
+        let eventB = PIMEvent(
+            id: "ev-b",
+            sourceID: "s1",
+            collectionID: "work",
+            providerItemKey: "ev-b",
+            summary: "Vendor Sync",
+            start: dayStart.addingTimeInterval(13.5 * 3600),
+            end: dayStart.addingTimeInterval(14.5 * 3600)
+        )
+        let dueTask = PIMTask(
+            id: "task-due",
+            sourceID: "s1",
+            collectionID: "tasks-work",
+            providerItemKey: "task-due",
+            title: "Approve release notes",
+            due: Self.now.addingTimeInterval(3600),
+            status: .needsAction
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [eventA, eventB],
+            tasks: [dueTask],
+            calendarNamesByCollectionID: ["work": "Work"],
+            taskListNamesByCollectionID: ["tasks-work": "Work Tasks"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let memoryEntry = AgentMemoryEntry(
+            category: .schedulingPreferences,
+            fact: "Keep afternoons free for design reviews",
+            isPinned: true
+        )
+        let failingSource = MailSourceID(accountID: "acct-offline", mailboxID: "inbox")
+
+        let failedMailDigest = try #require(await TodayDigestLoader.load(
+            sources: [failingSource],
+            addresses: ["henrik@ogard.no"],
+            now: Self.now,
+            reminders: [],
+            memoryEntries: [memoryEntry],
+            calendarSnapshot: snapshot,
+            calendar: Self.utcCalendar,
+            read: { _ in nil },
+            publish: { _ in }
+        ))
+        #expect(failedMailDigest.incomplete == true)
+        #expect(failedMailDigest.briefing.schedule.todayEvents.count == 2)
+        #expect(failedMailDigest.briefing.schedule.overlapCount == 1)
+        #expect(failedMailDigest.briefing.schedule.dueTasks.map(\.id) == ["task-due"])
+        #expect(failedMailDigest.briefing.memoryContext.count == 1)
+
+        let noSourcesDigest = try #require(await TodayDigestLoader.load(
+            sources: [],
+            addresses: ["henrik@ogard.no"],
+            now: Self.now,
+            reminders: [],
+            memoryEntries: [memoryEntry],
+            calendarSnapshot: snapshot,
+            calendar: Self.utcCalendar,
+            read: { _ in nil },
+            publish: { _ in }
+        ))
+        #expect(noSourcesDigest.incomplete == false)
+        #expect(noSourcesDigest.briefing.schedule.todayEvents.count == 2)
+        #expect(noSourcesDigest.briefing.schedule.overlapCount == 1)
+        #expect(noSourcesDigest.briefing.schedule.dueTasks.map(\.id) == ["task-due"])
+        #expect(noSourcesDigest.briefing.memoryContext.count == 1)
+    }
 }
 
 private final class NotificationCounter: @unchecked Sendable {

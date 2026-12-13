@@ -9822,6 +9822,94 @@ struct IMAPSMTPBackendTests {
         #expect(await sourceRecorder.callCount == 2)
     }
 
+    @Test("UIDVALIDITY changes invalidate cached IMAP attachment parts")
+    func uidValidityChangesInvalidateCachedIMAPPartData() async throws {
+        actor PartFetchRecorder {
+            var responses: [Data]
+            private(set) var callCount = 0
+
+            init(responses: [Data]) {
+                self.responses = responses
+            }
+
+            func next() -> Data {
+                callCount += 1
+                if !responses.isEmpty {
+                    return responses.removeFirst()
+                }
+                return Data()
+            }
+        }
+
+        let listingRecorder = MessageListingRecorder(page: IMAPMessageListingPage(
+            messages: [Self.messageListing(uid: 43, subject: "Original")],
+            uidValidity: 100,
+            nextPageToken: nil
+        ))
+        let partRecorder = PartFetchRecorder(responses: [
+            Data("Old part bytes".utf8),
+            Data("New part bytes".utf8),
+        ])
+        let part = IMAPMessagePartReference(
+            messageID: "INBOX:43",
+            section: "2",
+            transferEncoding: "base64"
+        )
+        let attachment = Attachment(
+            id: "INBOX:43:attachment:1",
+            name: "invite.ics",
+            mimeType: "text/calendar",
+            sizeBytes: 14,
+            resource: part.resource
+        )
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [
+                IMAPFolderListing(
+                    path: "INBOX",
+                    displayName: "Inbox",
+                    delimiter: "/",
+                    flags: [],
+                    role: .inbox
+                ),
+            ] },
+            listMessages: { configuration, credential, folderID, pageToken, limit in
+                try await listingRecorder.listMessages(
+                    configuration: configuration,
+                    credential: credential,
+                    folderID: folderID,
+                    pageToken: pageToken,
+                    limit: limit
+                )
+            },
+            fetchMessagePart: { _, _, _, _, _, _ in
+                await partRecorder.next()
+            }
+        )
+        try await backend.connect()
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+
+        _ = try await backend.messages(in: inbox, pageToken: nil)
+        let oldData = try await backend.downloadAttachment(attachment)
+        #expect(oldData == Data("Old part bytes".utf8))
+        #expect(await backend.cachedAttachmentData(attachment, sourceID: nil) == Data("Old part bytes".utf8))
+        #expect(await partRecorder.callCount == 1)
+
+        await listingRecorder.setPage(IMAPMessageListingPage(
+            messages: [Self.messageListing(uid: 43, subject: "Reused UID")],
+            uidValidity: 200,
+            nextPageToken: nil
+        ))
+        _ = try await backend.messages(in: inbox, pageToken: nil)
+
+        #expect(await backend.cachedAttachmentData(attachment, sourceID: nil) == nil)
+        let newData = try await backend.downloadAttachment(attachment)
+        #expect(newData == Data("New part bytes".utf8))
+        #expect(await partRecorder.callCount == 2)
+    }
+
     @Test("persisted UIDVALIDITY changes invalidate restored IMAP caches")
     func persistedUIDValidityChangesInvalidateRestoredIMAPCaches() async throws {
         let listingRecorder = MessageListingRecorder(page: IMAPMessageListingPage(

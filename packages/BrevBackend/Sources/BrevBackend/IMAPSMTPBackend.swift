@@ -1776,13 +1776,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 throw MailBackendError.notFound(id: attachment.id)
             }
             try await state.requireConnected()
+            let cacheResetRevision = await state.currentCacheResetRevision()
             let data = try await fetchMessagePartWithAuthenticatedOAuthRetry(
                 folderID: messageReference.folderID,
                 uid: messageReference.uid,
                 section: part.section,
                 transferEncoding: part.transferEncoding
             )
-            await state.storeCachedPartData(data, forKey: resource)
+            await state.storeCachedPartData(
+                data,
+                forKey: resource,
+                expectedResetRevision: cacheResetRevision
+            )
             return data
         }
         let reference = try Self.attachmentReference(from: attachment)

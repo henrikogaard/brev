@@ -236,6 +236,7 @@ enum TodayDigestLoader {
         memoryEntries: [AgentMemoryEntry] = [],
         calendarSnapshot: MailboxToolCalendarSnapshot = .empty,
         incomingInvites: [ProactiveIncomingInvite] = [],
+        calendar: Calendar = .current,
         read: @escaping @Sendable (MailSourceID) async -> Mail?,
         publish: @MainActor @Sendable (TodayDigest) -> Void
     ) async -> TodayDigest? {
@@ -244,14 +245,9 @@ enum TodayDigestLoader {
                 group.addTask { await (source, read(source)) }
             }
             var loaded: [MailSourceID: Mail] = [:]
-            var result = TodayDigest()
             let overrides = InboxCategoryOverrideStore()
-            for await (source, mail) in group {
-                guard !Task.isCancelled else { return nil }
-                guard let mail else { continue }
-                loaded[source] = mail
-                let ordered = sources.compactMap { id in loaded[id].map { (id, $0) } }
-                result = TodayDigestBuilder.build(
+            let buildDigest: ([(MailSourceID, Mail)]) -> TodayDigest = { ordered in
+                TodayDigestBuilder.build(
                     inbox: ordered.map { ($0.0, $0.1.inbox) },
                     sent: ordered.map { ($0.0, $0.1.sent) },
                     myAddresses: addresses,
@@ -261,17 +257,29 @@ enum TodayDigestLoader {
                     memoryEntries: memoryEntries,
                     calendarSnapshot: calendarSnapshot,
                     incomingInvites: incomingInvites,
+                    calendar: calendar,
                     classify: { header, id in
                         InboxClassificationPolicy.classification(for: header, sourceID: id, overrideStore: overrides).category
                     }
                 )
-                if loaded.count < sources.count, !Task.isCancelled {
-                    result.incomplete = true
-                    await publish(result)
-                }
             }
-            result.incomplete = loaded.count < sources.count
-            return Task.isCancelled ? nil : result
+            var result: TodayDigest?
+            for await (source, mail) in group {
+                guard !Task.isCancelled else { return nil }
+                guard let mail else { continue }
+                loaded[source] = mail
+                let ordered = sources.compactMap { id in loaded[id].map { (id, $0) } }
+                var built = buildDigest(ordered)
+                if loaded.count < sources.count, !Task.isCancelled {
+                    built.incomplete = true
+                    await publish(built)
+                }
+                result = built
+            }
+            guard !Task.isCancelled else { return nil }
+            var finalDigest = result ?? buildDigest([])
+            finalDigest.incomplete = loaded.count < sources.count
+            return finalDigest
         }
     }
 }
