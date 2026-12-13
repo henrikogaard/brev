@@ -27,6 +27,7 @@ final class GoogleDriveStagedPayload {
     private(set) var filename: String?
     private(set) var mimeType: String?
     private(set) var bytes: Data?
+    private(set) var fileURL: URL?
     /// The Drive file the bytes came from, when the save started at one.
     private(set) var sourceFileID: String?
 
@@ -34,17 +35,28 @@ final class GoogleDriveStagedPayload {
         filename: String? = nil,
         mimeType: String? = nil,
         bytes: Data? = nil,
+        fileURL: URL? = nil,
         sourceFileID: String? = nil
     ) {
         self.filename = filename
         self.mimeType = mimeType
+        self.fileURL = fileURL
         self.bytes = bytes
         self.sourceFileID = sourceFileID
     }
 
     /// Whether a complete payload is available to upload.
     var isStaged: Bool {
-        bytes != nil && !(filename ?? "").isEmpty && !(mimeType ?? "").isEmpty
+        (bytes != nil || fileURL != nil) && !(filename ?? "").isEmpty && !(mimeType ?? "").isEmpty
+    }
+
+    /// Maps a staged attachment only when the user confirms upload.
+    func uploadBytes() async throws -> Data {
+        if let bytes { return bytes }
+        guard let url = fileURL else { throw GoogleDriveSaveError.payloadUnavailable }
+        let result = await Task.detached { Result { try Data(contentsOf: url, options: .mappedIfSafe) } }.value
+        guard fileURL == url, !Task.isCancelled else { throw CancellationError() }
+        return try result.mapError { _ in GoogleDriveSaveError.payloadUnavailable }.get()
     }
 
     func stage(
@@ -55,6 +67,7 @@ final class GoogleDriveStagedPayload {
     ) {
         self.filename = filename
         self.mimeType = mimeType
+        fileURL = nil
         self.bytes = bytes
         self.sourceFileID = sourceFileID
     }
@@ -62,6 +75,7 @@ final class GoogleDriveStagedPayload {
     func clear() {
         filename = nil
         mimeType = nil
+        fileURL = nil
         bytes = nil
         sourceFileID = nil
     }

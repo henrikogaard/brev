@@ -13,6 +13,10 @@
 import Foundation
 
 enum MessageHTMLImportPolicy {
+    static func prepareForReaderImport(_ html: String, stripTrackingPixels: Bool) async -> String {
+        prepareForNativeImport(html, stripTrackingPixels: stripTrackingPixels)
+    }
+
     static func prepareForNativeImport(_ html: String, stripTrackingPixels: Bool) -> String {
         guard stripTrackingPixels else { return html }
         return MessageRemoteContentDetector.strippingLikelyTrackers(html).html

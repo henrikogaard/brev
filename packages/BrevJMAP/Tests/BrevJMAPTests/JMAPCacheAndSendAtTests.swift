@@ -633,7 +633,9 @@ struct JMAPCacheAndSendAtTests {
             )
             try await backend2.connect()
             let inbox = try #require(try await backend2.folders().first(where: { $0.role == .inbox }))
+            let priorRevision = try #require(await backend2.cachedMutationRevision(in: inbox))
             try await backend2.refresh(folder: inbox)
+            #expect(await backend2.cachedMutationRevision(in: inbox) != priorRevision)
 
             let methodNames = await log2.requests.flatMap { $0.methodCalls.map(\.name) }
             #expect(!methodNames.contains("Mailbox/get"))

@@ -102,8 +102,6 @@ enum MailPaneColumnWidthPolicy {
         case .iPhone:
             nil
         case .macOS:
-            // Sized so sidebar + list + reader + inspector fit cleanly inside a
-            // 1,024 pt half-screen window while keeping a generous preferred width.
             MailPaneColumnWidth(minimum: 260, ideal: 360, maximum: 720)
         }
     }
@@ -128,9 +126,8 @@ enum MailPaneColumnWidthPolicy {
 
     /// Narrowest the macOS reader may become.
     ///
-    /// Sized so all four columns (180 + 260 + 300 + 240 = 980 pt) plus split
-    /// dividers fit cleanly inside a 1,024 pt half-screen window without
-    /// triggering an AppKit constraint loop.
+    /// The window also needs room for AppKit chrome before adding a
+    /// fourth column. See MailContextColumnVisibility.needsOverlay.
     static func readerMinimumWidth(platform: MailPanePlatform) -> CGFloat? {
         switch platform {
         case .macOS:
@@ -326,3 +323,36 @@ extension View {
         #endif
     }
 }
+
+#if os(macOS)
+struct ReaderEdgeKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// Paint over the native split rule without changing its drag target or the pane backgrounds.
+struct ReaderSplitHairline: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.layoutDirection) private var direction
+    let edge: Anchor<CGRect>
+
+    var body: some View {
+        GeometryReader { proxy in
+            let reader = proxy[edge]
+            let x = direction == .leftToRight ? reader.minX - 1 : proxy.size.width - reader.maxX - 1
+            if x > 0 {
+                theme.bgPrimary.color
+                    .overlay(BrevSeparator.color(for: theme))
+                    .frame(width: 1)
+                    .offset(x: x)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+#endif

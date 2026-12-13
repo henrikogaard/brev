@@ -32,7 +32,7 @@ struct TodayPageView: View {
     /// Changes whenever the cached mail behind the digest may have changed.
     let refreshKey: Int
     /// Reads the digest from the local cache; nil keeps the current one.
-    let load: () async -> TodayDigest?
+    let load: (@escaping @MainActor @Sendable (TodayDigest) -> Void) async -> TodayDigest?
     /// Opens one conversation in the reader.
     let onOpen: (TodayDigest.Row) -> Void
     /// Opens the assistant; nil hides the button (no AI configured).
@@ -46,7 +46,15 @@ struct TodayPageView: View {
     /// True when the caller supplied a fixed reference date (e.g. snapshots).
     private let usesFixedClock: Bool
 
+    private enum Section: Int, Identifiable {
+        case waitingOnYou, youreWaitingOn
+        var id: Int { rawValue }
+    }
+
+    @State private var expandedSection: Section?
+    @State private var pendingOpenRow: TodayDigest.Row?
     @State private var digest: TodayDigest?
+    @State private var refreshing = false
     @State private var followUpRefreshRevision = 0
 
     /// - Parameter preloaded: A digest to show before `load` returns
@@ -54,7 +62,7 @@ struct TodayPageView: View {
     init(
         displayName: String?,
         refreshKey: Int,
-        load: @escaping () async -> TodayDigest?,
+        load: @escaping (@escaping @MainActor @Sendable (TodayDigest) -> Void) async -> TodayDigest?,
         onOpen: @escaping (TodayDigest.Row) -> Void,
         onAsk: (() -> Void)?,
         onStartTriage: (() -> Void)? = nil,
@@ -100,14 +108,14 @@ struct TodayPageView: View {
                 if let digest {
                     if !digest.waitingOnYou.isEmpty {
                         section(
-                            title: String(localized: "Waiting on you", bundle: .module),
+                            group: .waitingOnYou, title: String(localized: "Waiting on you", bundle: .module),
                             count: digest.waitingOnYouCount,
                             rows: digest.waitingOnYou
                         )
                     }
                     if !digest.youreWaitingOn.isEmpty {
                         section(
-                            title: String(localized: "You're waiting on", bundle: .module),
+                            group: .youreWaitingOn, title: String(localized: "You're waiting on", bundle: .module),
                             count: digest.youreWaitingOnCount,
                             rows: digest.youreWaitingOn
                         )
@@ -127,10 +135,55 @@ struct TodayPageView: View {
             .padding(.vertical, BrevSpacing.xxl)
             .frame(maxWidth: .infinity)
         }
+        #if os(macOS)
+        .background(TodaySheetDismissalObserver(onDismiss: openPendingRow))
+        #endif
+        .sheet(item: $expandedSection, onDismiss: {
+            #if os(iOS)
+            openPendingRow()
+            #endif
+        }) { section in
+            let waiting = section == .waitingOnYou
+            let rows = (waiting ? digest?.waitingOnYou : digest?.youreWaitingOn) ?? []
+            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                HStack {
+                    Text(waiting ? String(localized: "Waiting on you", bundle: .module)
+                        : String(localized: "You're waiting on", bundle: .module))
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                    Spacer()
+                    Button(String(localized: "Done", bundle: .module)) { expandedSection = nil }
+                        .keyboardShortcut(.cancelAction)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        ForEach(rows) { row in
+                            rowView(row) {
+                                guard expandedSection == section else { return }
+                                pendingOpenRow = row
+                                expandedSection = nil
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(BrevSpacing.lg)
+            #if os(macOS)
+                .frame(minWidth: 400, minHeight: 320)
+            #endif
+                .brevSheetAppearance(theme)
+        }
         .scrollContentBackground(.hidden)
         .task(id: "\(refreshKey)-\(followUpRefreshRevision)") {
-            guard let loaded = await load(), !Task.isCancelled else { return }
-            digest = loaded
+            refreshing = true
+            let hasPrevious = digest != nil
+            let loaded = await load { partial in
+                if !Task.isCancelled, !hasPrevious { digest = partial }
+            }
+            guard !Task.isCancelled else { return }
+            refreshing = false
+            if let loaded, !loaded.incomplete || !loaded.isEmpty || digest == nil { digest = loaded }
+            if loaded?.incomplete == true { digest?.incomplete = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .brevFollowUpDidChange)) { _ in
             followUpRefreshRevision &+= 1
@@ -153,7 +206,17 @@ struct TodayPageView: View {
             .brevFont(.largeTitle)
             .foregroundStyle(theme.textPrimary.color)
             .accessibilityAddTraits(.isHeader)
-            if let digest {
+            if refreshing, digest == nil || digest?.incomplete == true {
+                ProgressView(String(localized: "Loading mailboxes…", bundle: .module)).controlSize(.small)
+            } else if digest?.incomplete == true {
+                HStack {
+                    Text("Some mailboxes couldn’t refresh.", bundle: .module)
+                    Button(String(localized: "Try Again", bundle: .module)) { followUpRefreshRevision &+= 1 }
+                }
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+            }
+            if let digest, !digest.incomplete {
                 Text(verbatim: Self.summary(digest))
                     .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)
@@ -203,7 +266,7 @@ struct TodayPageView: View {
             + String(localized: "\(digest.unreadUpdatesCount) updates are unread.", bundle: .module)
     }
 
-    private func section(title: String, count: Int, rows: [TodayDigest.Row]) -> some View {
+    private func section(group: Section, title: String, count: Int, rows: [TodayDigest.Row]) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.xs) {
                 Text(verbatim: title)
@@ -217,17 +280,26 @@ struct TodayPageView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            ForEach(rows) { row in
-                rowView(row)
+            ForEach(rows.prefix(TodayDigestBuilder.rowLimit)) { row in
+                rowView(row) { onOpen(row) }
+            }
+            if rows.count > TodayDigestBuilder.rowLimit {
+                Button(String(localized: "Show all \(count)", bundle: .module)) { expandedSection = group }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(Text("\(title), Show all \(count)", bundle: .module))
             }
         }
     }
 
-    private func rowView(_ row: TodayDigest.Row) -> some View {
+    private func openPendingRow() {
+        guard let row = pendingOpenRow else { return }
+        pendingOpenRow = nil
+        onOpen(row)
+    }
+
+    private func rowView(_ row: TodayDigest.Row, onSelect: @escaping () -> Void) -> some View {
         let person = row.person
-        return Button {
-            onOpen(row)
-        } label: {
+        return Button(action: onSelect) {
             HStack(spacing: BrevSpacing.md) {
                 Text(verbatim: InitialsAvatar.initials(displayName: person.name, email: person.email))
                     .brevFont(.caption)
@@ -270,6 +342,32 @@ struct TodayPageView: View {
             : date.formatted(.dateTime.day().month(.abbreviated).locale(locale))
     }
 }
+
+#if os(macOS)
+/// SwiftUI's onDismiss can run while the AppKit sheet is still attached to its window.
+private struct TodaySheetDismissalObserver: NSViewRepresentable {
+    let onDismiss: () -> Void
+
+    func makeNSView(context: Context) -> ObserverView { ObserverView() }
+
+    func updateNSView(_ view: ObserverView, context: Context) { view.onDismiss = onDismiss }
+
+    final class ObserverView: NSView {
+        var onDismiss: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didEndSheetNotification, object: nil)
+            if let window {
+                center.addObserver(self, selector: #selector(sheetEnded), name: NSWindow.didEndSheetNotification, object: window)
+            }
+        }
+
+        @objc private func sheetEnded(_ notification: Notification) { onDismiss?() }
+    }
+}
+#endif
 
 /// A quiet hover/press fill for Today rows.
 private struct TodayRowButtonStyle: ButtonStyle {

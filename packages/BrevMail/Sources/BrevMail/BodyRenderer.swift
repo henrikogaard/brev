@@ -14,6 +14,18 @@ import BrevBackend
 import BrevCrypto
 import Foundation
 
+/// Document-specific values used by the reader's privacy controls.
+struct ReaderHTMLAnalysis: Sendable {
+    let assets: MessageRemoteContentAssetReport
+    let trackerCount: Int
+
+    init(_ html: String?) {
+        assets = html.map(MessageRemoteContentDetector.remoteAssetReport) ?? .empty
+        trackerCount = assets.hasLikelyTrackers ? html
+            .map { MessageRemoteContentDetector.strippingLikelyTrackers($0).removedCount } ?? 0 : 0
+    }
+}
+
 /// The output of the body rendering pipeline. Views consume this
 /// rather than raw `MessageBody`.
 ///
@@ -22,6 +34,7 @@ import Foundation
 public struct RenderedBody: Sendable {
     /// HTML content ready for display, or `nil` if unavailable.
     public private(set) var html: String?
+    private(set) var htmlAnalysis: ReaderHTMLAnalysis
     /// Plaintext content, or `nil` if unavailable.
     public let plainText: String?
     /// Attachments after any decryption unwrapping.
@@ -42,6 +55,7 @@ public struct RenderedBody: Sendable {
         authenticationResults: String? = nil
     ) {
         self.html = html
+        htmlAnalysis = ReaderHTMLAnalysis(html)
         self.plainText = plainText
         self.attachments = attachments
         self.securityState = securityState
@@ -58,6 +72,7 @@ public struct RenderedBody: Sendable {
         referencedInlineContentIDs: Set<String>
     ) {
         self.html = html
+        htmlAnalysis = ReaderHTMLAnalysis(html)
         self.plainText = plainText
         self.attachments = attachments
         self.securityState = securityState
@@ -69,6 +84,7 @@ public struct RenderedBody: Sendable {
     func replacingHTML(_ html: String?) -> Self {
         var copy = self
         copy.html = html
+        copy.htmlAnalysis = ReaderHTMLAnalysis(html)
         return copy
     }
 }
@@ -85,6 +101,9 @@ public actor BodyRenderer {
     public init(cryptoProcessor: any CryptoBodyProcessing = BrevCryptoProcessor()) {
         self.cryptoProcessor = cryptoProcessor
     }
+
+    /// Recomputes privacy metadata off the UI actor after inline attachments are resolved.
+    func replacingHTML(in body: RenderedBody, with html: String?) -> RenderedBody { body.replacingHTML(html) }
 
     /// Render a message body through the pipeline.
     ///

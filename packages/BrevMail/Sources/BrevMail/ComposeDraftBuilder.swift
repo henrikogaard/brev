@@ -295,17 +295,17 @@ enum ComposeDraftBuilder {
         cc: [String],
         bcc: [String],
         subject: String,
-        bodyText: String,
+        bodyText: @autoclosure () -> String,
         hasAttachments: Bool,
         hasPreservedQuotedHTML: Bool = false,
-        hasInlineImages: Bool = false
+        hasInlineImages: @autoclosure () -> Bool = false
     ) -> Bool {
         hasAttachments
-            || hasInlineImages
             || hasPreservedQuotedHTML
             || !recipientAddresses(from: to + cc + bcc).isEmpty
             || !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !bodyText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || hasInlineImages()
     }
 
     static func canSend(to: [String], cc: [String] = [], bcc: [String] = []) -> Bool {

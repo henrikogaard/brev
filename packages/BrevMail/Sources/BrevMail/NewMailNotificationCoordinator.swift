@@ -79,7 +79,6 @@ public struct NewMailAlertDelivery: Equatable, Sendable {
 public final class NewMailNotificationCoordinator {
     private static let maxDeliveredHistory = 500
     private static let maxAlertsPerBackgroundCycle = 5
-    private static let emptyCacheArrivalWindow: TimeInterval = 15 * 60
 
     private let notificationCenter: BrevLocalNotificationCenter
     private let badgeUpdater: UnreadBadgeUpdater
@@ -89,11 +88,17 @@ public final class NewMailNotificationCoordinator {
     private let refreshBackends: @Sendable ([any MailBackend]) async -> String?
     private let postNotification: @MainActor (NewMailAlertDelivery) async -> Void
     private let dismissNotifications: @MainActor (_ accountID: String, _ messageIDs: [String]) -> Void
+    private let deliveredRoutes: @MainActor () async -> [NotificationMailRoute]
     private let applyBadgeCount: @MainActor (Int) -> Void
     private let authorizationStatusProvider: @MainActor () async -> BrevNotificationAuthStatus
     private let requestAuthorizationHandler: @MainActor () async -> BrevNotificationAuthStatus
     private let canUseSystemNotificationCenter: () -> Bool
     private let now: @Sendable () -> Date
+
+    private var badgeSections: [ObjectIdentifier: MailSourceSection] = [:]
+    private var pendingBadgeBackends: [any MailBackend] = []
+    private var badgeRevision = 0
+    private var badgeTask: Task<Void, Never>?
 
     private var hasPromptedAuthorization = false
     private var deliveredKeys: Set<String> = []
@@ -109,6 +114,7 @@ public final class NewMailNotificationCoordinator {
         refreshBackends: (@Sendable ([any MailBackend]) async -> String?)? = nil,
         postNotification: (@MainActor (NewMailAlertDelivery) async -> Void)? = nil,
         dismissNotifications: (@MainActor (_ accountID: String, _ messageIDs: [String]) -> Void)? = nil,
+        deliveredRoutes: (@MainActor () async -> [NotificationMailRoute])? = nil,
         applyBadgeCount: (@MainActor (Int) -> Void)? = nil,
         authorizationStatusProvider: (@MainActor () async -> BrevNotificationAuthStatus)? = nil,
         requestAuthorizationHandler: (@MainActor () async -> BrevNotificationAuthStatus)? = nil,
@@ -147,6 +153,7 @@ public final class NewMailNotificationCoordinator {
                 messageIDs: messageIDs
             )
         }
+        self.deliveredRoutes = deliveredRoutes ?? { await resolvedCenter.deliveredNewMailRoutes() }
         self.applyBadgeCount = applyBadgeCount ?? { count in
             resolvedBadgeUpdater.updateBadge(totalUnread: count)
         }
@@ -202,7 +209,7 @@ public final class NewMailNotificationCoordinator {
                 messageIDs: messageIDs,
                 backend: backend
             )
-            await refreshUnreadBadge(backends: allBackends)
+            scheduleBadgeRefresh(changed: backend, backends: allBackends)
 
         case .messagesUpdated(let folderID, let messageIDs):
             await dismissReadMessages(
@@ -210,14 +217,14 @@ public final class NewMailNotificationCoordinator {
                 messageIDs: messageIDs,
                 backend: backend
             )
-            await refreshUnreadBadge(backends: allBackends)
+            scheduleBadgeRefresh(changed: backend, backends: allBackends)
 
         case .messagesRemoved(_, let messageIDs):
             dismissNotifications(backend.account.id, messageIDs)
-            await refreshUnreadBadge(backends: allBackends)
+            scheduleBadgeRefresh(changed: backend, backends: allBackends)
 
-        case .folderRefreshed:
-            await refreshUnreadBadge(backends: allBackends)
+        case .folderRefreshed, .accountConnected, .accountDisconnected, .mailboxChanged:
+            scheduleBadgeRefresh(changed: backend, backends: allBackends)
 
         default:
             break
@@ -235,9 +242,10 @@ public final class NewMailNotificationCoordinator {
         guard !backends.isEmpty else { return nil }
 
         let refreshStartedAt = now()
+        let alerts = await deliveredRoutes()
         var baselinesByAccountID: [String: CachedInboxBaseline] = [:]
         for backend in backends {
-            if let baseline = await snapshotCachedInboxBaseline(for: backend) {
+            if let baseline = await CachedInboxBaseline.snapshot(for: backend) {
                 baselinesByAccountID[backend.account.id] = baseline
             }
         }
@@ -249,6 +257,7 @@ public final class NewMailNotificationCoordinator {
                 await reconcilePostRefreshNotifications(
                     for: backend,
                     baseline: baseline,
+                    alerts: alerts,
                     refreshStartedAt: refreshStartedAt
                 )
             }
@@ -260,15 +269,41 @@ public final class NewMailNotificationCoordinator {
 
     /// Recomputes and applies the app-icon / Dock unread badge across `backends`.
     public func refreshUnreadBadge(backends: [any MailBackend]) async {
+        badgeTask?.cancel()
+        badgeTask = nil
+        pendingBadgeBackends.removeAll()
+        badgeSections.removeAll()
+        badgeRevision &+= 1
+        await updateBadge(backends: backends, revision: badgeRevision)
+    }
+
+    private func scheduleBadgeRefresh(changed backend: any MailBackend, backends: [any MailBackend]) {
+        badgeSections.removeValue(forKey: ObjectIdentifier(backend))
+        badgeRevision &+= 1
+        pendingBadgeBackends = backends
+        guard badgeTask == nil else { return }
+        badgeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            guard let self else { return }
+            let backends = pendingBadgeBackends
+            pendingBadgeBackends.removeAll()
+            badgeTask = nil
+            await updateBadge(backends: backends, revision: badgeRevision)
+        }
+    }
+
+    deinit { badgeTask?.cancel() }
+
+    private func updateBadge(backends: [any MailBackend], revision: Int) async {
         let settings = notificationSettingsProvider()
         guard settings.badgeEnabled, settings.badgePolicy != .off else {
             applyBadgeCount(0)
             return
         }
-
-        var sections: [MailSourceSection] = []
-        sections.reserveCapacity(backends.count)
-        for backend in backends {
+        let visible = Set(backends.map(ObjectIdentifier.init))
+        var sections = badgeSections.filter { visible.contains($0.key) }
+        for backend in backends where sections[ObjectIdentifier(backend)] == nil {
+            guard revision == badgeRevision, !Task.isCancelled else { return }
             guard let folders = try? await backend.folders() else { continue }
             let mailbox = await (try? backend.currentMailbox()) ?? Mailbox(
                 id: backend.account.id,
@@ -276,34 +311,22 @@ public final class NewMailNotificationCoordinator {
                 displayName: backend.account.displayName,
                 isPrimary: true
             )
-            sections.append(
-                MailSourceSection(
-                    id: MailSourceID(accountID: backend.account.id, mailboxID: mailbox.id),
-                    account: backend.account,
-                    mailbox: mailbox,
-                    folders: folders
-                )
+            sections[ObjectIdentifier(backend)] = MailSourceSection(
+                id: MailSourceID(accountID: backend.account.id, mailboxID: mailbox.id),
+                account: backend.account, mailbox: mailbox, folders: folders
             )
         }
+        guard revision == badgeRevision, !Task.isCancelled else { return }
+        badgeSections = sections
         let total = MailBadgePresentation.unreadCount(
             folders: [],
-            sourceSections: sections,
+            sourceSections: Array(sections.values),
             settings: settings
         )
         applyBadgeCount(total)
     }
 
     // MARK: Private
-
-    private struct CachedInboxBaseline {
-        let inboxFolderID: String
-        let inboxFolderName: String
-        let sourceID: MailSourceID
-        let messageIDs: Set<String>
-        let unreadMessageIDs: Set<String>
-        let latestCachedDate: Date?
-        let maxCachedIMAPUID: UInt32?
-    }
 
     private func deliverLiveArrivals(
         folderID: String,
@@ -400,73 +423,28 @@ public final class NewMailNotificationCoordinator {
         }
     }
 
-    private func snapshotCachedInboxBaseline(for backend: any MailBackend) async -> CachedInboxBaseline? {
-        guard backend.extendedCapabilities.contains(.cachedMessageHeaders),
-              let folders = try? await backend.folders(),
-              let inbox = folders.first(where: { $0.role == .inbox })
-        else {
-            return nil
-        }
-        let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
-        let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
-        guard let cachedHeaders = try? await backend.cachedMessageHeaders(in: inbox, sourceID: sourceID) else {
-            return nil
-        }
-        let maxUID = cachedHeaders.compactMap {
-            PushWakeCoordinator.extractIMAPUID(from: $0.id, folderID: inbox.id)
-        }.max()
-        return CachedInboxBaseline(
-            inboxFolderID: inbox.id,
-            inboxFolderName: inbox.name,
-            sourceID: sourceID,
-            messageIDs: Set(cachedHeaders.map(\.id)),
-            unreadMessageIDs: Set(cachedHeaders.filter { !$0.isRead }.map(\.id)),
-            latestCachedDate: cachedHeaders.map(\.date).max(),
-            maxCachedIMAPUID: maxUID
-        )
-    }
-
     private func reconcilePostRefreshNotifications(
         for backend: any MailBackend,
         baseline: CachedInboxBaseline,
+        alerts: [NotificationMailRoute],
         refreshStartedAt: Date
     ) async {
-        guard backend.extendedCapabilities.contains(.cachedMessageHeaders),
-              let folders = try? await backend.folders(),
-              let inbox = folders.first(where: { $0.id == baseline.inboxFolderID || $0.role == .inbox }),
-              let postHeaders = try? await backend.cachedMessageHeaders(in: inbox, sourceID: baseline.sourceID)
-        else {
-            return
-        }
+        guard let folders = try? await backend.folders(),
+              let inbox = folders.first(where: { $0.id == baseline.inboxFolderID }),
+              let provider = backend.extensionService(CachedMessageHeaderProviding.self),
+              await ((try? backend.currentMailbox().id) ?? backend.account.id) == baseline.sourceID.mailboxID
+        else { return }
 
-        // Auto-dismiss any previously unread Inbox messages that are now read or removed.
-        let postByID = Dictionary(uniqueKeysWithValues: postHeaders.map { ($0.id, $0) })
-        let dismissedIDs = baseline.unreadMessageIDs.filter { id in
-            guard let post = postByID[id] else { return true }
-            return post.isRead
-        }
-        if !dismissedIDs.isEmpty {
-            dismissNotifications(backend.account.id, Array(dismissedIDs))
-        }
+        guard let arrivals = try? await baseline.arrivals(
+            in: inbox,
+            backend: backend,
+            provider: provider,
+            refreshStartedAt: refreshStartedAt
+        ) else { return }
+        let dismissed = await baseline.dismissedAlerts(alerts, in: inbox, provider: provider)
+        if !dismissed.isEmpty { dismissNotifications(backend.account.id, dismissed) }
 
-        let freshDeliveryIDs: Set<MessageHeader.ID> = if let provider = backend.extensionService(
-            CachedMessageHeaderProviding.self
-        ) {
-            await provider.freshDeliveryMessageIDs(since: refreshStartedAt)
-        } else {
-            []
-        }
-
-        let newlyArrivedUnread = postHeaders
-            .filter { header in
-                !header.isRead && isGenuineNewArrival(
-                    header,
-                    inboxFolderID: inbox.id,
-                    baseline: baseline,
-                    freshDeliveryIDs: freshDeliveryIDs,
-                    refreshStartedAt: refreshStartedAt
-                )
-            }
+        let newlyArrivedUnread = arrivals.filter { !$0.isRead }
             .sorted { $0.date > $1.date }
 
         guard !newlyArrivedUnread.isEmpty else { return }
@@ -514,32 +492,6 @@ public final class NewMailNotificationCoordinator {
                 )
             )
         }
-    }
-
-    private func isGenuineNewArrival(
-        _ header: MessageHeader,
-        inboxFolderID: String,
-        baseline: CachedInboxBaseline,
-        freshDeliveryIDs: Set<MessageHeader.ID>,
-        refreshStartedAt: Date
-    ) -> Bool {
-        guard !baseline.messageIDs.contains(header.id) else { return false }
-        if freshDeliveryIDs.contains(header.id) {
-            return true
-        }
-        if baseline.messageIDs.isEmpty {
-            let cutoff = refreshStartedAt.addingTimeInterval(-Self.emptyCacheArrivalWindow)
-            return header.date >= cutoff
-        }
-        if let latestDate = baseline.latestCachedDate, header.date > latestDate {
-            return true
-        }
-        if let maxUID = baseline.maxCachedIMAPUID,
-           let candidateUID = PushWakeCoordinator.extractIMAPUID(from: header.id, folderID: inboxFolderID),
-           candidateUID > maxUID {
-            return true
-        }
-        return false
     }
 
     private func markNotifiedIfNew(accountID: String, messageID: String) -> Bool {

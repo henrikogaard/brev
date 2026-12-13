@@ -17,7 +17,7 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// Native chrome for a standalone message reader with a visible subject title.
+/// Native chrome for a standalone message reader with the subject displayed in the reader.
 enum DetachedMessageWindowChrome {
     static let styleMask: NSWindow.StyleMask = [
         .titled,
@@ -26,7 +26,7 @@ enum DetachedMessageWindowChrome {
         .resizable,
         .fullSizeContentView
     ]
-    static let titleVisibility: NSWindow.TitleVisibility = .visible
+    static let titleVisibility: NSWindow.TitleVisibility = .hidden
     static let titlebarAppearsTransparent = true
     static let toolbarStyle: NSWindow.ToolbarStyle = .automatic
 
@@ -114,7 +114,7 @@ enum DetachedMessageWindow {
         let hostingController = NSHostingController(rootView: content)
 
         let subject = header.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        window.title = subject.isEmpty ? "Message" : subject
+        window.title = subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : subject
         window.minSize = CGSize(width: 640, height: 480)
         window.contentMinSize = CGSize(width: 640, height: 480)
         // Swift owns this window. AppKit's release-on-close on top of ARC

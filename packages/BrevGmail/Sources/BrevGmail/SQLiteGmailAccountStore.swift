@@ -28,6 +28,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     private var readDatabase: OpaquePointer?
     private let maxStagedAttachmentBytes: Int
     private let cipher: LocalStoreCipher
+    // Accessed under the read connection lock. SQLite advances data_version on commits from other connections.
+    private var labelCountCache: [String: (version: Int64, counts: [String: GmailLabelCount])] = [:]
     private var mutationVersion: UInt64 = 0
 
     /// Opens or creates a Gmail account database and migrates an empty schema.
@@ -593,6 +595,16 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     public func labelCounts(accountID: String) async throws -> [String: GmailLabelCount] {
         try validate(accountID: accountID)
         return try withReadConnection { connection in
+            let version: Int64?
+            if connection == readDatabase {
+                let query = try prepare("PRAGMA data_version;", on: connection)
+                defer { sqlite3_finalize(query) }
+                guard sqlite3_step(query) == SQLITE_ROW else { throw GmailAccountStoreError.databaseFailure }
+                version = sqlite3_column_int64(query, 0)
+                if let cached = labelCountCache[accountID], cached.version == version { return cached.counts }
+            } else {
+                version = nil
+            }
             let statement = try prepare("""
             SELECT ml.label_id,
                    COUNT(*) AS total_count,
@@ -603,37 +615,29 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
              AND u.message_id = ml.message_id
              AND u.label_id = 'UNREAD'
             WHERE ml.account_id = ?
-            GROUP BY ml.label_id;
+            GROUP BY ml.label_id
+            UNION ALL
+            SELECT 'ALL_MAIL', COUNT(*), 0 FROM gmail_messages m
+            WHERE m.account_id = ? AND NOT EXISTS (
+                SELECT 1 FROM gmail_message_labels ex
+                WHERE ex.account_id = m.account_id AND ex.message_id = m.message_id AND ex.label_id IN ('TRASH', 'SPAM')
+            ) HAVING COUNT(*) > 0;
             """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
+            bind(accountID, to: statement, at: 2)
             var result: [String: GmailLabelCount] = [:]
-            while sqlite3_step(statement) == SQLITE_ROW {
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                defer { status = sqlite3_step(statement) }
                 guard let labelID = string(statement, column: 0) else { continue }
                 let total = Int(sqlite3_column_int64(statement, 1))
                 let unread = Int(sqlite3_column_int64(statement, 2))
                 result[labelID] = GmailLabelCount(unread: unread, total: total)
             }
 
-            let allMailStatement = try prepare("""
-            SELECT COUNT(*)
-            FROM gmail_messages m
-            WHERE m.account_id = ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM gmail_message_labels ex
-                  WHERE ex.account_id = m.account_id
-                    AND ex.message_id = m.message_id
-                    AND ex.label_id IN ('TRASH', 'SPAM')
-              );
-            """, on: connection)
-            defer { sqlite3_finalize(allMailStatement) }
-            bind(accountID, to: allMailStatement, at: 1)
-            if sqlite3_step(allMailStatement) == SQLITE_ROW {
-                let total = Int(sqlite3_column_int64(allMailStatement, 0))
-                if total > 0 {
-                    result["ALL_MAIL"] = GmailLabelCount(unread: 0, total: total)
-                }
-            }
+            guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+            if let version { labelCountCache[accountID] = (version, result) }
             return result
         }
     }
@@ -1759,7 +1763,7 @@ public extension SQLiteGmailAccountStore {
     /// payloads; label order follows insertion order for folder attribution.
     func messageSummaries(accountID: String) async throws -> [GmailMessageSummary] {
         try validate(accountID: accountID)
-        return try lock.withLock {
+        return try withReadConnection { connection in
             let statement = try prepare("""
             SELECT m.message_id, m.content_hash, m.internal_date, l.label_id
             FROM gmail_messages AS m
@@ -1767,7 +1771,7 @@ public extension SQLiteGmailAccountStore {
                 ON l.account_id = m.account_id AND l.message_id = m.message_id
             WHERE m.account_id = ?
             ORDER BY m.message_id, l.rowid;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             var result: [GmailMessageSummary] = []
@@ -1784,7 +1788,8 @@ public extension SQLiteGmailAccountStore {
                     internalDateMilliseconds: internalDate
                 ))
             }
-            while sqlite3_step(statement) == SQLITE_ROW {
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
                 guard let id = string(statement, column: 0) else {
                     throw GmailAccountStoreError.malformedStoredMessage
                 }
@@ -1798,7 +1803,9 @@ public extension SQLiteGmailAccountStore {
                     labelIDs = []
                 }
                 if let labelID = string(statement, column: 3) { labelIDs.append(labelID) }
+                status = sqlite3_step(statement)
             }
+            guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
             flush()
             return result
         }

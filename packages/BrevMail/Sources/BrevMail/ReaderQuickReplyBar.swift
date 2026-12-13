@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevDesign
 import SwiftUI
 
@@ -75,6 +76,42 @@ struct ReaderQuickReplyBottomFade: View {
     }
 }
 
+/// Lives above the split view so switching displays keeps the current reply.
+/// A different account or message must never inherit the previous recipient’s text.
+@MainActor
+@Observable
+final class ReaderReplyDraft {
+    var isDelivering = false
+    private var drafts: [String: String] = [:]
+    private struct Conversation: Hashable {
+        let owner: MailSourceID?
+        let threadID: String
+    }
+
+    private var threadDrafts: [Conversation: MailRootReplyTarget] = [:]
+
+    /// A newly discovered member must not move an in-progress conversation reply.
+    func pinnedHeader(for anchor: MessageHeader, owner: MailSourceID?) -> MessageHeader? {
+        threadDrafts[Conversation(owner: owner, threadID: anchor.threadID)]?.header
+    }
+
+    func binding(to reply: MailRootReplyTarget, isConversation: Bool) -> Binding<String> {
+        let key = reply.draftID
+        let conversation = Conversation(owner: reply.routing.quotedMessageSourceID, threadID: reply.header.threadID)
+        return Binding(
+            get: { self.drafts[key] ?? "" },
+            set: { value in
+                self.drafts[key] = value.isEmpty ? nil : value
+                if !value.isEmpty, isConversation {
+                    self.threadDrafts[conversation] = reply
+                } else if value.isEmpty, self.threadDrafts[conversation]?.draftID == key {
+                    self.threadDrafts[conversation] = nil
+                }
+            }
+        )
+    }
+}
+
 struct ReaderQuickReplyBar: View {
     private enum Status: Equatable {
         case sent
@@ -90,11 +127,14 @@ struct ReaderQuickReplyBar: View {
     /// Scales the send glyph with Dynamic Type; 44 pt targets hold it on iOS.
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 17
+    @Environment(\.unfoldedMailEditor) private var unfoldedEditor
+    @Environment(\.isStackedMailReader) private var isStackedMailReader
+    @FocusState private var isReplyFocused: Bool
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
     @Binding private var draftWasSaved: Bool
-    @State private var draftText = ""
+    @Binding private var draftText: String
     @State private var isSending = false
     @State private var remainingSeconds: Int?
     @State private var pendingSendText: String?
@@ -106,13 +146,15 @@ struct ReaderQuickReplyBar: View {
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
         isDisabled: Bool,
-        draftWasSaved: Binding<Bool> = .constant(false)
+        draftWasSaved: Binding<Bool> = .constant(false),
+        draft: Binding<String> = .constant("")
     ) {
         self.recipientName = recipientName
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
         _draftWasSaved = draftWasSaved
+        _draftText = draft
     }
 
     private static var isTouchPlatform: Bool {
@@ -181,6 +223,19 @@ struct ReaderQuickReplyBar: View {
             prompt: Text(placeholder).foregroundStyle(theme.textSecondary.color),
             axis: .vertical
         )
+        #if os(iOS)
+        .focused($isReplyFocused)
+        .onChange(of: isReplyFocused) { _, focused in
+            if focused {
+                unfoldedEditor?.wrappedValue = .reply
+            } else if unfoldedEditor?.wrappedValue == .reply {
+                unfoldedEditor?.wrappedValue = nil
+            }
+        }
+        .onDisappear {
+            if unfoldedEditor?.wrappedValue == .reply { unfoldedEditor?.wrappedValue = nil }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -250,13 +305,25 @@ struct ReaderQuickReplyBar: View {
             BrevGlassContainer(spacing: BrevSpacing.sm) {
                 HStack(alignment: .bottom, spacing: BrevSpacing.sm) {
                     HStack(alignment: .bottom, spacing: BrevSpacing.xs) {
+                        #if os(macOS)
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .foregroundStyle(theme.textSecondary.color)
+                            .frame(height: Self.sendButtonSize)
+                            .padding(.leading, BrevSpacing.md)
+                            .accessibilityHidden(true)
+                        #endif
                         quickReplyField
-                            .lineLimit(1 ... 5)
-                            .textFieldStyle(.plain)
-                            .foregroundStyle(theme.textPrimary.color)
+                        #if os(macOS)
+                        .brevFont(.body, desktopSize: 15)
+                        .lineLimit(1 ... 5)
+                        #else
+                        .lineLimit(1 ... (isStackedMailReader && isReplyFocused ? 2 : 5))
+                        #endif
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(theme.textPrimary.color)
                         #if os(iOS)
                             // Return sends, as the keyboard's label says; longer replies
-                            // go through "Open in Composer".
+                            // use the expanded composer.
                             .submitLabel(.send)
                             .onSubmit(beginSend)
                         #endif
@@ -267,6 +334,18 @@ struct ReaderQuickReplyBar: View {
                             .focusEffectDisabled()
                         #endif
 
+                        #if os(iOS)
+                        if unfoldedEditor != nil, isReplyFocused {
+                            Button { isReplyFocused = false } label: {
+                                Image(systemName: "keyboard.chevron.compact.down")
+                                    .foregroundStyle(theme.textSecondary.color)
+                                    .frame(width: Self.auxiliaryButtonSize, height: Self.auxiliaryButtonSize)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Done", bundle: .module))
+                        }
+                        #endif
                         Button {
                             onExpand(draftText)
                         } label: {
@@ -277,20 +356,20 @@ struct ReaderQuickReplyBar: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(String(localized: "Open in Composer", bundle: .module))
-                        .accessibilityLabel(String(localized: "Open in Composer", bundle: .module))
+                        .help(String(localized: "Expand reply", bundle: .module))
+                        .accessibilityLabel(String(localized: "Expand reply", bundle: .module))
                         .disabled(isDisabled || isSending)
                         .padding(.trailing, Self.expandInsetPadding)
                         .padding(.bottom, Self.expandInsetPadding)
                     }
                     .frame(minHeight: Self.sendButtonSize)
                     .brevGlassSurface(
-                        cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius,
+                        cornerRadius: Self.isTouchPlatform ? ReaderQuickReplyLayoutPolicy.inputCornerRadius : BrevRadius.lg,
                         interactive: true
                     )
 
                     Button(action: beginSend) {
-                        Image(systemName: "arrow.up")
+                        Image(systemName: "paperplane.fill")
                             .font(.system(size: sendGlyphSize, weight: .semibold))
                             .foregroundStyle(canSend ? theme.onAccent.color : theme.textTertiary.color)
                             .frame(width: Self.sendButtonSize, height: Self.sendButtonSize)
@@ -394,7 +473,7 @@ struct ReaderQuickReplyBar: View {
         isSending = false
         pendingSendText = nil
         if sent {
-            draftText = ""
+            if draftText == text { draftText = "" }
             draftWasSaved = false
             status = .sent
             Task {

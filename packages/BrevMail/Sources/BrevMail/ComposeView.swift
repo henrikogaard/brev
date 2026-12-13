@@ -71,6 +71,7 @@ private struct ComposeAutoSaveFingerprint: Equatable {
     let subject: String
     let bodyText: String
     let bodyHTML: String?
+    let bodyFormat: ComposeBodyFormat
     let attachmentIDs: [UUID]
     let inlineImageCIDs: [String]
     let requestReadReceipt: Bool
@@ -104,7 +105,7 @@ enum ComposeRichTextCommand: CaseIterable {
 
     /// The iOS format bar: every text-level command the UIKit editor supports,
     /// plus inline image insertion via the Photos picker (handled outside this
-    /// target — see `insertSelectedInlineImage`). Undo/redo come from the text
+    /// target — see `handleSelectedInlineImage`). Undo/redo come from the text
     /// view's own affordances.
     static var iosEssentials: [ComposeRichTextCommand] {
         [
@@ -222,7 +223,7 @@ enum ComposeRichTextCommand: CaseIterable {
             iosTarget?.requestLinkSheet()
         // Unreachable: image insertion is intercepted by ComposeView's format
         // menu before it reaches this target and presents the Photos picker
-        // instead (see `insertSelectedInlineImage`). Undo and redo use the
+        // instead (see `handleSelectedInlineImage`). Undo and redo use the
         // text view's own shake/keyboard affordances rather than the format bar.
         case .insertImage, .undo, .redo:
             break
@@ -300,8 +301,8 @@ public struct ComposeView: View {
     @State private var toInputText = ""
     @State private var ccInputText = ""
     @State private var bccInputText = ""
-    @State private var recipientSuggestions: [ComposeRecipientField: [RecipientAutocompleteSuggestion]] = [:]
-    @State private var recipientLookupTask: Task<Void, Never>?
+    @State private var recipientSuggestions: [ComposeRecipientField: RecipientSuggestionBatch] = [:]
+    @State private var recipientLookupTasks: [ComposeRecipientField: Task<Void, Never>] = [:]
     @State private var showCc = false
     @State private var showBcc = false
     @State private var showFrom = false
@@ -322,6 +323,7 @@ public struct ComposeView: View {
     @State private var pendingAttachments: [PendingAttachment] = []
     @State private var didImportPrefillAttachments = false
     @State private var isPickingFile = false
+    @State private var insertFileInline = false
     /// Presents the Google Drive attach sheet (opt-in, picker, choice).
     @State private var isPresentingDriveAttach = false
     /// True while a file drag hovers the compose window; drives the drop highlight.
@@ -775,15 +777,7 @@ public struct ComposeView: View {
                                 MacComposeToolbarItemIdentifier.send: AnyView(sendButton),
                                 MacComposeToolbarItemIdentifier.scheduleSend: AnyView(macToolbarScheduleSendButton),
                                 MacComposeToolbarItemIdentifier.format: AnyView(macWindowFormatToggleButton),
-                                MacComposeToolbarItemIdentifier.attachment: AnyView(
-                                    toolbarButton(
-                                        label: ComposeToolbarAction.attach.accessibilityLabel,
-                                        systemImage: "paperclip",
-                                        isDisabled: isBusy
-                                    ) {
-                                        isPickingFile = true
-                                    }
-                                ),
+                                MacComposeToolbarItemIdentifier.attachment: AnyView(macAttachmentTools),
                                 MacComposeToolbarItemIdentifier.more: AnyView(composeSecondaryActionsMenu)
                             ],
                             theme: theme,
@@ -840,6 +834,7 @@ public struct ComposeView: View {
             .onAppear { captureDismissalBaselineIfNeeded() }
             .task { await applyInitialFocusIfNeeded() }
             .onDisappear {
+                if let request = inlineImageRegistry.pendingImport { inlineImageRegistry.finishImport(request) }
                 // Closing the window without Close also ends crash recovery.
                 // If `close()` started a dismissal save, keep inline-image state
                 // and operation validity intact until that task finishes.
@@ -851,13 +846,16 @@ public struct ComposeView: View {
                 cancelDraftRestoration()
                 cancelAutoSaveDraftTask()
                 pendingUndoSendTask?.cancel()
-                recipientLookupTask?.cancel()
+                for task in recipientLookupTasks.values {
+                    task.cancel()
+                }
             }
             .onChange(of: autoSaveFingerprint) {
                 scheduleAutoSaveAfterInactivity()
             }
             .modifier(ComposeFileImporter(
                 isPickingFile: $isPickingFile,
+                insertImage: insertFileInline,
                 handleFilePick: handleFilePick
             ))
             .brevComposeHandoff(payload: composeHandoffPayload, backend: selectedComposeBackend)
@@ -893,7 +891,7 @@ public struct ComposeView: View {
                 preferredItemEncoding: .compatible
             )
             .onChange(of: selectedInlineImageItem) {
-                handleSelectedInlineImage()
+                if let item = selectedInlineImageItem { handleSelectedInlineImage(.photo(item)) }
             }
             // iOS Mail semantics: a draft with unsaved work cannot be swiped
             // away. The swipe is refused and routed to the same Delete/Save
@@ -1262,7 +1260,7 @@ public struct ComposeView: View {
         }
     }
 
-    /// Send, Later and Write, then attach and format (#302).
+    /// Send, Later and Write, then formatting and attachments (#302).
     private var inlineBottomBar: some View {
         let items = InlineReplyBottomBar.items(
             canScheduleSend: selectedComposeBackend.extensionService(ScheduledSendManaging.self) != nil,
@@ -1272,24 +1270,28 @@ public struct ComposeView: View {
         let leadingItems = items.filter { $0 == .send || $0 == .later || $0 == .write }
         let trailingItems = items.filter { $0 == .attach || $0 == .format }
 
+        let tools = HStack(spacing: BrevSpacing.sm) {
+            ForEach(leadingItems, id: \.self) { item in
+                switch item {
+                case .send:
+                    inlineSendButton
+                case .later:
+                    inlineLaterButton(usesGlass: usesGlass)
+                case .write:
+                    inlineWriteMenu(usesGlass: usesGlass)
+                case .attach, .format:
+                    EmptyView()
+                }
+            }
+            Spacer(minLength: BrevSpacing.sm)
+            if !trailingItems.isEmpty {
+                inlineTrailingToolsGroup(items: trailingItems, usesGlass: usesGlass)
+            }
+        }
         return ComposeLiquidGlass.Container(spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.sm) {
-                ForEach(leadingItems, id: \.self) { item in
-                    switch item {
-                    case .send:
-                        inlineSendButton
-                    case .later:
-                        inlineLaterButton(usesGlass: usesGlass)
-                    case .write:
-                        inlineWriteMenu(usesGlass: usesGlass)
-                    case .attach, .format:
-                        EmptyView()
-                    }
-                }
-                Spacer(minLength: BrevSpacing.sm)
-                if !trailingItems.isEmpty {
-                    inlineTrailingToolsGroup(items: trailingItems, usesGlass: usesGlass)
-                }
+            ViewThatFits(in: .horizontal) {
+                tools
+                tools.labelStyle(.iconOnly)
             }
         }
         .padding(.horizontal, BrevSpacing.md)
@@ -1395,19 +1397,35 @@ public struct ComposeView: View {
         }
     }
 
+    private var macAttachmentTools: some View {
+        HStack(spacing: BrevSpacing.xxs) {
+            if composeBodyFormat == .richTextHTML {
+                toolbarButton(
+                    label: String(localized: "Insert Image Inline", bundle: .module),
+                    systemImage: "photo",
+                    isDisabled: isInteractionBlocked
+                ) {
+                    macRichTextTargetBox.target?.brevInsertImage(nil)
+                }
+            }
+            toolbarButton(
+                label: ComposeToolbarAction.attach.accessibilityLabel,
+                systemImage: "paperclip",
+                isDisabled: isInteractionBlocked
+            ) {
+                isPickingFile = true
+            }
+            .help(String(localized: "Attach as File", bundle: .module))
+        }
+    }
+
     @ViewBuilder
     private func inlineTrailingToolsGroup(items: [InlineReplyBottomBar.Item], usesGlass: Bool) -> some View {
         let cluster = HStack(spacing: BrevSpacing.xxs) {
             ForEach(items, id: \.self) { item in
                 switch item {
                 case .attach:
-                    toolbarButton(
-                        label: ComposeToolbarAction.attach.accessibilityLabel,
-                        systemImage: "paperclip",
-                        isDisabled: isBusy
-                    ) {
-                        isPickingFile = true
-                    }
+                    macAttachmentTools
                 case .format:
                     formatMenu
                 case .send, .later, .write:
@@ -1781,6 +1799,20 @@ public struct ComposeView: View {
     /// device cannot provide (no camera, no document scanner) are left out.
     private var attachMenu: some View {
         Menu {
+            if composeBodyFormat == .richTextHTML {
+                Button {
+                    isInlineImagePickerPresented = true
+                } label: {
+                    Label(String(localized: "Insert Photo Inline", bundle: .module), systemImage: "photo")
+                }
+                Button {
+                    insertFileInline = true
+                    isPickingFile = true
+                } label: {
+                    Label(String(localized: "Insert Image from Files", bundle: .module), systemImage: "photo.badge.plus")
+                }
+                Divider()
+            }
             ForEach(
                 ComposeAttachMenuPolicy.items(
                     isCameraAvailable: ComposeIOSAttachmentSource.isCameraAvailable,
@@ -1791,7 +1823,9 @@ public struct ComposeView: View {
                     switch item {
                     case .photoLibrary: isAttachPhotoPickerPresented = true
                     case .camera: isCameraPresented = true
-                    case .files: isPickingFile = true
+                    case .files:
+                        insertFileInline = false
+                        isPickingFile = true
                     case .scanDocuments: isDocumentScannerPresented = true
                     }
                 } label: {
@@ -1803,8 +1837,8 @@ public struct ComposeView: View {
             toolbarControlIcon("paperclip")
         }
         .menuStyle(.borderlessButton)
-        .disabled(isBusy)
-        .opacity(isBusy ? 0.45 : 1)
+        .disabled(isInteractionBlocked)
+        .opacity(isInteractionBlocked ? 0.45 : 1)
         .accessibilityLabel(ComposeToolbarAction.attach.accessibilityLabel)
         .photosPicker(
             isPresented: $isAttachPhotoPickerPresented,
@@ -2175,7 +2209,7 @@ public struct ComposeView: View {
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.sm, style: .continuous))
         #else
         Image(systemName: systemImage)
-            .font(.system(size: 14, weight: .regular))
+            .font(.system(size: 16, weight: .regular))
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(theme.textSecondary.color)
             .frame(
@@ -2256,7 +2290,7 @@ public struct ComposeView: View {
             #if os(macOS)
             if usesGlass {
                 Image(systemName: "paperplane.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
                     .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
                     .contentShape(Circle())
@@ -2271,7 +2305,7 @@ public struct ComposeView: View {
             #else
             let circleDiameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform)
             if usesGlass {
-                Image(systemName: "arrow.up")
+                Image(systemName: "paperplane.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
                     .frame(width: circleDiameter, height: circleDiameter)
@@ -2293,7 +2327,7 @@ public struct ComposeView: View {
                     .frame(minWidth: toolbarMetrics.hitTargetSize, minHeight: toolbarMetrics.hitTargetSize)
                     .contentShape(Rectangle())
             } else {
-                Image(systemName: "arrow.up")
+                Image(systemName: "paperplane.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(isDisabled ? theme.textTertiary.color : theme.bgPrimary.color)
                     .frame(width: circleDiameter, height: circleDiameter)
@@ -2397,7 +2431,7 @@ public struct ComposeView: View {
 
     private var fieldVerticalPadding: CGFloat {
         #if os(macOS)
-        return (MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable).desktopSpacing(BrevSpacing.md)
+        return (MailboxListDensity(rawValue: interfaceDensityRaw) ?? .comfortable).desktopSpacing(BrevSpacing.sm)
         #else
         return BrevSpacing.md
         #endif
@@ -2542,7 +2576,7 @@ public struct ComposeView: View {
                     ComposeFieldLabel(String(localized: "From", bundle: .module))
                         .frame(width: fieldLabelWidth, alignment: .leading)
                     Text(currentFromEmail)
-                        .brevFont(.subheadline)
+                        .brevFont(.body, desktopSize: 14)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -2558,8 +2592,8 @@ public struct ComposeView: View {
             }
             Button(action: expandOptionalFields) {
                 Text(String(localized: "Cc/Bcc", bundle: .module))
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
+                    .brevFont(.subheadline, desktopSize: 14)
+                    .foregroundStyle(theme.semanticAccent.color)
             }
             .buttonStyle(.plain)
         }
@@ -2603,15 +2637,21 @@ public struct ComposeView: View {
     }
 
     private func suggestions(for field: ComposeRecipientField) -> [RecipientAutocompleteSuggestion] {
-        recipientSuggestions[field] ?? []
+        let input = switch field {
+        case .to: toInputText
+        case .cc: ccInputText
+        case .bcc: bccInputText
+        }
+        return recipientSuggestions[field]?.visible(input: input, sourceID: activeComposeSourceID) ?? []
     }
 
     private func clearRecipientSuggestions(for field: ComposeRecipientField) {
-        recipientSuggestions[field] = []
+        recipientLookupTasks.removeValue(forKey: field)?.cancel()
+        recipientSuggestions[field] = nil
     }
 
     private func updateRecipientSuggestions(for field: ComposeRecipientField, query: String) {
-        recipientLookupTask?.cancel()
+        recipientLookupTasks.removeValue(forKey: field)?.cancel()
         guard let lookupQuery = ComposeRecipientAutocomplete.query(
             text: query,
             sourceID: activeComposeSourceID
@@ -2619,11 +2659,10 @@ public struct ComposeView: View {
             clearRecipientSuggestions(for: field)
             return
         }
-        let existingRecipients = recipients(for: field)
         let recentRecipientLookup = RecentRecipientLookup.shared
         let provider = selectedComposeBackend.extensionService(ContactLookupProviding.self)
         let usesAppleContacts = RecipientSuggestionSettings.load().useAppleContacts
-        recipientLookupTask = Task { @MainActor in
+        recipientLookupTasks[field] = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
@@ -2634,15 +2673,19 @@ public struct ComposeView: View {
                 )
                 guard !Task.isCancelled else { return }
 
-                var candidates: [RecipientAutocompleteCandidate] = []
-                if usesAppleContacts {
-                    let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
-                    guard !Task.isCancelled else { return }
-                    candidates += appleContacts.map {
-                        RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
+                @MainActor func publish(_ candidates: [RecipientAutocompleteCandidate], isFinal: Bool) {
+                    let liveInput = switch field {
+                    case .to: toInputText
+                    case .cc: ccInputText
+                    case .bcc: bccInputText
                     }
+                    guard !Task.isCancelled, let rows = ComposeRecipientAutocomplete.updatedSuggestions(
+                        for: lookupQuery, input: liveInput, sourceID: activeComposeSourceID,
+                        candidates: candidates, recipients: recipients(for: field), isFinal: isFinal
+                    ) else { return }
+                    recipientSuggestions[field] = RecipientSuggestionBatch(request: lookupQuery, rows: rows)
                 }
-                candidates += recentRecipients.map { recipient in
+                var candidates = recentRecipients.map { recipient in
                     RecipientAutocompleteCandidate(
                         result: ContactLookupResult(
                             id: "recent-recipient-\(recipient.id)",
@@ -2653,18 +2696,24 @@ public struct ComposeView: View {
                         source: .recentRecipients
                     )
                 }
+                publish(candidates, isFinal: !usesAppleContacts && provider == nil)
+                if usesAppleContacts {
+                    let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
+                    guard !Task.isCancelled else { return }
+                    let contacts = appleContacts.map {
+                        RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
+                    }
+                    candidates.insert(contentsOf: contacts, at: 0)
+                    publish(candidates, isFinal: provider == nil)
+                }
                 if let provider {
                     let providerCandidates = await ComposeRecipientAutocomplete.providerCandidates {
                         try await provider.contacts(matching: lookupQuery)
                     }
                     guard !Task.isCancelled else { return }
                     candidates += providerCandidates
+                    publish(candidates, isFinal: true)
                 }
-                guard !Task.isCancelled else { return }
-                recipientSuggestions[field] = ComposeRecipientAutocomplete.suggestions(
-                    from: candidates,
-                    existingRecipients: existingRecipients
-                )
             } catch {
                 if !Task.isCancelled {
                     clearRecipientSuggestions(for: field)
@@ -2763,7 +2812,7 @@ public struct ComposeView: View {
                 )
         } else {
             Text(currentFromEmail)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textTertiary.color)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2802,7 +2851,7 @@ public struct ComposeView: View {
     private var fromPickerLabel: some View {
         HStack(spacing: BrevSpacing.xs) {
             Text(currentFromEmail)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
             Image(systemName: "chevron.up.chevron.down")
@@ -2894,7 +2943,7 @@ public struct ComposeView: View {
         fieldRow(label: String(localized: "Subject", bundle: .module)) {
             TextField("", text: $subject)
                 .textFieldStyle(.plain)
-                .brevFont(.body)
+                .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textPrimary.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel(String(localized: "Subject", bundle: .module))
@@ -2934,51 +2983,12 @@ public struct ComposeView: View {
     @ViewBuilder
     private var attachmentsList: some View {
         if !pendingAttachments.isEmpty {
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                ForEach(pendingAttachments) { att in
-                    let presentation = ComposeAttachmentRowPresentation.presentation(for: att)
-                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                        HStack(spacing: BrevSpacing.sm) {
-                            Image(systemName: "doc")
-                                .foregroundStyle(theme.textSecondary.color)
-                            Text(presentation.filename)
-                                .brevFont(.footnote)
-                                .foregroundStyle(theme.textPrimary.color)
-                            Text(presentation.formattedSize)
-                                .brevFont(.footnote)
-                                .foregroundStyle(theme.textTertiary.color)
-                            Spacer()
-                            if let retryButtonTitle = presentation.retryButtonTitle {
-                                Button(retryButtonTitle) {
-                                    retryAttachmentUpload(att)
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                            Button {
-                                pendingAttachments.removeAll { $0.id == att.id }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(theme.textTertiary.color)
-                                #if os(iOS)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                                #endif
-                            }
-                            .accessibilityLabel(presentation.removeAccessibilityLabel)
-                            .buttonStyle(.plain)
-                        }
-
-                        if let statusText = presentation.statusText {
-                            Text(statusText)
-                                .brevFont(.caption)
-                                .foregroundStyle(att.uploadErrorMessage == nil ? theme.success.color : theme.danger.color)
-                                .padding(.leading, BrevSpacing.xl)
-                        }
-                    }
-                    .padding(.horizontal, BrevSpacing.lg)
-                }
-            }
-            .padding(.vertical, BrevSpacing.sm)
+            ComposeAttachmentRows(
+                attachments: pendingAttachments,
+                retry: retryAttachmentUpload,
+                remove: { attachment in pendingAttachments.removeAll { $0.id == attachment.id } },
+                onFailure: { errorMessage = $0 }
+            )
             BrevDivider()
         }
     }
@@ -3101,6 +3111,14 @@ public struct ComposeView: View {
         .padding(.vertical, BrevSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.colorScheme, bodyAppearance.colorScheme)
+        .overlay(alignment: .topTrailing) {
+            if inlineImageRegistry.pendingImport != nil {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(Text("Loading image", bundle: .module))
+                    .padding(BrevSpacing.md)
+            }
+        }
         .contextMenu {
             selectedTextAIContextMenu
         }
@@ -3187,17 +3205,19 @@ public struct ComposeView: View {
                     }
                 }
             } label: {
-                Image(systemName: "textformat")
-                    .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                Label(ComposeToolbarAction.format.accessibilityLabel, systemImage: "textformat")
+                    .labelStyle(.titleAndIcon)
+                    .brevFont(.subheadline, desktopSize: 13)
+                    .lineLimit(1)
                     .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isSelected ? theme.accent.color : theme.textSecondary.color)
-                    .frame(width: toolbarMetrics.buttonSize, height: toolbarMetrics.buttonSize)
+                    .foregroundStyle(isSelected ? theme.semanticAccent.color : theme.textPrimary.color)
+                    .frame(maxWidth: .infinity, minHeight: toolbarMetrics.buttonSize)
                     .background(
                         Capsule().fill(
-                            isSelected ? theme.accent.color.opacity(0.16) : Color.clear
+                            isSelected ? theme.semanticAccent.color.opacity(0.16) : Color.clear
                         )
                     )
-                    .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
+                    .frame(height: toolbarMetrics.hitTargetSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4291,37 +4311,58 @@ public struct ComposeView: View {
     }
 
     #if os(iOS)
-    private func handleSelectedInlineImage() {
-        guard let item = selectedInlineImageItem else { return }
-        Task { await insertSelectedInlineImage(item) }
+    private enum InlineImageSource {
+        case photo(PhotosPickerItem)
+        case file(URL)
     }
 
-    /// Loads a selected Photos item and inserts a CID-backed attachment at the caret.
-    @MainActor
-    private func insertSelectedInlineImage(_ item: PhotosPickerItem) async {
-        defer { selectedInlineImageItem = nil }
-        guard !isInteractionBlocked else { return }
-        guard let transferredData = try? await item.loadTransferable(type: Data.self) else { return }
-        guard !isInteractionBlocked else { return }
-
-        if transferredData.count <= ComposeInlineImagePolicy.maxBytes,
-           let mimeType = ComposeInlineImageData.mimeType(for: transferredData) {
-            _ = iosRichTextTargetBox.target?.insertInlineImage(
-                data: transferredData,
-                mimeType: mimeType
-            )
+    private func handleSelectedInlineImage(_ source: InlineImageSource) {
+        guard !isInteractionBlocked, composeBodyFormat == .richTextHTML,
+              let target = iosRichTextTargetBox.target,
+              let request = inlineImageRegistry.beginImport() else {
+            selectedInlineImageItem = nil
+            errorMessage = String(localized: "The selection changed. Insert the image again.", bundle: .module)
             return
         }
-
-        guard let image = UIImage(data: transferredData),
-              let jpegData = image.jpegData(compressionQuality: 0.85),
-              jpegData.count <= ComposeInlineImagePolicy.maxBytes else {
-            return
+        let text = bodyText
+        let selection = target.imageSelection
+        Task { @MainActor in
+            defer {
+                inlineImageRegistry.finishImport(request)
+                if case .photo(let item) = source, selectedInlineImageItem == item { selectedInlineImageItem = nil }
+            }
+            do {
+                let image: ComposeImageImport
+                switch source {
+                case .file(let url):
+                    image = try await ComposeImageImport.read(url)
+                case .photo(let item):
+                    guard let bytes = try await item.loadTransferable(type: Data.self) else {
+                        throw ComposeImageImport.Failure.unreadable
+                    }
+                    image = try await ComposeImageImport.prepare(bytes, convertPhoto: true)
+                    guard selectedInlineImageItem == item else { return }
+                }
+                guard !isBusy, !isWorkBlocked, inlineImageRegistry.pendingImport == request,
+                      iosRichTextTargetBox.target === target else { return }
+                guard text == bodyText, target.imageSelection == selection else {
+                    errorMessage = String(localized: "The selection changed. Insert the image again.", bundle: .module)
+                    return
+                }
+                if target.insertInlineImage(data: image.data, mimeType: image.mimeType, preview: image.preview) {
+                    // The picker may have opened while a recipient field owned the keyboard.
+                    focusedField = nil
+                    bodyFocusRequest = ComposeBodyFocusRequest(
+                        id: (bodyFocusRequest?.id ?? 0) + 1, selection: target.imageSelection
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard inlineImageRegistry.pendingImport == request else { return }
+                errorMessage = (error as? ComposeImageImport.Failure ?? .unreadable).localizedDescription
+            }
         }
-        _ = iosRichTextTargetBox.target?.insertInlineImage(
-            data: jpegData,
-            mimeType: "image/jpeg"
-        )
     }
     #endif
 
@@ -4416,11 +4457,13 @@ public struct ComposeView: View {
     }
 
     private var activeInlineContentIDs: Set<String> {
-        ComposeInlineImageRegistry.contentIDs(inHTML: fullInlineCIDSourceHTML)
+        let editableHTML = composeBodyFormat == .richTextHTML ? (bodyHTML ?? bodyText) : bodyText
+        return ComposeInlineImageRegistry.contentIDs(inHTML: editableHTML).union(inlineImageRegistry.protectedContentIDs)
     }
 
     private var activeInlineImages: [ComposeInlineImage] {
-        inlineImageRegistry.referencedImages(keepingContentIDs: activeInlineContentIDs)
+        guard !inlineImageRegistry.staged.isEmpty else { return [] }
+        return inlineImageRegistry.referencedImages(keepingContentIDs: activeInlineContentIDs)
     }
 
     private var hasPersistedDraft: Bool {
@@ -4438,9 +4481,7 @@ public struct ComposeView: View {
 
     private var canSave: Bool {
         ComposeDraftBuilder.canSave(
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
             hasAttachments: !pendingAttachments.isEmpty,
@@ -4467,7 +4508,7 @@ public struct ComposeView: View {
     }
 
     private var isInteractionBlocked: Bool {
-        isBusy || isWorkBlocked || restorationBlocksWork
+        isBusy || isWorkBlocked || restorationBlocksWork || inlineImageRegistry.pendingImport != nil
     }
 
     private var canPresentScheduleSend: Bool {
@@ -4609,7 +4650,8 @@ public struct ComposeView: View {
         ComposeOperationStartPolicy.canStartOperation(
             requestedKind: kind,
             isInteractionBusy: isBusy,
-            isBlocked: isWorkBlocked || restorationBlocksWork,
+            isBlocked: isWorkBlocked || restorationBlocksWork
+                || (kind != .autoSaveDraft && inlineImageRegistry.pendingImport != nil),
             activeRequest: activeComposeOperationRequest
         )
     }
@@ -4850,9 +4892,7 @@ public struct ComposeView: View {
             guard canStartComposeOperation(kind: .autoSaveDraft) else { return }
         }
         let hasContentToSave = ComposeDraftBuilder.canSave(
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
             bodyText: bodyTextExcludingManagedSignature,
             hasAttachments: !pendingAttachments.isEmpty,
@@ -5141,14 +5181,15 @@ public struct ComposeView: View {
         ComposeAutoSaveFingerprint(
             senderID: selectedSenderID,
             identityID: selectedAliasID,
-            to: resolvedToRecipients,
-            cc: resolvedCcRecipients,
-            bcc: resolvedBccRecipients,
+            to: to + [toInputText],
+            cc: cc + [ccInputText],
+            bcc: bcc + [bccInputText],
             subject: subject,
-            bodyText: bodyTextExcludingManagedSignature,
+            bodyText: bodyText,
             bodyHTML: composeBodyFormat == .richTextHTML ? bodyHTML : nil,
+            bodyFormat: composeBodyFormat,
             attachmentIDs: pendingAttachments.map(\.id),
-            inlineImageCIDs: activeInlineImages.map(\.contentID),
+            inlineImageCIDs: inlineImageRegistry.staged.map(\.contentID),
             requestReadReceipt: requestReadReceipt,
             remindIfNoReply: remindIfNoReply
         )
@@ -5322,6 +5363,12 @@ public struct ComposeView: View {
     private func handleFilePick(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
+            #if os(iOS)
+            if insertFileInline, let url = urls.first {
+                handleSelectedInlineImage(.file(url))
+                return
+            }
+            #endif
             Task { await importAttachments(from: urls) }
         case .failure(let error):
             errorMessage = ComposeAttachmentImport.filePickerErrorMessage(for: error)
@@ -5595,6 +5642,10 @@ public struct ComposeView: View {
         )
         signMessage = updatedMode.requiresSigning
         encryptMessage = updatedMode.requiresEncryption
+        for task in recipientLookupTasks.values {
+            task.cancel()
+        }
+        recipientLookupTasks.removeAll()
         recipientSuggestions = [:]
         currentSignatureContext = nil
         applySignatureSelection(nil)
@@ -5681,7 +5732,7 @@ struct ComposeFieldLabel: View {
 
     var body: some View {
         Text(label)
-            .brevFont(.subheadline)
+            .brevFont(.subheadline, desktopSize: ComposeLayout.fieldLabelSize)
             .foregroundStyle(theme.textSecondary.color)
     }
 }
@@ -5781,6 +5832,7 @@ private final class ComposeWindowTitleView: NSView {
 
 private enum ComposeLayout {
     static let fieldLabelWidth: CGFloat = 64
+    static let fieldLabelSize: CGFloat = 14
     /// Left and right inset of the header rows and the body text.
     static let contentHorizontalInset: CGFloat = BrevSpacing.xl
     #if os(iOS)
@@ -5790,10 +5842,8 @@ private enum ComposeLayout {
     static let headerRowMinHeight: CGFloat = 22
     #endif
     #if os(macOS)
-    /// One recipient chip's height at the default text size (a 12 pt icon
-    /// plus 2 pt padding above and below). Every macOS header row is at
-    /// least this tall, so rows with and without chips match.
-    static let headerRowMinHeight: CGFloat = 20
+    /// Reserve room for a chip or the signature picker on every row.
+    static let headerRowMinHeight = fieldAccessorySize
     static func fieldLabelWidth(for labels: [String], textSize: MailboxTextSize) -> CGFloat {
         let adjustment: CGFloat = switch textSize {
         case .small: -1
@@ -5801,7 +5851,7 @@ private enum ComposeLayout {
         case .large: 2
         }
         let font = NSFont.systemFont(
-            ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize + adjustment,
+            ofSize: fieldLabelSize + adjustment,
             weight: .medium
         )
         let widestLabel = labels
@@ -5824,13 +5874,14 @@ private enum ComposeLayout {
 
 private struct ComposeFileImporter: ViewModifier {
     @Binding var isPickingFile: Bool
+    let insertImage: Bool
     let handleFilePick: (Result<[URL], Error>) -> Void
 
     func body(content: Content) -> some View {
         content.fileImporter(
             isPresented: $isPickingFile,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: true
+            allowedContentTypes: insertImage ? [.png, .jpeg, .gif, .webP] : [.item],
+            allowsMultipleSelection: !insertImage
         ) { result in
             handleFilePick(result)
         }

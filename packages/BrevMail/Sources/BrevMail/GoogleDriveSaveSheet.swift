@@ -150,6 +150,9 @@ struct GoogleDriveSaveSheet: View {
             }
         case .working:
             ProgressView()
+        case .payloadUnavailable:
+            Button(String(localized: "Close", bundle: .module), action: cancelAndDismiss)
+                .keyboardShortcut(.cancelAction)
         case .retry:
             Button(String(localized: "Retry", bundle: .module)) {
                 model.start()

@@ -312,8 +312,6 @@ The current focus is closing the remaining gaps:
 
 - Real-provider QA under realistic mailbox volumes, including Gmail API,
   Gmail IMAP fallback, Fastmail/profile autodiscovery, and generic IMAP/SMTP.
-  Microsoft OAuth-over-IMAP/SMTP remains a compatibility path while native
-  Graph/Exchange support stays deferred.
 - Full-mail download/indexing, server-side search, and local storage
   visibility QA with redacted live-provider evidence.
 - Real-device QA on iOS (compact reading pane and
@@ -335,6 +333,8 @@ Current:
   send, and capability-driven UI.
 - OAuth/XOAUTH2 for Gmail and Microsoft accounts when the app build is
   generated with the required provider client IDs.
+- Microsoft 365 and Exchange Online use Microsoft Graph by default, with
+  OAuth over IMAP/SMTP as an explicit fallback.
 - Native Gmail API support alongside the standards-first IMAP/SMTP path.
 - Native JMAP support (`BrevJMAP`) for Fastmail, Stalwart, Cyrus, and other
   standards-compliant JMAP servers.
@@ -348,8 +348,7 @@ Live-QA pending before v1:
 
 Future/deferred:
 
-- Native Exchange / Microsoft 365 Graph or EWS support, shared
-  mailboxes, delegated mailboxes, and enterprise/admin policy controls.
+- On-premises Exchange via EWS and enterprise/admin policy controls.
 - Calendar/contact result groups inside mail search, Meet creation,
   Drive picking, and Notes.
 - Single-occurrence edits of recurring events. The editor currently
@@ -457,9 +456,8 @@ the real login screen or settings flow without provider accounts.
 
 Live mode uses the standards-first IMAP/SMTP account setup path.
 Server settings and credentials are entered in the app. Gmail and
-Microsoft OAuth buttons appear when the app receives the corresponding
-provider client IDs from `.env.local` / `.env.example`; otherwise users can
-still use supported manual IMAP/SMTP setup.
+Microsoft sign-in require the corresponding client IDs in `.env.local`
+(see `.env.example`). Manual IMAP/SMTP setup remains available.
 
 You can ask the run script to create an ignored `.env.local`
 placeholder and then run:

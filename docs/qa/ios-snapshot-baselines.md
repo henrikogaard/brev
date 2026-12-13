@@ -181,3 +181,63 @@ references were re-recorded after visual review with `-testLanguage en
 cases are new: `mailboxesAccessibility5()` (AX5, apps and an expanded account)
 and `ipadSidebarLongAccountName()` (a long account name wraps instead of
 truncating).
+
+### Mailbox redesign (PR #436, 2026-12-12)
+
+Reviewed the four `PhoneMailboxSnapshotTests` inbox and expanded inbox references
+on iPhone 18 Pro, iOS 27.2, Xcode 27.2, en / en_US. The sender leads the row,
+unread subjects use medium weight, and the space between lines follows density.
+The light and dark rows keep the timestamp, unread dot and preview. At the
+accessibility size the subject still wraps above the preview and the reply
+stays connected to its parent. The iOS 27.0 reference runtime was unavailable.
+
+The wide empty reader no longer includes a bottom search field. Search now
+belongs to the list. Added the missing Mailboxes toolbar reference for the
+inline Favorites edit action. The unhosted snapshot omits the glass Settings
+button, so the Settings route was also checked in the running simulator.
+Sixteen other phone snapshot mismatches reproduced byte-for-byte on 1d8f42b1
+with this runtime. Their references are unchanged.
+
+### Mailbox controls and setup covers (2026-12-13)
+
+Reviewed eight sidebar references in `PhoneMailboxSnapshotTests` and the
+compact and unfolded Calendar, Contacts and Tasks covers in
+`PIMRootViewSnapshotTests` on iPhone 18 Pro, iOS 27.2, Xcode 27.2, en / en_US.
+The iOS 27.0 reference runtime was unavailable.
+
+The sidebar captures show the taller rows, independent disclosure controls,
+inline Favorites edit action, wrapped account names and the current utility
+dock at accessibility sizes. Some older references still showed leaf
+chevrons and a separate Apps section. In the running simulator, taps near
+both edges of a disclosure expanded or collapsed its children while taps
+on the adjacent folder opened the folder.
+
+The new 669 × 951 pt Duo references and refreshed compact references show
+a full-width setup action and Done with no connected source. Contacts and
+Tasks omit the disabled sync action. On the Duo simulator a local Contacts
+source with no records showed a selection prompt and Done with the sidebar
+hidden, and the empty-list text wrapped when the sidebar was open.
+With an empty local calendar, hiding the sidebar kept No Events, Sync and
+Done visible. Folding the Duo returned to the agenda with the same actions.
+
+### Composer Send icon (2026-12-13)
+
+On iPhone 18 Pro, iOS 27.2 and Xcode 27.2 with en / en_US, inspected
+the two ComposeView snapshots, the signature picker, narrow compose and
+both phone compose sizes. The paper plane replaces the up arrow. The Work
+signature, addressing fields, quoted message, Later and attachment controls
+remain in place where applicable. All six refreshed references passed
+without recording. The iOS 27.0 runtime was unavailable.
+
+Six other phone renders matched the earlier 1d8f42b1 iOS 27.2 captures
+byte for byte (Favorites editor, detached reader, two conversation and two
+Settings sizes). Their references were unchanged by this composer pass.
+
+### Settings search and signatures (2026-12-13)
+
+The subsequent Settings change updates both phone category sizes, three
+root form references and the two compact signature widths. The bottom
+search field now has its own surface and the signature pane drops repeated
+instructions. Reviewed on iOS 27.2 with Xcode 27.2, en / en_US. Both phone
+categories also passed in the integrated mail run. The reference iOS 27.0
+runtime was unavailable.

@@ -32,6 +32,28 @@ struct ScheduleSendDateResolverTests {
         return utc.date(from: components) ?? Date(timeIntervalSince1970: 1_750_000_000)
     }()
 
+    @Test("Matching instants appear once, including Sunday across daylight saving")
+    func uniqueQuickPicks() throws {
+        var calendar = Self.utc
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        for month in [3, 10] {
+            let sunday = try #require(calendar.date(from: DateComponents(
+                year: 2026,
+                month: month,
+                day: month == 3 ? 29 : 25,
+                hour: 1
+            )))
+            let options = ScheduleSendDateResolver.options(now: sunday, calendar: calendar)
+            #expect(options == [.sendNow, .inOneHour, .tonightEight, .tomorrowNine, .custom])
+            let monday = try #require(calendar.date(byAdding: .day, value: 1, to: sunday))
+            #expect(ScheduleSendDateResolver.options(now: monday, calendar: calendar) == ScheduleSendDateResolver.Option.allCases)
+        }
+        let evening = try #require(Self.utc.date(bySettingHour: 19, minute: 0, second: 0, of: Self.mondayMorningUTC))
+        let picks = ScheduleSendDateResolver.options(now: evening, calendar: Self.utc)
+        #expect(picks.contains(.inOneHour))
+        #expect(!picks.contains(.tonightEight))
+    }
+
     @Test("send now resolves to nil")
     func sendNowResolvesToNil() {
         #expect(ScheduleSendDateResolver.date(for: .sendNow, now: Date()) == nil)
@@ -45,14 +67,26 @@ struct ScheduleSendDateResolverTests {
         #expect(result == now.addingTimeInterval(60 * 60))
     }
 
+    @Test("The Schedule button has a Norwegian confirmation label")
+    func scheduleConfirmation() throws {
+        let catalog = try LocalizationCatalogTestSupport.loadCatalogStrings()
+        let entry = try #require(catalog["Schedule"] as? [String: Any])
+        let languages = try #require(entry["localizations"] as? [String: Any])
+        let nb = try #require(languages["nb"] as? [String: Any])
+        #expect((nb["stringUnit"] as? [String: Any])?["value"] as? String == "Planlegg")
+    }
+
     @Test("tonight eight returns later of today 8pm or tomorrow 8pm")
     func tonightEightRespectsTimeOfDay() {
         let morning = Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 8))!
         let morningResult = ScheduleSendDateResolver.date(for: .tonightEight, now: morning, calendar: Self.utc)
+        let option = ScheduleSendDateResolver.Option.tonightEight
+        #expect(option.title(now: morning, calendar: Self.utc) == "Tonight 8:00 PM")
         #expect(morningResult == Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 20, minute: 0)))
 
         let lateEvening = Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 22))!
         let lateResult = ScheduleSendDateResolver.date(for: .tonightEight, now: lateEvening, calendar: Self.utc)
+        #expect(option.title(now: lateEvening, calendar: Self.utc) == "Tomorrow 8:00 PM")
         #expect(lateResult == Self.utc.date(from: DateComponents(year: 2026, month: 6, day: 9, hour: 20, minute: 0)))
     }
 

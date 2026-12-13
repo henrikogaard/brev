@@ -139,6 +139,44 @@ struct ComposeRichTextV2Tests {
         #expect(mime.contains("Content-Disposition: inline"))
     }
 
+    @Test("The same image can be inline and attached after reopening, with a previewable file")
+    func inlineAndAttachedImage() async throws {
+        let backend = MockBackend()
+        let id = UUID().uuidString
+        let cid = "inline-and-file@brev.inline"
+        let inline = try await backend.stageInlineAttachment(
+            draftID: id, contentID: cid, filename: "image.png", mimeType: "image/png", data: Self.minimalPNG
+        )
+        let file = try await backend.uploadAttachment(
+            draftID: id, data: Self.minimalPNG, filename: "image.png", mimeType: "image/png"
+        )
+        let saved = try await backend.save(draft: Draft(
+            id: id,
+            to: [Correspondent(email: "ada@example.invalid")],
+            subject: "Both representations",
+            htmlBody: "Photo <img src=\"cid:\(cid)\">",
+            attachmentIDs: [inline, file]
+        ))
+        let folder = try #require(await backend.folders().first { $0.role == .drafts })
+        let header = try #require(await backend.messages(in: folder, pageToken: nil).0.first { $0.id == saved.remoteID })
+        let restored = try await ComposeDraftRestoration.resolve(header: header, backend: backend, sourceID: nil)
+        let files = ComposeDraftRestoration.pendingAttachments(from: restored.attachments)
+        #expect(files.map(\.uploadedAttachmentID) == [file])
+        let preview = try await #require(files.first).stagePreview()
+        defer { AttachmentShareStaging.cleanupStagedFile(at: preview) }
+        #expect(try Data(contentsOf: preview) == Self.minimalPNG)
+        let data = MIMEMessageBuilder(
+            draft: restored.draft, from: Correspondent(email: "me@example.invalid"),
+            attachments: restored.attachments, boundary: "BOTH"
+        ).build()
+        let mime = String(decoding: data, as: UTF8.self)
+        #expect(mime.contains("multipart/mixed"))
+        #expect(mime.contains("multipart/related"))
+        #expect(mime.contains("Content-ID: <\(cid)>"))
+        #expect(mime.contains("Content-Disposition: inline"))
+        #expect(mime.contains("Content-Disposition: attachment"))
+    }
+
     // MARK: - Tables, Code Blocks, Inline Code, Headings, Strikethrough
 
     @Test("semantic tables, code blocks, inline code, headings, and strikethrough round-trip losslessly")
@@ -841,10 +879,12 @@ struct ComposeRichTextV2Tests {
 
         // 1. Insert inline PNG via the real editor path and autosave to MockBackend.
         undoManager.beginUndoGrouping()
-        #expect(editor.brevInsertImagePayload(data: Self.minimalPNG, mimeType: "image/png"))
+        try #require(editor.brevInsertImagePayload(data: Self.minimalPNG, mimeType: "image/png"))
         editor.breakUndoCoalescing()
         undoManager.endUndoGrouping()
         await harness.render { (editor.textStorage?.length ?? 0) > 0 }
+        // A timeout must fail this test, never subscript empty NSTextStorage.
+        try #require((editor.textStorage?.length ?? 0) > 0)
 
         let cid = try #require(editor.textStorage?.attribute(
             ComposeInlineImageAttribute.contentID,
@@ -870,9 +910,11 @@ struct ComposeRichTextV2Tests {
         #expect(afterDelete.attachmentIDs.isEmpty)
 
         // 3. Native Undo restores the NSTextAttachment + CID attribute in textStorage.
-        #expect(undoManager.canUndo)
+        try #require(undoManager.canUndo)
         undoManager.undo()
         await harness.render { (editor.textStorage?.length ?? 0) > 0 }
+        // A timeout must fail this test, never subscript empty NSTextStorage.
+        try #require((editor.textStorage?.length ?? 0) > 0)
 
         let restoredCID = editor.textStorage?.attribute(
             ComposeInlineImageAttribute.contentID,
@@ -881,6 +923,16 @@ struct ComposeRichTextV2Tests {
         ) as? String
         #expect(restoredCID == cid)
         #expect(editor.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) != nil)
+
+        // A layout immediately after either command must see the restored binding.
+        try #require(undoManager.canRedo)
+        undoManager.redo()
+        harness.host?.layoutSubtreeIfNeeded()
+        try #require(editor.string.isEmpty)
+        try #require(undoManager.canUndo)
+        undoManager.undo()
+        harness.host?.layoutSubtreeIfNeeded()
+        try #require((editor.textStorage?.length ?? 0) > 0)
 
         // 4. Persisting after Undo saves the restored inline image back to Drafts and reopens cleanly.
         await mounted.saveDraft()

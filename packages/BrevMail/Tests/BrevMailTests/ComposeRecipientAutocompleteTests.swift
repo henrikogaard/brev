@@ -16,6 +16,35 @@ import Testing
 
 @Suite("ComposeRecipientAutocomplete")
 struct ComposeRecipientAutocompleteTests {
+    @Test("late suggestion stages respect the live query, sender and committed addresses")
+    func progressiveLookup() throws {
+        let source = MailSourceID(accountID: "a", mailboxID: "a")
+        let other = MailSourceID(accountID: "b", mailboxID: "b")
+        let request = try #require(ComposeRecipientAutocomplete.query(text: "ad", sourceID: source))
+        let ada = RecipientAutocompleteCandidate(
+            result: ContactLookupResult(id: "ada", displayName: "Ada", email: "ada@example.org", sourceID: source),
+            source: .recentRecipients
+        )
+        func update(_ input: String, _ source: MailSourceID, _ candidates: [RecipientAutocompleteCandidate],
+                    recipients: [String] = [], final: Bool = false) -> [String]? {
+            ComposeRecipientAutocomplete.updatedSuggestions(for: request, input: input, sourceID: source,
+                                                            candidates: candidates, recipients: recipients, isFinal: final)?
+                .map(\.email)
+        }
+        let batch = RecipientSuggestionBatch(
+            request: request, rows: ComposeRecipientAutocomplete.suggestions(from: [ada], existingRecipients: [])
+        )
+        #expect(batch.visible(input: "ad", sourceID: source).count == 1)
+        #expect(batch.visible(input: "bo", sourceID: source).isEmpty)
+        #expect(batch.visible(input: "ad", sourceID: other).isEmpty)
+        #expect(update("ad", source, []) == nil)
+        #expect(update("ad", source, [ada]) == ["ada@example.org"])
+        #expect(update("", source, [ada], final: true) == nil)
+        #expect(update("ada", source, [ada], final: true) == nil)
+        #expect(update("ad", other, [ada], final: true) == nil)
+        #expect(update("ad", source, [ada], recipients: ["ADA@example.org"], final: true)?.isEmpty == true)
+    }
+
     @Test("short queries do not trigger lookup")
     func shortQueriesDoNotTriggerLookup() {
         let sourceID = MailSourceID(accountID: "account", mailboxID: "mailbox")
@@ -98,6 +127,21 @@ struct ComposeRecipientAutocompleteTests {
         #expect(suggestions.map(\.source) == [.appleContacts, .recentRecipients])
         #expect(suggestions.first?.sourceLabel == "Contacts")
         #expect(suggestions.last?.sourceLabel == "Recent")
+    }
+
+    @Test("enrichment keeps the keyboard selection even when a local result falls below the limit")
+    func retainsHighlightedRecipient() throws {
+        let source = MailSourceID(accountID: "a", mailboxID: "a")
+        let candidates = (0 ... 8).map {
+            ContactLookupResult(id: String($0), email: "person\($0)@example.org", sourceID: source)
+        }
+        let first = ComposeRecipientAutocomplete.suggestions(from: [candidates[8]], existingRecipients: []).first
+        let enriched = ComposeRecipientAutocomplete.suggestions(from: candidates, existingRecipients: [])
+        let displayed = ComposeRecipientAutocomplete.preservingHighlight(first, in: enriched)
+        #expect(displayed.count == 8)
+        #expect(displayed.last == first)
+        #expect(ComposeRecipientAutocomplete.preservingHighlight(enriched.first, in: enriched) == enriched)
+        #expect(ComposeRecipientAutocomplete.preservingHighlight(first, in: []).isEmpty)
     }
 
     @Test("provider lookup failures leave local candidates available")

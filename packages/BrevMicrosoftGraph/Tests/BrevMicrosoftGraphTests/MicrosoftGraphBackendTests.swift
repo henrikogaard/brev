@@ -958,12 +958,14 @@ struct MicrosoftGraphBackendTests {
         _ = try await backend.body(for: "m-gone", sourceID: sourceID)
         #expect(await backend.cachedBody(for: "m-gone", sourceID: sourceID) != nil)
 
+        let beforeReset = try #require(await backend.cachedMutationRevision(in: inbox))
         // Remote deletes m-gone and expires the delta token -> reset snapshot contains only m-keep.
         await client.seedMessages([keptMessage], scopeKey: "me")
         await client.setExpireNextMessageDelta(for: inbox.id)
 
         try await backend.refresh(folder: inbox, in: sourceID)
 
+        #expect(await backend.cachedMutationRevision(in: inbox) != beforeReset)
         let cachedAfterReset = try await backend.cachedMessageHeaders(
             in: inbox,
             sourceID: sourceID,
@@ -978,6 +980,10 @@ struct MicrosoftGraphBackendTests {
             folderID: inbox.id
         )
         #expect(persistedLink?.contains("d2") == true)
+        let revision = await backend.cachedMutationRevision(in: inbox)
+        try await backend.refresh(folder: inbox, in: sourceID)
+        #expect(await backend.cachedMutationRevision(in: inbox) == revision)
+        #expect(await backend.freshDeliveryMessageIDs(since: .distantPast).isEmpty)
     }
 
     @Test("live delta sync polls automatically while subscribed and stops on disconnect")

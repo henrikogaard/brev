@@ -32,6 +32,15 @@ struct AllAttachmentsView: View {
     /// few times a second while typing, not on every keystroke.
     @State private var appliedFilter = AttachmentSearchFilter.allAttachments
     @State private var isLoaded = false
+    @State private var rows: [AttachmentSearchRow] = []
+    @State private var hasResults = false
+    @State private var appliedCount = 0
+
+    private struct FilterRequest: Equatable {
+        let filter: AttachmentSearchFilter
+        let isLoaded: Bool
+        let count: Int
+    }
 
     init(
         provider: any AttachmentSearchRecordProviding,
@@ -62,50 +71,81 @@ struct AllAttachmentsView: View {
         _filter = State(initialValue: filter)
         _appliedFilter = State(initialValue: filter)
         _isLoaded = State(initialValue: true)
-    }
-
-    private var rows: [AttachmentSearchRow] {
-        AttachmentSearchPresentation.rows(records: records, filter: appliedFilter)
+        _hasResults = State(initialValue: true)
+        _appliedCount = State(initialValue: previewRecords.count)
+        _rows = State(initialValue: AttachmentSearchPresentation.rows(records: previewRecords, filter: filter))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            AttachmentSearchFilterBar(filter: $filter)
-            if rows.isEmpty {
+            AttachmentSearchFilterBar(filter: $filter, focusRequestID: navigation.searchFocusRequestID)
+            if !hasResults || (!isLoaded && rows.isEmpty) {
+                ProgressView(String(localized: "Loading attachments…", bundle: .module))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if rows.isEmpty && !records.isEmpty {
+                MessageListEmptyStateView(status: MessageListStatus(
+                    title: String(localized: "No matching attachments", bundle: .module),
+                    icon: "magnifyingglass",
+                    subtitle: String(localized: "Try a different search or clear your filters.", bundle: .module),
+                    actionTitle: String(localized: "Clear Filters", bundle: .module)
+                ), onAction: { filter = .allAttachments })
+            } else if rows.isEmpty {
                 emptyState
             } else {
                 List(rows) { row in
-                    AttachmentSearchRowView(row: row)
-                        .contentShape(Rectangle())
-                        .onTapGesture { onOpen(row.route) }
+                    Button { onOpen(row.route) } label: {
+                        AttachmentSearchRowView(row: row)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .messageListThemedRowBackground()
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .background(theme.bgPrimary.color)
         .task {
-            guard !isLoaded else { return }
-            records = await provider.attachmentRecords()
+            guard !isLoaded, !Task.isCancelled else { return }
+            // A cancelled scan can restart with different files but the same batch size.
+            hasResults = false
+            rows = []
+            records = []
+            await provider.visitRecords { batch in
+                guard !Task.isCancelled else { return }
+                records.append(contentsOf: batch)
+            }
+            guard !Task.isCancelled else { return }
             isLoaded = true
         }
-        .task(id: filter) {
-            // Debounce live filter edits before the (potentially large)
-            // filter+sort runs. Seeded equal, so the first pass is immediate.
-            guard appliedFilter != filter else { return }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled else { return }
-            var applied = filter
+        .task(id: FilterRequest(filter: filter, isLoaded: isLoaded, count: records.count)) {
+            guard isLoaded || !records.isEmpty else { return }
+            let requested = filter
+            let count = records.count
+            if hasResults, requested == appliedFilter, appliedCount == count { return }
+            if hasResults, requested != appliedFilter || !isLoaded {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            }
+            var applied = requested
             // Attachment-content hits come from the local index, not record
             // fields; the provider resolves them cache-only (ADR-0078 §5).
-            let query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let query = requested.query.trimmingCharacters(in: .whitespacesAndNewlines)
             if !query.isEmpty {
                 applied.attachmentContentMessageIDs = await provider
                     .attachmentContentMatchedMessageIDs(
                         query: query,
-                        candidateMessageIDs: records.map(\.header.id)
+                        candidates: records
                     )
             }
-            appliedFilter = applied
+            guard !Task.isCancelled, requested == filter else { return }
+            let result = await AttachmentSearchPresentation.filteredRows(records: records, filter: applied)
+            guard !Task.isCancelled, requested == filter else { return }
+            rows = result
+            appliedCount = count
+            appliedFilter = requested
+            hasResults = true
         }
     }
 
@@ -128,9 +168,18 @@ struct AllAttachmentsView: View {
 struct AttachmentSearchFilterBar: View {
     @Environment(\.brevTheme) private var theme
     @Binding var filter: AttachmentSearchFilter
+    let focusRequestID: Int
+    @FocusState private var isQueryFocused: Bool
 
     var body: some View {
         HStack(spacing: BrevSpacing.sm) {
+            #if os(macOS)
+            BrevSearchField(
+                text: $filter.query,
+                prompt: String(localized: "Search attachments", bundle: .module),
+                focusRequestID: focusRequestID
+            )
+            #else
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(theme.textSecondary.color)
@@ -138,6 +187,12 @@ struct AttachmentSearchFilterBar: View {
                     .textFieldStyle(.plain)
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
+                    .focused($isQueryFocused)
+                    .onChange(of: focusRequestID) { isQueryFocused = true }
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .frame(minHeight: 36)
             }
             .padding(.horizontal, BrevSpacing.sm)
             .padding(.vertical, BrevSpacing.xs)
@@ -145,6 +200,7 @@ struct AttachmentSearchFilterBar: View {
                 RoundedRectangle(cornerRadius: BrevRadius.sm)
                     .fill(theme.bgSecondary.color)
             )
+            #endif
 
             Menu {
                 Picker(String(localized: "File type", bundle: .module), selection: $filter.fileType) {
@@ -168,6 +224,11 @@ struct AttachmentSearchFilterBar: View {
                     .contentShape(Rectangle())
                 #endif
             }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            #endif
             .accessibilityLabel(String(localized: "Filter by file type", bundle: .module))
             .accessibilityValue(Self.label(for: filter.fileType))
         }

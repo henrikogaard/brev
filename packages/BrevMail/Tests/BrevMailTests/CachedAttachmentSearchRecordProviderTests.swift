@@ -17,7 +17,7 @@ import Testing
 
 private struct FakeEnumerator: CachedAttachmentEnumerating {
     let sources: [CachedAttachmentSource]
-    func cachedMessagesWithBodies() async -> [CachedAttachmentSource] { sources }
+    func visitBatches(_ receive: ([CachedAttachmentSource]) async -> Void) async { await receive(sources) }
 }
 
 private func makeHeader(id: String, folderID: String = "inbox") -> MessageHeader {
@@ -36,6 +36,18 @@ private func makeHeader(id: String, folderID: String = "inbox") -> MessageHeader
 
 @Suite("CachedAttachmentSearchRecordProvider")
 struct CachedAttachmentSearchRecordProviderTests {
+    @Test("Local attachment index receives unique IDs only from the owning source")
+    func isolatedContent() async {
+        let a = SourceMessageID(sourceID: .init(accountID: "a", mailboxID: "a"), messageID: "INBOX:42")
+        let b = SourceMessageID(sourceID: .init(accountID: "b", mailboxID: "b"), messageID: "INBOX:42")
+        let provider = CachedAttachmentSearchRecordProvider(enumerator: FakeEnumerator(sources: [])) { _, source, ids in
+            #expect(ids == ["INBOX:42"])
+            return source == a.sourceID ? ["INBOX:42"] : []
+        }
+        let hits = await provider.matchedIDs(query: "invoice", candidateMessageIDs: [a, a, b])
+        #expect(hits == [a])
+    }
+
     @Test("yields one record per non-inline attachment, skipping inline parts")
     func yieldsNonInlineOnly() async throws {
         let pdf = Attachment(id: "att-pdf", name: "report.pdf", mimeType: "application/pdf", sizeBytes: 1024, isInline: false)
@@ -45,7 +57,7 @@ struct CachedAttachmentSearchRecordProviderTests {
             sourceName: "Work",
             folderName: "Inbox",
             header: makeHeader(id: "m1"),
-            body: MessageBody(messageID: "m1", attachments: [pdf, inlineImage])
+            attachments: [pdf, inlineImage]
         )
         let provider = CachedAttachmentSearchRecordProvider(enumerator: FakeEnumerator(sources: [source]))
 
@@ -70,7 +82,7 @@ struct CachedAttachmentSearchRecordProviderTests {
             sourceName: "Work",
             folderName: "Inbox",
             header: makeHeader(id: "m1"),
-            body: MessageBody(messageID: "m1", attachments: [inlineImage])
+            attachments: [inlineImage]
         )
         let provider = CachedAttachmentSearchRecordProvider(enumerator: FakeEnumerator(sources: [source]))
 
@@ -86,18 +98,18 @@ struct CachedAttachmentSearchRecordProviderTests {
             sourceName: "Work",
             folderName: "Inbox",
             header: makeHeader(id: "m1", folderID: "inbox"),
-            body: MessageBody(messageID: "m1", attachments: [
+            attachments: [
                 Attachment(id: "att-1", name: "a.pdf", mimeType: "application/pdf", sizeBytes: 1, isInline: false)
-            ])
+            ]
         )
         let second = CachedAttachmentSource(
             sourceID: MailSourceID(accountID: "acct-b", mailboxID: "mailbox-b"),
             sourceName: "Personal",
             folderName: "Archive",
             header: makeHeader(id: "m2", folderID: "archive"),
-            body: MessageBody(messageID: "m2", attachments: [
+            attachments: [
                 Attachment(id: "att-2", name: "b.pdf", mimeType: "application/pdf", sizeBytes: 2, isInline: false)
-            ])
+            ]
         )
         let provider = CachedAttachmentSearchRecordProvider(enumerator: FakeEnumerator(sources: [first, second]))
 

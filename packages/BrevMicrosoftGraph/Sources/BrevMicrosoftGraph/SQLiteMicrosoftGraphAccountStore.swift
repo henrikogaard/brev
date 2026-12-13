@@ -295,6 +295,32 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
+    /// Looks up a delta's changed IDs with one indexed query per batch.
+    public func messages(accountID: String, mailboxKey: String, ids: Set<String>) async throws -> [MessageHeader] {
+        try validate(accountID)
+        try validate(mailboxKey)
+        let ids = Array(ids)
+        return try lock.withLock {
+            var headers: [MessageHeader] = []
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let chunk = ids[start ..< min(start + 500, ids.count)]
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                let statement = try prepare("""
+                SELECT header_json FROM graph_messages
+                WHERE account_id = ? AND mailbox_key = ? AND message_id IN (\(placeholders));
+                """)
+                defer { sqlite3_finalize(statement) }
+                bind(accountID, to: statement, at: 1)
+                bind(mailboxKey, to: statement, at: 2)
+                for (offset, id) in chunk.enumerated() {
+                    bind(id, to: statement, at: Int32(offset + 3))
+                }
+                headers += try decodeHeaderRows(from: statement)
+            }
+            return headers
+        }
+    }
+
     public func boundedMessages(
         accountID: String,
         mailboxKey: String,

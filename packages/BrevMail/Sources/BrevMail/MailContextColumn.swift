@@ -44,9 +44,12 @@ struct MailContextColumn: View {
     var onOpenSettings: (() -> Void)?
     /// Shared contact-cache actions for the sender panel (#10).
     var contactActions: MailSenderContactActions?
+    var onOpenCalendar: (() -> Void)?
+    var onOpenContacts: (() -> Void)?
     /// Set by a host that shows the tabs in its own toolbar (the inspector);
     /// nil draws them at the top of the column.
     var tabSelection: Binding<MailContextColumnTab>?
+    var usesInlineTabs = false
 
     @State private var senderPanelState: SenderContextPanelState = .idle
     @State private var senderLoadGeneration = 0
@@ -69,8 +72,8 @@ struct MailContextColumn: View {
         // the full height, and the chat no longer starts in a sliver under a
         // long sender history.
         VStack(spacing: 0) {
-            if tabSelection == nil {
-                MailContextTabBar(selection: $inlineTab)
+            if usesInlineTabs || tabSelection == nil {
+                MailContextTabBar(selection: activeTab)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, BrevSpacing.md)
                     .padding(.vertical, BrevSpacing.xs)
@@ -109,7 +112,9 @@ struct MailContextColumn: View {
                     composeActions: composeActions,
                     onOpenMessage: onOpenMessage,
                     onShowAllFromSender: onShowAllFromSender,
-                    contactActions: contactActions
+                    contactActions: contactActions,
+                    onOpenCalendar: onOpenCalendar,
+                    onOpenContacts: onOpenContacts
                 )
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     askEntry
@@ -360,9 +365,11 @@ struct MailContextColumn: View {
 }
 
 /// The two halves of the AI Sidebar (#405).
-enum MailContextColumnTab: String, CaseIterable, Sendable {
+enum MailContextColumnTab: String, CaseIterable, Identifiable, Sendable {
     case sender
     case chat
+
+    var id: Self { self }
 
     var title: String {
         switch self {
@@ -372,32 +379,18 @@ enum MailContextColumnTab: String, CaseIterable, Sendable {
     }
 }
 
-/// The AI Sidebar's two tabs as Brev's soft pills (#306, #405), the same
-/// selection the message list's category tabs use. Weight stays constant so a
-/// label does not widen and push its neighbour when selected.
+/// One control keeps the tab hit areas and selected background aligned.
 struct MailContextTabBar: View {
     @Binding var selection: MailContextColumnTab
 
     var body: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            ForEach(MailContextColumnTab.allCases, id: \.self) { tab in
-                let isSelected = selection == tab
-                Button {
-                    selection = tab
-                } label: {
-                    Text(verbatim: tab.title)
-                        .brevFont(.callout)
-                        .fontWeight(.medium)
-                        .lineLimit(1)
-                        .brevChip(selected: isSelected)
-                        .fixedSize()
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
-            }
-        }
-        .accessibilityElement(children: .contain)
+        BrevSegmentedTabs(
+            label: MailContextColumnVisibility.toolbarLabel,
+            options: MailContextColumnTab.allCases,
+            title: \.title,
+            selection: $selection,
+            style: .inspector
+        )
     }
 }
 
@@ -512,6 +505,8 @@ enum SenderContextPanelStatePolicy {
 /// Applies the macOS AI Sidebar as an in-window trailing column.
 struct MailContextInspectorModifier: ViewModifier {
     @Binding var isPresented: Bool
+    @Binding var selectedTab: MailContextColumnTab
+    let onToggle: () -> Void
     let platform: MailPanePlatform
     /// Called in this modifier's body, so the selection read invalidates the
     /// modifier and not the window content it wraps (#269).
@@ -529,25 +524,21 @@ struct MailContextInspectorModifier: ViewModifier {
     let onShowAllFromSender: (String) -> Void
     var onOpenSettings: (() -> Void)?
     var contactActions: MailSenderContactActions?
-
-    // Scene-scoped so each mail window keeps its own tab. Held here because the
-    // tabs sit in the inspector's toolbar section, outside the column (#405).
-    @SceneStorage("mail.context.tab")
-    private var selectedTab = MailContextColumnTab.sender
+    var onOpenCalendar: (() -> Void)?
+    var onOpenContacts: (() -> Void)?
+    var showsOverlay = false
 
     @ViewBuilder
     private var toggleButton: some View {
-        let title = isPresented
+        let title = isPresented || showsOverlay
             ? String(localized: "Hide AI Sidebar", bundle: .module)
             : String(localized: "AI Sidebar", bundle: .module)
-        return Button {
-            isPresented.toggle()
-        } label: {
+        return Button(action: onToggle) {
             Label(title, systemImage: MailContextColumnVisibility.toolbarSymbolName)
                 .labelStyle(.iconOnly)
         }
         .accessibilityLabel(title)
-        .accessibilityValue(isPresented
+        .accessibilityValue(isPresented || showsOverlay
             ? String(localized: "Shown", bundle: .module)
             : String(localized: "Hidden", bundle: .module))
         .help(title)
@@ -560,82 +551,94 @@ struct MailContextInspectorModifier: ViewModifier {
             }
         }
 
+        let column = MailContextColumn(
+            selectedHeader: selectedHeader(),
+            sourceID: sourceID,
+            backend: backend,
+            aiBackend: aiBackend,
+            actionFolders: actionFolders,
+            focusedFolder: focusedFolder,
+            actionSourceScope: actionSourceScope,
+            executeAction: columnExecuteAction,
+            folderNameByID: folderNameByID,
+            composeActions: composeActions,
+            onOpenMessage: onOpenMessage,
+            onShowAllFromSender: onShowAllFromSender,
+            onOpenSettings: onOpenSettings,
+            contactActions: contactActions,
+            onOpenCalendar: onOpenCalendar,
+            onOpenContacts: onOpenContacts,
+            // The opt-in AppKit toolbar has no SwiftUI items, so the
+            // column draws its own tabs there.
+            tabSelection: $selectedTab,
+            usesInlineTabs: showsOverlay || BrevMailToolbarRuntime.usesNativeToolbar
+        )
+
         if platform == .macOS, let width = MailPaneColumnWidthPolicy.mailContext(platform: platform) {
             content
                 .inspector(isPresented: $isPresented) {
-                    MailContextColumn(
-                        selectedHeader: selectedHeader(),
-                        sourceID: sourceID,
-                        backend: backend,
-                        aiBackend: aiBackend,
-                        actionFolders: actionFolders,
-                        focusedFolder: focusedFolder,
-                        actionSourceScope: actionSourceScope,
-                        executeAction: columnExecuteAction,
-                        folderNameByID: folderNameByID,
-                        composeActions: composeActions,
-                        onOpenMessage: onOpenMessage,
-                        onShowAllFromSender: onShowAllFromSender,
-                        onOpenSettings: onOpenSettings,
-                        contactActions: contactActions,
-                        // The opt-in AppKit toolbar has no SwiftUI items, so the
-                        // column draws its own tabs there.
-                        tabSelection: BrevMailToolbarRuntime.usesNativeToolbar ? nil : $selectedTab
-                    )
-                    .inspectorColumnWidth(
-                        min: width.minimum,
-                        ideal: width.ideal,
-                        max: width.maximum
-                    )
-                    .brevMailFallbackToolbar {
-                        // The tabs own the inspector's toolbar row, the way the
-                        // list's title owns its column's (#405). Under the
-                        // toolbar they floated in an empty band. Only while the
-                        // column is open: SwiftUI keeps an inspector's toolbar
-                        // items when it closes (that is how the toggle stays),
-                        // and the tabs then crowded the reader's toolbar into
-                        // its overflow menu.
-                        #if compiler(>=6.2)
-                        if #available(macOS 26.0, *) {
+                    column
+                        .inspectorColumnWidth(
+                            min: width.minimum,
+                            ideal: width.ideal,
+                            max: width.maximum
+                        )
+                        .brevMailFallbackToolbar {
+                            // The tabs own the inspector's toolbar row, the way the
+                            // list's title owns its column's (#405). Under the
+                            // toolbar they floated in an empty band. Only while the
+                            // column is open: SwiftUI keeps an inspector's toolbar
+                            // items when it closes (that is how the toggle stays),
+                            // and the tabs then crowded the reader's toolbar into
+                            // its overflow menu.
+                            #if compiler(>=6.2)
+                            if #available(macOS 26.0, *) {
+                                if isPresented {
+                                    ToolbarItem(placement: .primaryAction) {
+                                        // Lines the first pill up with the column's
+                                        // content edge below the toolbar.
+                                        MailContextTabBar(selection: $selectedTab)
+                                            .padding(.leading, BrevSpacing.xs)
+                                    }
+                                    .sharedBackgroundVisibility(.hidden)
+                                }
+                                ToolbarSpacer(.flexible, placement: .primaryAction)
+                            } else if isPresented {
+                                ToolbarItem(placement: .primaryAction) {
+                                    MailContextTabBar(selection: $selectedTab)
+                                }
+                            }
+                            #else
                             if isPresented {
                                 ToolbarItem(placement: .primaryAction) {
-                                    // Lines the first pill up with the column's
-                                    // content edge below the toolbar.
                                     MailContextTabBar(selection: $selectedTab)
-                                        .padding(.leading, BrevSpacing.xs)
+                                }
+                            }
+                            #endif
+                            // Flat like the reader actions beside it (#405).
+                            #if compiler(>=6.2)
+                            if #available(macOS 26.0, *) {
+                                ToolbarItem(placement: .primaryAction) {
+                                    toggleButton
                                 }
                                 .sharedBackgroundVisibility(.hidden)
+                            } else {
+                                ToolbarItem(placement: .primaryAction) {
+                                    toggleButton
+                                }
                             }
-                            ToolbarSpacer(.flexible, placement: .primaryAction)
-                        } else if isPresented {
-                            ToolbarItem(placement: .primaryAction) {
-                                MailContextTabBar(selection: $selectedTab)
-                            }
-                        }
-                        #else
-                        if isPresented {
-                            ToolbarItem(placement: .primaryAction) {
-                                MailContextTabBar(selection: $selectedTab)
-                            }
-                        }
-                        #endif
-                        // Flat like the reader actions beside it (#405).
-                        #if compiler(>=6.2)
-                        if #available(macOS 26.0, *) {
+                            #else
                             ToolbarItem(placement: .primaryAction) {
                                 toggleButton
                             }
-                            .sharedBackgroundVisibility(.hidden)
-                        } else {
-                            ToolbarItem(placement: .primaryAction) {
-                                toggleButton
-                            }
+                            #endif
                         }
-                        #else
-                        ToolbarItem(placement: .primaryAction) {
-                            toggleButton
-                        }
-                        #endif
+                }
+                .overlay(alignment: .trailing) {
+                    if showsOverlay {
+                        column
+                            .frame(width: width.ideal)
+                            .background(BrevWindowSurfaceBackground(role: .sidebar))
                     }
                 }
         } else {

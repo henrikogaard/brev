@@ -131,6 +131,9 @@ struct ListUnsubscribeTests {
         #expect(isBulk == true)
         let uncached = await service?.cachedListUnsubscribe(for: "INBOX:999", sourceID: sourceID)
         #expect(uncached == nil)
+        let batch = await service?.cachedListUnsubscribe(for: ["INBOX:42", "INBOX:999"], sourceID: sourceID)
+        #expect(batch?.count == 1)
+        #expect(batch?["INBOX:42"] == cached)
     }
 
     @Test("IMAP structuredBody preserves bulk precedence in parsed body cache without raw source")

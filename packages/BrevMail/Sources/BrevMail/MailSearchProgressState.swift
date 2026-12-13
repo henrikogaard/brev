@@ -15,6 +15,11 @@ import Foundation
 
 /// Keeps query ownership, source identity and partial coverage together.
 struct MailSearchProgressState {
+    struct Changes {
+        let replacesResults: Bool
+        let added: [MessageHeader]
+    }
+
     private struct Source {
         var headers: [MessageHeader] = []
         var seen = Set<MessageHeader.ID>()
@@ -24,8 +29,9 @@ struct MailSearchProgressState {
         var complete = false
         var failed = false
 
-        mutating func apply(_ update: MailSearchUpdate) {
-            if update.replacesResults || coverage != update.coverage {
+        mutating func apply(_ update: MailSearchUpdate) -> Changes {
+            let replaces = update.replacesResults || coverage != update.coverage
+            if replaces {
                 headers = []
                 seen = []
                 attachmentMatchNames = [:]
@@ -34,7 +40,8 @@ struct MailSearchProgressState {
             coverage = update.coverage
             complete = update.isComplete
             let added = update.headers.filter { seen.insert($0.id).inserted }.sorted(by: Self.precedes)
-            guard !added.isEmpty else { return }
+            let changes = Changes(replacesResults: replaces, added: added)
+            guard !added.isEmpty else { return changes }
             // Merge already-sorted results instead of sorting the entire mailbox per page.
             var merged: [MessageHeader] = []
             merged.reserveCapacity(headers.count + added.count)
@@ -51,6 +58,7 @@ struct MailSearchProgressState {
             merged.append(contentsOf: headers.dropFirst(old))
             merged.append(contentsOf: added.dropFirst(new))
             headers = merged
+            return changes
         }
 
         static func precedes(_ lhs: MessageHeader, _ rhs: MessageHeader) -> Bool {
@@ -77,10 +85,12 @@ struct MailSearchProgressState {
 
     @discardableResult
     mutating func apply(_ update: MailSearchUpdate, source: MailSourceID, request id: UUID) -> Bool {
-        guard request == id, var state = sources[source], !state.failed, !state.complete else { return false }
-        state.apply(update)
-        sources[source] = state
-        return true
+        applyChanges(update, source: source, request: id) != nil
+    }
+
+    mutating func applyChanges(_ update: MailSearchUpdate, source: MailSourceID, request id: UUID) -> Changes? {
+        guard request == id, sources[source]?.failed == false, sources[source]?.complete == false else { return nil }
+        return sources[source]?.apply(update)
     }
 
     mutating func fail(source: MailSourceID, request id: UUID) {
@@ -174,10 +184,15 @@ enum MailSearchExecution {
 extension MailNavigationState {
     /// Keeps the open reader stable until the search has definitive final coverage.
     func installPartialSearchHeaders(_ headers: [MessageHeader]) {
-        let selected = selectedMessageID.flatMap { id in currentFolderHeaders.first { $0.id == id } }
-        let retained = selected.map { selected in currentFolderHeaders.filter { $0.threadID == selected.threadID } } ?? []
-        currentFolderHeaders = headers
-        let included = Set(headers.map(\.id))
-        currentFolderHeaders.append(contentsOf: retained.filter { !included.contains($0.id) })
+        guard !currentFolderHeaders.sharesRetainedBuffer(with: headers) else { return }
+        var merged = headers
+        if let selectedHeader {
+            let included = Set(headers.map(\.id))
+            merged.append(contentsOf: currentFolderHeaders.lazy.filter {
+                $0.threadID == selectedHeader.threadID && !included.contains($0.id)
+            })
+        }
+        // Publish once so observers never see the retained thread disappear between pages.
+        currentFolderHeaders = merged
     }
 }

@@ -116,6 +116,14 @@ struct MessageContextMenuPresentation: Equatable, Sendable {
 }
 
 public enum MessageCommandPresentation {
+    static func archiveTitle(count: Int) -> String {
+        String(
+            localized: "Archive %lld messages",
+            defaultValue: count == 1 ? "Archive \(count) message" : "Archive \(count) messages",
+            bundle: .module
+        )
+    }
+
     enum DirectAction: Hashable {
         case toggleRead
         case toggleFlag

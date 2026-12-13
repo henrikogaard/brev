@@ -32,6 +32,34 @@ struct PushWakeCoordinatorTests {
     private static let workOpaqueToken = "acct-opaque-work-1"
     private static let personalOpaqueToken = "acct-opaque-personal-2"
 
+    @Test("bounded silent wakes detect off-page flags and dismiss just the delivered alert")
+    func boundedWakeFlags() async {
+        let headers = (1 ... 100).map { index in
+            MessageHeader(id: "m-\(index)", threadID: "t", folderID: "INBOX", from: Correspondent(email: "s@example.org"),
+                          subject: "Fixture", snippet: "", date: Date(timeIntervalSince1970: Double(index)), isRead: false)
+        }
+        let backend = BoundedHeaderTrackingBackend(account: Self.workAccount, headersByFolderID: ["INBOX": headers])
+        var dismissed: [String] = []
+        let coordinator = PushWakeCoordinator(settingsProvider: {
+            PushRelaySettings(isEnabled: true, mode: .userHostedRelay, endpointURLString: "https://relay.example.org",
+                              enabledAccountIDs: [Self.workAccount.id],
+                              opaqueAccountTokens: [Self.workAccount.id: Self.workOpaqueToken])
+        }, backendsProvider: { [backend] }, refreshBackends: { _ in backend.markRead("m-2", in: "INBOX"); return nil },
+        deliverNotification: { _ in Issue.record("A flag change posted a new alert") },
+        dismissNotifications: { _, ids in dismissed.append(contentsOf: ids) },
+        deliveredRoutes: { dismissed.isEmpty ? [NotificationMailRoute(
+            accountID: Self.workAccount.id,
+            folderID: "INBOX",
+            messageID: "m-2"
+        )] : [] })
+        let wake = PushWakePayload(accountID: Self.workOpaqueToken, stateToken: nil, eventKind: .newMail)
+        #expect(await coordinator.handleWake(wake) == .synced(accountID: Self.workAccount.id))
+        #expect(await coordinator.handleWake(wake) == .syncedNoNewData(accountID: Self.workAccount.id))
+        #expect(dismissed == ["m-2"])
+        #expect(backend.unboundedCallCount == 0)
+        #expect(backend.boundedRequests.map(\.limit) == [1, Int.max, 1, Int.max])
+    }
+
     @Test("ignores wakes with zero sync or notification calls when closed-app push is disabled")
     func ignoresWakesWhenDisabled() async {
         let recorder = SyncedAccountRecorder()

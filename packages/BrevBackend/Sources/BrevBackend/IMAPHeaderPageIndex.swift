@@ -83,6 +83,8 @@ public extension IMAPHeaderPageIndex {
 
 /// Explicit local query shapes used by cache maintenance and reconciliation.
 public enum IMAPHeaderSelection: Sendable {
+    case highestUID
+    case newerUIDs(than: UInt32)
     case window(String)
     case olderThan(Date)
     case invalidDates

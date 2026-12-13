@@ -441,6 +441,24 @@ struct ComposeDraftBuilderTests {
         #expect(draft.htmlBody.contains("Henrik &lt;henrik@example.org&gt;"))
     }
 
+    @Test("save eligibility skips expensive editor and image scans when a recipient or quote already qualifies")
+    func lazySaveEligibility() {
+        var scans = 0
+        func text() -> String { scans += 1; return "" }
+        func images() -> Bool { scans += 1; return true }
+        let addressed = ComposeDraftBuilder.canSave(to: ["ada@example.org"], cc: [], bcc: [], subject: "",
+                                                    bodyText: text(), hasAttachments: false, hasInlineImages: images())
+        let quoted = ComposeDraftBuilder.canSave(to: [], cc: [], bcc: [], subject: "",
+                                                 bodyText: text(), hasAttachments: false, hasPreservedQuotedHTML: true,
+                                                 hasInlineImages: images())
+        #expect(addressed && quoted)
+        #expect(scans == 0)
+        let inlineOnly = ComposeDraftBuilder.canSave(to: [], cc: [], bcc: [], subject: "",
+                                                     bodyText: text(), hasAttachments: false, hasInlineImages: images())
+        #expect(inlineOnly)
+        #expect(scans == 2)
+    }
+
     @Test("autosave schedules only for changed non-empty drafts")
     func autosaveSchedulesOnlyForChangedNonEmptyDrafts() {
         #expect(!ComposeAutoSavePolicy.shouldScheduleAutoSave(

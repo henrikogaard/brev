@@ -31,11 +31,16 @@ enum ScheduleSendDateResolver {
 
         var id: String { rawValue }
 
-        var title: String {
+        func title(now: Date, calendar: Calendar) -> String {
             switch self {
             case .sendNow: String(localized: "Send now", bundle: .module)
             case .inOneHour: String(localized: "In 1 hour", bundle: .module)
-            case .tonightEight: String(localized: "Tonight 8:00 PM", bundle: .module)
+            case .tonightEight:
+                if calendar.isDate(eveningAnchor(now: now, calendar: calendar), inSameDayAs: now) {
+                    String(localized: "Tonight 8:00 PM", bundle: .module)
+                } else {
+                    String(localized: "Tomorrow 8:00 PM", bundle: .module)
+                }
             case .tomorrowNine: String(localized: "Tomorrow 9:00 AM", bundle: .module)
             case .nextMonday: String(localized: "Next Monday 9:00 AM", bundle: .module)
             case .custom: String(localized: "Custom…", bundle: .module)
@@ -57,6 +62,15 @@ enum ScheduleSendDateResolver {
         /// `true` for non-custom options, `false` for the date-picker
         /// case. Used by the sheet to decide when to reveal the picker.
         var isQuickPick: Bool { self != .custom }
+    }
+
+    /// Keep the first name for each time. Send Now and Custom have no fixed date.
+    static func options(now: Date, calendar: Calendar) -> [Option] {
+        var times = Set<Date>()
+        return Option.allCases.filter { option in
+            guard let time = date(for: option, now: now, calendar: calendar) else { return true }
+            return times.insert(time).inserted
+        }
     }
 
     /// Resolves a quick-pick option to a concrete `Date` in the

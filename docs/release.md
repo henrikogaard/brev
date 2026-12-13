@@ -68,8 +68,8 @@ call; pass `--ring stable|nightly`, `--version`, and `--build-number`.
 ### One-time setup for automated releases
 
 For Microsoft sign-in, store the public Entra application ID in the repository
-secret `BREV_MICROSOFT_OAUTH_CLIENT_ID` on `henrikogaard/brev`. The stable workflow
-exposes it to project generation and archiving. `release-archive.sh` forwards it
+secret `BREV_MICROSOFT_OAUTH_CLIENT_ID` on `henrikogaard/brev`. Both stable
+and nightly workflows pass it to the archive step. `release-archive.sh` forwards it
 as an Xcode build setting so an earlier generated project cannot retain a stale
 ID. No Microsoft client secret is needed.
 
@@ -82,7 +82,7 @@ setting despite the exported environment value; do not rely on generation alone.
 Local test builds read it from the ignored `.env.local` and forward the build
 setting through `script/build_and_run.sh`; see `.env.example` for the Entra registration
 settings. Verify `BREVMicrosoftOAuthClientID` in the built app's Info.plist and
-the Microsoft/Outlook option in Add Account. A missing ID hides that option;
+the enabled Sign in with Microsoft 365 button in Add Account. A missing ID disables sign-in;
 an organization requiring admin consent may show an approval screen at sign-in.
 
 Developer portal (once):

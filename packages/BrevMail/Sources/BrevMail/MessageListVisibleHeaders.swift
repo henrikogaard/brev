@@ -33,8 +33,8 @@ extension Array {
 /// Reuses the folder-list projection across selection and other unrelated
 /// SwiftUI invalidations. The key includes every input that changes filtering,
 /// sorting, thread grouping, or date-section visibility. The header array is
-/// matched by buffer identity — comparing it element-by-element cost O(n) on
-/// every body evaluation even when nothing changed.
+/// matched by buffer identity on the hot path. Only a new buffer with a stable
+/// key and count needs comparison for a possible preview-only update.
 final class MessageListPresentationSnapshotCache {
     struct Key: Equatable {
         let groupByThread: Bool
@@ -53,7 +53,7 @@ final class MessageListPresentationSnapshotCache {
         let inboxCategoryOverrideRevision: Int
         let mailboxSortOrder: MailboxSortOrder
         let groupByDate: Bool
-        let collapsedDateSectionIDs: Set<MessageListDateSection.ID>
+        var collapsedDateSectionIDs: Set<MessageListDateSection.ID>
         let temporalInvalidationKey: MailboxListTemporalInvalidationKey
         let calendarDay: Date
         let calendarIdentifier: Calendar.Identifier
@@ -73,15 +73,51 @@ final class MessageListPresentationSnapshotCache {
         headers: [MessageHeader],
         build: () -> MessageListPresentationSnapshot
     ) -> MessageListPresentationSnapshot {
-        if self.key == key, let storedHeaders = self.headers,
-           headers.sharesRetainedBuffer(with: storedHeaders), let value {
-            return value
+        if self.key == key, let stored = self.headers, let snapshot = value {
+            if headers.sharesRetainedBuffer(with: stored) { return snapshot }
+            if let patched = patchPreviews(key, from: stored, to: headers, snapshot: snapshot) {
+                self.headers = headers
+                value = patched
+                return patched
+            }
+        }
+        // Disclosure changes visibility, never membership, ordering or thread buckets.
+        if var previous = self.key, let stored = self.headers, headers.sharesRetainedBuffer(with: stored),
+           var snapshot = value, previous.collapsedDateSectionIDs != key.collapsedDateSectionIDs {
+            previous.collapsedDateSectionIDs = key.collapsedDateSectionIDs
+            if previous == key {
+                snapshot.applyDisclosure(key.collapsedDateSectionIDs, source: headers,
+                                         threaded: key.groupByThread && key.supportsThreadGrouping)
+                self.key = key
+                value = snapshot
+                return snapshot
+            }
         }
         let value = build()
         self.key = key
         self.headers = headers
         self.value = value
         return value
+    }
+
+    /// Preview text can affect classification. A scoped inbox, a reordered page or
+    /// any other field change must run the complete projection.
+    private func patchPreviews(
+        _ key: Key, from old: [MessageHeader], to new: [MessageHeader], snapshot: MessageListPresentationSnapshot
+    ) -> MessageListPresentationSnapshot? {
+        guard old.count == new.count, key.activeInboxCategory == .all,
+              !key.showsPeopleUpdatesBar || key.activePeopleUpdatesTab == .all else { return nil }
+        var changes: [MessageHeader.ID: MessageHeader] = [:]
+        for index in new.indices where old[index] != new[index] {
+            var previous = old[index]
+            previous.snippet = new[index].snippet
+            guard previous == new[index] else { return nil }
+            changes[previous.id] = previous
+        }
+        guard !changes.isEmpty else { return snapshot }
+        // A patch is keyed by message ID. Duplicate IDs need the normal first-wins rebuild.
+        guard new.lazy.filter({ changes[$0.id] != nil }).count == changes.count else { return nil }
+        return snapshot.updatingMetadataInPlace(updatedByID: changes, unreadDelta: 0)
     }
 
     /// Patches read/flag metadata in place without re-sorting, re-grouping
@@ -140,7 +176,7 @@ struct MessageListPresentationSnapshot {
     let ungroupedDateOverrides: [MessageHeader.ID: Date]
     /// Ungrouped filtered reader/navigation context, derived once with the list projection.
     let navigationHeaders: [MessageHeader]
-    let dateSections: [MessageListVisibleDateSection]
+    private(set) var dateSections: [MessageListVisibleDateSection]
     /// Unread/pinned tallies over the *source* header list, not the visible
     /// projection. The folder-stats footer reads them every body evaluation;
     /// deriving them here keeps that O(n) pass inside the cached build.
@@ -152,7 +188,7 @@ struct MessageListPresentationSnapshot {
     let headersByThreadID: [String: [MessageHeader]]
 
     private let visibleIndexesByHeaderID: [MessageHeader.ID: Int]
-    private let selectionProjection: MessageListSelectionProjection<MessageHeader.ID>
+    private var selectionProjection: MessageListSelectionProjection<MessageHeader.ID>
     private let sourceID: MailSourceID?
 
     init(
@@ -207,6 +243,17 @@ struct MessageListPresentationSnapshot {
         )
     }
 
+    fileprivate mutating func applyDisclosure(_ collapsed: Set<String>, source: [MessageHeader], threaded: Bool) {
+        guard !dateSections.isEmpty else { return }
+        for index in dateSections.indices {
+            dateSections[index].isCollapsed = collapsed.contains(dateSections[index].id)
+        }
+        selectionProjection = MessageListSelectionProjection(
+            sourceRows: source, visibleRows: dateSections.flatMap(\.visibleHeaders),
+            id: { $0.id }, threadKey: { threaded ? $0.threadID : nil }
+        )
+    }
+
     func selectedRowID(
         selectedMessageID: MessageHeader.ID?, selectedSourceID: MailSourceID?,
         expandedThreadIDs: Set<String>
@@ -248,14 +295,13 @@ struct MessageListPresentationSnapshot {
         let patchedFiltered = patch(filteredUngroupedHeaders)
         let patchedNavigation = patch(navigationHeaders)
         let patchedSections = dateSections.map { section -> MessageListVisibleDateSection in
-            guard section.visibleHeaders.contains(where: { updatedByID[$0.id] != nil }) else {
+            guard section.headers.contains(where: { updatedByID[$0.id] != nil }) else {
                 return section
             }
             return MessageListVisibleDateSection(
                 title: section.title,
-                totalCount: section.totalCount,
                 isCollapsed: section.isCollapsed,
-                visibleHeaders: patch(section.visibleHeaders)
+                headers: patch(section.headers)
             )
         }
         var patchedThreads = headersByThreadID

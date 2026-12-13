@@ -12,9 +12,7 @@
 
 import Foundation
 
-public protocol IMAPMessageSourceCache: Sendable {
-    /// Lists cached message IDs in one account/folder without loading MIME payloads.
-    func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) async -> Set<MessageHeader.ID>
+public protocol IMAPMessageSourceCache: IMAPCachedMessageIDProviding {
     func source(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async -> IMAPMessageSource?
     func setSource(_ source: IMAPMessageSource, accountID: BrevAccount.ID, messageID: MessageHeader.ID) async
     func removeSource(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async
@@ -56,6 +54,12 @@ public actor InMemoryIMAPMessageSourceCache: IMAPMessageSourceCache {
 
     public init(sourcesByMessageByAccount: [BrevAccount.ID: [MessageHeader.ID: IMAPMessageSource]] = [:]) {
         self.sourcesByMessageByAccount = sourcesByMessageByAccount
+    }
+
+    /// Finds candidates in the account dictionary without traversing other folders.
+    public func cachedMessageIDs(accountID: BrevAccount.ID, matching candidates: Set<MessageHeader.ID>) -> Set<MessageHeader.ID> {
+        guard let entries = sourcesByMessageByAccount[accountID] else { return [] }
+        return candidates.filter { entries[$0] != nil }
     }
 
     /// Lists keys in the requested folder without reading source payloads.
@@ -141,6 +145,16 @@ public actor FileIMAPMessageSourceCache: IMAPMessageSourceCache {
 
     /// Reads scoped cache filenames only; payload decoding remains on demand.
     public func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) -> Set<MessageHeader.ID> {
+        listedMessageIDs(accountID: accountID) { Self.messageID($0, belongsToFolder: folderID) }
+    }
+
+    /// Scans the flat account directory once for the whole subscription lookup.
+    public func cachedMessageIDs(accountID: BrevAccount.ID, matching candidates: Set<MessageHeader.ID>) -> Set<MessageHeader.ID> {
+        guard !candidates.isEmpty else { return [] }
+        return listedMessageIDs(accountID: accountID, including: candidates.contains)
+    }
+
+    private func listedMessageIDs(accountID: BrevAccount.ID, including: (MessageHeader.ID) -> Bool) -> Set<MessageHeader.ID> {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: accountDirectory(accountID: accountID), includingPropertiesForKeys: [.isRegularFileKey]
         )) ?? []
@@ -148,7 +162,7 @@ public actor FileIMAPMessageSourceCache: IMAPMessageSourceCache {
             guard url.pathExtension == "json",
                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                   let id = Self.messageID(fromFileKey: url.deletingPathExtension().lastPathComponent),
-                  Self.messageID(id, belongsToFolder: folderID) else { return nil }
+                  including(id) else { return nil }
             return id
         })
     }

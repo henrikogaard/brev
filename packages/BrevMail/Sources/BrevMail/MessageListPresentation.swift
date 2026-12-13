@@ -391,10 +391,32 @@ enum MessageListPresentation {
         )
     }
 
+    /// Reachability and cache coverage take precedence over a misleading empty mailbox.
+    static func unavailableStatus(isOnline: Bool, incomplete: Bool, paused: Bool) -> MessageListStatus? {
+        guard isOnline else {
+            return MessageListStatus(
+                title: String(localized: "You’re offline", bundle: .module),
+                icon: "wifi.slash",
+                subtitle: String(localized: "No messages are available here offline. Reconnect to refresh.", bundle: .module),
+                actionTitle: nil
+            )
+        }
+        guard incomplete else { return nil }
+        return MessageListStatus(
+            title: String(localized: "No cached messages", bundle: .module),
+            icon: paused ? "clock" : "arrow.triangle.2.circlepath",
+            subtitle: paused
+                ? String(localized: "This folder will refresh when syncing resumes.", bundle: .module)
+                : String(localized: "Refresh to check for mail that hasn’t downloaded yet.", bundle: .module),
+            actionTitle: paused ? nil : String(localized: "Retry", bundle: .module)
+        )
+    }
+
     static func emptyStatus(
         searchText: String,
         filtersActive: Bool = false,
         smartView: MailboxSmartView? = nil,
+        folderRole: FolderRole? = nil,
         isSavedSearch: Bool = false
     ) -> MessageListStatus {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -412,6 +434,14 @@ enum MessageListPresentation {
                 icon: "line.3.horizontal.decrease.circle",
                 subtitle: String(localized: "No messages match the current filters.", bundle: .module),
                 actionTitle: String(localized: "Clear Filters", bundle: .module)
+            )
+        }
+        if folderRole == .starred || smartView?.id == MailboxSmartView.flagged.id {
+            return MessageListStatus(
+                title: String(localized: "No flagged messages", bundle: .module),
+                icon: "flag",
+                subtitle: String(localized: "Flag a message to find it here.", bundle: .module),
+                actionTitle: nil
             )
         }
         if let smartView {
@@ -441,14 +471,14 @@ enum MessageListPresentation {
         switch smartView.id {
         case MailboxSmartView.today.id:
             subtitle = String(localized: "Messages received today will appear here.", bundle: .module)
-        case MailboxSmartView.flagged.id:
-            subtitle = String(localized: "Flagged messages will appear here.", bundle: .module)
         case MailboxSmartView.snoozed.id:
-            subtitle = String(localized: "Snoozed messages will appear here.", bundle: .module)
+            subtitle = String(localized: "Snooze a message to keep it here until the time you choose.", bundle: .module)
         case MailboxSmartView.done.id:
-            subtitle = String(localized: "Messages marked done will appear here.", bundle: .module)
+            subtitle = String(localized: "Mark a message as done to find it here.", bundle: .module)
         case MailboxSmartView.vip.id:
-            subtitle = String(localized: "Messages from your VIP senders will appear here.", bundle: .module)
+            subtitle = String(localized: "Add a sender to VIP to see their messages here.", bundle: .module)
+        case MailboxSmartView.waiting.id:
+            subtitle = String(localized: "Set a no-reply reminder when you send a message to track it here.", bundle: .module)
         default:
             subtitle = String(localized: "Messages you receive will appear here.", bundle: .module)
         }

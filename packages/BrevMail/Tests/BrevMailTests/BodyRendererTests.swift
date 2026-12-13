@@ -18,6 +18,18 @@ import Testing
 
 @Suite("BodyRenderer")
 struct BodyRendererTests {
+    @Test("privacy controls follow the rendered document after inline HTML replacement")
+    func updatesAnalysisWithDocument() async {
+        let renderer = BodyRenderer()
+        let html = #"<img src="https://mailtrack.io/open.gif" width="1" height="1">"#
+        let original = await renderer.render(MessageBody(messageID: "privacy", html: html))
+        #expect(original.htmlAnalysis.assets.hosts == ["mailtrack.io"])
+        #expect(original.htmlAnalysis.trackerCount == 1)
+        let replaced = await renderer.replacingHTML(in: original, with: "<p>Local</p>")
+        #expect(replaced.htmlAnalysis.assets == .empty)
+        #expect(replaced.htmlAnalysis.trackerCount == 0)
+    }
+
     @Test("conversation card receives authentication from the original message")
     func preservesAuthenticationHeader() async {
         let original = "mx.example; dmarc=fail header.from=example.org"

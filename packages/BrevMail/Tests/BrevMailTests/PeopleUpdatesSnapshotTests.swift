@@ -369,6 +369,7 @@ struct PeopleUpdatesSnapshotTests {
                 count: 1,
                 isCollapsed: false,
                 isCollapsible: true,
+                onToggleAll: {},
                 onToggle: {}
             )
             MessageListRow(

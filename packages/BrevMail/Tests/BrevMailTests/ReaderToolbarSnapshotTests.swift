@@ -13,15 +13,17 @@
 #if os(macOS)
 import AppKit
 import BrevBackend
+import BrevDesign
 @testable import BrevMail
 import BrevSettings
+import BrevThemes
 import SnapshotTesting
 import SwiftUI
 import Testing
 
 /// The macOS mail window toolbar (#306 slice 3, #405), rendered in a real window:
 /// the list column hosts the mailbox title plus the Search and Filter buttons;
-/// the reader column hosts Compose, Reply / Reply All / Forward, Archive /
+/// the reader column hosts Compose, a primary Reply button with alternate replies, Archive /
 /// Delete / Move / Snooze / More, and the AI Sidebar toggle.
 /// A narrow window folds overflow actions into AppKit's overflow control.
 @Suite("Reader toolbar snapshots", .serialized)
@@ -29,9 +31,10 @@ import Testing
 struct ReaderToolbarSnapshotTests {
     @Test("reader toolbar capsules at wide and narrow window widths", arguments: [
         ("wide", CGFloat(1600)), ("narrow", CGFloat(1000)),
+        ("wide-dark", CGFloat(1600)), ("narrow-dark", CGFloat(1000)),
     ])
     func toolbar(_ name: String, width: CGFloat) async throws {
-        let image = try await Self.renderToolbar(windowWidth: width)
+        let image = try await Self.renderToolbar(windowWidth: width, dark: name.hasSuffix("-dark"))
         // A real window's titlebar picks up a faint tint from the desktop
         // behind it, so allow small colour shifts; moved or missing buttons
         // still fail.
@@ -39,36 +42,103 @@ struct ReaderToolbarSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
-    /// Hosts the real root view with a mock message open, then crops the
-    /// window's titlebar, where SwiftUI bridges the toolbar.
-    private static func renderToolbar(windowWidth: CGFloat) async throws -> NSImage {
-        let defaults = try #require(UserDefaults(suiteName: "ReaderToolbarSnapshotTests-\(UUID().uuidString)"))
-        var route: NotificationMailRoute?
-        let routeBinding = Binding(get: { route }, set: { route = $0 })
-        let host = NSHostingController(rootView: BrevMailRootView(
-            backend: MockBackend(),
-            settingsStore: SettingsPersistenceStore(defaults: defaults),
-            pendingNotificationRoute: routeBinding
-        ))
+    @Test("resizing keeps the account cards and restores the preferred inspector", arguments: [true, false])
+    func adaptiveInspector(_ compact: Bool) async throws {
+        let suite = "MailInspectorResize-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "mail.aiSidebar.presented")
+        defaults.set(MailboxTextSize.large.rawValue, forKey: MailboxViewPreferenceKey.textSize)
+        defaults.set((compact ? MailboxListDensity.compact : .comfortable).rawValue, forKey: MailboxViewPreferenceKey.listDensity)
+        defaults.set((compact ? WindowTranslucencyMode.solid : .glass).rawValue, forKey: WindowAppearancePreferenceKey.mode)
+        let navigation = MailNavigationState()
+        let root = BrevMailRootView(
+            testingBackend: MockBackend(), navigation: navigation, settingsStore: SettingsPersistenceStore(defaults: defaults)
+        )
+        .defaultAppStorage(defaults)
+        .brevTheme(compact ? .brevMonoDark : .brevPaper)
+        .environment(\.locale, .init(identifier: "nb_NO"))
+        let host = NSHostingController(rootView: root)
         host.sceneBridgingOptions = [.toolbars]
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
-        window.appearance = NSAppearance(named: .aqua)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1280, height: 720))
+        window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
+        window.orderBack(nil)
+        defer { window.close() }
+        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let headers = navigation.currentFolderHeaders
+        let header = try #require(headers.first { $0.id == "m18" })
+        navigation.selectMessage(header, from: headers)
+        // Cross the threshold during the drag before proposing a size below
+        // the four-column minimum that AppKit currently imposes on the window.
+        for width: CGFloat in [1280, 1080, 1000, 1024, 1100] {
+            window.setContentSize(NSSize(width: width, height: 720))
+            let title = width < 1100
+                ? MailContextColumnVisibility.toolbarLabel
+                : String(localized: "Hide AI Sidebar", bundle: .module)
+            for _ in 0 ..< 100 where window.toolbar?.items.contains(where: { $0.label == title }) != true {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            await Self.settle(seconds: 0.4)
+            window.layoutIfNeeded()
+            #expect(window.toolbar?.items.contains { $0.label == title } == true)
+            #expect(window.contentView?.bounds.width == width)
+            #expect(navigation.selectedHeader?.id == header.id)
+            #expect(defaults.bool(forKey: "mail.aiSidebar.presented"))
+            for label in ["(private)", "(work)"] {
+                let card = try await MailHostedControl.element(in: window, containing: label, role: .button)
+                #expect(card.frame.minX >= window.frame.minX)
+                #expect(card.frame.maxX <= window.frame.maxX)
+            }
+        }
+    }
+
+    /// Hosts the real root view with a mock message open, then crops the
+    /// window's titlebar, where SwiftUI bridges the toolbar.
+    private static func renderToolbar(windowWidth: CGFloat, dark: Bool) async throws -> NSImage {
+        let suiteName = "ReaderToolbarSnapshotTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        // Request the inspector at both widths. Narrow windows must still
+        // render the three-column toolbar, wide windows the sender tabs.
+        defaults.set(true, forKey: "mail.aiSidebar.presented")
+        let navigation = MailNavigationState()
+        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let root = BrevMailRootView(
+            testingBackend: MockBackend(),
+            navigation: navigation,
+            settingsStore: SettingsPersistenceStore(defaults: defaults)
+        )
+        .brevTheme(theme)
+        .defaultAppStorage(defaults)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = NSHostingController(rootView: root)
+        host.sceneBridgingOptions = [.toolbars]
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setContentSize(NSSize(width: windowWidth, height: 720))
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
-        window.orderFrontRegardless()
+        window.orderBack(nil)
         defer { window.orderOut(nil) }
 
-        await settle(seconds: 3)
-        route = NotificationMailRoute(accountID: BrevAccount.preview.id, folderID: "inbox", messageID: "m1")
-        host.rootView = BrevMailRootView(
-            backend: MockBackend(),
-            settingsStore: SettingsPersistenceStore(defaults: defaults),
-            pendingNotificationRoute: routeBinding
-        )
-        await settle(seconds: 3)
+        // Select from the mounted list. Replacing the root while the mailbox
+        // was loading could capture the empty reader instead of its actions.
+        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let headers = navigation.currentFolderHeaders
+        let header = try #require(headers.first)
+        navigation.selectMessage(header, from: headers)
+        await settle(seconds: 1)
+        try #require(navigation.selectedHeader?.id == header.id)
 
         let frameView = try #require(window.contentView?.superview)
+        #expect(frameView.bounds.width == windowWidth)
         let toolbarHeight: CGFloat = 52
         let rect = NSRect(x: 0, y: frameView.bounds.height - toolbarHeight,
                           width: frameView.bounds.width, height: toolbarHeight)

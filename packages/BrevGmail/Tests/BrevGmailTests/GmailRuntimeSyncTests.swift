@@ -17,6 +17,37 @@ import Testing
 
 @Suite("Gmail runtime sync")
 struct GmailRuntimeSyncTests {
+    @Test("an empty Gmail history pass never reads all cached messages")
+    func emptyHistoryReadCost() async throws {
+        let store = ObservedRuntimeStore()
+        let client = RuntimeClient(emptyHistory: true)
+        let backend = Self.backend(client: client, store: store)
+        try await backend.connect()
+        let scans = await store.fullScans
+        try await backend.refreshMailbox(for: MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id))
+        #expect(await store.fullScans == scans)
+        await backend.disconnect()
+    }
+
+    @Test("a late store read after disconnect cannot publish the completed sync")
+    func disconnectWhilePublishing() async throws {
+        let store = ObservedRuntimeStore()
+        let backend = Self.backend(client: RuntimeClient(), store: store)
+        try await backend.connect()
+        let paused = await store.pauseAfterNextCommit()
+        let refresh = Task { try await backend.refreshMailbox(for: MailSourceID(
+            accountID: Self.account.id,
+            mailboxID: Self.account.id
+        )) }
+        for await _ in paused {
+            break
+        }
+        await backend.disconnect()
+        await store.resume()
+        await #expect(throws: CancellationError.self) { try await refresh.value }
+        await #expect(throws: MailBackendError.self) { try await backend.folders() }
+    }
+
     @Test("connect runs a bounded full sync when no history cursor exists")
     func connectRunsFullSync() async throws {
         let client = RuntimeClient()
@@ -28,6 +59,22 @@ struct GmailRuntimeSyncTests {
         #expect(try await store.accountState(accountID: Self.account.id)?.historyID == "h1")
         #expect(try await store.messages(accountID: Self.account.id).map(\.id) == ["m1"])
         #expect(await client.fullListCalls() == 1)
+    }
+
+    @Test("a genuinely complete full sync keeps a known empty label local")
+    func knownEmptyLabel() async throws {
+        let client = RuntimeClient(emptyHistory: true)
+        let backend = Self.backend(client: client, store: InMemoryGmailAccountStore())
+        try await backend.connect()
+        let folder = Folder(id: "STARRED", name: "Starred", role: .starred)
+        let availability = try #require(backend.extensionService(MailboxAvailabilityProviding.self))
+        #expect(!availability.hasIncompleteCache(in: folder))
+        for _ in 0 ..< 3 {
+            let page = try await backend.messages(in: folder, pageToken: nil)
+            #expect(page.headers.isEmpty)
+            #expect(page.nextPageToken == nil)
+        }
+        #expect(await client.folderListCalls == 0)
     }
 
     @Test("delta history changes commit and emit bounded MailBackend events")
@@ -88,6 +135,36 @@ struct GmailRuntimeSyncTests {
         #expect(messageIDs == ["m1"])
         #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1") == ["INBOX", "STARRED"])
         await backend.disconnect()
+    }
+
+    @Test("archiving via another client publishes both the updated label and the Inbox removal")
+    func archiveDeltaRemovesInboxRow() async throws {
+        let client = RuntimeClient()
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "h0"),
+            labels: Self.labels,
+            messages: [Self.message(labels: ["INBOX"])]
+        ))
+        await client.setDelta(message: Self.message(labels: ["STARRED"]))
+        let backend = Self.backend(client: client, store: store)
+        let stream = backend.subscribeToChanges()
+        try await backend.connect()
+        await backend.initialSyncSettled()
+        await backend.disconnect()
+
+        var removed: [String] = []
+        var updated: [String] = []
+        for await event in stream {
+            switch event {
+            case .messagesRemoved("INBOX", let ids): removed.append(contentsOf: ids)
+            case .messagesUpdated(_, let ids): updated.append(contentsOf: ids)
+            default: break
+            }
+        }
+        #expect(removed == ["m1"])
+        #expect(updated == ["m1"])
     }
 
     @Test("expired history cursor performs one full reconciliation")
@@ -342,13 +419,15 @@ private final class StubGmailWakeDoorbell: GmailLiveWakeDoorbell, @unchecked Sen
 
 private actor RuntimeClient: GmailAPIClientProtocol, GmailAPITransporting {
     private var deltaMessage: GmailMessage?
+    private let emptyHistory: Bool
     private let historyExpired: Bool
     private let cancelFullSync: Bool
     private let failWithReauth: Bool
     private var fullCalls = 0
     private var historyCallsValue = 0
 
-    init(historyExpired: Bool = false, cancelFullSync: Bool = false, failWithReauth: Bool = false) {
+    init(emptyHistory: Bool = false, historyExpired: Bool = false, cancelFullSync: Bool = false, failWithReauth: Bool = false) {
+        self.emptyHistory = emptyHistory
         self.historyExpired = historyExpired
         self.cancelFullSync = cancelFullSync
         self.failWithReauth = failWithReauth
@@ -373,8 +452,12 @@ private actor RuntimeClient: GmailAPIClientProtocol, GmailAPITransporting {
         return GmailMessagePage(messages: [GmailMessageReference(id: "m1", threadID: "t1")])
     }
 
-    func listMessages(labelID: String?, query: String?, pageToken: String?,
-                      maxResults: Int) async throws -> GmailMessagePage { GmailMessagePage() }
+    private(set) var folderListCalls = 0
+    func listMessages(labelID: String?, query: String?, pageToken: String?, maxResults: Int) async throws -> GmailMessagePage {
+        folderListCalls += 1
+        return GmailMessagePage()
+    }
+
     func getMessage(id: String, format: GmailMessageFormat, metadataHeaders: [String]) async throws -> GmailMessage {
         deltaMessage ?? GmailMessage(id: id, threadID: "t1", labelIDs: ["INBOX"], snippet: "Runtime")
     }
@@ -396,6 +479,7 @@ private actor RuntimeClient: GmailAPIClientProtocol, GmailAPITransporting {
         historyTypes: [GmailHistoryType]
     ) async throws -> GmailHistoryPage {
         historyCallsValue += 1
+        if emptyHistory { return GmailHistoryPage(history: [], historyID: "h1") }
         if historyExpired { throw GmailAPIError.httpFailure(statusCode: 404) }
         let message = deltaMessage ?? GmailMessage(id: "m1", threadID: "t1", labelIDs: ["INBOX", "STARRED"], snippet: "Runtime")
         return GmailHistoryPage(
@@ -422,4 +506,49 @@ private actor RuntimeClient: GmailAPIClientProtocol, GmailAPITransporting {
     }
 
     func listSendAs() async throws -> [GmailSendAs] { throw GmailAPIError.invalidRequest }
+}
+
+private actor ObservedRuntimeStore: GmailAccountStore {
+    private let base = InMemoryGmailAccountStore()
+    private(set) var fullScans = 0
+    private var entered: AsyncStream<Void>.Continuation?
+    private var committed = false
+    private var gate: CheckedContinuation<Void, Never>?
+
+    func pauseAfterNextCommit() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        entered = continuation
+        committed = false
+        return stream
+    }
+
+    func resume() { gate?.resume(); gate = nil }
+    func removeAccount(accountID: String) async throws { try await base.removeAccount(accountID: accountID) }
+    func accountState(accountID: String) async throws -> GmailAccountState? { try await base.accountState(accountID: accountID) }
+    func replaceSnapshot(_ snapshot: GmailAccountSnapshot) async throws { try await base.replaceSnapshot(snapshot) }
+    func apply(_ delta: GmailStoreDelta) async throws { try await base.apply(delta); committed = true }
+    func messages(accountID: String) async throws -> [GmailMessage] {
+        fullScans += 1
+        return try await base.messages(accountID: accountID)
+    }
+
+    func message(accountID: String, messageID: String) async throws -> GmailMessage? {
+        try await base.message(accountID: accountID, messageID: messageID)
+    }
+
+    func labels(accountID: String) async throws -> [GmailLabel] {
+        if committed, let entered {
+            self.entered = nil
+            await withCheckedContinuation {
+                gate = $0
+                entered.yield(())
+                entered.finish()
+            }
+        }
+        return try await base.labels(accountID: accountID)
+    }
+
+    func messageLabelIDs(accountID: String, messageID: String) async throws -> [String] {
+        try await base.messageLabelIDs(accountID: accountID, messageID: messageID)
+    }
 }

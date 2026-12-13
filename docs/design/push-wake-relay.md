@@ -14,6 +14,8 @@ Deliver near-instant closed-app mail wakes on iOS (matching cloud-backed mail ap
 | **macOS (Developer ID / Sparkle)** | IMAP `IDLE`, JMAP SSE, 20 s Gmail `history.list` (or opt-in ~1–2 s `imap.gmail.com` `IDLE` doorbell), 45 s Graph `messages/delta`; windowless background mode via `AppSession` | Optional JMAP WebPush or `NSBackgroundActivityScheduler` refresh | **NEVER** (`BrevMacOS.entitlements` and `BrevMacOSRelease.entitlements` are mechanically verified to forbid `aps-environment` so AMFI never rejects Developer ID builds) |
 | **iOS (App Store / TestFlight)** | Live sync while active; `BGAppRefreshTask` arrival-diff local alerts while suspended | Opt-in APNs silent wake (`content-available: 1`) from a user-hosted Zero-Content Wake Relay or JMAP WebPush | **Opt-in only** (`aps-environment` in `BrevIOS.entitlements`, `remote-notification` in `Info.plist`; `registerForRemoteNotifications()` is called **only** when `PushRelaySettings.isEnabled == true` in `.userHostedRelay` mode) |
 
+A silent wake reads the newest cached Inbox header before refresh. After refresh it checks newer dates, IMAP UIDs, provider-confirmed deliveries, and the IDs of delivered alerts. A per-folder mutation counter on `BoundedCachedHeaderProviding` detects updates and removals outside that window without starting a live subscription. Providers that return a nil counter use a full local header comparison.
+
 ## Zero-Content Data Flow (Gmail + Self-Hosted Wake Relay)
 
 ```mermaid

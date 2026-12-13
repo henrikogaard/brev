@@ -49,8 +49,22 @@ struct BilingualSearchChipsSnapshotTests {
         let view = VStack(alignment: .leading, spacing: 12) {
             MessageListSearchField(
                 text: .constant(""),
-                prompt: String(localized: "Search, like “from Maya last week”", bundle: .module)
+                prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS, searchesInbox: true)
             )
+            VStack(spacing: BrevSpacing.xxs) {
+                MessageListSearchField(
+                    text: .constant("from Maya last week"),
+                    prompt: MessageListSearchFieldPolicy.searchPrompt(platform: .macOS, searchesInbox: true)
+                )
+                .padding(.horizontal, BrevSpacing.md)
+                MailSearchOptionsBar(
+                    execution: .constant(.cacheThenServer),
+                    availableExecutions: [.cacheOnly, .cacheThenServer, .serverOnly],
+                    isUnifiedInbox: true,
+                    resultCount: 1
+                )
+            }
+            .frame(width: 360)
             HStack(spacing: 6) {
                 NaturalLanguageSearchChipStrip(chips: englishPlan.chips, onRemove: { _ in })
             }
@@ -59,7 +73,7 @@ struct BilingualSearchChipsSnapshotTests {
             }
         }
         .padding(16)
-        .frame(width: 520, height: 140, alignment: .topLeading)
+        .frame(width: 520, height: 232, alignment: .topLeading)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
@@ -69,7 +83,7 @@ struct BilingualSearchChipsSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 520, height: 140)),
+            as: .image(size: CGSize(width: 520, height: 232)),
             named: "bilingual-search-chips-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

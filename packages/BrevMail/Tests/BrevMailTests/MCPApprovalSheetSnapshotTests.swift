@@ -45,18 +45,24 @@ struct MCPApprovalSheetSnapshotTests {
                     sender: "Jonas Berg <jonas@fjord.example>",
                     subject: "Invoice #4819 ready for review"
                 )
-            ],
+            ] + (3 ... 7).map { index in
+                MCPApprovalRequest.MessagePreview(
+                    id: "m\(index)",
+                    sender: "Review Team <team@example.org>",
+                    subject: "Project deliverable \(index)"
+                )
+            },
             createdAt: Date(timeIntervalSince1970: 1_735_689_600)
         )
         let view = MCPApprovalSheetView(request: request, onApprove: {}, onDeny: {})
-            .frame(width: 440, height: 300, alignment: .top)
+            .frame(width: 440, height: 440, alignment: .top)
             .background(theme.bgPrimary.color)
             .environment(\.brevTheme, theme)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 300)),
+            as: .image(size: CGSize(width: 440, height: 440)),
             named: "mcp-approval-sheet-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

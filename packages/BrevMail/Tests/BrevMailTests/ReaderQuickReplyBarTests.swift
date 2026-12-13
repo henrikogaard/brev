@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 @testable import BrevMail
 import BrevThemes
 import SwiftUI
@@ -22,6 +23,33 @@ import UIKit
 
 @Suite("ReaderQuickReplyBar")
 struct ReaderQuickReplyBarTests {
+    @Test("folding preserves the draft for the same message and isolates other sending accounts")
+    @MainActor
+    func draftContinuity() {
+        let draft = ReaderReplyDraft()
+        func binding(_ message: String, _ mailbox: String, recipient: String = "friend@example.org") -> Binding<String> {
+            let header = MessageHeader(
+                id: message, threadID: "thread", folderID: "inbox", from: Correspondent(email: recipient),
+                subject: "Subject", snippet: "", date: .distantPast
+            )
+            let source = MailSourceID(accountID: "demo", mailboxID: mailbox)
+            return draft.binding(to: MailRootReplyTarget(
+                header: header, routing: .init(sendingSourceID: source, quotedMessageSourceID: nil),
+                senderEmail: "me@example.org", recipients: [recipient]
+            ), isConversation: false)
+        }
+        let outer = binding("1", "a")
+        outer.wrappedValue = "Unsent"
+        #expect(binding("1", "a").wrappedValue == "Unsent")
+        #expect(binding("2", "a").wrappedValue.isEmpty)
+        #expect(binding("1", "a", recipient: "other@example.org").wrappedValue.isEmpty)
+        let other = binding("1", "b")
+        #expect(other.wrappedValue.isEmpty)
+        other.wrappedValue = "Other"
+        outer.wrappedValue = ""
+        #expect(other.wrappedValue == "Other")
+    }
+
     @Test("send and auxiliary button targets match platform HIG sizes")
     func buttonTargetSizes() {
         #expect(ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false) == 34)

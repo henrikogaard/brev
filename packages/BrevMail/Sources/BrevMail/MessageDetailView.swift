@@ -73,11 +73,6 @@ private final class MessageDetailRenderMemo {
         let policy: RemoteContentPolicy
     }
 
-    struct TrackerKey: Equatable {
-        let bodyRevision: Int
-        let htmlUTF8Count: Int
-    }
-
     struct SignInCodeKey: Equatable {
         let bodyRevision: Int
         let plainTextUTF8Count: Int?
@@ -94,7 +89,6 @@ private final class MessageDetailRenderMemo {
 
     var security: (key: SecurityKey, value: MessageSecurityAnalysis)?
     var remoteContent: (key: RemoteContentKey, value: MessageRemoteContentRenderState)?
-    var trackerCount: (key: TrackerKey, value: Int)?
     var signInCodeSettings: (revision: Int, value: SignInCodeSettings)?
     var signInCodeMatch: (key: SignInCodeKey, value: SignInCodeSurfaceMatch?)?
     var workflowState: (data: Data, value: LocalMessageWorkflowState)?
@@ -109,12 +103,15 @@ public struct MessageDetailView: View {
         category: "MessageBodyLoad"
     )
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.readerCommandAction) private var readerCommandAction
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.relatedConversationController) private var relatedConversation
     @Environment(\.localMessageWorkflowReaderState) private var injectedWorkflowState
+    @Environment(\.openReaderSender) private var openReaderSender
     @Environment(\.readerAskAIAction) private var askAIAction
     @Environment(\.messageReaderReferenceDate) private var referenceDate
     @Environment(\.trustedSenderEvaluator) private var trustedSenderEvaluator
@@ -156,6 +153,8 @@ public struct MessageDetailView: View {
     @State private var offlineRetentionRevision = 0
     @State private var followUpSettingsRevision = 0
     @State private var signInCodeSettingsRevision = 0
+    @State private var bodyHTMLAnalysis = ReaderHTMLAnalysis(nil)
+    @State private var reloadAttempt = 0
     @State private var messageBodyRevision = 0
     @State private var renderMemo = MessageDetailRenderMemo()
     @State private var messageBody: MessageBody?
@@ -165,14 +164,12 @@ public struct MessageDetailView: View {
     @State private var messageSecurityState: MessageSecurityState = .none
     @State private var renderedHTML: AttributedString?
     @State private var nativeHTMLImportGeneration = 0
-    /// `true` once the current message's HTML web view has finished its first
-    /// paint — drives the skeleton that fills the render gap on open.
-    @State private var htmlBodyPainted = false
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var bodyLoadFallbackNotice: String?
     @State private var needsReloadAfterWorkUnblocks = false
     @State private var activeLoadRequest: MessageDetailLoadRequest?
+    @State private var latestBodyLoadRequest: MessageDetailLoadRequest?
     @State private var activeOpenReadRequest: MessageOpenReadRequest?
     @State private var activeInviteResponseRequest: CalendarInviteResponseRequest?
     @State private var postVisibleEnrichmentTask: Task<Void, Never>?
@@ -284,7 +281,7 @@ public struct MessageDetailView: View {
         self.readerFooter = readerFooter
         quickReplyFooter = nil
         self.preloadedBody = preloadedBody
-        if let preloadedBody, let header, preloadedBody.messageID == header.id {
+        if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
@@ -323,7 +320,7 @@ public struct MessageDetailView: View {
         readerFooter = nil
         self.quickReplyFooter = quickReplyFooter
         self.preloadedBody = preloadedBody
-        if let preloadedBody, let header, preloadedBody.messageID == header.id {
+        if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
@@ -351,7 +348,8 @@ public struct MessageDetailView: View {
                         },
                         onCancel: {
                             attachmentController.pendingDriveSave = nil
-                        }
+                        },
+                        isValid: pending.isValid
                     )
                 }
             }
@@ -374,7 +372,7 @@ public struct MessageDetailView: View {
                 }
             }
             .alert(
-                pendingSuspiciousLink?.confirmationTitle ?? "Open suspicious link?",
+                pendingSuspiciousLink?.confirmationTitle ?? String(localized: "Open suspicious link?", bundle: .module),
                 isPresented: suspiciousLinkAlertBinding,
                 presenting: pendingSuspiciousLink
             ) { warning in
@@ -411,6 +409,9 @@ public struct MessageDetailView: View {
                     VStack(spacing: 0) {
                         windowActionBar(for: header)
                         content(for: header)
+                        #if os(macOS)
+                        detachedReplyButton(for: header)
+                        #endif
                     }
                 } else {
                     content(for: header)
@@ -464,7 +465,7 @@ public struct MessageDetailView: View {
                 hasPendingReload: needsReloadAfterWorkUnblocks
             ) else { return }
             needsReloadAfterWorkUnblocks = false
-            Task { await reload() }
+            reloadAttempt &+= 1
         }
         .onChange(of: header?.id) { _, _ in
             resetHTMLRenderingModeOverride()
@@ -678,7 +679,7 @@ public struct MessageDetailView: View {
     }
 
     private var reloadKey: String {
-        "\(sourceKey):\(header?.id ?? "none")"
+        "\(sourceKey):\(header?.id ?? "none"):\(reloadAttempt)"
     }
 
     private var sourceKey: String {
@@ -716,19 +717,27 @@ public struct MessageDetailView: View {
         useRichRenderer
     }
 
+    private var readerHeaderSpacing: CGFloat {
+        #if os(macOS)
+        mailboxListDensity.desktopSpacing(BrevSpacing.lg)
+        #else
+        mailboxListDensity.metadataSpacing
+        #endif
+    }
+
     @ViewBuilder
     private func content(for header: MessageHeader) -> some View {
         let securityAnalysis = messageSecurityAnalysis(for: header)
         ScrollView {
             readerCanvas {
                 VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                    VStack(alignment: .leading, spacing: mailboxListDensity.metadataSpacing) {
+                    VStack(alignment: .leading, spacing: readerHeaderSpacing) {
                         #if os(iOS)
                         phoneHeader(for: header)
                         #else
                         Text(header.subject)
                             .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.bodyPointSize + 5,
+                                size: mailboxTextSize.bodyPointSize + 11,
                                 weight: .semibold
                             ))
                             .foregroundStyle(theme.textPrimary.color)
@@ -737,25 +746,33 @@ public struct MessageDetailView: View {
                                 BrevAvatarView(
                                     email: header.from.email,
                                     displayName: header.from.name,
-                                    size: mailboxListDensity.avatarSize + BrevSpacing.xs
+                                    size: mailboxListDensity.avatarSize + BrevSpacing.lg
                                 )
                             }
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: BrevSpacing.xs) {
-                                    Text(header.from.displayName)
-                                        .font(mailboxFontFamily.font(
-                                            size: mailboxTextSize.listTitlePointSize,
-                                            weight: .medium
-                                        ))
-                                        .foregroundStyle(theme.textPrimary.color)
+                                    Group {
+                                        if let openReaderSender {
+                                            Button(header.from.displayName, action: openReaderSender.perform)
+                                                .buttonStyle(.plain)
+                                                .help(Text("Show sender details", bundle: .module))
+                                        } else {
+                                            Text(header.from.displayName)
+                                        }
+                                    }
+                                    .font(mailboxFontFamily.font(size: mailboxTextSize.bodyPointSize + 2, weight: .semibold))
+                                    .foregroundStyle(theme.textPrimary.color)
                                     Text(verbatim: "<\(header.from.email)>")
-                                        .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
-                                        .foregroundStyle(theme.textTertiary.color)
+                                        .truncationMode(.middle)
+                                        .help(header.from.email)
+                                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
+                                        .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                            .color)
                                         .lineLimit(1)
                                 }
                                 if !header.to.isEmpty || !header.cc.isEmpty {
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                             isRecipientsExpanded.toggle()
                                         }
                                     } label: {
@@ -766,8 +783,9 @@ public struct MessageDetailView: View {
                                                 ? "chevron.up" : "chevron.down")
                                                 .font(.system(size: 9))
                                         }
-                                        .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
-                                        .foregroundStyle(theme.textTertiary.color)
+                                        .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
+                                        .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                            .color)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -775,8 +793,8 @@ public struct MessageDetailView: View {
                             Spacer()
                             HStack(spacing: BrevSpacing.sm) {
                                 Text(dateLabel)
-                                    .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
-                                    .foregroundStyle(theme.textTertiary.color)
+                                    .font(mailboxFontFamily.font(size: mailboxTextSize.listDetailPointSize))
+                                    .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
                                 if showsHTMLRenderingToggle(for: header) {
                                     let mode = htmlRenderingMode(for: header)
                                     Button {
@@ -784,7 +802,8 @@ public struct MessageDetailView: View {
                                     } label: {
                                         Image(systemName: mode == .dark ? "sun.max" : "moon.stars")
                                             .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(theme.textTertiary.color)
+                                            .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary
+                                                .color)
                                             .frame(width: 24, height: 24)
                                             .contentShape(Rectangle())
                                     }
@@ -894,6 +913,10 @@ public struct MessageDetailView: View {
                     bodyLoadFallbackNoticeBanner
 
                     bodyContent(for: header)
+                        .frame(minHeight: isLoading ? 144 : nil, alignment: .topLeading)
+                        .transaction { transaction in
+                            if reduceMotion { transaction.disablesAnimations = true }
+                        }
 
                     let listedAttachments = MessageAttachmentListPolicy.listed(
                         messageBody?.attachments ?? [],
@@ -920,11 +943,18 @@ public struct MessageDetailView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let quickReplyFooter {
                     quickReplyFooter
-                        .padding(.leading, readerHingeInsets.leading)
-                        .padding(.trailing, readerHingeInsets.trailing)
-                        .background {
-                            ReaderQuickReplyBottomFade()
-                        }
+                    #if os(macOS)
+                    // The bar already supplies one standard horizontal inset.
+                    .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
+                    .frame(maxWidth: readerLayout.maximumContentWidth)
+                    .padding(.horizontal, readerLayout.outerHorizontalPadding)
+                    .frame(maxWidth: .infinity)
+                    #endif
+                    .padding(.leading, readerHingeInsets.leading)
+                    .padding(.trailing, readerHingeInsets.trailing)
+                    .background {
+                        ReaderQuickReplyBottomFade()
+                    }
                 } else if let readerFooter {
                     readerFooter
                         .padding(.leading, readerHingeInsets.leading)
@@ -1156,19 +1186,6 @@ public struct MessageDetailView: View {
         return match
     }
 
-    private func memoizedTrackerCount(for html: String) -> Int {
-        let key = MessageDetailRenderMemo.TrackerKey(
-            bodyRevision: messageBodyRevision,
-            htmlUTF8Count: html.utf8.count
-        )
-        if let cached = renderMemo.trackerCount, cached.key == key {
-            return cached.value
-        }
-        let count = MessageRemoteContentDetector.strippingLikelyTrackers(html).removedCount
-        renderMemo.trackerCount = (key, count)
-        return count
-    }
-
     /// "Open in New Window" from the reader: honest per platform and surface —
     /// never inside an already-detached window, iPad-only on iOS (a detached
     /// scene exists there), otherwise the main macOS window can spawn one.
@@ -1388,6 +1405,42 @@ public struct MessageDetailView: View {
         .overlay(alignment: .bottom) { BrevDivider() }
     }
 
+    #if os(macOS)
+    /// Use the detached command owner so a reply cannot accidentally follow the main window selection.
+    @ViewBuilder
+    private func detachedReplyButton(for header: MessageHeader) -> some View {
+        if backend.capabilities.contains(.smtpOAuth),
+           let recipient = ComposeReplyResolver.recipients(
+               for: header, mode: .sender, accountEmail: backend.account.emailAddress
+           ).first {
+            let name = (header.replyTo + [header.from]).first {
+                $0.email.caseInsensitiveCompare(recipient) == .orderedSame
+            }?.displayName ?? recipient
+            Button {
+                readerCommandAction?(.init(command: .reply, header: header, sourceID: sourceID))
+            } label: {
+                HStack(spacing: BrevSpacing.md) {
+                    Image(systemName: "arrowshape.turn.up.left")
+                    Text(String(localized: "Reply to \(name)…", bundle: .module))
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                }
+                .brevFont(.body)
+                .foregroundStyle(theme.textSecondary.color)
+                .padding(.horizontal, BrevSpacing.md)
+                .frame(minHeight: ReaderQuickReplyLayoutPolicy.sendButtonSize(isTouchPlatform: false))
+                .contentShape(Rectangle())
+                .brevGlassSurface(cornerRadius: BrevRadius.lg, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(areActionsBlocked || readerCommandAction == nil)
+            .padding(.horizontal, BrevSpacing.md)
+            .padding(.vertical, BrevSpacing.sm)
+        }
+    }
+    #endif
+
     private func windowActionButton(
         _ title: String,
         systemImage: String,
@@ -1457,25 +1510,17 @@ public struct MessageDetailView: View {
     @ViewBuilder
     private func messageSecurityWarningSection(_ analysis: MessageSecurityAnalysis) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            BrevInlineStatus(
-                message: analysis.summary ?? "Check this message before trusting it.",
-                tone: .warning,
-                lineLimit: nil
-            )
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                ForEach(analysis.warnings, id: \.kind) { warning in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(warning.title)
-                            .font(mailboxFontFamily.font(
-                                size: mailboxTextSize.captionPointSize,
-                                weight: .semibold
-                            ))
-                            .foregroundStyle(theme.textPrimary.color)
+            ForEach(analysis.warnings, id: \.kind) { warning in
+                HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(theme.warning.color)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                        Text(warning.title).brevFont(.headline)
                         Text(warning.message)
-                            .font(mailboxFontFamily.font(size: mailboxTextSize.captionPointSize))
+                            .brevFont(.footnote)
                             .foregroundStyle(theme.textSecondary.color)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                     }
                 }
             }
@@ -1528,7 +1573,7 @@ public struct MessageDetailView: View {
                     }
                     if !header.to.isEmpty || !header.cc.isEmpty {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.15)) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                 isRecipientsExpanded.toggle()
                             }
                         } label: {
@@ -2220,13 +2265,14 @@ public struct MessageDetailView: View {
     @ViewBuilder
     private var bodyLoadFallbackNoticeBanner: some View {
         if bodyLoadFallbackNotice != nil {
-            BrevStatusBanner(
-                style: .warning,
-                title: "Showing a preview only",
-                message: "The full message couldn't be downloaded.",
-                action: (label: "Try Again", handler: { Task { await reload() } }),
-                bundle: .module
-            )
+            HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+                Label(String(localized: "Showing a preview only", bundle: .module), systemImage: "doc.text")
+                    .foregroundStyle(theme.textSecondary.color)
+                Button(String(localized: "Try Again", bundle: .module)) { reloadAttempt &+= 1 }
+                    .buttonStyle(.borderless)
+            }
+            .brevFont(.footnote)
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -2286,7 +2332,7 @@ public struct MessageDetailView: View {
                 MessageDetailStatusView(
                     status: MessageDetailPresentation.bodyLoadErrorStatus(errorMessage)
                 ) {
-                    Task { await reload() }
+                    reloadAttempt &+= 1
                 }
             case .loading:
                 BrevSkeletonText(lineCount: 8)
@@ -2302,7 +2348,7 @@ public struct MessageDetailView: View {
                     if let plainText {
                         quotedPlainBody(plainText)
                     } else {
-                        Text(htmlFallback(html))
+                        ReaderText(htmlFallback(html))
                             .font(messageBodyFont)
                             .foregroundStyle(theme.textSecondary.color)
                             .textSelection(.enabled)
@@ -2313,20 +2359,17 @@ public struct MessageDetailView: View {
                     // Native mode imports only allowed or remote-free HTML, so
                     // the note counts candidates eligible for rendering. Keep
                     // it visible if tracker removal leaves nothing to import.
-                    if let html {
-                        MessageTrackerNote(
-                            trackerCount: memoizedTrackerCount(for: html),
-                            strippingEnabled: stripTrackingPixels
-                        )
+                    if html != nil {
+                        MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
                     }
                     if let renderedHTML {
-                        Text(messageBodyStyle.nativeAttributedBody(renderedHTML))
+                        NativeReaderBody(value: renderedHTML, style: messageBodyStyle)
                             .font(messageBodyFont)
                             .foregroundStyle(theme.textPrimary.color)
                             .textSelection(.enabled)
                             .tint(theme.accent.color)
                     } else if let html {
-                        Text(htmlFallback(html))
+                        ReaderText(htmlFallback(html))
                             .font(messageBodyFont)
                             .foregroundStyle(theme.textSecondary.color)
                             .textSelection(.enabled)
@@ -2335,7 +2378,7 @@ public struct MessageDetailView: View {
             case .plainText(let text):
                 quotedPlainBody(text)
             case .htmlFallback(let html):
-                Text(htmlFallback(html))
+                ReaderText(htmlFallback(html))
                     .font(messageBodyFont)
                     .foregroundStyle(theme.textSecondary.color)
                     .textSelection(.enabled)
@@ -2362,45 +2405,8 @@ public struct MessageDetailView: View {
     /// instead of showing literal angle brackets.
     @ViewBuilder
     private func quotedPlainBody(_ text: String) -> some View {
-        let segments = PlainBodyQuoteSegmentation.segments(of: text)
-        Group {
-            if segments.count == 1, case .text(let only) = segments[0] {
-                Text(only)
-                    .font(messageBodyFont)
-                    .fontWeight(.regular)
-                    .lineSpacing(messageBodyStyle.swiftUILineSpacing)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .textSelection(.enabled)
-            } else {
-                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    ForEach(segments.indices, id: \.self) { index in
-                        switch segments[index] {
-                        case .text(let run):
-                            Text(run)
-                                .font(messageBodyFont)
-                                .fontWeight(.regular)
-                                .lineSpacing(messageBodyStyle.swiftUILineSpacing)
-                                .foregroundStyle(theme.textPrimary.color)
-                                .textSelection(.enabled)
-                        case .quote(let run):
-                            HStack(spacing: BrevSpacing.sm) {
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(theme.textTertiary.color)
-                                    .frame(width: 3)
-                                Text(run)
-                                    .font(messageBodyFont)
-                                    .fontWeight(.regular)
-                                    .lineSpacing(messageBodyStyle.swiftUILineSpacing)
-                                    .foregroundStyle(theme.textSecondary.color)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .modifier(MessageReadingColumn(style: messageBodyStyle))
+        PlainReaderBody(text: text, revision: messageBodyRevision, style: messageBodyStyle)
+            .id(header?.id)
     }
 
     @ViewBuilder
@@ -2414,40 +2420,29 @@ public struct MessageDetailView: View {
                     state: remoteContentState
                 )
             } else if remoteContentState.allowsRemoteContent {
-                MessageTrackerNote(
-                    trackerCount: memoizedTrackerCount(for: html),
-                    strippingEnabled: stripTrackingPixels
-                )
+                MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
             }
-            ZStack(alignment: .topLeading) {
-                // The web view's document is transparent until its first
-                // paint — fill that gap instead of flashing an empty card.
-                if !htmlBodyPainted {
-                    BrevSkeletonText(lineCount: 6)
-                        .padding(.vertical, BrevSpacing.sm)
-                }
-                HTMLBodyWebView(
-                    store: htmlWebViewStore,
-                    html: html,
-                    contentIdentity: HTMLBodyContentIdentity(
-                        messageID: header.id,
-                        revision: messageBodyRevision,
-                        utf8Count: html.utf8.count
-                    ),
-                    allowRemoteContent: remoteContentState.allowsRemoteContent,
-                    stripTrackingPixels: stripTrackingPixels,
-                    fontFamily: mailboxFontFamily,
-                    textSize: mailboxTextSize,
-                    renderingMode: htmlRenderingMode(for: header),
-                    onOpenURL: {
-                        handleMessageLink($0, analysis: messageSecurityAnalysis(for: header))
-                    },
-                    onDidFinishRendering: {
-                        htmlBodyPainted = true
-                        finishMessageOpenTiming(messageID: header.id, renderer: .webView)
-                    }
-                )
-            }
+            HTMLBodyWebView(
+                store: htmlWebViewStore,
+                html: html,
+                contentIdentity: HTMLBodyContentIdentity(
+                    messageID: header.id,
+                    revision: messageBodyRevision,
+                    utf8Count: html.utf8.count
+                ),
+                allowRemoteContent: remoteContentState.allowsRemoteContent,
+                stripTrackingPixels: stripTrackingPixels,
+                fontFamily: mailboxFontFamily,
+                textSize: mailboxTextSize,
+                renderingMode: htmlRenderingMode(for: header),
+                onOpenURL: {
+                    handleMessageLink($0, analysis: messageSecurityAnalysis(for: header))
+                },
+                onDidFinishRendering: {
+                    finishMessageOpenTiming(messageID: header.id, renderer: .webView)
+                },
+                fallbackText: messageBody?.plainText
+            )
         }
     }
 
@@ -2471,7 +2466,7 @@ public struct MessageDetailView: View {
             return cached.value
         }
         let state = MessageRemoteContentRenderPolicy.state(
-            html: html,
+            html: html, report: bodyHTMLAnalysis.assets,
             senderEmail: header.from.email,
             useRichRenderer: usesRichHTMLBodyRenderer,
             allowRemoteContentDefault: allowRemoteContentDefault,
@@ -2495,7 +2490,7 @@ public struct MessageDetailView: View {
         let authResults = authenticationResults ?? messageBody?.authenticationResults
         guard let html else { return usesRichHTMLBodyRenderer && allowRemoteContentDefault }
         return MessageRemoteContentRenderPolicy.state(
-            html: html,
+            html: html, report: bodyHTMLAnalysis.assets,
             senderEmail: senderEmail,
             useRichRenderer: usesRichHTMLBodyRenderer,
             allowRemoteContentDefault: allowRemoteContentDefault,
@@ -2720,11 +2715,13 @@ public struct MessageDetailView: View {
 
     @MainActor
     private func reload() async {
+        guard !Task.isCancelled else { return }
         guard let header else {
             nativeHTMLImportGeneration &+= 1
             postVisibleEnrichmentTask?.cancel()
             postVisibleEnrichmentTask = nil
             activeLoadRequest = nil
+            latestBodyLoadRequest = nil
             activeOpenReadRequest = nil
             attachmentController.cancelActiveDownload()
             activeInviteResponseRequest = nil
@@ -2732,11 +2729,13 @@ public struct MessageDetailView: View {
             resetState(for: .messageUnavailable)
             return
         }
-        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID)
-        guard canStartLoad(request) else {
+        // Each SwiftUI task owns a new visit, even when it returns to the same message.
+        guard !isWorkBlocked else {
             rememberReloadAfterWorkUnblocks()
             return
         }
+        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID, attempt: reloadAttempt)
+        latestBodyLoadRequest = request
         nativeHTMLImportGeneration &+= 1
         needsReloadAfterWorkUnblocks = false
         postVisibleEnrichmentTask?.cancel()
@@ -2747,9 +2746,9 @@ public struct MessageDetailView: View {
         activeInviteResponseRequest = nil
         beginMessageOpenTiming(messageID: header.id)
         let matchingPreload = preloadedBody?.messageID == header.id ? preloadedBody : nil
-        if matchingPreload == nil {
+        // A preloaded HTML document still needs its own privacy analysis before display.
+        if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
             resetState(for: .messageLoadStarted)
-            htmlBodyPainted = false
             if let previewText = MessageDetailPresentation.previewFallbackPlainText(header.snippet) {
                 setMessageBody(MessageBody(messageID: header.id, plainText: previewText))
             }
@@ -2761,15 +2760,18 @@ public struct MessageDetailView: View {
             } else {
                 try await bodyWithReaderTimeout(for: header.id)
             }
+            try Task.checkCancellation()
+            guard canApplyOrFinishLoad(request) else { return }
             recordReadReceiptNotificationIfNeeded(loaded, header: header)
             let rendered = await bodyRenderer.render(loaded)
+            try Task.checkCancellation()
             guard canApplyOrFinishLoad(request) else { return }
             inlineCIDReferencedContentIDs = rendered.referencedInlineContentIDs
             setMessageBody(MessageDetailPresentation.displayBody(
                 loaded: loaded,
                 rendered: rendered,
                 fallbackSnippet: header.snippet
-            ))
+            ), analysis: rendered.htmlAnalysis)
             messageSecurityState = rendered.securityState
             isLoading = false
             if !usesRichHTMLBodyRenderer {
@@ -2793,6 +2795,8 @@ public struct MessageDetailView: View {
                 usesRichRenderer: usesRichHTMLBodyRenderer
             ) == .bodyState {
                 await Task.yield()
+                try Task.checkCancellation()
+                guard canApplyOrFinishLoad(request) else { return }
                 finishMessageOpenTiming(messageID: header.id, renderer: .bodyState)
             }
             applyOpenReadPolicy(to: header)
@@ -2833,7 +2837,8 @@ public struct MessageDetailView: View {
             request: request,
             activeRequest: activeLoadRequest,
             currentSourceID: navigation?.selectedSourceID ?? sourceID,
-            currentMessageID: navigation?.selectedMessageID ?? header?.id
+            currentMessageID: navigation?.selectedMessageID ?? header?.id,
+            currentAttempt: reloadAttempt
         )
     }
 
@@ -2848,9 +2853,10 @@ public struct MessageDetailView: View {
     private func canApplyPostVisibleResponse(_ request: MessageDetailLoadRequest) -> Bool {
         MessageDetailLoadResponsePolicy.canApplyLoadResponse(
             request: request,
-            activeRequest: request,
+            activeRequest: latestBodyLoadRequest,
             currentSourceID: navigation?.selectedSourceID ?? sourceID,
-            currentMessageID: navigation?.selectedMessageID ?? header?.id
+            currentMessageID: navigation?.selectedMessageID ?? header?.id,
+            currentAttempt: reloadAttempt
         )
     }
 
@@ -2871,11 +2877,13 @@ public struct MessageDetailView: View {
             }
             guard !Task.isCancelled, canApplyPostVisibleResponse(request) else { return }
             if resolvedHTML != rendered.html {
+                let enriched = await bodyRenderer.replacingHTML(in: rendered, with: resolvedHTML)
+                guard !Task.isCancelled, canApplyPostVisibleResponse(request) else { return }
                 setMessageBody(MessageDetailPresentation.displayBody(
                     loaded: loaded,
-                    rendered: rendered.replacingHTML(resolvedHTML),
+                    rendered: enriched,
                     fallbackSnippet: header.snippet
-                ))
+                ), analysis: enriched.htmlAnalysis)
                 if !usesRichHTMLBodyRenderer {
                     let importRequest = nextNativeHTMLImportRequest()
                     let importedHTML = await Self.renderHTML(
@@ -2948,7 +2956,8 @@ public struct MessageDetailView: View {
         messageOpenMessageID = nil
     }
 
-    private func setMessageBody(_ body: MessageBody?) {
+    private func setMessageBody(_ body: MessageBody?, analysis: ReaderHTMLAnalysis = ReaderHTMLAnalysis(nil)) {
+        bodyHTMLAnalysis = analysis
         messageBody = body
         messageBodyRevision &+= 1
     }
@@ -3077,7 +3086,7 @@ public struct MessageDetailView: View {
     }
 
     private func retryInviteLoad(for header: MessageHeader) async {
-        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID)
+        let request = MessageDetailLoadRequest(messageID: header.id, sourceID: sourceID, attempt: reloadAttempt)
         guard canStartLoad(request) else {
             rememberReloadAfterWorkUnblocks()
             return
@@ -3276,8 +3285,7 @@ public struct MessageDetailView: View {
     /// (rare but possible with malformed payloads), or when the
     /// payload is implausibly large (>1 MiB) — at that point the
     /// importer cost dwarfs any reading benefit.
-    @MainActor
-    private static func renderHTML(
+    private nonisolated static func renderHTML(
         _ html: String?,
         useRichRenderer: Bool,
         allowRemoteContent: Bool,

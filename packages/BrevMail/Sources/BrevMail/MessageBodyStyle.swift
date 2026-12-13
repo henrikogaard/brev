@@ -176,6 +176,8 @@ struct MessageBodyStyle: Equatable, Sendable {
             background-color:transparent!important;\
             color:inherit!important;}\
             a{color:\(linkColorHex)!important}\
+            body a[href][style*="padding" i]:is([style*="background" i],[bgcolor]){\
+            border:1px solid \(linkColorHex)!important;border-radius:6px;text-decoration:none!important;}\
             body a *{color:\(linkColorHex)!important}\
             blockquote{border-left:3px solid \(borderColorCSS)!important;\
             color:\(mutedTextColorCSS)!important}\
@@ -203,7 +205,12 @@ struct MessageBodyStyle: Equatable, Sendable {
         .brev-blocked-img{display:inline-block;color:\(mutedTextColorCSS);\
         font-size:.85em;font-weight:500;letter-spacing:.01em;vertical-align:baseline}\
         img,video{max-width:100%;height:auto}\
-        p{margin:0 0 .85em}p:last-child{margin-bottom:0}\
+        :where(a,blockquote,li,p){overflow-wrap:anywhere}\
+        :where(blockquote:not([class],[style])){padding-block:.25em}\
+        ::highlight(brev-matches){background-color:color-mix(in srgb,\(linkColorHex) 32%,transparent)}\
+        ::highlight(brev-current){background-color:color-mix(in srgb,\(linkColorHex) 58%,transparent);text-decoration:underline}\
+        :where(p){margin:0 0 1em}:where(p:last-child){margin-bottom:0}\
+        :where(body>:is(p,ul,ol):not([style],[class],[width])){max-inline-size:72ch;overflow-wrap:anywhere}\
         blockquote{border-left:3px solid \(borderColorCSS);\
         margin:0 0 0 4px;padding-left:10px;color:\(mutedTextColorCSS)}\
         a{color:\(linkColorHex)}\
@@ -216,20 +223,23 @@ struct MessageBodyStyle: Equatable, Sendable {
         .brev-mail-metadata b,.brev-mail-metadata strong{font-weight:600;\
         color:inherit}\
         pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;\
-        white-space:pre-wrap;word-break:break-word;\
+        white-space:pre-wrap;word-break:break-word;tab-size:4;\
         background:\(codeBackgroundCSS)}\
         pre{padding:10px 12px;border-radius:6px;border:1px solid \(borderColorCSS);\
-        margin:8px 0;overflow-x:auto}\
+        margin:8px 0;max-width:100%;box-sizing:border-box;white-space:pre;overflow-x:auto}\
         code{padding:1px 4px;border-radius:4px}\
-        pre code{padding:0;background:transparent;border:0}\
+        pre code{padding:0;background:transparent;border:0;white-space:inherit}\
+        :where(td[data-brev-amount]){text-align:right}\
+        :where(table){--brev-data:0}\
         table{border-collapse:collapse;max-width:100%}\
-        :where(\(dataTableSelector)){margin:8px 0}\
+        :where(\(dataTableSelector)){--brev-data:1;margin:8px 0}\
         td,th{vertical-align:top}\
-        :where(\(dataTableHeaderCellSelector)){border:1px solid \(borderColorCSS);padding:6px 10px;\
-        text-align:left;vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;\
+        :where(\(dataTableHeaderCellSelector)){border-bottom:1px solid \(borderColorCSS);padding:6px 10px;\
+        vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;\
         background:\(metadataBackgroundCSS)}\
-        :where(\(dataTableCellSelector)){border:1px solid \(borderColorCSS);\
-        padding:6px 10px;text-align:left;vertical-align:top;font-variant-numeric:tabular-nums}\
+        :where(\(dataTableHeaderCellSelector)):where(:not([align])){text-align:inherit}\
+        :where(\(dataTableCellSelector)){border-bottom:1px solid \(borderColorCSS);\
+        padding:6px 10px;vertical-align:top;font-variant-numeric:tabular-nums}\
         h1{font-size:1.5em;margin:.6em 0 .35em}\
         h2{font-size:1.3em;margin:.55em 0 .3em}\
         h3{font-size:1.15em;margin:.5em 0 .25em}\
@@ -261,22 +271,39 @@ struct MessageBodyStyle: Equatable, Sendable {
         fontFamily.font(size: bodyPointSize)
     }
 
-    func nativeAttributedBody(_ imported: AttributedString) -> AttributedString {
-        var displayed = imported
-        for run in imported.runs {
-            var font = swiftUIBodyFont
+    /// Resolve platform traits on the main actor, then transform the runs off it.
+    /// Reading a font descriptor on a cold background thread can deadlock AppKit.
+    @MainActor
+    func prepareNativeBody(_ imported: AttributedString) async -> AttributedString? {
+        let base = swiftUIBodyFont
+        var fonts: [Font] = []
+        for (index, run) in imported.runs.enumerated() {
+            if index > 0, index.isMultiple(of: 32) { await Task.yield() }
+            guard !Task.isCancelled else { return nil }
+            var font = base
             #if canImport(AppKit)
             let traits = run.appKit.font?.fontDescriptor.symbolicTraits ?? []
             if traits.contains(.bold) { font = font.bold() }
             if traits.contains(.italic) { font = font.italic() }
-            displayed[run.range].appKit.font = nil
             #elseif canImport(UIKit)
             let traits = run.uiKit.font?.fontDescriptor.symbolicTraits ?? []
             if traits.contains(.traitBold) { font = font.bold() }
             if traits.contains(.traitItalic) { font = font.italic() }
+            #endif
+            fonts.append(font)
+        }
+        return await Self.applying(fonts, to: imported)
+    }
+
+    private nonisolated static func applying(_ fonts: [Font], to imported: AttributedString) async -> AttributedString? {
+        var displayed = imported
+        for (font, run) in zip(fonts, imported.runs) {
+            guard !Task.isCancelled else { return nil }
+            #if canImport(AppKit)
+            displayed[run.range].appKit.font = nil
+            #elseif canImport(UIKit)
             displayed[run.range].uiKit.font = nil
             #endif
-            // Keep italic in the run font even when a native face lacks it.
             displayed[run.range].font = font
         }
         return displayed

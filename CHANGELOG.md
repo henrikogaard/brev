@@ -6,6 +6,65 @@ All notable changes to Brev are documented here.
 
 - The privacy policy identifies Ogard Labs AS (Norwegian organisation number 938 990 948) as Brev’s operator and data controller. Privacy requests go to privacy@brevmail.eu.
 
+- Search in Mac mail, Find, Move, Settings, attachments and the command palette now shares a field style. Settings keeps the selected category visible during search, avoids repeated names and keeps phone results above the search field.
+- Rules and Signatures have shorter guidance. Adding an account takes less space when only one provider route is available. Smart Views explain how to populate empty lists. Subscriptions and All Attachments use the available width. The Assistant avoids duplicate provider names and uses singular labels for a single message.
+- Reply and Quick Reply now follow a selected message within a conversation. Brev keeps unsent text with its intended recipient and warns if the selected message has no usable reply address. Narrow Mac windows show the inspector over the reader when requested and restore the wider layout when space permits.
+- On iPhone Duo, Search and Quick Reply keep focus while the keyboard opens and the display folds or rotates. Calendar, Contacts and Tasks keep setup and Done accessible without a connected account. Mailbox rows and disclosure buttons have separate 44 pt touch targets.
+- Preview an attachment from the draft before sending. Use the image button on Mac or the paperclip menu on iPhone to insert an image into rich text. Files can still be attached separately, including the same image.
+- Detached Mac readers now offer Reply at the bottom. Quick Reply, inline editing and compose windows use the paper plane for Send. Schedule Send shows a given time only once.
+- Agent approval sheets show every requested message in a scrollable list. Archive and Move buttons name the action and number of messages.
+
+- On Mac, right-click an expanded thread’s reply to act on that specific message. Double-click to open it in a separate window. Search now groups scope, match count and Filters together, including in narrow columns.
+- Schedule Send labels the next 8 PM correctly after 8 PM has passed. The confirmation button now uses the Norwegian translation.
+- Mac search has a taller field and a short prompt that matches the search scope. Hover over the field for an example query.
+- Inbox headings show the active mailbox and unread count. Mac keeps the profile switcher, aligns Quick Reply with the message and marks attachments in sender history. iPhone and unfolded Duo keep more of the list readable above Compose.
+- Retry a message that failed to load without closing the conversation. Manual setup shows the full server name and resolved username, with the template still available to edit. The offline demo previews settings and skips the disabled password field when you press Return.
+- On Mac, the sender panel puts Reply, Calendar, Contacts and sender details below the address. Open sender details for first and last contact dates, or search recent mail by sender. Mail and Settings use clearer headings, aligned controls and quieter dividers.
+- All Attachments on iPhone has one search field alongside the file type filter. On an unfolded iPhone Duo, opening a conversation keeps the message list compact. Use the chevron to expand the conversation in the list.
+
+- Mac inboxes now start with Comfortable spacing and two preview lines. Saved choices still apply. Larger mailbox and conversation titles, clearer sender names and a roomier search field carry through to the revised Settings typography and mail preview. A subtle divider separates the list and reader, and the selected row shows keyboard focus without a bright frame around the pane.
+
+- First launch and Add Account share a provider picker on Mac and iPhone. Accounts puts Add Account above the account list. When Microsoft sign-in is unavailable, Outlook setup explains the limitation and offers manual IMAP settings.
+- Mail lists emphasize the sender. Mac adds New Message to the sidebar and shows sender details by default unless you’ve hidden the panel. iPhone puts search above the inbox and quick reply in the reader. On an unfolded iPhone Duo, mailboxes and messages share one half while the reader uses the other. An unsent quick reply follows the selected message across folds.
+
+- On Mac, use the arrow beside a conversation to show or hide replies. Date headings stay visible when collapsed, and the first heading offers Collapse All or Expand All when there are multiple sections.
+- Folder lists reuse the existing conversation counts and sorted rows when you open or close date groups.
+- Confirming Delete keeps the selected message through dialog dismissal in both individual and unified inboxes.
+- HTML messages show alternative text for broken images when available. Styled action links keep a visible outline in dark mode.
+
+- Find in Message on Mac shows counts immediately for short plain-text searches, searches the message and quoted replies together, leaves search terms uncorrected and makes the match count available to VoiceOver. Return and Shift-Return move between matches and reveal hits in quoted replies. Escape exits Focus Reading when Find is closed.
+- Long messages prepare in the background. HTML can appear while remote images are still loading. If the formatted view fails twice, Brev shows plain text and a Retry button.
+- Compose avoids repainting unchanged formatting and keeps inline images through Undo and Redo after autosave. On iOS, rich text picks up missing theme colors while keeping custom colors. File and photo pickers prepare smaller previews asynchronously and explain import failures.
+
+- Brev Nightly on Mac now includes the Microsoft client ID for Microsoft 365 and Exchange Online sign-in. Account setup recognizes work addresses that use Microsoft 365 mail servers. Builds missing the ID explain why sign-in is disabled.
+
+- Gmail loads older mail by label beyond the initial cache. A provider pause shows when to retry, keeps cached search available and applies across the account. Offline changes wait for any earlier replay to finish.
+- Unified Inbox keeps paged mail and selection during refreshes and temporary account failures. Keyboard steps reuse the visible order, and bulk actions and Undo group messages once per source.
+- Empty folders distinguish offline access, an incomplete cache and a sync failure. Mail panes show keyboard focus and respect Reduce Motion.
+
+- On Mac, opening a window while the first HTML message loads no longer risks a stall during font initialization.
+- Large folders reuse their sorted list when just the preview text changes. If a refresh fails, the folder keeps its messages and selection while you retry.
+- All Attachments shows cached files in batches. Today shows each account as it finishes loading and offers a retry if some mailboxes could not refresh.
+- On Mac, use Focus Reading (⌃⌘R) to temporarily hide the mail columns and Find in Message (⇧⌥⌘F) to highlight text. Long quoted replies can be expanded, and search reveals them automatically.
+- The reader gives paragraphs more space and lets wide receipt tables scroll separately from the message. Unaligned totals line up on the right. The new controls and privacy fallback include Norwegian Bokmål.
+
+- Compose only offers addresses for the current input and sender. Attachment content searches keep accounts separate even when two messages have the same local ID.
+- Keyboard navigation reuses the folder index. Incoming search pages retain the open conversation in a single update.
+
+- Stepping through mail with the Sender inspector open avoids refreshing the whole window. Compose keeps recipient suggestions steady as contacts arrive. Today opens the chosen conversation once after its full list closes, even on a double-click, and Retry stays readable in narrow mailboxes.
+- Receipt headings follow their column alignment. An unavailable staged Drive file asks for a fresh save and keeps the sheet title at the top. IMAP Subscriptions scans each account cache once per lookup.
+
+- Today opens the full list behind either conversation count. The macOS Reply button opens a reply draft with one click and offers Reply All and Forward in its menu. All Attachments distinguishes loading, an empty mailbox, and a search with no matches.
+- Unified search merges arriving results incrementally. Conversation readers and the command palette reuse their current ordering, and Subscriptions batches local lookups across folders.
+- Compose shows local recipient suggestions while the provider responds and keeps the keyboard selection by address. Autosave tracks edits without rescanning preserved quotes on each keystroke. Saving an attachment to Drive stages its file off the UI thread and reads it when the upload begins.
+
+- On macOS, Flagged explains how to add the first message, Today owns the inbox overview, and selecting a sender in the reader opens their details. Subjects stand out when scanning a folder. Sync interruptions offer retry and provider details in the mailbox sidebar.
+- The reader gives preview-only messages an inline retry, shows link warnings in the selected app language, and keeps long lines of preformatted HTML inside a scrollable code block. HTML receipts use row separators and retain the sender’s column alignment.
+
+- Returning to a message during rapid navigation starts a fresh reader load. A late response from the first visit can no longer leave the reader showing only a snippet. The reader checks HTML for remote assets and trackers off the UI thread, and the blocked-image cache accounts for document size.
+- An arrival or deletion on the first page of a folder preserves overlapping pages already loaded. Refreshing a fully loaded folder can reveal older mail moved into it, and repeated deletions no longer leave gaps when scrolling. Bulk read and flag actions update the navigation list once per batch.
+- Gmail polls compare affected messages, and retention checks all folder policies in one pass. A late sync completion can no longer reconnect a disconnected account. Background notifications and silent push wakes use cached arrival watermarks, and live badge updates reuse counts from unaffected accounts.
+
 - Polished expanded inline mail thread lists on macOS and iOS so nested replies read unmistakably as grouped conversation items:
   - Added a continuous curved vertical thread connector rail descending from the expanded parent row's avatar (or unread-dot axis when avatars are hidden) with rounded `├─` / `╰─` branches into each nested child.
   - Indented nested child rows—including their unread indicator dots, smaller avatars, hover highlights, and rounded selection tiles—inside a unified subtly recessed container to the right of the connector rail, removing the legacy full-width leading selection bar on child rows.

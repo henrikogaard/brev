@@ -1,6 +1,248 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Move 1 message": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt 1 melding"
+          }
+        }
+      }
+    },
+    "Move %lld messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt %lld meldinger"
+          }
+        }
+      }
+    },
+    "%@ wants to archive messages in %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vil arkivere meldinger i %@."
+          }
+        }
+      }
+    },
+    "%@ wants to move messages in %@ to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vil flytte meldinger i %@ til %@."
+          }
+        }
+      }
+    },
+    "Attach as File": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg ved som fil"
+          }
+        }
+      }
+    },
+    "Attach Photos as Files": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg ved bilder som filer"
+          }
+        }
+      }
+    },
+    "Insert Image Inline": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett inn bilde i teksten"
+          }
+        }
+      }
+    },
+    "Insert Photo Inline": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett inn bilde fra Bilder"
+          }
+        }
+      }
+    },
+    "Insert Image from Files": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett inn bilde fra Filer"
+          }
+        }
+      }
+    },
+    "Preview %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forhåndsvis %@"
+          }
+        }
+      }
+    },
+    "Couldn’t preview %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke forhåndsvise %@."
+          }
+        }
+      }
+    },
+    "Expand reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utvid svar"
+          }
+        }
+      }
+    },
+    "OAuth2 sign-in is unavailable. Choose Password or App Password only if your provider supports it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth2-pålogging er ikke tilgjengelig. Velg Passord eller App-passord bare hvis leverandøren din støtter det."
+          }
+        }
+      }
+    },
+    "Add by email": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til med e-postadresse"
+          }
+        }
+      }
+    },
+    "Username": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brukernavn"
+          }
+        }
+      }
+    },
+    "Preview only. Testing and adding accounts are unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun forhåndsvisning. Du kan ikke teste tilkoblingen eller legge til kontoer."
+          }
+        }
+      }
+    },
+    "Microsoft sign-in isn’t available in this build. You can set up IMAP manually if your provider allows it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft-pålogging er ikke tilgjengelig i denne versjonen. Du kan sette opp IMAP manuelt hvis leverandøren tillater det."
+          }
+        }
+      }
+    },
+    "Technical details": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tekniske detaljer"
+          }
+        }
+      }
+    },
+    "Set up manually": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett opp manuelt"
+          }
+        }
+      }
+    },
+    "Connect to Outlook": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Outlook"
+          }
+        }
+      }
+    },
+    "Choose your email provider to get started.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg e-postleverandør for å komme i gang."
+          }
+        }
+      }
+    },
+    "Welcome to Brev": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velkommen til Brev"
+          }
+        }
+      }
+    },
     "%@ %@ the message.": {
       "extractionState": "manual",
       "localizations": {
@@ -96,6 +338,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ bruker OAuth2. Foretrekk Logg inn med Google eller Microsoft når det er konfigurert for dette bygget, eller bruk et IMAP/SMTP-app-passord hvis leverandøren din støtter det."
+          }
+        }
+      }
+    },
+    "%@ uses an internationalized domain spelling. Check it carefully before opening.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bruker et internasjonalisert domenenavn. Sjekk stavemåten før du åpner lenken."
           }
         }
       }
@@ -982,10 +1235,40 @@
     "%lld need you": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld needs you"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld need you"
+                }
+              }
+            }
+          }
+        },
         "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld trenger deg"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld trenger deg"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld trenger deg"
+                }
+              }
+            }
           }
         }
       }
@@ -997,6 +1280,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld nye"
+          }
+        }
+      }
+    },
+    "%lld of %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld av %lld"
           }
         }
       }
@@ -1780,34 +2074,6 @@
         }
       }
     },
-    "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A Microsoft OAuth client ID is needed before Brev can open Microsoft 365 sign-in."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En Microsoft OAuth-klient-ID må til før Brev kan åpne Microsoft 365-innlogging."
-          }
-        }
-      }
-    },
-    "A Microsoft OAuth client ID is needed before Brev can open Microsoft IMAP/SMTP sign-in. If your Microsoft 365 tenant has IMAP disabled, wait for future native Exchange support.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En Microsoft OAuth-klient-ID må til før Brev kan åpne Microsoft IMAP/SMTP-innlogging. Hvis Microsoft 365-tenanten din har IMAP deaktivert, må du vente på fremtidig Exchange-støtte."
-          }
-        }
-      }
-    },
     "A file with this name exists": {
       "extractionState": "manual",
       "localizations": {
@@ -2146,6 +2412,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Legg til et sted"
+          }
+        }
+      }
+    },
+    "Add a sender to VIP to see their messages here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til en VIP-avsender for å se meldingene deres her."
           }
         }
       }
@@ -2712,13 +2989,43 @@
         }
       }
     },
-    "Archive all %lld": {
+    "Archive %lld messages": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %lld message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %lld messages"
+                }
+              }
+            }
+          }
+        },
         "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arkiver alle %lld"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiver %lld melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiver %lld meldinger"
+                }
+              }
+            }
           }
         }
       }
@@ -2967,6 +3274,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vedlegg"
+          }
+        }
+      }
+    },
+    "Attachment contents are not indexed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innholdet i vedlegget er ikke indeksert."
+          }
+        }
+      }
+    },
+    "Attachment type is not supported for content indexing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne filtypen støtter ikke indeksering av innhold."
           }
         }
       }
@@ -3473,13 +3802,13 @@
         }
       }
     },
-    "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox. Tenants that disable IMAP will need future native Exchange support.": {
+    "Brev will open Microsoft sign-in and request IMAP/SMTP access for this mailbox.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brev åpner Microsoft-innlogging og ber om IMAP/SMTP-tilgang for denne postkassen. Tenanter med IMAP deaktivert må vente på fremtidig Exchange-støtte."
+            "value": "Brev åpner Microsoft-innlogging og ber om IMAP/SMTP-tilgang for denne postkassen."
           }
         }
       }
@@ -3524,17 +3853,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev bruker dette endepunktet bare når du velger å synkronisere regler fra Innstillinger. Det sender konto­legitimasjonen din og det genererte Sieve-skriptet til den konfigurerte e-post­leverandøren."
-          }
-        }
-      }
-    },
-    "Brev's current Microsoft sign-in uses IMAP and SMTP. Where IMAP is disabled for a Microsoft 365 tenant, this mailbox will need future native Exchange support through Microsoft Graph, with EWS compatibility evaluated for on-prem or hybrid accounts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brevs nåværende Microsoft-innlogging bruker IMAP og SMTP. Der IMAP er deaktivert for en Microsoft 365-tenant, trenger denne postkassen fremtidig Exchange-støtte via Microsoft Graph, med EWS-kompatibilitet vurdert for on-prem- eller hybridkontoer."
           }
         }
       }
@@ -5551,6 +5869,17 @@
         }
       }
     },
+    "Couldn’t read this image. Check the file and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke lese dette bildet. Sjekk filen og prøv igjen."
+          }
+        }
+      }
+    },
     "Couldn’t undo the change: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -6422,6 +6751,17 @@
         }
       }
     },
+    "Download required before preview or content indexing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last ned vedlegget for å forhåndsvise eller indeksere innholdet."
+          }
+        }
+      }
+    },
     "Downloading folders into local storage.": {
       "extractionState": "manual",
       "localizations": {
@@ -7064,6 +7404,17 @@
         }
       }
     },
+    "Exit Focus Reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avslutt fokuslesing"
+          }
+        }
+      }
+    },
     "Exit Triage": {
       "extractionState": "manual",
       "localizations": {
@@ -7377,6 +7728,17 @@
         }
       }
     },
+    "Find in Message": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finn i melding"
+          }
+        }
+      }
+    },
     "Find recent attachments": {
       "extractionState": "manual",
       "localizations": {
@@ -7504,6 +7866,17 @@
         }
       }
     },
+    "Flag a message to find it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flagg en melding for å finne den her."
+          }
+        }
+      }
+    },
     "Flagged": {
       "extractionState": "manual",
       "localizations": {
@@ -7539,6 +7912,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flaggede meldinger vises her."
+          }
+        }
+      }
+    },
+    "Focus Reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les i fokus"
           }
         }
       }
@@ -8334,6 +8718,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skjul sitert melding"
+          }
+        }
+      }
+    },
+    "Hide quoted text": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjul sitert tekst"
           }
         }
       }
@@ -9186,6 +9581,28 @@
         }
       }
     },
+    "Link destination differs": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken går til et annet domene"
+          }
+        }
+      }
+    },
+    "Link uses a look-alike domain spelling": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken bruker et domenenavn som kan være forvekslingsbart"
+          }
+        }
+      }
+    },
     "List": {
       "extractionState": "manual",
       "localizations": {
@@ -9224,6 +9641,17 @@
         }
       }
     },
+    "Loading attachments…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster vedlegg…"
+          }
+        }
+      }
+    },
     "Loading contacts": {
       "extractionState": "manual",
       "localizations": {
@@ -9246,6 +9674,17 @@
         }
       }
     },
+    "Loading image": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster bilde"
+          }
+        }
+      }
+    },
     "Loading local sender history…": {
       "extractionState": "manual",
       "localizations": {
@@ -9253,6 +9692,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Laster lokal avsender­historikk …"
+          }
+        }
+      }
+    },
+    "Loading mailboxes…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster postkasser…"
           }
         }
       }
@@ -9632,6 +10082,17 @@
         }
       }
     },
+    "Mark a message as done to find it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk en melding som utført for å finne den her."
+          }
+        }
+      }
+    },
     "Mark as Done": {
       "extractionState": "manual",
       "localizations": {
@@ -9962,28 +10423,6 @@
         }
       }
     },
-    "Messages from your VIP senders will appear here.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldinger fra VIP-avsendere vises her."
-          }
-        }
-      }
-    },
-    "Messages marked done will appear here.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meldinger merket som utført vises her."
-          }
-        }
-      }
-    },
     "Messages received today will appear here.": {
       "extractionState": "manual",
       "localizations": {
@@ -10288,17 +10727,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Navnet som vises på kontoen"
-          }
-        }
-      }
-    },
-    "Native Exchange support is planned": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Innebygd Exchange-støtte er planlagt"
           }
         }
       }
@@ -10628,6 +11056,17 @@
         }
       }
     },
+    "Next match": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neste treff"
+          }
+        }
+      }
+    },
     "Nickname": {
       "extractionState": "manual",
       "localizations": {
@@ -10749,6 +11188,17 @@
         }
       }
     },
+    "No cached messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen lokalt lagrede meldinger"
+          }
+        }
+      }
+    },
     "No contact selected": {
       "extractionState": "manual",
       "localizations": {
@@ -10826,6 +11276,17 @@
         }
       }
     },
+    "No flagged messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen flaggede meldinger"
+          }
+        }
+      }
+    },
     "No folder selected": {
       "extractionState": "manual",
       "localizations": {
@@ -10881,6 +11342,17 @@
         }
       }
     },
+    "No matching attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen vedlegg samsvarer"
+          }
+        }
+      }
+    },
     "No matching commands or destinations": {
       "extractionState": "manual",
       "localizations": {
@@ -10932,6 +11404,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ingen meldinger"
+          }
+        }
+      }
+    },
+    "No messages are available here offline. Reconnect to refresh.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen meldinger er tilgjengelige her uten nett. Koble til for å oppdatere."
           }
         }
       }
@@ -11377,6 +11860,17 @@
         }
       }
     },
+    "Open %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne %@"
+          }
+        }
+      }
+    },
     "Open Brev": {
       "extractionState": "manual",
       "localizations": {
@@ -11505,6 +11999,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Åpne innloggingslenke?"
+          }
+        }
+      }
+    },
+    "Open suspicious link?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne mistenkelig lenke?"
           }
         }
       }
@@ -12225,6 +12730,17 @@
         }
       }
     },
+    "Previous match": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forrige treff"
+          }
+        }
+      }
+    },
     "Print / Export": {
       "extractionState": "manual",
       "localizations": {
@@ -12540,6 +13056,17 @@
         }
       }
     },
+    "Refresh to check for mail that hasn’t downloaded yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdater for å se etter e-post som ennå ikke er lastet ned."
+          }
+        }
+      }
+    },
     "Region": {
       "extractionState": "manual",
       "localizations": {
@@ -12580,6 +13107,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Eksternt innhold er blokkert"
+          }
+        }
+      }
+    },
+    "Remote content is blocked.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eksternt innhold er blokkert."
           }
         }
       }
@@ -12804,6 +13342,28 @@
         }
       }
     },
+    "Replies go somewhere else": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar sendes til en annen adresse"
+          }
+        }
+      }
+    },
+    "Replies would go to %@, not %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar sendes til %1$@ i stedet for %2$@."
+          }
+        }
+      }
+    },
     "Reply": {
       "extractionState": "manual",
       "localizations": {
@@ -12977,6 +13537,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prøv å angre på nytt"
+          }
+        }
+      }
+    },
+    "Retry after %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøv igjen etter %@"
           }
         }
       }
@@ -13454,6 +14025,17 @@
         }
       }
     },
+    "Schedule": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planlegg"
+          }
+        }
+      }
+    },
     "Schedule send": {
       "extractionState": "manual",
       "localizations": {
@@ -13659,6 +14241,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Søk i Emne"
+          }
+        }
+      }
+    },
+    "Search inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i innboks"
           }
         }
       }
@@ -14043,6 +14636,17 @@
         }
       }
     },
+    "Sender name and address differ": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avsendernavnet og adressen er ulike"
+          }
+        }
+      }
+    },
     "Senders": {
       "extractionState": "manual",
       "localizations": {
@@ -14159,6 +14763,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sett opp leverandør…"
+          }
+        }
+      }
+    },
+    "Set a no-reply reminder when you send a message to track it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg en påminnelse ved manglende svar når du sender en melding, så kan du følge den opp her."
           }
         }
       }
@@ -14290,6 +14905,39 @@
         }
       }
     },
+    "%@, Show all %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, vis alle %2$lld"
+          }
+        }
+      }
+    },
+    "Show all %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis alle %lld"
+          }
+        }
+      }
+    },
+    "Sender details": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avsenderdetaljer"
+          }
+        }
+      }
+    },
     "Show all from sender": {
       "extractionState": "manual",
       "localizations": {
@@ -14358,6 +15006,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis sitert melding"
+          }
+        }
+      }
+    },
+    "Show quoted text": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis sitert tekst"
           }
         }
       }
@@ -14457,6 +15116,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Viser bufrede treff · Søker på server …"
+          }
+        }
+      }
+    },
+    "Showing plain text because the formatted message couldn’t load.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viser ren tekst fordi den formaterte meldingen ikke kunne lastes inn."
           }
         }
       }
@@ -14809,6 +15479,17 @@
         }
       }
     },
+    "Snooze a message to keep it here until the time you choose.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utsett en melding, så vises den her frem til tidspunktet du velger."
+          }
+        }
+      }
+    },
     "Snooze state changed in another window. Try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -14838,17 +15519,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utsatt"
-          }
-        }
-      }
-    },
-    "Snoozed messages will appear here.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utsatte meldinger vises her."
           }
         }
       }
@@ -14893,6 +15563,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Noen postkasser kunne ikke lastes. %@"
+          }
+        }
+      }
+    },
+    "Some mailboxes couldn’t refresh.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noen postkasser kunne ikke oppdateres."
           }
         }
       }
@@ -15825,6 +16506,17 @@
         }
       }
     },
+    "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personvernfilteret var utilgjengelig. Les ren tekst eller tillat eksternt innhold hvis du stoler på avsenderen."
+          }
+        }
+      }
+    },
     "The provider could not create the video call. The event itself is saved.": {
       "extractionState": "manual",
       "localizations": {
@@ -15880,6 +16572,17 @@
         }
       }
     },
+    "The selection changed. Insert the image again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markeringen ble endret. Sett inn bildet på nytt."
+          }
+        }
+      }
+    },
     "The selection changed. Select the messages again.": {
       "extractionState": "manual",
       "localizations": {
@@ -15898,6 +16601,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Avsenderen ba om å bli varslet om at du åpnet denne meldingen. Brev sender bare en bekreftelse hvis du velger det."
+          }
+        }
+      }
+    },
+    "The sender name mentions %@, but the message came from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avsendernavnet viser til %1$@, men meldingen kom fra %2$@."
           }
         }
       }
@@ -16018,6 +16732,17 @@
         }
       }
     },
+    "This build is missing the Microsoft OAuth client ID. Use a build with Microsoft sign-in configured.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen mangler klient-ID for Microsoft OAuth. Bruk en versjon der Microsoft-innlogging er konfigurert."
+          }
+        }
+      }
+    },
     "This collection is read-only on the server.": {
       "extractionState": "manual",
       "localizations": {
@@ -16084,6 +16809,17 @@
         }
       }
     },
+    "This folder will refresh when syncing resumes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappen oppdateres når synkroniseringen fortsetter."
+          }
+        }
+      }
+    },
     "This is a repeating event. Choose whether to delete only this occurrence, this and future events, or all events.": {
       "extractionState": "manual",
       "localizations": {
@@ -16140,6 +16876,28 @@
         }
       }
     },
+    "This link is shown as %@, but it opens %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken vises som %1$@, men åpner %2$@."
+          }
+        }
+      }
+    },
+    "This link opens %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lenken åpner %@."
+          }
+        }
+      }
+    },
     "This mailbox is no longer connected.": {
       "extractionState": "manual",
       "localizations": {
@@ -16180,6 +16938,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne meldingen kom fra %1$@, som kan utgi seg for å være %2$@."
+          }
+        }
+      }
+    },
+    "This message has no valid reply address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne meldingen har ingen gyldig svaradresse."
           }
         }
       }
@@ -16427,6 +17196,17 @@
         }
       }
     },
+    "Tomorrow 8:00 PM": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I morgen 20:00"
+          }
+        }
+      }
+    },
     "Tomorrow 9:00 AM": {
       "extractionState": "manual",
       "localizations": {
@@ -16511,6 +17291,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prøv igjen"
+          }
+        }
+      }
+    },
+    "Try a different search or clear your filters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prøv et annet søk eller tøm filtrene."
           }
         }
       }
@@ -17510,6 +18301,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Svaret ditt er lagret i Utkast. Åpne Brev for å prøve igjen."
+          }
+        }
+      }
+    },
+    "You’re offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er frakoblet"
           }
         }
       }

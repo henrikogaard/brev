@@ -16,6 +16,31 @@ import Testing
 
 @Suite("Thread conversation render pool")
 struct ThreadConversationRenderPoolTests {
+    @Test("cancelling a reader stops an in-flight body lookup", .timeLimit(.minutes(1)))
+    func cancellingReaderStopsBodyLookup() async {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (cancelled, cancellationSignal) = AsyncStream<Bool>.makeStream()
+        let (body, releaseBody) = AsyncStream<Void>.makeStream()
+        defer { releaseBody.finish() }
+        let reader = Task {
+            try await MessageBodyLoadTimeoutRace.race(
+                timeoutNanoseconds: 120_000_000_000,
+                timeoutError: { URLError(.timedOut) }
+            ) {
+                defer { cancellationSignal.yield(Task.isCancelled); cancellationSignal.finish() }
+                signal.yield(())
+                for await _ in body {}
+            }
+        }
+        for await _ in started {
+            break
+        }
+        reader.cancel()
+        await #expect(throws: CancellationError.self) { try await reader.value }
+        var iterator = cancelled.makeAsyncIterator()
+        #expect(await iterator.next() == true)
+    }
+
     @Test("checkout returns the same store for a message and evicts LRU")
     @MainActor
     func checkoutReusesAndEvictsLRU() {
@@ -73,7 +98,7 @@ struct ThreadConversationRenderPoolTests {
         #expect(maxActive > 0)
     }
 
-    @Test("a cancelled permit waiter stops waiting and frees the queue")
+    @Test("a cancelled permit waiter stops waiting and frees the queue", .timeLimit(.minutes(1)))
     @MainActor
     func cancelledWaiterStopsWaiting() async throws {
         let pool = ThreadConversationRenderPool(bodyLoadPermits: 1)
@@ -93,17 +118,20 @@ struct ThreadConversationRenderPoolTests {
         // it is suspended — this is the collapse/thread-switch path from
         // #51 that used to leave the card loading forever.
         let waiter = Task { @MainActor in
-            try await pool.withBodyLoadPermit {
-                "acquired"
-            }
+            try await pool.withBodyLoadPermit { "acquired" }
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        while pool.waitingBodyLoadCount == 0 {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
         waiter.cancel()
 
         let outcome = await waiter.result
         #expect(throws: CancellationError.self) {
             try outcome.get()
         }
+
+        #expect(pool.waitingBodyLoadCount == 0)
 
         // The queue must stay healthy: releasing the holder lets a fresh
         // caller acquire the permit.

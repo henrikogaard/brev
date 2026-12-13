@@ -63,7 +63,8 @@ struct AIOnDeviceSettingsSnapshotTests {
         .environment(\.locale, Locale(identifier: "en_US"))
         .defaultAppStorage(readyDefaults)
 
-        let host = NSHostingController(rootView: combined)
+        // Keep the text width independent of the host Mac’s scrollbar preference.
+        let host = NSHostingController(rootView: combined.scrollIndicators(.hidden))
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 760)),
@@ -119,7 +120,7 @@ struct AIOnDeviceSettingsSnapshotTests {
                 providerSecretStore: NoOpSecretStore(),
                 appleIntelligenceAvailability: .available
             )
-            .frame(height: 280, alignment: .top)
+            .frame(height: 298, alignment: .top)
             .clipped()
 
             AIWriterSection(
@@ -127,11 +128,11 @@ struct AIOnDeviceSettingsSnapshotTests {
                 providerSecretStore: NoOpSecretStore(),
                 appleIntelligenceAvailability: .available
             )
-            .frame(height: 292, alignment: .top)
+            .frame(height: 336, alignment: .top)
             .clipped()
         }
         .padding(16)
-        .frame(width: 680, height: 616, alignment: .topLeading)
+        .frame(width: 810, height: 686, alignment: .topLeading)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .tint(theme.accent.color)
@@ -139,10 +140,11 @@ struct AIOnDeviceSettingsSnapshotTests {
         .environment(\.locale, Locale(identifier: "en_US"))
         .defaultAppStorage(onDeviceDefaults)
 
-        let host = NSHostingController(rootView: combined)
+        // Keep the text width independent of the host Mac’s scrollbar preference.
+        let host = NSHostingController(rootView: combined.scrollIndicators(.hidden))
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 616)),
+            of: Self.retinaImage(of: host, size: CGSize(width: 810, height: 686)),
             as: .image(precision: 0.99),
             named: "ai-proactive-toggle-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

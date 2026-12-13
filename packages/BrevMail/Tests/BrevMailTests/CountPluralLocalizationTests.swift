@@ -24,6 +24,8 @@ struct CountPluralLocalizationTests {
         "%@, %lld messages, collapsed",
         "%@, %lld messages, expanded",
         "%lld messages",
+        "%lld need you",
+        "Archive %lld messages",
         "%lld messages shown",
         "%lld threads shown",
         "%lld Filters",

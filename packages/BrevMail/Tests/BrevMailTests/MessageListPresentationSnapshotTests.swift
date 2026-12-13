@@ -243,22 +243,41 @@ struct MessageListPresentationSnapshotTests {
         }
         #expect(buildCount == 1)
 
-        // An equal-valued but different buffer is a miss — identity, not
-        // deep equality, is the reuse check.
-        _ = cache.snapshot(for: key, headers: headers.map { $0 }) {
+        // A refresh can provide a new buffer with identical values. It needs no regrouping.
+        let refreshed = headers.map { $0 }
+        _ = cache.snapshot(for: key, headers: refreshed) {
             buildCount += 1
             return Self.snapshot(headers: headers, collapsedDateSectionIDs: [])
         }
-        #expect(buildCount == 2)
+        #expect(buildCount == 1)
 
-        _ = cache.snapshot(
+        let collapsed = cache.snapshot(
             for: Self.key(collapsedDateSectionIDs: ["Today"]),
-            headers: headers
+            headers: refreshed
         ) {
             buildCount += 1
-            return Self.snapshot(headers: headers, collapsedDateSectionIDs: ["Today"])
+            return Self.snapshot(headers: refreshed, collapsedDateSectionIDs: ["Today"])
         }
-        #expect(buildCount == 3)
+        #expect(collapsed.dateSections.first?.visibleHeaders.isEmpty == true)
+        let restored = cache.snapshot(for: key, headers: refreshed) {
+            buildCount += 1
+            return Self.snapshot(headers: refreshed, collapsedDateSectionIDs: [])
+        }
+        #expect(restored.dateSections.first?.visibleHeaders == headers)
+        #expect(buildCount == 1)
+    }
+
+    @Test("a snippet that can change a People filter rebuilds the projection")
+    func classifiedRefresh() {
+        let cache = MessageListPresentationSnapshotCache()
+        var key = Self.key(collapsedDateSectionIDs: [])
+        key.showsPeopleUpdatesBar = true
+        key.activePeopleUpdatesTab = .people
+        var headers = [Self.header(id: "first", date: .now)]
+        _ = cache.snapshot(for: key, headers: headers) { Self.snapshot(headers: headers, collapsedDateSectionIDs: []) }
+        headers[0].snippet = "Automated notification"
+        let result = cache.snapshot(for: key, headers: headers) { Self.snapshot(headers: [], collapsedDateSectionIDs: []) }
+        #expect(result.headers.isEmpty)
     }
 
     @Test("unread and pinned tallies are derived over the source headers")

@@ -61,6 +61,8 @@ enum GmailAPIPathComponentEncoder {
 
 /// High-level Gmail operations required by the Gmail API backend.
 public protocol GmailAPITransporting: Sendable {
+    /// Earliest permitted request after an account-wide provider pause.
+    var retryAvailableAt: Date? { get }
     /// Returns the authenticated mailbox profile.
     func profile() async throws -> GmailProfile
     /// Returns the current system and user label catalog.
@@ -109,6 +111,9 @@ public protocol GmailAPITransporting: Sendable {
 }
 
 public extension GmailAPITransporting {
+    /// Custom transports default to no provider pause.
+    var retryAvailableAt: Date? { nil }
+
     func listMessages(
         labelID: String?,
         query: String?,
@@ -203,7 +208,7 @@ public struct GmailAPITransportConfiguration: Sendable, Equatable {
     public var maxRetryAttempts: Int
     /// Initial exponential backoff delay in seconds.
     public var retryBaseDelay: TimeInterval
-    /// Maximum delay, including a provider Retry-After value.
+    /// Maximum in-request wait. Longer provider delays defer work to a later sync.
     public var retryMaxDelay: TimeInterval
 
     /// Creates transport configuration.
@@ -280,7 +285,7 @@ public enum GmailAPIError: Error, Sendable, Equatable, LocalizedError, IMAPFallb
     /// Whether a bounded retry policy may retry the request.
     public var isRetryable: Bool {
         if case .retryable = self { return true }
-        if case .quotaExceeded = self { return true }
+        if case .quotaExceeded(let reason, _) = self { return reason != .dailyLimitExceeded }
         if case .transportFailure = self { return true }
         return false
     }
@@ -400,6 +405,9 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
     private let accessTokenProvider: any GmailAccessTokenProvider
     private let httpExecutor: any GmailAPIHTTPExecutor
     private let configuration: GmailAPITransportConfiguration
+    private let now: @Sendable () -> Date
+    private let pauseLock = NSLock()
+    private var pause: (until: Date, error: GmailAPIError)?
     private let sleep: @Sendable (UInt64) async throws -> Void
     private let jitter: @Sendable (TimeInterval) -> TimeInterval
 
@@ -408,6 +416,7 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         accessTokenProvider: any GmailAccessTokenProvider,
         httpExecutor: any GmailAPIHTTPExecutor = URLSessionGmailAPIHTTPExecutor(),
         configuration: GmailAPITransportConfiguration = .init(),
+        now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (UInt64) async throws -> Void = { nanoseconds in
             try await Task.sleep(nanoseconds: nanoseconds)
         },
@@ -419,6 +428,7 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         self.accessTokenProvider = accessTokenProvider
         self.httpExecutor = httpExecutor
         self.configuration = configuration
+        self.now = now
         self.sleep = sleep
         self.jitter = jitter
     }
@@ -466,7 +476,28 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         _ = try await perform(request)
     }
 
+    /// The account connector gives all Gmail clients for one account the same transport.
+    public var retryAvailableAt: Date? { activePause?.until }
+
+    private var activePause: (until: Date, error: GmailAPIError)? {
+        let instant = now()
+        return pauseLock.withLock {
+            guard let pause, pause.until > instant else { return nil }
+            return pause
+        }
+    }
+
+    private func deferRequests(for delay: TimeInterval, error: GmailAPIError) {
+        guard delay > 0 else { return }
+        let until = now().addingTimeInterval(delay)
+        pauseLock.withLock {
+            if let pause, pause.until >= until { return }
+            pause = (until, error)
+        }
+    }
+
     private func perform(_ request: GmailAPIRequest) async throws -> Data {
+        if let pause = activePause { throw pause.error }
         let token: String
         do {
             token = try await accessTokenProvider.accessToken()
@@ -481,6 +512,8 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         let canRetry = Self.isIdempotent(request)
         var attempt = 0
         while true {
+            try Task.checkCancellation()
+            if let pause = activePause { throw pause.error }
             attempt += 1
             let result: (Data, URLResponse)
             do {
@@ -511,16 +544,32 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
 
             guard !(200 ..< 300).contains(response.statusCode) else { return result.0 }
             let error = classify(response: response, body: result.0)
-            guard canRetry, error.isRetryable, attempt < configuration.maxRetryAttempts else {
+            let providerDelay = error.retryAfter ?? 0
+            if case .quotaExceeded(.dailyLimitExceeded, _) = error {
+                // A daily limit cannot recover within this request. Without a
+                // server deadline, permit an hourly probe in case quota changes.
+                deferRequests(for: providerDelay > 0 ? providerDelay : 3600, error: error)
+                throw error
+            }
+            let limited = response.statusCode == 429 || (response.statusCode == 403 && error.isRetryable)
+            // Keep interactive requests responsive. Without a deadline a
+            // quota failure cools down the entire account before polling.
+            if limited, providerDelay == 0, configuration.retryBaseDelay > 0 {
+                deferRequests(for: 30, error: error)
+                throw error
+            }
+            guard canRetry, error.isRetryable, attempt < configuration.maxRetryAttempts,
+                  providerDelay <= min(2, configuration.retryMaxDelay) else {
+                deferRequests(for: providerDelay > 0 ? providerDelay : (limited ? 30 : 0), error: error)
                 throw error
             }
             let exponential = configuration.retryBaseDelay * pow(2, Double(attempt - 1))
-            let providerDelay = error.retryAfter ?? 0
             let jitteredExponential = min(
                 configuration.retryMaxDelay,
                 max(0, jitter(exponential))
             )
-            let delay = min(configuration.retryMaxDelay, max(jitteredExponential, providerDelay))
+            let delay = max(min(2, jitteredExponential), providerDelay)
+            if limited || providerDelay > 0 { deferRequests(for: delay, error: error) }
             if delay > 0 {
                 try await sleep(UInt64(delay * 1_000_000_000))
             } else {
@@ -682,13 +731,13 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
 
     private func retryAfter(from response: HTTPURLResponse) -> TimeInterval? {
         guard let value = response.value(forHTTPHeaderField: "Retry-After") else { return nil }
-        if let seconds = TimeInterval(value), seconds >= 0 { return seconds }
+        if let seconds = TimeInterval(value), seconds.isFinite, seconds >= 0 { return seconds }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         if let date = formatter.date(from: value) {
-            return max(0, date.timeIntervalSinceNow)
+            return max(0, date.timeIntervalSince(now()))
         }
         return nil
     }

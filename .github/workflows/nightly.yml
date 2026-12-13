@@ -185,6 +185,7 @@ jobs:
 
       - name: Build signed archive
         env:
+          BREV_MICROSOFT_OAUTH_CLIENT_ID: ${{ secrets.BREV_MICROSOFT_OAUTH_CLIENT_ID }}
           BREV_GOOGLE_OAUTH_MACOS_CLIENT_ID: ${{ secrets.BREV_GOOGLE_OAUTH_MACOS_CLIENT_ID }}
           BREV_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.BREV_GOOGLE_OAUTH_CLIENT_SECRET }}
           BREV_GOOGLE_API_KEY: ${{ secrets.BREV_GOOGLE_API_KEY }}

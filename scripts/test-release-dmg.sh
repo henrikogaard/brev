@@ -5,23 +5,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/brev-dmg-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/scripts" "$WORK/bin"
-cp "$ROOT/scripts/release-dmg.sh" "$ROOT/scripts/release-artifact-verify.sh" "$WORK/scripts/"
-
-hdiutil_create_with_retry() {
-  local dmg_path="$1"
-  shift
-  local attempt status=0
-  for attempt in 1 2 3 4 5; do
-    rm -f "$dmg_path"
-    if hdiutil create "$@" "$dmg_path"; then
-      return 0
-    else
-      status=$?
-    fi
-    sleep "$attempt"
-  done
-  return "$status"
-}
+cp "$ROOT/scripts/release-dmg.sh" "$ROOT/scripts/release-artifact-verify.sh" \
+  "$ROOT/scripts/verify-dmg-contents.py" "$WORK/scripts/"
 
 cat > "$WORK/bin/xcodebuild" <<'SH'
 #!/bin/bash
@@ -78,7 +63,8 @@ bash "$WORK/scripts/release-dmg.sh" --ring nightly --skip-notarize --version 1.2
 bash "$WORK/scripts/release-artifact-verify.sh" \
   --dmg-path "$WORK/build/release/Brev-Nightly-20261008.dmg" --skip-gatekeeper --skip-stapler
 
-# A valid checksum alone must not allow the original broken installer through.
+# Both packaging paths above exercise real mounts. Test each malformed layout
+# directly so disk-image service contention cannot mask the expected rejection.
 mkdir -p "$WORK/bad/Brev.app/Contents"
 printf '<plist version="1.0"><dict><key>DTSDKName</key><string>macosx26.6</string></dict></plist>\n' \
   > "$WORK/bad/Brev.app/Contents/Info.plist"
@@ -106,12 +92,8 @@ for defect in missing-shortcut wrong-shortcut export-log old-sdk; do
       expected_error="built with the macosx15.5 SDK"
       ;;
   esac
-  hdiutil_create_with_retry "$WORK/$defect.dmg" \
-    -volname "Brev Broken Test $defect" -srcfolder "$WORK/bad" -format UDZO >/dev/null
-  shasum -a 256 "$WORK/$defect.dmg" > "$WORK/$defect.dmg.sha256"
-  if bash "$WORK/scripts/release-artifact-verify.sh" --dmg-path "$WORK/$defect.dmg" \
-      --skip-gatekeeper --skip-stapler > "$WORK/$defect.log" 2>&1; then
-    echo "ERROR: accepted $defect DMG" >&2
+  if python3 "$WORK/scripts/verify-dmg-contents.py" "$WORK/bad" > "$WORK/$defect.log" 2>&1; then
+    echo "ERROR: accepted $defect layout" >&2
     exit 1
   fi
   if ! grep -Fq "$expected_error" "$WORK/$defect.log"; then

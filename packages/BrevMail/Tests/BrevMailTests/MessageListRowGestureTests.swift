@@ -22,13 +22,11 @@ import Testing
 @Suite("Message list row gesture delivery", .serialized)
 @MainActor
 struct MessageListRowGestureTests {
-    @Test("collapsed hover-only disclosure preserves selection", arguments: [600.0, 340.0, 190.0])
-    func hoverDelivery(width: Double) async throws {
+    @Test("thread disclosure works before and after hover without changing selection", arguments: [600.0, 340.0, 190.0])
+    func persistentDisclosure(width: Double) async throws {
         let fixture = HostedGestureRow(selected: false, expanded: false, width: width)
         defer { fixture.close() }
-        try await fixture.waitForRow()
-        #expect(fixture.toggleFrame == .zero)
-        try await fixture.hover()
+        try await fixture.waitForChevron()
         let point = try fixture.chevronCenter()
         fixture.click(point)
         try await fixture.waitUntil("expand callback") { fixture.toggles == 1 }
@@ -36,7 +34,7 @@ struct MessageListRowGestureTests {
         #expect(fixture.activations == 0)
         #expect(fixture.state.expanded)
         #expect(fixture.state.selectedID == "child")
-        try await fixture.waitForChevron()
+        try await fixture.hover()
         try fixture.click(fixture.chevronCenter())
         try await fixture.waitUntil("collapse callback") { fixture.toggles == 2 }
         #expect(fixture.toggles == 2)
@@ -44,11 +42,12 @@ struct MessageListRowGestureTests {
         #expect(!fixture.state.expanded)
         #expect(fixture.state.selectedID == "child")
         try await fixture.hover(entered: false)
-        #expect(fixture.toggleFrame == .zero)
+        #expect(try fixture.chevronCenter() == point)
         fixture.click(point)
-        try await fixture.waitUntil("activation after hover exit") { fixture.activations == 1 }
-        #expect(fixture.toggles == 2)
-        #expect(fixture.activations == 1)
+        try await fixture.waitUntil("expand after hover exit") { fixture.toggles == 3 }
+        #expect(fixture.state.expanded)
+        #expect(fixture.state.selectedID == "child")
+        #expect(fixture.activations == 0)
     }
 
     @Test("expanded thread keeps collapse disclosure visible when a child is selected")
@@ -310,9 +309,8 @@ private final class HostedGestureRow {
                 host.mouseExited(with: event)
             }
         }
-        try await waitUntil(entered ? "hover chevron publication" : "hover exit clears chevron") {
-            entered ? hasChevron : toggleFrame == .zero
-        }
+        await Task.yield()
+        try await waitForChevron()
     }
 }
 

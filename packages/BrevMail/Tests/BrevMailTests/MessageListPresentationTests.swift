@@ -49,6 +49,19 @@ struct MessageListPresentationTests {
         #expect(MessageListPresentation.iOSRowSeparatorOpacity > 0.2)
     }
 
+    @Test("an unverified empty cache never claims the remote mailbox is empty")
+    func emptyCacheCoverage() {
+        let offline = MessageListPresentation.unavailableStatus(isOnline: false, incomplete: true, paused: false)
+        #expect(offline?.icon == "wifi.slash")
+        #expect(offline?.actionTitle == nil)
+        let partial = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: false)
+        #expect(partial?.actionTitle == "Retry")
+        let paused = MessageListPresentation.unavailableStatus(isOnline: true, incomplete: true, paused: true)
+        #expect(paused?.icon == "clock")
+        #expect(paused?.actionTitle == nil)
+        #expect(MessageListPresentation.unavailableStatus(isOnline: true, incomplete: false, paused: false) == nil)
+    }
+
     @Test("load errors include a retry action")
     func loadErrorsIncludeRetryAction() {
         #expect(MessageListPresentation.errorStatus(
@@ -173,18 +186,36 @@ struct MessageListPresentationTests {
         ) == MessageListStatus(
             title: "No messages",
             icon: "star",
-            subtitle: "Messages from your VIP senders will appear here.",
+            subtitle: "Add a sender to VIP to see their messages here.",
             actionTitle: nil
         ))
         #expect(MessageListPresentation.emptyStatus(
             searchText: "",
             smartView: .flagged
         ) == MessageListStatus(
-            title: "No messages",
+            title: "No flagged messages",
             icon: "flag",
-            subtitle: "Flagged messages will appear here.",
+            subtitle: "Flag a message to find it here.",
             actionTitle: nil
         ))
+    }
+
+    @Test("empty workflow lists explain how to put mail there")
+    func workflowGuidance() {
+        #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .snoozed).subtitle
+            == "Snooze a message to keep it here until the time you choose.")
+        #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .done).subtitle
+            == "Mark a message as done to find it here.")
+        #expect(MessageListPresentation.emptyStatus(searchText: "", smartView: .waiting).subtitle
+            == "Set a no-reply reminder when you send a message to track it here.")
+    }
+
+    @Test("the account Flagged folder uses the same empty state as the smart view")
+    func starredFolderEmptyState() {
+        #expect(MessageListPresentation.emptyStatus(searchText: "", folderRole: .starred)
+            == MessageListPresentation.emptyStatus(searchText: "", smartView: .flagged))
+        #expect(MessageListPresentation.emptyStatus(searchText: "train", folderRole: .starred)
+            == MessageListPresentation.emptyStatus(searchText: "train"))
     }
 
     @Test("saved searches get their own empty-state copy")

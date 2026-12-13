@@ -539,6 +539,17 @@ struct LocalMCPServerTests {
             snippet: "Hello",
             date: Date(timeIntervalSince1970: 1_735_689_620)
         )
+        let extras = (4 ... 7).map { index in
+            MessageHeader(
+                id: "m\(index)",
+                threadID: "t\(index)",
+                folderID: "inbox",
+                from: msg1.from,
+                subject: "Message \(index)",
+                snippet: "Hello",
+                date: msg1.date
+            )
+        }
         // Simulates a multi-label message present in both Inbox and Trash.
         let dualInboxCopy = MessageHeader(
             id: "m-dual",
@@ -574,7 +585,7 @@ struct LocalMCPServerTests {
                 account: account,
                 folders: [inbox, archive, trash],
                 messagesByFolder: [
-                    "inbox": [msg1, msg2, msg3, dualInboxCopy],
+                    "inbox": [msg1, msg2, msg3, dualInboxCopy] + extras,
                     "archive": [],
                     "trash": [dualTrashCopy]
                 ]
@@ -639,20 +650,22 @@ struct LocalMCPServerTests {
         #expect((missingFolder["error"] as? [String: Any])?["code"] as? Int == -32005)
         #expect(auditStore.entries().first?.parameterSummary == "folder_not_found folder=nonexistent")
 
-        // 3. Approval preview for 3 messages scans Inbox only once instead of repeating per message.
+        // Even the last item in a long batch is inspectable, in the requested order.
+        let batch = ["m1", "m2", "m3"] + extras.map(\.id)
         backend.resetSearchCallCount()
         let approveTask = Task {
             try await sendRPC(broker, [
                 "jsonrpc": "2.0",
                 "id": 205,
                 "method": "tools/call",
-                "params": ["name": "archive_messages", "arguments": ["account_id": account.id, "message_ids": ["m1", "m2", "m3"]]]
+                "params": ["name": "archive_messages", "arguments": ["account_id": account.id, "message_ids": batch]]
             ])
         }
         while coordinator.activeRequest == nil {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        #expect(coordinator.activeRequest?.previews.count == 3)
+        #expect(coordinator.activeRequest?.previews.map(\.id) == batch)
+        #expect(coordinator.activeRequest?.previews.last?.subject == "Message 7")
         #expect(backend.searchCallCount == 1)
         coordinator.denyActiveRequest()
         _ = try await approveTask.value

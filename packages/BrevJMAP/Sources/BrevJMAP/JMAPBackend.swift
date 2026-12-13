@@ -2258,6 +2258,10 @@ public final class JMAPBackend: MailBackend,
                 }
             } catch JMAPError.cannotCalculateChanges {
                 fellBackToFull = true
+                let inbox = lock.withLock { mailboxesByID.values.first(where: { $0.folderRole == .inbox })?.toFolder() }
+                let source = MailSourceID(accountID: account.id, mailboxID: account.id)
+                let priorInbox: [MessageHeader]
+                if let inbox { priorInbox = try await cachedMessageHeaders(in: inbox, sourceID: source) } else { priorInbox = [] }
                 // Invalidate all cached folder header lists and clear the delta cursor before rebuilding
                 // so no previously cached folder retains stale state behind a newer cursor.
                 lock.withLock {
@@ -2271,6 +2275,12 @@ public final class JMAPBackend: MailBackend,
                 }
                 if let targetFolder {
                     _ = try await fetchMessagesPage(in: targetFolder, pageToken: nil)
+                }
+                if let inbox, !priorInbox.isEmpty {
+                    let rebuilt = try await cachedMessageHeaders(in: inbox, sourceID: source)
+                    let rows = Dictionary(uniqueKeysWithValues: rebuilt.map { ($0.id, $0) })
+                    let changed = priorInbox.compactMap { rows[$0.id] == $0 ? nil : $0.id }
+                    lock.withLock { mutationRevisions.record(.messagesUpdated(folderID: inbox.id, messageIDs: changed)) }
                 }
             }
         } else if let targetFolder = fallbackFolder ?? lock.withLock({
@@ -2308,6 +2318,12 @@ public final class JMAPBackend: MailBackend,
             fetchedEmails.append(contentsOf: getResponse.list)
         }
 
+        let inboxID = lock.withLock { mailboxesByID.values.first(where: { $0.folderRole == .inbox })?.id }
+        var persistedInbox: [MessageHeader] = []
+        if let store, let inboxID {
+            persistedInbox = try await store.headers(accountID: account.id, folderID: inboxID,
+                                                     ids: Set(changes.updated).union(changes.destroyed))
+        }
         let createdSet = Set(changes.created)
         let destroyedSet = Set(changes.destroyed)
         let timestamp = now()
@@ -2319,7 +2335,6 @@ public final class JMAPBackend: MailBackend,
 
         lock.withLock {
             emailState = changes.newState
-            let inboxID = mailboxesByID.values.first(where: { $0.folderRole == .inbox })?.id
 
             for destroyedID in destroyedSet {
                 emailsByID.removeValue(forKey: destroyedID)
@@ -2352,8 +2367,10 @@ public final class JMAPBackend: MailBackend,
                     mappedHeadersByFolder[folderID] = header
                     var list = headersByFolderID[folderID] ?? []
                     if let existingIndex = list.firstIndex(where: { $0.id == email.id }) {
-                        list[existingIndex] = header
-                        updatedByFolder[folderID, default: []].append(email.id)
+                        if list[existingIndex] != header {
+                            list[existingIndex] = header
+                            updatedByFolder[folderID, default: []].append(email.id)
+                        }
                     } else {
                         list.insert(header, at: 0)
                         list.sort { $0.date > $1.date }
@@ -2383,10 +2400,26 @@ public final class JMAPBackend: MailBackend,
             destroyedIDs: changes.destroyed
         )
 
+        // A cold process can receive deltas for rows present only in SQLite.
+        if let inboxID, !persistedInbox.isEmpty {
+            let previousIDs = Set(persistedInbox.map(\.id))
+            addedByFolder[inboxID]?.removeAll { previousIDs.contains($0) }
+            let upsertsByID = Dictionary(fetchedEmails.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            var updated = Set(updatedByFolder[inboxID] ?? [])
+            var removed = Set(removedByFolder[inboxID] ?? [])
+            for prior in persistedInbox {
+                if let email = upsertsByID[prior.id], email.mailboxIds[inboxID] == true {
+                    if prior != email.toMessageHeader(folderID: inboxID) { updated.insert(prior.id) }
+                } else if destroyedSet.contains(prior.id) || upsertsByID[prior.id] != nil { removed.insert(prior.id) }
+            }
+            if !updated.isEmpty { updatedByFolder[inboxID] = updated.sorted() }
+            if !removed.isEmpty { removedByFolder[inboxID] = removed.sorted() }
+        }
+
         for (folderID, ids) in removedByFolder {
             broadcast(.messagesRemoved(folderID: folderID, messageIDs: ids))
         }
-        for (folderID, ids) in addedByFolder {
+        for (folderID, ids) in addedByFolder where !ids.isEmpty {
             broadcast(.messagesAdded(folderID: folderID, messageIDs: ids))
         }
         for (folderID, ids) in updatedByFolder {
@@ -2493,8 +2526,18 @@ public final class JMAPBackend: MailBackend,
         taskToCancel?.cancel()
     }
 
+    private var mutationRevisions = CachedFolderMutationRevisions()
+
+    /// Observes off-page updates without starting a live subscription.
+    public func cachedMutationRevision(in folder: Folder) async -> UInt64? {
+        lock.withLock { emailState == nil ? nil : mutationRevisions.revision(for: folder.id) }
+    }
+
     private func broadcast(_ event: MailEvent) {
-        let active = lock.withLock { Array(subscribers.values) }
+        let active = lock.withLock {
+            mutationRevisions.record(event)
+            return Array(subscribers.values)
+        }
         for continuation in active {
             continuation.yield(event)
         }

@@ -94,6 +94,11 @@ public protocol CachedListUnsubscribeProviding: Sendable {
         sourceID: MailSourceID
     ) async -> ListUnsubscribeOptions?
 
+    /// Returns locally cached unsubscribe methods for a set of messages in one source.
+    func cachedListUnsubscribe(
+        for messageIDs: Set<MessageHeader.ID>, sourceID: MailSourceID
+    ) async -> [MessageHeader.ID: ListUnsubscribeOptions]
+
     /// Returns whether locally cached headers mark `messageID` as bulk or
     /// auto-generated mail (`Precedence: bulk|list|junk` or `Auto-Submitted`).
     func cachedIsBulkPrecedence(
@@ -103,6 +108,27 @@ public protocol CachedListUnsubscribeProviding: Sendable {
 }
 
 public extension CachedListUnsubscribeProviding {
+    /// Returns locally cached unsubscribe methods for a set of messages in one source.
+    func cachedListUnsubscribe(
+        for messageIDs: Set<MessageHeader.ID>, sourceID: MailSourceID
+    ) async -> [MessageHeader.ID: ListUnsubscribeOptions] {
+        await cachedListUnsubscribeIndividually(for: messageIDs, sourceID: sourceID)
+    }
+
+    /// Compatibility path for caches with individual message lookups.
+    func cachedListUnsubscribeIndividually(
+        for messageIDs: Set<MessageHeader.ID>, sourceID: MailSourceID
+    ) async -> [MessageHeader.ID: ListUnsubscribeOptions] {
+        var result: [MessageHeader.ID: ListUnsubscribeOptions] = [:]
+        for id in messageIDs {
+            guard !Task.isCancelled else { return [:] }
+            if let options = await cachedListUnsubscribe(for: id, sourceID: sourceID), !options.methods.isEmpty {
+                result[id] = options
+            }
+        }
+        return result
+    }
+
     func cachedIsBulkPrecedence(
         for _: MessageHeader.ID,
         sourceID _: MailSourceID

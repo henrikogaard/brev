@@ -17,6 +17,23 @@ import Testing
 
 @Suite("MailPaneHingeLayoutPolicy")
 struct MailPaneHingeLayoutPolicyTests {
+    @Test("the keyboard can shrink the reader below 240 points without removing the portrait split")
+    func portraitKeyboardKeepsSplit() throws {
+        let safeArea = CGRect(x: 0, y: 24, width: 669, height: 906)
+        let hinge = CGRect(x: 0, y: 455.5, width: 669, height: 40)
+        let keyboardTop: CGFloat = 625
+        #expect(keyboardTop - hinge.maxY < MailPaneHingeLayoutPolicy.minimumUsableHalfSpan)
+        let workspace = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: safeArea, windowDivisionRect: hinge
+        )
+        let split = try #require(MailPaneHingeLayoutPolicy.bottomStackSplit(
+            containerSize: workspace.containerSize, divisionRect: workspace.divisionRect
+        ))
+        #expect(split.topPaneHeight == 431)
+        #expect(split.hingeGap == 40)
+        #expect(workspace.containerSize == safeArea.size)
+    }
+
     @Test("unfolded iPhone Duo landscape snaps message list column to vertical hinge")
     func unfoldedDuoLandscapeSnapsListColumnToVerticalHinge() throws {
         let containerSize = CGSize(width: 951, height: 669)
@@ -150,7 +167,7 @@ struct MailPaneHingeLayoutPolicyTests {
         let containerSize = CGSize(width: 669, height: 951)
         let divisionRect = CGRect(x: 0, y: 465, width: 669, height: 21)
 
-        // Message list keeps standard regular bounds when the hinge is horizontal.
+        // A horizontal fold leaves the full width available to the list and reader.
         let width = try #require(
             MailPaneHingeLayoutPolicy.messageListColumnWidth(
                 platform: .iPad,
@@ -158,7 +175,7 @@ struct MailPaneHingeLayoutPolicyTests {
                 divisionRect: divisionRect
             )
         )
-        #expect(width == MailPaneColumnWidthPolicy.messageList(platform: .iPad))
+        #expect(width == MailPaneColumnWidth(minimum: 280, ideal: 280, maximum: 309))
 
         let insets = MailPaneHingeLayoutPolicy.readerInsets(
             readerSize: containerSize,
@@ -195,6 +212,20 @@ struct MailPaneHingeLayoutPolicyTests {
         )
         #expect(stacked.topPaneHeight == 465)
         #expect(stacked.hingeGap == 21)
+    }
+
+    @Test("narrow unfolded portrait reserves a readable detail pane even without a vertical fold")
+    func portraitReaderGetsRoom() throws {
+        for division in [nil, CGRect(x: 0, y: 465, width: 669, height: 21)] {
+            let width = try #require(MailPaneHingeLayoutPolicy.messageListColumnWidth(
+                platform: .iPad,
+                containerSize: CGSize(width: 669, height: 951),
+                divisionRect: division
+            ))
+            #expect(width.minimum == 280)
+            #expect(width.ideal == 280)
+            #expect(669 - width.maximum >= 360)
+        }
     }
 
     @Test("regular iPad with no division region preserves existing column bounds unchanged")

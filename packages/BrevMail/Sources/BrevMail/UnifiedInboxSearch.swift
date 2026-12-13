@@ -294,3 +294,61 @@ enum UnifiedInboxSearchResponsePolicy {
             )
     }
 }
+
+/// A single search owns this projection. Throttled updates stay dirty until the next publication.
+@MainActor
+final class UnifiedSearchProjection {
+    private let rank: [MailSourceID: Int]
+    private var replacements = Set<MailSourceID>()
+    private var pending: [MailSourceID: [UnifiedInboxItem]] = [:]
+    private var items: [UnifiedInboxItem] = []
+
+    init(sources: [UnifiedInboxSearchSource]) {
+        rank = Dictionary(sources.enumerated().map { ($0.element.sourceID, $0.offset) }, uniquingKeysWith: min)
+    }
+
+    func accept(_ changes: MailSearchProgressState.Changes, from source: UnifiedInboxSearchSource) {
+        if changes.replacesResults {
+            replacements.insert(source.sourceID)
+            pending.removeValue(forKey: source.sourceID)
+        }
+        if !changes.added.isEmpty {
+            pending[source.sourceID, default: []] += UnifiedInboxSearchPolicy.items(from: changes.added, source: source)
+        }
+    }
+
+    private func precedes(_ lhs: UnifiedInboxItem, _ rhs: UnifiedInboxItem) -> Bool {
+        if lhs.header.date != rhs.header.date { return lhs.header.date > rhs.header.date }
+        if lhs.sourceID == rhs.sourceID { return lhs.header.id > rhs.header.id }
+        return rank[lhs.sourceID, default: 0] < rank[rhs.sourceID, default: 0]
+    }
+
+    func finalItems(_ items: [UnifiedInboxItem]) -> [UnifiedInboxItem] {
+        items.sorted(by: precedes)
+    }
+
+    func publish() -> [UnifiedInboxItem] {
+        guard !replacements.isEmpty || !pending.isEmpty else { return items }
+        let retained = replacements.isEmpty ? items : items.filter { !replacements.contains($0.sourceID) }
+        let incoming = pending.values.flatMap { $0 }.sorted(by: precedes)
+        replacements.removeAll(keepingCapacity: true)
+        pending.removeAll(keepingCapacity: true)
+        var merged: [UnifiedInboxItem] = []
+        merged.reserveCapacity(retained.count + incoming.count)
+        var old = 0, new = 0
+        while old < retained.count, new < incoming.count {
+            let lhs = retained[old], rhs = incoming[new]
+            if precedes(lhs, rhs) {
+                merged.append(lhs)
+                old += 1
+            } else {
+                merged.append(rhs)
+                new += 1
+            }
+        }
+        merged.append(contentsOf: retained.dropFirst(old))
+        merged.append(contentsOf: incoming.dropFirst(new))
+        items = merged
+        return merged
+    }
+}

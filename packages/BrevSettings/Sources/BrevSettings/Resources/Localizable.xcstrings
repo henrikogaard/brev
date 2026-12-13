@@ -580,6 +580,17 @@
         }
       }
     },
+    "Account support": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontostøtte"
+          }
+        }
+      }
+    },
     "Account type": {
       "extractionState": "manual",
       "localizations": {
@@ -1758,6 +1769,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Automatisk"
+          }
+        }
+      }
+    },
+    "Automatic filtering": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatisk filtrering"
           }
         }
       }
@@ -3246,6 +3268,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nullstill nylige mottakere"
+          }
+        }
+      }
+    },
+    "Clear search": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern søk"
           }
         }
       }
@@ -14246,6 +14279,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Demp varsler i konfigurerte timer."
+          }
+        }
+      }
+    },
+    "Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synkronisering"
           }
         }
       }

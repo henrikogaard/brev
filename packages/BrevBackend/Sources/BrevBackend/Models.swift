@@ -351,7 +351,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
     public let cc: [Correspondent]
     public let bcc: [Correspondent]
     public let subject: String
-    public let snippet: String
+    public var snippet: String
     public let date: Date
     /// Server-recorded delivery timestamp (for example IMAP `INTERNALDATE`),
     /// distinct from the sender-controlled RFC 5322 `Date:` header used for display.

@@ -46,7 +46,10 @@ func performDirectMessageActionFeedback(
 /// `MailNavigationState`.
 public struct MessageListView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
     @Environment(\.undoQueue) private var undoQueue
+    @Environment(\.networkMonitor) private var networkMonitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
@@ -90,6 +93,13 @@ public struct MessageListView: View {
     @State private var isLoadingMore = false
     @State private var nextPageToken: String?
     @State private var hasMore = false
+    @State private var folderLoadGeneration: UInt64 = 0
+    @State private var lastOlderPageStart: String?
+    @State private var pageReplayFallback: String?
+    @State private var visitedOlderPageTokens: Set<String> = []
+    @State private var needsManualPageContinuation = false
+    @State private var firstPageToken: String?
+    @State private var hasPagedBeyondFirstPage = false
     @State private var firstPageHeaderIDs: Set<MessageHeader.ID> = []
     /// A successful first-page load remains meaningful even when it contains no
     /// headers: the next same-folder refresh may contain newly arrived mail.
@@ -164,11 +174,6 @@ public struct MessageListView: View {
         nonmutating set { workState.refreshArrivalClearTask = newValue }
     }
 
-    private var threadCountsRebuildTask: Task<Void, Never>? {
-        get { workState.threadCountsRebuildTask }
-        nonmutating set { workState.threadCountsRebuildTask = newValue }
-    }
-
     private var workflowSnoozeLookupTask: Task<Void, Never>? {
         get { workState.workflowSnoozeLookupTask }
         nonmutating set { workState.workflowSnoozeLookupTask = newValue }
@@ -218,7 +223,8 @@ public struct MessageListView: View {
     @AppStorage(MailboxViewPreferenceKey.groupByDate) private var groupByDate = true
     @AppStorage(MailboxViewPreferenceKey.showAbsoluteArrivalTime) private var showAbsoluteArrivalTime = false
     @AppStorage(MailboxViewPreferenceKey.showSenderAvatars) private var showSenderAvatars = true
-    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount.one.rawValue
+    @AppStorage(MailboxViewPreferenceKey.previewLineCount) private var previewLineCountRaw = MailboxPreviewLineCount
+        .platformDefault.rawValue
     @SectionFontFamily(.messageList) private var mailboxFontFamily
     @AppStorage(MailboxViewPreferenceKey.textSize) private var textSizeRaw = MailboxTextSize.medium.rawValue
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
@@ -258,11 +264,6 @@ public struct MessageListView: View {
     @State private var followUpReminderIndex = FollowUpReminderIndex(
         settings: FollowUpSettings.load()
     )
-    // Derived caches: rebuilt only when their inputs change rather than on every
-    // body pass. `threadCounts` keeps the per-row thread tally O(1) instead of an
-    // O(n) scan per row (which made list rendering O(n^2)); `pinnedMessageIDSet`
-    // avoids re-splitting `pinnedMessageIDsRaw` on every access.
-    @State private var threadCounts: [String: Int] = [:]
     @State private var pinnedMessageIDSet: Set<MessageHeader.ID> = []
     @State private var presentationSnapshotCache = MessageListPresentationSnapshotCache()
     /// Per-row selection flags; see `ListRowSelection`.
@@ -461,7 +462,6 @@ public struct MessageListView: View {
                 guard !searchProgress.isSearching else { return }
                 refreshPinnedMessageIDSet()
                 rebuildProactiveTriageThreadIndex()
-                scheduleDebouncedThreadCountsRebuild()
             }
             .onDisappear {
                 searchWork.cancel()
@@ -469,11 +469,6 @@ public struct MessageListView: View {
             }
             .onChange(of: groupByThread) {
                 activeMutationRequest = nil
-                // Cancel any pending debounced rebuild so a stale capture cannot
-                // undo this structural clear/rebuild after the debounce window.
-                threadCountsRebuildTask?.cancel()
-                threadCountsRebuildTask = nil
-                rebuildThreadCounts()
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
             }
             .onChange(of: groupByDate) {
@@ -508,6 +503,7 @@ public struct MessageListView: View {
             }
             .onChange(of: folder?.id) { _, _ in
                 expandedThreadIDs.removeAll()
+                collapsedDateSectionIDs.removeAll()
             }
             .background {
                 MessageListDialogsHost(
@@ -517,8 +513,10 @@ public struct MessageListView: View {
                     resolveHeader: { id in headers.first(where: { $0.id == id }) },
                     isPermanentDelete: { isPermanentDelete(for: $0) },
                     bulkSelectionCount: { navigation.bulkSelection.count },
-                    onConfirmDelete: {
-                        Task { await confirmContextMenuDelete() }
+                    onConfirmDelete: { header in
+                        // Dismissal clears dialog state before an asynchronous action can read it.
+                        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                        Task { await deleteRow(header: header) }
                     },
                     onConfirmBulkPermanentDelete: {
                         Task { await bulkDelete(confirmedPermanent: true) }
@@ -639,21 +637,6 @@ public struct MessageListView: View {
         await blockSender(email: header.from.email, header: header)
     }
 
-    private var pendingDeleteHeader: MessageHeader? {
-        guard let pendingDeleteHeaderID else { return nil }
-        return headers.first(where: { $0.id == pendingDeleteHeaderID })
-    }
-
-    private func confirmContextMenuDelete() async {
-        guard let header = pendingDeleteHeader else {
-            pendingDeleteHeaderID = nil
-            return
-        }
-        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-        defer { pendingDeleteHeaderID = nil }
-        await deleteRow(header: header)
-    }
-
     private var reloadKey: String {
         "\(folderIdentityKey):\(navigation.reloadRequestID)"
     }
@@ -732,7 +715,7 @@ public struct MessageListView: View {
     }
 
     private var mailboxPreviewLineCount: MailboxPreviewLineCount {
-        MailboxPreviewLineCount(rawValue: previewLineCountRaw) ?? .one
+        MailboxPreviewLineCount(rawValue: previewLineCountRaw) ?? .platformDefault
     }
 
     private var mailboxSortOrder: MailboxSortOrder {
@@ -969,8 +952,7 @@ public struct MessageListView: View {
                                 for: childHeader,
                                 visibleIndex: presentation.visibleIndex(for: childHeader.id) ?? 0,
                                 visibleCount: presentation.headers.count,
-                                signInCodeSettings: signInCodeSettings,
-                                allowsInlineThreading: false
+                                signInCodeSettings: signInCodeSettings
                             )
                         }
                     }
@@ -980,8 +962,7 @@ public struct MessageListView: View {
                         for: singleHeader,
                         visibleIndex: presentation.visibleIndex(for: singleHeader.id) ?? 0,
                         visibleCount: presentation.headers.count,
-                        signInCodeSettings: signInCodeSettings,
-                        allowsInlineThreading: false
+                        signInCodeSettings: signInCodeSettings
                     )
                 }
             }
@@ -991,7 +972,7 @@ public struct MessageListView: View {
             groupByDate: groupByDate
         ) {
             ForEach(presentation.dateSections) { section in
-                dateSectionHeaderRow(section)
+                dateSectionHeaderRow(section, sections: presentation.dateSections)
                 messageRows(
                     section.visibleHeaders, presentation: presentation, signInCodeSettings: signInCodeSettings
                 )
@@ -1005,23 +986,28 @@ public struct MessageListView: View {
            !isLoadingMore,
            loadMoreErrorStatus == nil,
            navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            HStack {
-                Spacer()
-                Button(String(localized: "Load older messages", bundle: .module)) {
+            loadOlderMessagesRow
+                .onAppear {
+                    guard !needsManualPageContinuation else { return }
                     Task { await loadMore() }
                 }
-                .buttonStyle(.borderless)
-                .brevFont(.caption)
-                .foregroundStyle(theme.accent.color)
-                Spacer()
-            }
-            .padding(.vertical, BrevSpacing.sm)
-            .listRowSeparator(.hidden)
-            .messageListThemedRowBackground()
-            .onAppear {
+        }
+    }
+
+    private var loadOlderMessagesRow: some View {
+        HStack {
+            Spacer()
+            Button(String(localized: "Load older messages", bundle: .module)) {
                 Task { await loadMore() }
             }
+            .buttonStyle(.borderless)
+            .brevFont(.caption)
+            .foregroundStyle(theme.accent.color)
+            Spacer()
         }
+        .padding(.vertical, BrevSpacing.sm)
+        .listRowSeparator(.hidden)
+        .messageListThemedRowBackground()
     }
 
     private var mailboxFolderStatsDetail: MailboxFolderStatsDetail {
@@ -1240,9 +1226,23 @@ public struct MessageListView: View {
     }
     #endif
 
+    private var unavailableStatus: MessageListStatus? {
+        guard headers.isEmpty, trimmedSearchText.isEmpty, let folder else { return nil }
+        let provider = backend.extensionService(MailboxAvailabilityProviding.self)
+        let paused = provider?.retryAvailableAt != nil
+        guard !networkMonitor.isOnline || paused || errorMessage == nil else { return nil }
+        return MessageListPresentation.unavailableStatus(
+            isOnline: networkMonitor.isOnline, incomplete: provider?.hasIncompleteCache(in: folder) == true, paused: paused
+        )
+    }
+
     @ViewBuilder
     private func listContent(presentation: MessageListPresentationSnapshot) -> some View {
-        if let errorMessage {
+        if !isLoading, let unavailableStatus {
+            MessageListEmptyStateView(status: unavailableStatus) {
+                Task { await reloadVisibleMessages() }
+            }
+        } else if let errorMessage {
             let status = MessageListPresentation.errorStatus(errorMessage)
             MessageListEmptyStateView(status: status) {
                 Task { await reloadVisibleMessages() }
@@ -1259,7 +1259,8 @@ public struct MessageListView: View {
                 MessageListEmptyStateView(
                     status: MessageListPresentation.emptyStatus(
                         searchText: navigation.searchText,
-                        filtersActive: navigation.mailboxFilter.isActive
+                        filtersActive: navigation.mailboxFilter.isActive,
+                        folderRole: folder?.role
                     )
                 ) {
                     navigation.searchText = ""
@@ -1294,7 +1295,7 @@ public struct MessageListView: View {
                             )
                         } else if groupByDate {
                             ForEach(presentation.dateSections) { section in
-                                dateSectionHeaderRow(section)
+                                dateSectionHeaderRow(section, sections: presentation.dateSections)
                                 messageRows(
                                     section.visibleHeaders, presentation: presentation,
                                     signInCodeSettings: signInCodeSettings
@@ -1311,6 +1312,10 @@ public struct MessageListView: View {
                                 .padding(BrevSpacing.md)
                                 .listRowSeparator(.hidden)
                                 .messageListThemedRowBackground()
+                        } else if needsManualPageContinuation, hasMore, loadMoreErrorStatus == nil,
+                                  navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                  !(showsPeopleUpdatesBar && activePeopleUpdatesTab != .all) {
+                            loadOlderMessagesRow
                         } else if let loadMoreErrorStatus {
                             MessageListFooterStatusView(status: loadMoreErrorStatus) {
                                 Task { await loadMore() }
@@ -1370,12 +1375,11 @@ public struct MessageListView: View {
             // focus machinery lives on this wrapping container instead:
             // focusSection + focusable make it a Tab-reachable group, and
             // arrow input on the focused region claims `listKeyboardFocus`
-            // so the list owns the keyboard session (no visible ring —
-            // Apple Mail implies the focused pane by selection tint only).
+            // so keyboard focus remains visible even without a selected row.
             .focusSection()
             .focusable()
             .focused($listKeyboardFocus)
-            .focusEffectDisabled()
+            .mailPaneFocus(listKeyboardFocus, hasSelection: navigation.selectedMessageID != nil)
             .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus) { shortcut in
                 performSingleKeyShortcut(shortcut, presentation: presentation)
             })
@@ -1434,20 +1438,29 @@ public struct MessageListView: View {
         }
         let updatedIDs = Set(mutation.messageIDs)
         updateCachedHeaders(ids: updatedIDs, allowsInPlacePatch: true) { $0.isRead = mutation.isRead }
-        for id in updatedIDs {
-            navigation.updateHeader(id: id) { $0.isRead = mutation.isRead }
-        }
+        navigation.updateHeaders(ids: updatedIDs) { $0.isRead = mutation.isRead }
     }
 
-    private func dateSectionHeaderRow(_ section: MessageListVisibleDateSection) -> some View {
-        MessageListDateSectionHeader(
+    private func dateSectionHeaderRow(
+        _ section: MessageListVisibleDateSection, sections: [MessageListVisibleDateSection]
+    ) -> some View {
+        let first = sections.first?.id == section.id
+        return MessageListDateSectionHeader(
             title: section.title,
             count: section.totalCount,
             isCollapsed: section.isCollapsed,
-            isCollapsible: dateSectionsAreCollapsible
-        ) {
-            toggleDateSection(section.id)
-        }
+            isCollapsible: dateSectionsAreCollapsible,
+            allCollapsed: first && sections.allSatisfy(\.isCollapsed),
+            onToggleAll: first && sections.count > 1 ? {
+                collapsedDateSectionIDs = MessageListSectionVisibility.togglingAll(
+                    sections.map(\.id), collapsed: collapsedDateSectionIDs
+                )
+                if !collapsedDateSectionIDs.isEmpty {
+                    navigation.bulkSelection.removeAll()
+                }
+            } : nil,
+            onToggle: { toggleDateSection(section.id) }
+        )
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .messageListThemedRowBackground()
@@ -1571,7 +1584,7 @@ public struct MessageListView: View {
         visibleIndex: Int,
         visibleCount: Int,
         signInCodeSettings: SignInCodeSettings,
-        allowsInlineThreading: Bool = true
+        rowThreadCount: Int = 1
     ) -> some View {
         ListRowSelectionReader(flag: rowSelection.flag(for: header.id)) { isSelected in
             parentMessageRowContent(
@@ -1580,7 +1593,7 @@ public struct MessageListView: View {
                 visibleIndex: visibleIndex,
                 visibleCount: visibleCount,
                 signInCodeSettings: signInCodeSettings,
-                allowsInlineThreading: allowsInlineThreading
+                rowThreadCount: rowThreadCount
             )
         }
     }
@@ -1594,10 +1607,9 @@ public struct MessageListView: View {
         visibleIndex: Int,
         visibleCount: Int,
         signInCodeSettings: SignInCodeSettings,
-        allowsInlineThreading: Bool
+        rowThreadCount: Int
     ) -> some View {
         let followUpReminder = followUpReminderIndex.reminder(for: header.id, sourceID: sourceID)
-        let rowThreadCount = allowsInlineThreading ? threadCount(for: header) : 1
         let signInCode = signInCodeSettings.accountOverrides[backend.account.id]?.codesEnabled == true
             ? SignInCodeSurfacePolicy.headerCode(
                 for: header,
@@ -1614,7 +1626,7 @@ public struct MessageListView: View {
             isChecked: navigation.bulkSelection.contains(header.id),
             isInSelectionMode: navigation.isInSelectionMode,
             isPinned: pinnedMessageIDs.contains(header.id),
-            isThreadExpanded: allowsInlineThreading && expandedThreadIDs.contains(header.threadID),
+            isThreadExpanded: rowThreadCount > 1 && expandedThreadIDs.contains(header.threadID),
             showAvatar: showSenderAvatars,
             previewLineCount: mailboxPreviewLineCount.visibleLineCount,
             isCompactWidth: usesCompactMessageRows,
@@ -1637,11 +1649,12 @@ public struct MessageListView: View {
                     if folder?.role == .drafts, composeActions.openDraft(header, sourceID: sourceID) {
                         return
                     }
-                    if allowsInlineThreading {
+                    if rowThreadCount > 1 {
                         MessageListInlineExpansion.expandIfNeeded(
                             threadID: header.threadID,
                             threadCount: rowThreadCount,
                             isThreadingEnabled: backend.groupsMessagesIntoThreads,
+                            hasUnfoldedReader: hasUnfoldedReader,
                             in: &expandedThreadIDs
                         )
                     }
@@ -1657,11 +1670,10 @@ public struct MessageListView: View {
         ) {
             toggleSelection(for: header)
         } onToggleThread: {
-            guard allowsInlineThreading,
-                  backend.groupsMessagesIntoThreads,
+            guard backend.groupsMessagesIntoThreads,
                   rowThreadCount > 1
             else { return }
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                 MessageListInlineExpansion.toggle(
                     threadID: header.threadID,
                     in: &expandedThreadIDs
@@ -1730,7 +1742,7 @@ public struct MessageListView: View {
                     header.id,
                     onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
                 )
-                guard shouldLoadMore(
+                guard !needsManualPageContinuation, shouldLoadMore(
                     afterAppearingAt: visibleIndex,
                     totalCount: visibleCount
                 ) else { return }
@@ -2315,14 +2327,15 @@ public struct MessageListView: View {
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
         InlineThreadListRows(items: items, hasExpandedThreads: !expandedThreadIDs.isEmpty) { header in
-            guard expandedThreadIDs.contains(header.threadID), threadCount(for: header) > 1 else { return [] }
+            guard expandedThreadIDs.contains(header.threadID), threadCount(for: header, in: presentation) > 1 else { return [] }
             return presentation.headersByThreadID[header.threadID] ?? []
         } parentRow: { header in
             parentMessageRow(
                 for: header,
                 visibleIndex: presentation.visibleIndex(for: header.id) ?? 0,
                 visibleCount: presentation.headers.count,
-                signInCodeSettings: signInCodeSettings
+                signInCodeSettings: signInCodeSettings,
+                rowThreadCount: threadCount(for: header, in: presentation)
             )
         } childRow: { child, position in
             ListRowSelectionReader(flag: rowSelection.flag(for: child.id)) { isSelected in
@@ -2335,6 +2348,9 @@ public struct MessageListView: View {
                     isInSelectionMode: navigation.isInSelectionMode,
                     onSelect: {
                         if !navigation.isInSelectionMode {
+                            if folder?.role == .drafts, composeActions.openDraft(child, sourceID: sourceID) {
+                                return
+                            }
                             selectMessage(child)
                         } else {
                             toggleSelection(for: child)
@@ -2347,6 +2363,15 @@ public struct MessageListView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .messageListThemedRowBackground()
+                #if os(macOS)
+                    .contextMenu {
+                        FolderMessageRowContextMenu(header: child, buildMenu: { messageContextMenu(for: $0) })
+                    }
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        guard !navigation.isInSelectionMode, folder?.role != .drafts else { return }
+                        onOpenInNewWindow?(child)
+                    })
+                #endif
             }
         }
     }
@@ -2502,7 +2527,9 @@ public struct MessageListView: View {
                     capabilities: backend.capabilities
                 ),
                 folderScope: folderScopeSelection,
-                fieldScope: $navigation.searchFieldScope
+                fieldScope: $navigation.searchFieldScope,
+                resultCount: resultCount,
+                isSearching: searchProgress.isSearching || isLoading
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {
@@ -2523,10 +2550,6 @@ public struct MessageListView: View {
                 ServerSearchSyntaxHint(description: searchSyntaxDescription)
                     .padding(.horizontal, BrevSpacing.md)
             }
-            MailSearchResultCountRow(
-                resultCount: resultCount,
-                isSearching: searchProgress.isSearching || isLoading
-            )
         }
     }
 
@@ -2810,6 +2833,7 @@ public struct MessageListView: View {
             collapsedDateSectionIDs.remove(sectionID)
         } else {
             collapsedDateSectionIDs.insert(sectionID)
+            guard !navigation.bulkSelection.isEmpty else { return }
             let visibleIDs = PeopleUpdatesListLayoutPolicy.visibleBulkRowIDs(
                 in: presentationSnapshot,
                 showsPeopleUpdatesBar: showsPeopleUpdatesBar,
@@ -2827,17 +2851,17 @@ public struct MessageListView: View {
 
     /// ADR-0020: a backend that cannot group conversations must render a
     /// single message — no count badge and no chevron that cannot expand.
-    private func threadCount(for header: MessageHeader) -> Int {
+    private func threadCount(for header: MessageHeader, in presentation: MessageListPresentationSnapshot) -> Int {
         guard groupByThread,
               backend.groupsMessagesIntoThreads
         else { return 1 }
-        return threadCounts[header.threadID] ?? 1
+        return presentation.headersByThreadID[header.threadID]?.count ?? 1
     }
 
     private func selectMessage(_ header: MessageHeader, expandsSelectedMessage: Bool = true) {
         #if os(macOS)
         // Pointer selection claims container focus too: the focused list is
-        // the one arrow keys drive, matching Apple Mail's ring-follows-focus.
+        // the one arrow keys drive, matching Apple Mail's selection tint.
         listKeyboardFocus = true
         #endif
         navigation.selectMessage(
@@ -3037,8 +3061,8 @@ public struct MessageListView: View {
         }
         guard allowsInlineThreadDisclosure,
               backend.groupsMessagesIntoThreads,
-              threadCount(for: header) > 1 else { return }
-        withAnimation(.easeInOut(duration: 0.18)) {
+              threadCount(for: header, in: presentationSnapshot) > 1 else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             MessageListInlineExpansion.toggle(
                 threadID: header.threadID,
                 in: &expandedThreadIDs
@@ -3047,38 +3071,11 @@ public struct MessageListView: View {
     }
     #endif
 
-    /// Rebuilds the per-thread message tally. Cheap O(n) pass run only when
-    /// `headers` or `groupByThread` change — not per row, per render.
-    private func rebuildThreadCounts() {
-        guard groupByThread else {
-            threadCounts = [:]
-            return
-        }
-        threadCounts = headers.reduce(into: [:]) { counts, header in
-            counts[header.threadID, default: 0] += 1
-        }
-    }
-
     private func recordRecentRecipients(from headers: [MessageHeader]) {
         let account = backend.account
         let excluded = [account.emailAddress] + Array(accountOwnedMailboxEmails)
         Task(priority: .utility) {
             await RecentRecipientRecorder.shared.record(headers: headers, accountID: account.id, excludingEmails: excluded)
-        }
-    }
-
-    /// Schedules a debounced `rebuildThreadCounts`. Rapid `headers` changes
-    /// (sync bursts, flag-only mutations like mark-read) coalesce into one
-    /// O(n) pass after a short quiet period instead of rebuilding on every
-    /// intermediate update. The last-scheduled task wins; prior pending
-    /// tasks are cancelled. Uses live `headers` / `groupByThread` after the
-    /// wait so a structural toggle cannot be undone by a stale capture.
-    private func scheduleDebouncedThreadCountsRebuild() {
-        threadCountsRebuildTask?.cancel()
-        threadCountsRebuildTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 40_000_000) // 40ms debounce window
-            guard !Task.isCancelled else { return }
-            rebuildThreadCounts()
         }
     }
 
@@ -3097,6 +3094,11 @@ public struct MessageListView: View {
             navigation.currentFolderHeaders = []
             nextPageToken = nil
             hasMore = false
+            hasPagedBeyondFirstPage = false
+            lastOlderPageStart = nil
+            pageReplayFallback = nil
+            visitedOlderPageTokens.removeAll()
+            needsManualPageContinuation = false
             firstPageHeaderIDs = []
             hasLoadedFirstPage = false
             loadedFolderIdentity = nil
@@ -3128,6 +3130,7 @@ public struct MessageListView: View {
             hasLoadedFirstPage = false
         }
         needsReloadAfterWorkUnblocks = false
+        folderLoadGeneration &+= 1
         activeFolderLoadRequest = request
         activeSearchRequest = nil
         isLoading = true
@@ -3137,7 +3140,7 @@ public struct MessageListView: View {
         isLoadingMore = false
         activeLoadMoreRequest = nil
         activeMutationRequest = nil
-        let loadedHeaderIDsAtLoadStart = Set(loadedFolderHeaders.map(\.id))
+        let headersAtLoadStart = loadedFolderHeaders
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Reload")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
@@ -3150,13 +3153,39 @@ public struct MessageListView: View {
                 headers: page.headers,
                 folder: folder
             )
-            var mergedHeaders = MessageListRefreshMerge.headers(
-                refreshedFirstPage: finalHeaders,
-                previousLoadedHeaders: loadedFolderHeaders,
-                previousFirstPageHeaderIDs: firstPageHeaderIDs,
-                isSameFolder: isSameFolder
+            let refreshedIDs = Set(finalHeaders.map(\.id))
+            let unchangedFirstPage = isSameFolder && firstPageHeaderIDs == refreshedIDs && firstPageToken == page.nextPageToken
+            let checksBoundary = MessageListRefreshMerge.refreshBoundary(
+                sameFolder: isSameFolder, paged: hasPagedBeyondFirstPage, previousIDs: firstPageHeaderIDs,
+                refreshedIDs: refreshedIDs, previousToken: firstPageToken, refreshedToken: page.nextPageToken
             )
-            let arrivalIDs = MessageListRefreshArrivalPolicy.arrivalIDs(
+            var displacedIDs = Set<MessageHeader.ID>()
+            if checksBoundary, !firstPageHeaderIDs.isSubset(of: refreshedIDs), let token = page.nextPageToken {
+                do {
+                    let boundary = try await messages(in: folder, pageToken: token)
+                    displacedIDs = firstPageHeaderIDs.intersection(boundary.headers.map(\.id))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    guard canApplyFolderLoadResponse(request) else { return }
+                    // Keep the last coherent window until its boundary can be read again.
+                    loadMoreErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
+                    finishFolderLoad(request)
+                    return
+                }
+            }
+            guard canApplyFolderLoadResponse(request) else {
+                restartFolderLoadIfSupersededBySourceRevision(request)
+                return
+            }
+            try Task.checkCancellation()
+            let keepOlderPages = isSameFolder && (!hasPagedBeyondFirstPage || unchangedFirstPage || checksBoundary)
+                && page.nextPageToken != nil
+            var mergedHeaders = MessageListRefreshMerge.headers(
+                refreshedFirstPage: finalHeaders, previousLoadedHeaders: loadedFolderHeaders,
+                previousFirstPageHeaderIDs: firstPageHeaderIDs.subtracting(displacedIDs), isSameFolder: keepOlderPages
+            )
+            let arrivalIDs = unchangedFirstPage ? [] : MessageListRefreshArrivalPolicy.arrivalIDs(
                 refreshedFirstPageIDs: finalHeaders.map(\.id),
                 previousLoadedIDs: Set(loadedFolderHeaders.map(\.id)),
                 previousFirstPageWasLoaded: hasLoadedFirstPage,
@@ -3212,13 +3241,15 @@ public struct MessageListView: View {
                     loadMoreErrorStatus = MessageListPresentation.partialLoadErrorStatus(for: error)
                 }
             }
-            mergedHeaders = MessageListRefreshMerge.preservingConcurrentAppends(
-                refreshedHeaders: mergedHeaders,
-                currentLoadedHeaders: loadedFolderHeaders,
-                baselineHeaderIDs: loadedHeaderIDsAtLoadStart
-            )
-            loadedFolderHeaders = mergedHeaders
-            headers = mergedHeaders
+            if !loadedFolderHeaders.sharesRetainedBuffer(with: headersAtLoadStart) {
+                mergedHeaders = MessageListRefreshMerge.preservingConcurrentAppends(
+                    refreshedHeaders: mergedHeaders,
+                    currentLoadedHeaders: loadedFolderHeaders,
+                    baselineHeaderIDs: Set(headersAtLoadStart.map(\.id))
+                )
+            }
+            if !loadedFolderHeaders.sharesRetainedBuffer(with: mergedHeaders) { loadedFolderHeaders = mergedHeaders }
+            if !headers.sharesRetainedBuffer(with: mergedHeaders) { headers = mergedHeaders }
             // Learn only the refreshed first page. Older loaded rows are
             // already indexed by their own page load, so scanning the complete
             // visible cache here makes recipient suggestions scale with mailbox
@@ -3228,9 +3259,26 @@ public struct MessageListView: View {
                 navigationHeaders(for: mergedHeaders),
                 selectFirstIfNeeded: selectsFirstMessageWhenNeeded
             )
-            nextPageToken = page.nextPageToken
-            hasMore = page.nextPageToken != nil
-            firstPageHeaderIDs = Set(finalHeaders.map(\.id))
+            let recheckExhausted = unchangedFirstPage && hasPagedBeyondFirstPage && nextPageToken == nil && page
+                .nextPageToken != nil
+            if checksBoundary {
+                // Re-read the last loaded page: offset cursors may shift after a deletion.
+                // This also works with opaque keyset cursors, without parsing provider tokens.
+                pageReplayFallback = page.nextPageToken
+                nextPageToken = lastOlderPageStart ?? page.nextPageToken
+                visitedOlderPageTokens.removeAll()
+                needsManualPageContinuation = false
+            } else if recheckExhausted || !unchangedFirstPage || !hasPagedBeyondFirstPage {
+                nextPageToken = page.nextPageToken
+                lastOlderPageStart = nil
+                pageReplayFallback = nil
+                visitedOlderPageTokens.removeAll()
+                needsManualPageContinuation = false
+                hasPagedBeyondFirstPage = recheckExhausted
+            }
+            hasMore = nextPageToken != nil
+            firstPageToken = page.nextPageToken
+            firstPageHeaderIDs = refreshedIDs
             hasLoadedFirstPage = true
             loadedFolderIdentity = request.identityKey
             MailUIPerformanceDiagnostics.logListFinished(
@@ -3241,17 +3289,31 @@ public struct MessageListView: View {
                 durationMilliseconds: MailUIPerformanceDiagnostics.durationMilliseconds(since: interval.startedAt)
             )
             finishFolderLoad(request)
+            if recheckExhausted { await loadMore() }
         } catch is CancellationError {
             guard canApplyFolderLoadResponse(request) else { return }
             finishFolderLoad(request)
         } catch {
             guard canApplyFolderLoadResponse(request) else { return }
+            if isSameFolder, hasLoadedFirstPage, !loadedFolderHeaders.isEmpty {
+                mutationErrorStatus = MessageListFooterStatus(
+                    message: MessageListPresentation.loadErrorMessage(for: error),
+                    actionTitle: String(localized: "Try Again", bundle: .module)
+                )
+                finishFolderLoad(request)
+                return
+            }
             errorMessage = MessageListPresentation.loadErrorMessage(for: error)
             loadedFolderHeaders = []
             headers = []
             navigation.replaceCurrentFolderHeaders([])
             nextPageToken = nil
             hasMore = false
+            hasPagedBeyondFirstPage = false
+            lastOlderPageStart = nil
+            pageReplayFallback = nil
+            visitedOlderPageTokens.removeAll()
+            needsManualPageContinuation = false
             firstPageHeaderIDs = []
             hasLoadedFirstPage = false
             loadedFolderIdentity = nil
@@ -3314,13 +3376,13 @@ public struct MessageListView: View {
     }
 
     private func loadMore() async {
-        guard navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard activeFolderLoadRequest == nil, navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let folder,
               let token = nextPageToken else { return }
         let request = MessageListPageRequest(
             folderID: folder.id,
             sourceID: sourceID,
-            pageToken: token
+            pageToken: token, folderLoadGeneration: folderLoadGeneration
         )
         guard canStartLoadMore(request) else {
             rememberReloadAfterWorkUnblocks()
@@ -3333,17 +3395,29 @@ public struct MessageListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
-            let page = try await messages(in: folder, pageToken: token)
+            let result = try await MessageListRefreshMerge.olderPage(
+                start: token, knownIDs: Set(headers.map(\.id)), visited: visitedOlderPageTokens, fallbackStart: pageReplayFallback
+            ) { cursor in
+                let page = try await messages(in: folder, pageToken: cursor)
+                guard canApplyPageResponse(request) else { throw CancellationError() }
+                return page
+            }
             guard canApplyPageResponse(request) else { return }
-            // De-dupe by id in case of overlap at the page boundary.
-            let existing = Set(headers.map(\.id))
-            let new = page.headers.filter { !existing.contains($0.id) }
-            loadedFolderHeaders.append(contentsOf: new)
-            headers.append(contentsOf: new)
-            recordRecentRecipients(from: new)
-            reconcileNavigationHeaders()
-            nextPageToken = page.nextPageToken
-            hasMore = page.nextPageToken != nil
+            let currentIDs = Set(headers.map(\.id))
+            let new = result.headers.filter { !currentIDs.contains($0.id) }
+            if !new.isEmpty {
+                loadedFolderHeaders.append(contentsOf: new)
+                headers.append(contentsOf: new)
+                recordRecentRecipients(from: new)
+                reconcileNavigationHeaders()
+            }
+            pageReplayFallback = nil
+            lastOlderPageStart = result.lastStart
+            visitedOlderPageTokens = result.visited
+            needsManualPageContinuation = new.isEmpty && result.next != nil
+            hasPagedBeyondFirstPage = true
+            nextPageToken = result.next
+            hasMore = result.next != nil
             MailUIPerformanceDiagnostics.logListFinished(
                 surface: .messageList,
                 path: .loadMore,
@@ -3990,9 +4064,7 @@ public struct MessageListView: View {
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         let rollback = makeMutationRollback()
         mutationErrorStatus = nil
-        for id in idSet {
-            navigation.updateHeader(id: id) { $0.isRead = value }
-        }
+        navigation.updateHeaders(ids: idSet) { $0.isRead = value }
         updateCachedHeaders(ids: idSet, allowsInPlacePatch: true) {
             $0.isRead = value
         }
@@ -4041,9 +4113,7 @@ public struct MessageListView: View {
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         let rollback = makeMutationRollback()
         mutationErrorStatus = nil
-        for id in idSet {
-            navigation.updateHeader(id: id) { $0.isFlagged = value }
-        }
+        navigation.updateHeaders(ids: idSet) { $0.isFlagged = value }
         updateCachedHeaders(ids: idSet, allowsInPlacePatch: true) {
             $0.isFlagged = value
         }
@@ -5095,14 +5165,8 @@ struct MessageListThreadTogglePreference: PreferenceKey {
 
 /// Shared type weight for sender identity throughout the message list.
 enum MessageListSenderPresentation {
-    static let fontWeight: Font.Weight = .bold
-
-    /// Sender weight for a row. Where the row shows an iOS Mail style unread dot
-    /// (the phone), the sender is semibold only while unread so read and unread rows
-    /// differ at a glance (audit L2); the desktop rows keep the single bold weight.
-    static func fontWeight(isRead: Bool, usesUnreadDot: Bool) -> Font.Weight {
-        guard usesUnreadDot else { return fontWeight }
-        return isRead ? .regular : .semibold
+    static func fontWeight(isRead: Bool) -> Font.Weight {
+        isRead ? .regular : .semibold
     }
 
     static let preferredMinimumWidth: CGFloat = 144
@@ -5211,7 +5275,20 @@ extension View {
     @ViewBuilder
     func brevBottomBarScrollInset() -> some View {
         #if os(iOS)
-        safeAreaInset(edge: .bottom, spacing: 0) {
+        // Stacking the system blur with our dock fade obscures an entire
+        // message in the short pane above a horizontal hinge.
+        Group {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                scrollEdgeEffectHidden(true, for: .bottom)
+            } else {
+                self
+            }
+            #else
+            self
+            #endif
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             MessageListBottomBarFade()
         }
         #else
@@ -5232,9 +5309,8 @@ private struct MessageListBottomBarFade: View {
                 LinearGradient(
                     stops: [
                         .init(color: Color.clear, location: 0.0),
-                        .init(color: theme.bgPrimary.color.opacity(0.75), location: 0.45),
-                        .init(color: theme.bgPrimary.color, location: 0.78),
-                        .init(color: theme.bgPrimary.color, location: 1.0)
+                        .init(color: theme.bgPrimary.color.opacity(0.08), location: 0.55),
+                        .init(color: theme.bgPrimary.color.opacity(0.55), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -5256,6 +5332,7 @@ struct MessageListRow: View {
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
+    @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
@@ -5323,15 +5400,6 @@ struct MessageListRow: View {
     }
     #endif
 
-    /// Whether the sender weight reinforces the unread marker on this platform.
-    private var usesUnreadDot: Bool {
-        #if os(iOS)
-        true
-        #else
-        false
-        #endif
-    }
-
     private var selectionCircleSize: CGFloat {
         #if os(iOS)
         scaledSelectionCircleSize
@@ -5368,7 +5436,15 @@ struct MessageListRow: View {
         #if os(iOS)
         (textSize.listTitlePointSize + 3) * phoneTextScale
         #else
+        textSize.bodyPointSize
+        #endif
+    }
+
+    private var subjectPointSize: CGFloat {
+        #if os(macOS)
         textSize.listTitlePointSize
+        #else
+        detailPointSize
         #endif
     }
 
@@ -5392,7 +5468,7 @@ struct MessageListRow: View {
         #if os(iOS)
         max(12, textSize.captionPointSize) * phoneMetadataScale
         #else
-        max(12, textSize.captionPointSize)
+        max(12, textSize.listDetailPointSize)
         #endif
     }
 
@@ -5513,19 +5589,15 @@ struct MessageListRow: View {
                 .accessibilityLabel(Text(verbatim: replacesSourceLine ? (sourceContext ?? "") : ""))
                 .accessibilityHidden(!replacesSourceLine)
             }
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            VStack(alignment: .leading, spacing: density == .compact ? BrevSpacing.xxs : BrevSpacing.xs) {
                 senderMetadataHeader
                 // Status glyphs sit with the subject they qualify. In the
                 // trailing column they competed with the arrival time for the
                 // same right edge, leaving the row with two end points.
                 HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
-                    // The sender holds the row's only bold weight. The subject
-                    // keeps read state in its colour while the leading unread
-                    // bar carries the rest of the signal.
                     Text(header.subject)
-                        .font(fontFamily.font(size: detailPointSize, weight: .regular))
-                        .foregroundStyle(isSelected ? selectionPalette.text
-                            .color : (header.isRead ? theme.textSecondary.color : theme.textPrimary.color))
+                        .font(fontFamily.font(size: subjectPointSize, weight: header.isRead ? .regular : .medium))
+                        .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
                         .lineLimit(MessageListRowPresentationPolicy.subjectLineLimit(
                             usesAccessibilityLayout: usesAccessibilityLayout
                         ))
@@ -5597,112 +5669,112 @@ struct MessageListRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            #if os(iOS)
+            if hasUnfoldedReader, threadCount > 1, !isInSelectionMode {
+                threadControls
+                    .accessibilityHidden(true)
+            }
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
-        #if os(iOS)
-            .padding(.vertical, isCompactWidth
-                ? MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
-                : density.verticalPadding)
-        #else
-            .padding(.vertical, isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding)
-        #endif
-            .background {
-                ZStack {
-                    MessageListRowBackgroundView(
-                        hoverState: hoverState,
-                        isSelected: isSelected,
-                        selectionFill: rowSelectionFill,
-                        selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
-                        hoverFill: theme.bgSecondary.color,
-                        chrome: Self.selectionChrome
+        .padding(.vertical, rowVerticalPadding)
+        .background {
+            ZStack {
+                MessageListRowBackgroundView(
+                    hoverState: hoverState,
+                    isSelected: isSelected,
+                    selectionFill: rowSelectionFill,
+                    selectionBorder: isSelected ? theme.border.color.opacity(0.8) : nil,
+                    hoverFill: theme.bgSecondary.color,
+                    chrome: Self.selectionChrome
+                )
+                if isThreadExpanded, threadCount > 1 {
+                    ThreadParentConnectorStem(
+                        railX: expandedThreadRailX,
+                        stemTopY: expandedThreadStemTopY
                     )
-                    if isThreadExpanded, threadCount > 1 {
-                        ThreadParentConnectorStem(
-                            railX: expandedThreadRailX,
-                            stemTopY: expandedThreadStemTopY
-                        )
-                    }
                 }
             }
+        }
         // Rows hid the list separator, so length alone separated them and long
         // snippets merged into one block. A hairline keeps the continuous
         // surface while giving the eye a stopping point; expanded thread
         // parents omit it so they flow seamlessly into their nested replies.
         #if os(macOS)
-            .overlay(alignment: .bottom) {
-                if !isSelected, !(isThreadExpanded && threadCount > 1) {
-                    Rectangle()
-                        .fill(theme.separator.color)
-                        .frame(height: 0.5)
-                        .padding(.leading, BrevSpacing.md)
-                }
+        .overlay(alignment: .bottom) {
+            if !isSelected, !(isThreadExpanded && threadCount > 1) {
+                Rectangle()
+                    .fill(theme.separator.color)
+                    .frame(height: 0.5)
+                    .padding(.leading, BrevSpacing.md)
             }
+        }
         #endif
-            .contentShape(Rectangle())
-            .coordinateSpace(name: Self.rowCoordinateSpace)
-            .onPreferenceChange(MessageListThreadTogglePreference.self) { frame in
-                threadToggleFrameBox.frame = frame
-            }
-            .highPriorityGesture(
-                SpatialTapGesture(coordinateSpace: .named(Self.rowCoordinateSpace))
-                    .onEnded { value in
+        .contentShape(Rectangle())
+        .coordinateSpace(name: Self.rowCoordinateSpace)
+        .onPreferenceChange(MessageListThreadTogglePreference.self) { frame in
+            threadToggleFrameBox.frame = frame
+        }
+        .highPriorityGesture(
+            SpatialTapGesture(coordinateSpace: .named(Self.rowCoordinateSpace))
+                .onEnded { value in
+                    #if canImport(AppKit)
+                    // Secondary clicks arrive here too and would otherwise run
+                    // the primary action, swallowing the context menu. Platform
+                    // convention selects the row under the pointer instead.
+                    if NSApp.currentEvent?.type == .rightMouseUp {
+                        if !isSelected {
+                            onActivate()
+                        }
+                        return
+                    }
+                    #endif
+                    switch MessageListRowTapRouting.destination(
+                        for: value.location,
+                        threadToggleFrame: threadToggleFrameBox.frame
+                    ) {
+                    case .toggleThread:
+                        onToggleThread()
+                    case .activate:
                         #if canImport(AppKit)
-                        // Secondary clicks arrive here too and would otherwise run
-                        // the primary action, swallowing the context menu. Platform
-                        // convention selects the row under the pointer instead.
-                        if NSApp.currentEvent?.type == .rightMouseUp {
-                            if !isSelected {
-                                onActivate()
-                            }
+                        let flags = NSApp.currentEvent?.modifierFlags ?? []
+                        if let onModifiedClick,
+                           let modifier = MessageListClickModifier(
+                               command: flags.contains(.command),
+                               shift: flags.contains(.shift)
+                           ) {
+                            onModifiedClick(modifier)
                             return
                         }
                         #endif
-                        switch MessageListRowTapRouting.destination(
-                            for: value.location,
-                            threadToggleFrame: threadToggleFrameBox.frame
-                        ) {
-                        case .toggleThread:
-                            onToggleThread()
-                        case .activate:
-                            #if canImport(AppKit)
-                            let flags = NSApp.currentEvent?.modifierFlags ?? []
-                            if let onModifiedClick,
-                               let modifier = MessageListClickModifier(
-                                   command: flags.contains(.command),
-                                   shift: flags.contains(.shift)
-                               ) {
-                                onModifiedClick(modifier)
-                                return
-                            }
-                            #endif
-                            onActivate()
-                        }
+                        onActivate()
                     }
-            )
-            .onHover { hovering in
-                #if os(macOS)
-                if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
-                    return
                 }
-                #endif
-                if hoverState.isHovered != hovering {
-                    hoverState.isHovered = hovering
-                }
+        )
+        .onHover { hovering in
+            #if os(macOS)
+            if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
+                return
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAddTraits(isInSelectionMode && isChecked ? .isSelected : [])
-            .accessibilityCompactStatusValue(
-                isCompactWidth,
-                value: compactAccessibilityStatusValue
-            )
-            .accessibilityAction(named: "Open", onActivate)
-            .accessibilityThreadToggleAction(
-                isThreadExpanded: isThreadExpanded,
-                isThread: threadCount > 1,
-                action: onToggleThread
-            )
+            #endif
+            if hoverState.isHovered != hovering {
+                hoverState.isHovered = hovering
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isInSelectionMode && isChecked ? .isSelected : [])
+        .accessibilityCompactStatusValue(
+            isCompactWidth,
+            value: compactAccessibilityStatusValue
+        )
+        .accessibilityAction(named: "Open", onActivate)
+        .accessibilityThreadToggleAction(
+            isThreadExpanded: isThreadExpanded,
+            isThread: threadCount > 1,
+            action: onToggleThread
+        )
     }
 
     private var compactAccessibilityStatusValue: String {
@@ -5793,10 +5865,11 @@ struct MessageListRow: View {
     /// surfaces, whereas `bgTertiary` reads cleanly as an unfocused selection).
     private var rowSelectionFill: Color {
         #if os(macOS)
-        if isSelected, !isFocusedPane, controlActiveState != .inactive {
-            return theme.bgTertiary.color
-        }
-        return selectionFill
+        let focused = isFocusedPane && controlActiveState != .inactive
+        return MailAccentHierarchyPolicy.macOSSelectionFill(
+            isFocused: focused, in: theme,
+            fallback: isSelected && !focused ? theme.bgTertiary.color : selectionFill
+        )
         #else
         return selectionFill
         #endif
@@ -5815,7 +5888,7 @@ struct MessageListRow: View {
         #if os(iOS)
             .fill(header.isRead ? Color.clear : MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme))
         #else
-            .fill(header.isRead ? Color.clear : theme.accent.color)
+            .fill(header.isRead ? Color.clear : theme.semanticAccent.color)
         #endif
             .frame(width: unreadDotSize, height: unreadDotSize)
         #if os(iOS)
@@ -6008,18 +6081,18 @@ struct MessageListRow: View {
         #endif
     }
 
+    private var rowVerticalPadding: CGFloat {
+        #if os(iOS)
+        MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
+        #else
+        isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding + BrevSpacing.xxs
+        #endif
+    }
+
     /// Top y-coordinate where the descending thread rail emerges cleanly below
     /// the parent's avatar (or unread dot when avatars are hidden).
     private var expandedThreadStemTopY: CGFloat {
-        let topPadding: CGFloat = {
-            #if os(iOS)
-            isCompactWidth
-                ? MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
-                : density.verticalPadding
-            #else
-            isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding
-            #endif
-        }()
+        let topPadding = rowVerticalPadding
         if showAvatar, !usesAccessibilityLayout {
             return topPadding + rowAvatarSize + 3
         }
@@ -6099,23 +6172,18 @@ struct MessageListRow: View {
         Text(header.from.displayName)
             .font(fontFamily.font(
                 size: senderPointSize,
-                weight: MessageListSenderPresentation.fontWeight(
-                    isRead: header.isRead,
-                    usesUnreadDot: usesUnreadDot
-                )
+                weight: MessageListSenderPresentation.fontWeight(isRead: header.isRead)
             ))
-            .foregroundStyle(theme.textPrimary.color)
+            .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textPrimary.color)
             .lineLimit(usesAccessibilityLayout ? nil : 1)
             .truncationMode(.tail)
     }
 
-    #if os(macOS)
     @ViewBuilder
     private var threadControls: some View {
         MessageListRowThreadControlView(
-            hoverState: hoverState,
-            isSelected: isSelected,
             isThreadExpanded: isThreadExpanded,
+            hasUnfoldedReader: hasUnfoldedReader,
             usesAccessibilityLayout: usesAccessibilityLayout,
             fontFamily: fontFamily,
             metadataPointSize: metadataPointSize,
@@ -6123,7 +6191,6 @@ struct MessageListRow: View {
             coordinateSpaceName: Self.rowCoordinateSpace
         )
     }
-    #endif
 
     private func metadataDateLabel(_ dateLabel: String, spokenDateLabel: String) -> some View {
         Text(dateLabel)
@@ -6182,38 +6249,40 @@ struct MessageListRow: View {
 /// `UnifiedInboxListView` so both group by date identically.
 struct MessageListDateSectionHeader: View {
     @Environment(\.brevTheme) private var theme
-    @State private var isHovered = false
     let title: String
     let count: Int
     let isCollapsed: Bool
     var isCollapsible = true
+    var allCollapsed = false
+    var onToggleAll: (() -> Void)?
     let onToggle: () -> Void
 
     var body: some View {
         let presentation = MessageListPresentation.sectionHeader(title: title)
         if isCollapsible {
-            Button(action: onToggle) {
-                headerContent(presentation, showsDisclosure: isHovered)
+            HStack(spacing: 0) {
+                Button(action: onToggle) {
+                    headerContent(presentation, showsDisclosure: true)
+                }
+                .accessibilityLabel(
+                    isCollapsed
+                        ? String(localized: "\(title), \(count) messages, collapsed", bundle: .module)
+                        : String(localized: "\(title), \(count) messages, expanded", bundle: .module)
+                )
+                .accessibilityHint(MessageListPresentation.sectionHeaderToggleHint(isCollapsed: isCollapsed))
+                if let onToggleAll {
+                    Button(action: onToggleAll) {
+                        Text(allCollapsed ? String(localized: "Expand All", bundle: .module)
+                            : String(localized: "Collapse All", bundle: .module))
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.accent.color)
+                            .padding(.horizontal, BrevSpacing.md)
+                            .frame(minHeight: 26)
+                            .contentShape(Rectangle())
+                    }
+                }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(
-                isCollapsed
-                    ? String(localized: "\(title), \(count) messages, collapsed", bundle: .module)
-                    : String(localized: "\(title), \(count) messages, expanded", bundle: .module)
-            )
-            .accessibilityHint(
-                MessageListPresentation.sectionHeaderToggleHint(isCollapsed: isCollapsed)
-            )
-            .onHover { hovering in
-                #if os(macOS)
-                if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
-                    return
-                }
-                #endif
-                if isHovered != hovering {
-                    isHovered = hovering
-                }
-            }
             .mailDenseListChromeDynamicType()
         } else {
             headerContent(presentation, showsDisclosure: false)
@@ -6246,7 +6315,7 @@ struct MessageListDateSectionHeader: View {
             }
 
             Text(presentation.title)
-                .brevFont(.caption)
+                .brevFont(.caption, desktopSize: 13)
                 .fontWeight(.semibold)
                 .foregroundStyle(titleColor(for: presentation.style))
 
@@ -6295,6 +6364,7 @@ struct MessageListDateSectionHeader: View {
 }
 
 struct MessageListEmptyStateView: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.brevTheme) private var theme
     let status: MessageListStatus
     var onAction: (() -> Void)?
@@ -6333,13 +6403,13 @@ struct MessageListEmptyStateView: View {
         VStack(spacing: BrevSpacing.md) {
             Image(systemName: status.icon)
                 .font(.system(size: 40, weight: .light))
-                .foregroundStyle(theme.textTertiary.color.opacity(0.6))
+                .foregroundStyle(contrast == .increased ? theme.textSecondary.color : theme.textTertiary.color.opacity(0.6))
             Text(status.title)
                 .brevFont(.title)
                 .foregroundStyle(theme.textSecondary.color)
             Text(status.subtitle)
                 .brevFont(.footnote)
-                .foregroundStyle(theme.textTertiary.color)
+                .foregroundStyle(contrast == .increased ? theme.textPrimary.color : theme.textTertiary.color)
                 .multilineTextAlignment(.center)
             if let actionTitle = status.actionTitle,
                let onAction {
@@ -6543,11 +6613,9 @@ private struct MessageListRowAccountDotView: View {
     }
 }
 
-#if os(macOS)
 private struct MessageListRowThreadControlView: View {
-    let hoverState: MessageListRowHoverState
-    let isSelected: Bool
     let isThreadExpanded: Bool
+    let hasUnfoldedReader: Bool
     let usesAccessibilityLayout: Bool
     let fontFamily: MailboxFontFamily
     let metadataPointSize: CGFloat
@@ -6555,30 +6623,22 @@ private struct MessageListRowThreadControlView: View {
     let coordinateSpaceName: String
 
     var body: some View {
-        let side: CGFloat = usesAccessibilityLayout ? 44 : 18
-        // Keep the collapse chevron visible whenever a thread is expanded so
-        // open conversations remain unmistakable even when a nested child row
-        // holds selection; collapsed threads stay hover/selection-only.
-        if isThreadExpanded || hoverState.isHovered || isSelected {
-            Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
-                .font(fontFamily.font(size: metadataPointSize, weight: .medium))
-                .foregroundStyle(foregroundColor)
-                .frame(width: side, height: side)
-                .contentShape(Rectangle())
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: MessageListThreadTogglePreference.self,
-                            value: proxy.frame(in: .named(coordinateSpaceName))
-                        )
-                    }
+        let side: CGFloat = usesAccessibilityLayout || hasUnfoldedReader ? 44 : 18
+        Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
+            .font(fontFamily.font(size: metadataPointSize, weight: .medium))
+            .foregroundStyle(foregroundColor)
+            .frame(width: side, height: side)
+            .contentShape(Rectangle())
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: MessageListThreadTogglePreference.self,
+                        value: proxy.frame(in: .named(coordinateSpaceName))
+                    )
                 }
-        } else {
-            EmptyView()
-        }
+            }
     }
 }
-#endif
 
 #if os(macOS)
 /// The Shift-range ends and the click-scroll guard of the macOS message list. They live in

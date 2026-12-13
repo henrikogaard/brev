@@ -78,8 +78,12 @@ struct MailCommandPaletteTests {
         }
         let home = source("home"), work = source("work")
         var routed: MailSourceID?
-        let rows = MailPaletteEntry.mailDestinations(in: [home, work]) { source, _ in routed = source }
-        let match = try #require(rows.first { $0.title == "Inbox" && $0.matches("work inbox") })
+        let aliases = FolderAliasPreferencesPolicy.settingAlias("Projects", folderID: "inbox", sourceID: work.id, in: .defaults)
+        let rows = MailPaletteEntry.mailDestinations(in: [home, work], aliases: aliases) { source, _ in routed = source }
+        let match = try #require(rows.first { $0.title == "Projects" && $0.matches("work inbox") })
+        #expect(match.matches("work projects"))
+        let inboxTitle = FolderAliasPreferencesPolicy.standardDisplayName(for: .inbox)
+        #expect(rows.contains { $0.title == inboxTitle && $0.matches("home inbox") })
         match.run()
         #expect(routed == work.id)
         let account = try #require(rows.first { $0.title == "Home" })
@@ -158,7 +162,7 @@ struct MailCommandPaletteTests {
 
         addMenu("Brev", items: [
             ("About Brev", "", []),
-            ("Settings…", ",", .command),
+            ("Preferences...", "", []),
             ("Hide Brev", "h", .command),
             ("Hide Others", "h", [.command, .option]),
             ("Show All", "", []),
@@ -186,7 +190,15 @@ struct MailCommandPaletteTests {
                 openSubscriptions: {}
             )
         )
-        let ranked = MailPaletteEntry.ranked(entries, for: "")
+        let ranking = MailPaletteRanking()
+        let (ranked, sections) = ranking.results(entries: entries, query: "")
+        #expect(!sections.isEmpty)
+        #expect(ranked.sharesRetainedBuffer(with: ranking.results(entries: entries, query: "").0))
+        let filtered = ranking.results(entries: entries, query: "reply")
+        #expect(filtered.1.isEmpty)
+        #expect(filtered.0.first?.title == "Reply")
+        #expect(ranking.filteredRows.map(\.entry.id) == filtered.0.map(\.id))
+        #expect(ranking.filteredRows.map(\.index) == Array(filtered.0.indices))
         let titles = ranked.map(\.title)
 
         let newMessageIdx = try #require(titles.firstIndex(of: "New Message"))
@@ -197,6 +209,7 @@ struct MailCommandPaletteTests {
         let assistantIdx = try #require(titles.firstIndex(of: "Assistant"))
         let todayIdx = try #require(titles.firstIndex(of: "Today"))
         let settingsIdx = try #require(titles.firstIndex(of: "Settings…"))
+        #expect(ranked[settingsIdx].matches("Preferences"))
         let aboutIdx = try #require(titles.firstIndex(of: "About Brev"))
         let hideIdx = try #require(titles.firstIndex(of: "Hide Brev"))
         let quitIdx = try #require(titles.firstIndex(of: "Quit Brev"))
@@ -217,8 +230,24 @@ struct MailCommandPaletteTests {
         let getMailEntry = ranked[getMailIdx]
         #expect(getMailEntry.shortcutKeycaps == ["⌥", "⌘", "R"])
 
-        let sections = MailPaletteEntry.groupedSections(from: ranked)
         #expect(sections.map(\.category) == [.mailActions, .jumpTo, .appAndWindow])
+    }
+
+    @Test("Norwegian mail commands keep their keyboard palette ranking")
+    func localizedCommandRank() {
+        for (title, translation) in [
+            ("Import Mail…", "Importer e-post …"),
+            ("Export Mail…", "Eksporter e-post …"),
+            ("Search Mail", "Søk i e-post"),
+            ("Reply All", "Svar til alle"),
+            ("Message Viewer", "Meldings\u{AD}visning"),
+        ] {
+            let isViewer = title == "Message Viewer"
+            let english = MailPaletteEntry(title, detail: isViewer ? "Window" : "File") {}
+            let norwegian = MailPaletteEntry(translation, detail: isViewer ? "Vindu" : "Fil") {}
+            #expect(norwegian.category == english.category)
+            #expect(norwegian.emptyQueryPriority == english.emptyQueryPriority)
+        }
     }
 
     @Test("new palette copy has Norwegian translations")
@@ -238,7 +267,8 @@ struct MailCommandPaletteTests {
         ] {
             let entry = try #require(strings[key] as? [String: Any])
             let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]
-            #expect((nb?["stringUnit"] as? [String: Any])?["value"] as? String != nil)
+            let value = (nb?["stringUnit"] as? [String: Any])?["value"] as? String
+            #expect(value?.isEmpty == false)
         }
     }
 }

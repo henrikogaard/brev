@@ -937,6 +937,10 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             let predicate: String
             var extra: Binding?
             switch selection {
+            case .highestUID: predicate = "1"
+            case .newerUIDs(let uid):
+                predicate = "h.uid > ?"
+                extra = .int64(Int64(uid))
             case .window(let token):
                 predicate = "EXISTS (SELECT 1 FROM imap_page_windows w WHERE w.account_id = h.account_id AND w.folder_id = h.folder_id AND w.uid = h.uid AND w.page_key = ?)"
                 extra = .text(token)
@@ -949,7 +953,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 extra = try .text(String(decoding: JSONEncoder().encode(ids), as: UTF8.self))
             }
             let sql: String
-            if case .attachmentsOrCachedBodies = selection {
+            if case .highestUID = selection {
+                sql = "SELECT header_json FROM message_headers WHERE account_id = ? AND folder_id = ? ORDER BY uid DESC LIMIT 1;"
+            } else if case .attachmentsOrCachedBodies = selection {
                 sql = Self.attachmentOrCachedBodyHeadersSQL
             } else {
                 sql = "SELECT h.header_json FROM message_headers h WHERE h.account_id = ? AND h.folder_id = ? AND \(predicate) ORDER BY h.date_ts DESC, h.uid DESC;"

@@ -402,10 +402,15 @@ struct BrevMailNativeToolbarTests {
         ) as? NSMenuToolbarItem)
         let representedItems = item.menu.items.compactMap { $0.representedObject as? BrevMailNativeToolbarItem }
 
+        let reply = try #require(coordinator.toolbar(
+            NSToolbar(identifier: "test"),
+            itemForItemIdentifier: BrevMailNativeToolbarItem.reply.identifier,
+            willBeInsertedIntoToolbar: true
+        ) as? NSMenuToolbarItem)
+        #expect(reply.action != nil)
+        #expect(reply.menu.items.compactMap { $0.representedObject as? BrevMailNativeToolbarItem } == [.replyAll, .forward])
         #expect(representedItems == [
             .refresh,
-            .replyAll,
-            .forward,
             .read,
             .flag,
             .createTask,

@@ -51,9 +51,39 @@ enum ComposeRecipientField: Hashable {
     case bcc
 }
 
+/// Rows are interactive only while the field still represents the lookup that produced them.
+struct RecipientSuggestionBatch {
+    let request: ContactLookupQuery
+    let rows: [RecipientAutocompleteSuggestion]
+
+    func visible(input: String, sourceID: MailSourceID) -> [RecipientAutocompleteSuggestion] {
+        ComposeRecipientAutocomplete.query(text: input, sourceID: sourceID) == request ? rows : []
+    }
+}
+
 enum ComposeRecipientAutocomplete {
     static let minimumQueryLength = 2
     static let maxSuggestions = 8
+
+    /// Keep a keyboard-selected recent address reachable when a higher-priority source fills the list.
+    static func preservingHighlight(
+        _ selected: RecipientAutocompleteSuggestion?, in rows: [RecipientAutocompleteSuggestion]
+    ) -> [RecipientAutocompleteSuggestion] {
+        guard let selected, !rows.isEmpty,
+              !rows.contains(where: { $0.email.caseInsensitiveCompare(selected.email) == .orderedSame })
+        else { return rows }
+        return Array(rows.prefix(maxSuggestions - 1)) + [selected]
+    }
+
+    /// A stale response or an empty intermediate source leaves the current menu in place.
+    static func updatedSuggestions(
+        for request: ContactLookupQuery, input: String, sourceID: MailSourceID,
+        candidates: [RecipientAutocompleteCandidate], recipients: [String], isFinal: Bool
+    ) -> [RecipientAutocompleteSuggestion]? {
+        guard query(text: input, sourceID: sourceID) == request else { return nil }
+        let rows = suggestions(from: candidates, existingRecipients: recipients)
+        return isFinal || !rows.isEmpty ? rows : nil
+    }
 
     static func shouldLookup(_ query: String) -> Bool {
         query.trimmingCharacters(in: .whitespacesAndNewlines).count >= minimumQueryLength

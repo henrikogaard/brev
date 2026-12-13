@@ -14,10 +14,69 @@ import BrevBackend
 @testable import BrevMail
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 
 @Suite("GoogleDriveSave")
 @MainActor
 struct GoogleDriveSaveTests {
+    #if os(macOS)
+    @Test("short Drive sheet content keeps its title at the top")
+    func shortContentKeepsTitleAtTop() async throws {
+        let view = GoogleDriveSheetChrome(title: "Save to Google Drive") {
+            Button("Close", action: {})
+        }
+        let rect = CGRect(x: 100, y: 100, width: 560, height: 420)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        let title = try await MailHostedControl.element(in: window, containing: "Save to Google Drive", role: .staticText)
+        let topInset = window.frame.maxY - title.frame.maxY
+        #expect(title.frame.height > 0)
+        #expect((0 ..< 48).contains(topInset))
+    }
+    #endif
+
+    @Test("a file-backed save opens the picker without reading bytes and releases its URL on clear")
+    func deferredAttachmentRead() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let payload = GoogleDriveStagedPayload(filename: "note.txt", mimeType: "text/plain", fileURL: url)
+        #expect(payload.isStaged)
+        #expect(payload.bytes == nil)
+        await #expect(throws: GoogleDriveSaveError.payloadUnavailable) { try await payload.uploadBytes() }
+        let bytes = Data("note".utf8)
+        try bytes.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(try await payload.uploadBytes() == bytes)
+        payload.clear()
+        #expect(!payload.isStaged)
+        #expect(payload.fileURL == nil)
+    }
+
+    @Test("a missing staged file closes the picker and asks for a fresh save")
+    func missingStagedFileEndsPicker() async {
+        let payload = GoogleDriveStagedPayload(filename: "note.txt", mimeType: "text/plain",
+                                               fileURL: FileManager.default.temporaryDirectory
+                                                   .appendingPathComponent(UUID().uuidString))
+        let files = RecordingDriveFiles(metadata: .init(id: "new", name: "note.txt", mimeType: "text/plain"))
+        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: Self.enabledFeature())
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        model.pickedFolder(.init(id: "folder", name: "Folder", mimeType: "application/vnd.google-apps.folder", isFolder: true),
+                           pickerToken: model.pickerOperationToken)
+        await waitUntil { model.errorMessage != nil }
+        #expect(model.phase == .payloadUnavailable)
+        #expect(model.errorMessage == GoogleDriveSaveError.payloadUnavailable.errorDescription)
+        #expect(model.pickerOperationToken == nil)
+        #expect(await files.counts().create == 0)
+    }
+
     @Test("folder picks must be non-empty folders")
     func folderValidation() {
         #expect(

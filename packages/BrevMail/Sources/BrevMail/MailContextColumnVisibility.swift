@@ -14,6 +14,17 @@ import SwiftUI
 
 /// Constants and helpers for the macOS AI Sidebar inspector column.
 enum MailContextColumnVisibility {
+    /// AppKit also reserves space for the toolbar and split dividers. The
+    /// sum of the four declared column minima alone clips controls at 1,024 pt.
+    static func needsOverlay(width: CGFloat, columnCount: Int, sidebarHidden: Bool) -> Bool {
+        columnCount == 3 && !sidebarHidden && width < 1100
+    }
+
+    /// An empty sender panel yields its space while an open mailbox chat stays available.
+    static func isPresented(requested: Bool, showsChat: Bool, hasMessage: @autoclosure () -> Bool) -> Bool {
+        requested && (showsChat || hasMessage())
+    }
+
     /// Character used with `keyboardShortcutModifiers` for the open/close chord.
     static let keyboardShortcutKey: Character = "i"
 

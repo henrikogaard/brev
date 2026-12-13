@@ -12,11 +12,9 @@
 
 import BrevBackend
 import BrevSettings
+import Combine
 import Foundation
 import Observation
-#if os(macOS)
-import Combine
-#endif
 
 /// Top-level mutable navigation state shared by the mail UI.
 ///
@@ -93,11 +91,24 @@ public final class MailNavigationState {
     /// while nothing is open in the reading pane.
     public var selectedMessageID: MessageHeader.ID? {
         didSet {
+            if (oldValue == nil) != (selectedMessageID == nil) { hasSelectedMessage = selectedMessageID != nil }
+            if selectedMessageID == nil {
+                isReadingFocused = false
+                isFindingInMessage = false
+            } else if selectedMessageID != oldValue {
+                isFindingInMessage = false
+            }
             readerSelectionRevision &+= 1
             if oldValue != selectedMessageID { restoredSelectionHeader = nil }
             syncSelectedHeader()
         }
     }
+
+    var isReadingFocused = false
+    var isFindingInMessage = false
+
+    /// Selection presence changes only when the reader opens or closes.
+    private(set) var hasSelectedMessage = false
 
     var readerExpansionSelectionID: MessageHeader.ID?
 
@@ -300,7 +311,8 @@ public final class MailNavigationState {
     /// headers from the backend. Cleared when the folder changes.
     public var currentFolderHeaders: [MessageHeader] {
         didSet {
-            if !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
+            if !isUpdatingHeaderMetadata,
+               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
             let nonEmpty = !currentFolderHeaders.isEmpty
             if nonEmpty != hasCurrentFolderHeaders {
                 hasCurrentFolderHeaders = nonEmpty
@@ -318,6 +330,8 @@ public final class MailNavigationState {
     /// with `first(where:)`). The reader reads `selectedHeader` several times
     /// per render; a linear scan of a 10k-message folder each time added up.
     @ObservationIgnored private var headerIndexByIDCache: [MessageHeader.ID: Int]?
+
+    @ObservationIgnored private var isUpdatingHeaderMetadata = false
 
     private func currentFolderIndex(of id: MessageHeader.ID) -> Int? {
         if headerIndexByIDCache == nil {
@@ -379,6 +393,9 @@ public final class MailNavigationState {
     /// "N messages selected" buttons. Not observed: the list refreshes it
     /// whenever the selection changes, which is also when the pane renders.
     @ObservationIgnored var bulkSelectionActions: MailBulkSelectionActions?
+
+    /// Forward confirmed changes to this scene's retained inbox pages.
+    let unifiedInboxChange = PassthroughSubject<UnifiedInboxWindowChange, Never>()
 
     #if os(macOS)
     /// A reader key asks this scene's mounted merged list to step in its live display order.
@@ -450,6 +467,7 @@ public final class MailNavigationState {
         self.selectedSourceID = selectedSourceID
         self.selectedFolderID = selectedFolderID
         self.selectedMessageID = selectedMessageID
+        hasSelectedMessage = selectedMessageID != nil
         readerExpansionSelectionID = selectedMessageID
         searchFreeText = searchText
         hasActiveSearch = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -885,11 +903,26 @@ public final class MailNavigationState {
     /// optimistic updates (mark read, toggle flag) so the list
     /// reflects the change without re-fetching.
     public func updateHeader(id: MessageHeader.ID, _ mutate: (inout MessageHeader) -> Void) {
-        guard let index = currentFolderIndex(of: id) else {
-            return
+        updateHeaders(ids: [id], mutate)
+    }
+
+    /// Publishes a batch once and reuses the position index when the IDs stay the same.
+    func updateHeaders(ids: Set<MessageHeader.ID>, _ mutate: (inout MessageHeader) -> Void) {
+        guard !ids.isEmpty else { return }
+        var updated = currentFolderHeaders
+        var changed = false
+        var preservesIDs = true
+        for id in ids {
+            guard let index = currentFolderIndex(of: id) else { continue }
+            mutate(&updated[index])
+            changed = true
+            if updated[index].id != id { preservesIDs = false }
+            if restoredSelectionHeader?.id == id { restoredSelectionHeader = updated[index] }
         }
-        mutate(&currentFolderHeaders[index])
-        if restoredSelectionHeader?.id == id { restoredSelectionHeader = currentFolderHeaders[index] }
+        guard changed else { return }
+        isUpdatingHeaderMetadata = preservesIDs
+        defer { isUpdatingHeaderMetadata = false }
+        currentFolderHeaders = updated
     }
 
     /// Applies an optimistic update only to the reader's owning source.
@@ -979,33 +1012,26 @@ public final class MailNavigationState {
     /// Move the reading-pane selection to the next loaded header. If
     /// nothing is selected yet, start at the first loaded header.
     public func selectNextHeader() {
-        guard !currentFolderHeaders.isEmpty else {
-            selectedMessageID = nil
-            return
-        }
-        guard let selected = selectedMessageID,
-              let index = currentFolderHeaders.firstIndex(where: { $0.id == selected })
-        else {
-            selectedMessageID = currentFolderHeaders.first?.id
-            return
-        }
-        selectedMessageID = currentFolderHeaders[safe: index + 1]?.id ?? selected
+        stepSelection(by: 1)
     }
 
-    /// Move the reading-pane selection to the previous loaded header.
-    /// If nothing is selected yet, start at the first loaded header.
+    /// Move back one loaded header, starting at the first when nothing is selected.
     public func selectPreviousHeader() {
-        guard !currentFolderHeaders.isEmpty else {
-            selectedMessageID = nil
-            return
+        stepSelection(by: -1)
+    }
+
+    private func stepSelection(by offset: Int) {
+        let target: MessageHeader.ID?
+        if let selectedMessageID, let index = currentFolderIndex(of: selectedMessageID) {
+            guard let next = currentFolderHeaders[safe: index + offset] else { return }
+            target = next.id
+        } else {
+            target = currentFolderHeaders.first?.id
         }
-        guard let selected = selectedMessageID,
-              let index = currentFolderHeaders.firstIndex(where: { $0.id == selected })
-        else {
-            selectedMessageID = currentFolderHeaders.first?.id
-            return
+        if target != selectedMessageID {
+            readerExpansionSelectionID = target
+            selectedMessageID = target
         }
-        selectedMessageID = currentFolderHeaders[safe: index - 1]?.id ?? selected
     }
 
     /// Move the reading-pane selection for a Home / End / Page Up / Page Down
@@ -1017,6 +1043,7 @@ public final class MailNavigationState {
             current: current,
             count: currentFolderHeaders.count
         ) else { return }
+        readerExpansionSelectionID = currentFolderHeaders[target].id
         selectedMessageID = currentFolderHeaders[target].id
     }
 

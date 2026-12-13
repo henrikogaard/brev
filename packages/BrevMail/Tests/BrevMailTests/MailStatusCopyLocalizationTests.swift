@@ -33,6 +33,16 @@ struct MailStatusCopyLocalizationTests {
     /// become `%@`/`%lld` format specifiers rather than the raw `\(name)`
     /// source text.
     private static let statusCopyKeys = [
+        "Focus Reading",
+        "Exit Focus Reading",
+        "Find in Message",
+        "Hide quoted text",
+        "Show quoted text",
+        "No matches",
+        "Loading mailboxes…",
+        "Some mailboxes couldn’t refresh.",
+        "Remote content is blocked.",
+        "The privacy filter was unavailable. Read the plain text or allow remote content if you trust the sender.",
         // Action titles
         "Try Again",
         "Refresh",
@@ -70,6 +80,10 @@ struct MailStatusCopyLocalizationTests {
         "Brev couldn't parse \"%@\" as a calendar invite.",
         "Couldn't download \"%@\": %@",
         "Unknown error.",
+        "Link destination differs",
+        "This link is shown as %@, but it opens %@.",
+        "This link opens %@.",
+        "%@, Show all %lld",
         "Showing a preview only",
         "The full message couldn't be downloaded.",
         // Empty states
@@ -85,9 +99,10 @@ struct MailStatusCopyLocalizationTests {
         "Messages you receive will appear here.",
         "Messages received today will appear here.",
         "Flagged messages will appear here.",
-        "Snoozed messages will appear here.",
-        "Messages marked done will appear here.",
-        "Messages from your VIP senders will appear here.",
+        "Snooze a message to keep it here until the time you choose.",
+        "Mark a message as done to find it here.",
+        "Add a sender to VIP to see their messages here.",
+        "Set a no-reply reminder when you send a message to track it here.",
         "Waiting",
         // Calendar/Contacts/Tasks kept-cache banner
         "Showing cached data",

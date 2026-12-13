@@ -73,42 +73,32 @@ private struct MailCommandPaletteView: View {
     let choose: (MailPaletteEntry?) -> Void
     @State private var query = ""
     @State private var cursor = 0
-    @FocusState private var searching: Bool
+    @State private var ranking = MailPaletteRanking()
 
     var body: some View {
-        let isUnfiltered = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let matches = MailPaletteEntry.ranked(entries, for: query)
-        let sections = isUnfiltered ? MailPaletteEntry.groupedSections(from: matches) : []
+        let (matches, sections) = ranking.results(entries: entries, query: query)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(theme.textSecondary.color)
-                    .accessibilityHidden(true)
-                TextField(text: $query) {
-                    Text("Search commands, mailboxes, accounts and settings", bundle: .module)
+            BrevSearchField(
+                text: $query,
+                prompt: String(localized: "Search commands, mailboxes, accounts and settings", bundle: .module),
+                size: .full,
+                focusRequestID: 1,
+                onCommand: { command in
+                    switch command {
+                    case #selector(NSResponder.moveDown(_:)): cursor = min(max(0, matches.count - 1), cursor + 1)
+                    case #selector(NSResponder.moveUp(_:)): cursor = max(0, cursor - 1)
+                    case #selector(NSResponder.insertNewline(_:)):
+                        if matches.indices.contains(cursor) { choose(matches[cursor]) }
+                    case #selector(NSResponder.cancelOperation(_:)): choose(nil)
+                    default: return false
+                    }
+                    return true
                 }
-                .textFieldStyle(.plain)
-                .brevFont(.body)
-                .focused($searching)
-                .onSubmit { if matches.indices.contains(cursor) { choose(matches[cursor]) } }
-                .onKeyPress(.downArrow) { cursor = min(max(0, matches.count - 1), cursor + 1); return .handled }
-                .onKeyPress(.upArrow) { cursor = max(0, cursor - 1); return .handled }
-            }
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .fill(theme.bgSecondary.color)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .strokeBorder(theme.border.color, lineWidth: 0.5)
             )
 
             if matches.isEmpty {
                 Text("No matching commands or destinations", bundle: .module)
-                    .brevFont(.callout)
+                    .brevFont(.callout, desktopSize: 14)
                     .foregroundStyle(theme.textSecondary.color)
                     .padding(.horizontal, BrevSpacing.xs)
                     .padding(.top, BrevSpacing.xs)
@@ -117,12 +107,12 @@ private struct MailCommandPaletteView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
-                            if isUnfiltered {
+                            if !sections.isEmpty {
                                 ForEach(Array(sections.enumerated()), id: \.element.id) { sectionOffset, section in
                                     Text(verbatim: section.title)
-                                        .brevFont(.caption)
+                                        .brevFont(.caption, desktopSize: 12)
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(theme.textTertiary.color)
+                                        .foregroundStyle(theme.textSecondary.color)
                                         .padding(.horizontal, BrevSpacing.sm)
                                         .padding(.top, sectionOffset == 0 ? BrevSpacing.xs : BrevSpacing.sm)
                                         .padding(.bottom, 2)
@@ -133,8 +123,8 @@ private struct MailCommandPaletteView: View {
                                     }
                                 }
                             } else {
-                                ForEach(Array(matches.enumerated()), id: \.element.id) { index, row in
-                                    paletteRow(row, index: index)
+                                ForEach(ranking.filteredRows, id: \.entry.id) { item in
+                                    paletteRow(item.entry, index: item.index)
                                 }
                             }
                         }
@@ -151,7 +141,6 @@ private struct MailCommandPaletteView: View {
         .foregroundStyle(theme.textPrimary.color)
         .brevGlassSurface(cornerRadius: 18, tint: theme.bgPrimary.color)
         .tint(theme.accent.color)
-        .onAppear { searching = true }
         .onChange(of: query) { _, _ in cursor = 0 }
         .onExitCommand { choose(nil) }
     }
@@ -163,12 +152,12 @@ private struct MailCommandPaletteView: View {
         } label: {
             HStack(spacing: BrevSpacing.sm) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(isSelected ? theme.accent.color : Color.clear)
+                    .fill(isSelected ? theme.semanticAccent.color : Color.clear)
                     .frame(width: 2.5, height: 14)
                     .accessibilityHidden(true)
 
                 Text(verbatim: row.title)
-                    .brevFont(.callout)
+                    .brevFont(.callout, desktopSize: 14)
                     .fontWeight(isSelected ? .medium : .regular)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
@@ -177,7 +166,7 @@ private struct MailCommandPaletteView: View {
 
                 if !row.detail.isEmpty {
                     Text(verbatim: row.detail)
-                        .brevFont(.caption)
+                        .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(isSelected ? theme.textPrimary.color.opacity(0.72) : theme.textSecondary.color)
                         .lineLimit(1)
                 }
@@ -186,7 +175,7 @@ private struct MailCommandPaletteView: View {
                     HStack(spacing: 3) {
                         ForEach(Array(row.shortcutKeycaps.enumerated()), id: \.offset) { _, cap in
                             Text(verbatim: cap)
-                                .brevFont(.caption)
+                                .brevFont(.caption, desktopSize: 12)
                                 .fontWeight(.medium)
                                 .monospacedDigit()
                                 .foregroundStyle(isSelected ? theme.textPrimary.color : theme.textSecondary.color)
@@ -221,6 +210,27 @@ private struct MailCommandPaletteView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .id(row.id)
+    }
+}
+
+@MainActor
+final class MailPaletteRanking {
+    private var entries: [MailPaletteEntry] = []
+    private var query: String?
+    private var matches: [MailPaletteEntry] = []
+    private var sections: [MailPaletteSection] = []
+    private(set) var filteredRows: [(index: Int, entry: MailPaletteEntry)] = []
+
+    func results(entries: [MailPaletteEntry], query: String) -> ([MailPaletteEntry], [MailPaletteSection]) {
+        if self.query != query || !self.entries.sharesRetainedBuffer(with: entries) {
+            matches = MailPaletteEntry.ranked(entries, for: query)
+            let grouped = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            sections = grouped ? MailPaletteEntry.groupedSections(from: matches) : []
+            filteredRows = grouped ? [] : matches.enumerated().map { ($0.offset, $0.element) }
+            self.query = query
+            self.entries = entries
+        }
+        return (matches, sections)
     }
 }
 #endif

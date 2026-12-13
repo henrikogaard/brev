@@ -32,10 +32,10 @@ struct MacListSearchBarTests {
             prompt: "Search",
             onCancel: { cancelCount += 1 }
         )
-        .frame(width: 280, height: 28)
+        .frame(width: 280, height: 40)
 
         let host = NSHostingView(rootView: view)
-        host.frame = NSRect(x: 0, y: 0, width: 280, height: 28)
+        host.frame = NSRect(x: 0, y: 0, width: 280, height: 40)
         let window = NSWindow(
             contentRect: host.frame,
             styleMask: [.titled],
@@ -72,7 +72,39 @@ struct MacListSearchBarTests {
         #expect(cancelCount == 1)
     }
 
-    @Test("in-pane search bar stays hidden at rest and mounts inside the mail list column when active")
+    @Test("Clearing search keeps rows in place until the outside click has been delivered")
+    func outsideClickFinishesBeforeCollapse() async throws {
+        var ended = false
+        let host = NSHostingView(rootView: VStack(spacing: 0) {
+            MessageListSearchField(text: .constant(""), prompt: "Search", onEndEditing: { ended = true })
+            Color.clear.frame(height: 100)
+        }.frame(width: 300))
+        let window = NSWindow(
+            contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 140),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let field = try #require(Self.firstView(of: NSSearchField.self, in: host))
+        let point = CGPoint(x: 120, y: field.convert(field.bounds, to: nil).minY - 40)
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            NSApp.sendEvent(event)
+            if type == .leftMouseDown {
+                #expect(!ended)
+            }
+        }
+        await Self.waitUntil(in: window) { ended }
+        #expect(ended)
+    }
+
+    @Test("in-pane search starts visible, collapses on Escape and reopens inside the mail list column")
     func inPaneSearchBarMountsOverMailListColumn() async throws {
         let suiteName = "MacListSearchBar-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -104,7 +136,28 @@ struct MacListSearchBarTests {
                 && Self.sortedMailColumns(in: host.view).count >= 3
         }
 
-        // At rest (no query, not toggled open): no NSSearchField is mounted in the window.
+        let initialField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        #expect(initialField.stringValue.isEmpty)
+        #expect(initialField.bounds.height == 40)
+        #expect(initialField.toolTip == String(localized: "Search, like “from Maya last week”", bundle: .module))
+        navigation.selectUnifiedInbox()
+        let inbox = String(localized: "Search inbox", bundle: .module)
+        await Self.waitUntil(in: window) {
+            initialField.placeholderAttributedString?.string == inbox
+        }
+        let placeholder = try #require(initialField.placeholderAttributedString)
+        #expect(placeholder.string == inbox)
+        #expect(placeholder.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == initialField.font)
+        let cell = try #require(initialField.cell as? NSSearchFieldCell)
+        let magnifier = try #require(cell.searchButtonCell?.image)
+        #expect(magnifier.size.height >= 18)
+        let handled = initialField.delegate?.control?(
+            initialField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))
+        )
+        #expect(handled == true)
+        await Self.waitUntil(in: window) {
+            Self.firstView(of: NSSearchField.self, in: host.view) == nil
+        }
         #expect(Self.firstView(of: NSSearchField.self, in: host.view) == nil)
 
         // Verify Search lives in the mail list toolbar section (strictly to the
@@ -161,6 +214,39 @@ struct MacListSearchBarTests {
 
         #expect(navigation.searchText == "Hemsedal")
         #expect(Self.firstView(of: NSSearchField.self, in: host.view) != nil)
+    }
+
+    @Test("Standalone browsers fill the workspace and return to three columns for mail")
+    func browserColumns() async throws {
+        let suiteName = "BrowserColumns-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let navigation = MailNavigationState()
+        let root = BrevMailRootView(testingBackend: MockBackend(), navigation: navigation,
+                                    settingsStore: SettingsPersistenceStore(defaults: defaults), onChangeTheme: { _ in })
+            .brevTheme(.brevMonoDark).defaultAppStorage(defaults)
+        let host = NSHostingController(rootView: root)
+        let window = NSWindow(contentViewController: host)
+        window.setContentSize(NSSize(width: 1200, height: 740))
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 3 }
+        navigation.selectAllAttachmentsSmartView()
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 2 }
+        let field = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        #expect(field.bounds.height == 32)
+        #expect(field.bounds.width > 600)
+        navigation.selectSubscriptionsSmartView()
+        await Self.waitUntil(in: window) { Self.firstView(of: NSSearchField.self, in: host.view) == nil }
+        #expect(Self.sortedMailColumns(in: host.view).count == 2)
+        navigation.selectSnoozedSmartView()
+        await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 3 }
+        #expect(Self.sortedMailColumns(in: host.view).count == 3)
+        _ = try await MailHostedControl.element(in: window, containing: "Snooze a message to keep it here")
+        #expect(MailHostedControl.find(in: host.view, containing: "No message selected") == nil)
+        #expect(MailHostedControl.find(in: host.view, containing: "Choose a conversation from the list") == nil)
     }
 
     private static func waitUntil(

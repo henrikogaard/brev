@@ -523,6 +523,42 @@ struct IMAPLegacyRecoveryTests {
         await backend.disconnect()
     }
 
+    @Test("a CONDSTORE flag change outside the first page advances the cached revision once", arguments: [false, true])
+    func offPageFlagMutation(indexed: Bool) async throws {
+        let fixture = try Fixture(sqlite: indexed)
+        defer { fixture.cleanUp() }
+        let engine = BrevSyncEngine(store: fixture.store)
+        let token = "before:99"
+        let cached = IMAPMailboxHeaderCacheSnapshot(headers: [header(1)], uidValidity: 777, highestModSeq: 4,
+                                                    nextPageToken: token, firstPageHeaderIDs: [],
+                                                    pageHeaderIDsByToken: [token: ["INBOX:1"]])
+        let legacy =
+            InMemoryIMAPMailboxHeaderCache(snapshotsByFolderByAccount: indexed ? [:] : [Self.account.id: ["INBOX": cached]])
+        if indexed {
+            try await engine.storeIMAPPage(page([], next: token), account: Self.account)
+            try await engine.storeIMAPPage(page([header(1)], token: token), account: Self.account)
+        }
+        let backend = backend(
+            engine,
+            legacy: legacy,
+            sources: InMemoryIMAPMessageSourceCache(),
+            bodies: InMemoryIMAPMessageBodyCache(),
+            messages: { _, _, _, _, _ in IMAPMessageListingPage(messages: [], uidValidity: 777,
+                                                                highestModSeq: 5, nextPageToken: token) },
+            condstore: { _, _, _, _ in (highestModSeq: 5, uidValidity: 777, changes: [(1, ["\\Seen"])]) },
+            indexed: indexed
+        )
+        let folder = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let before = await backend.cachedMutationRevision(in: folder)
+        try await backend.refresh(folder: folder)
+        let after = await backend.cachedMutationRevision(in: folder)
+        #expect(after != before)
+        #expect(await backend.cachedMessageHeader(messageID: "INBOX:1", folderID: folder.id)?.isRead == true)
+        try await backend.refresh(folder: folder)
+        #expect(await backend.cachedMutationRevision(in: folder) == after)
+        await backend.disconnect()
+    }
+
     actor FetchRecorder {
         var tokens: [String] = []
         func record(_ token: String?) { tokens.append(token ?? "first") }
@@ -535,7 +571,7 @@ struct IMAPLegacyRecoveryTests {
                  condstore: IMAPSMTPBackend.CONDSTORESyncOperation? = nil,
                  flag: IMAPSMTPBackend.MessageFlagOperation? = nil,
                  move: IMAPSMTPBackend.MessageMoveWithResultOperation? = nil,
-                 account: BrevAccount = Self.account) -> IMAPSMTPBackend {
+                 indexed: Bool = true, account: BrevAccount = Self.account) -> IMAPSMTPBackend {
         let configuration = IMAPAccountConfiguration(
             accountID: account.id, emailAddress: account.emailAddress, displayName: account.displayName,
             incoming: MailServerSettings(
@@ -569,7 +605,7 @@ struct IMAPLegacyRecoveryTests {
                                )] },
                                listMessages: messages, fetchMessageSource: fetch, setMessageFlag: flag,
                                moveMessagesWithResult: move, condstoreSync: condstore, headerCache: legacy,
-                               sourceCache: sources, bodyCache: bodies, localSearchIndex: engine)
+                               sourceCache: sources, bodyCache: bodies, localSearchIndex: indexed ? engine : nil)
     }
 
     func sql(_ url: URL, _ query: String) throws {

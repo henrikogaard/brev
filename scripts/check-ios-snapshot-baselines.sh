@@ -26,7 +26,7 @@ required=(
   "$snapshot_root/MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png"
   "$snapshot_root/FolderSidebarSnapshotTests/allInboxesGlobalAlignment.all-inboxes-global-alignment.png"
   "$snapshot_root/MailRootStatusRailSnapshotTests/downloadingRailStacksAboveWorkspace.downloading-rail.png"
-  "$snapshot_root/MessageListRowSnapshotTests/readMessageSender.bold-read-sender.png"
+  "$snapshot_root/MessageListRowSnapshotTests/readMessageSender.read-subject-emphasis.png"
   "$snapshot_root/ThreadInlineChildRowSnapshotTests/selectedChildRow.selected-child.png"
   "$snapshot_root/MailContextColumnSnapshotTests/senderPanelLoadedState.sender-panel-loaded.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/CompactSettingsRowSnapshotTests/compactRows-width.compact-216.png"

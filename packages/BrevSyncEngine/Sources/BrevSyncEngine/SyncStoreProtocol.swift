@@ -416,8 +416,14 @@ actor InMemorySyncStore: SyncStoreProtocol {
 
     func selectIMAPHeaders(_ selection: IMAPHeaderSelection, accountID: String, folderID: String) -> [MessageHeader] {
         let key = folderKey(accountID, folderID)
-        return headers(accountID: accountID, folderID: folderID, limit: Int.max, offset: 0).filter { header in
+        let all = headers(accountID: accountID, folderID: folderID, limit: Int.max, offset: 0)
+        if case .highestUID = selection {
+            return all.max { Self.uid(from: $0.id) < Self.uid(from: $1.id) }.map { [$0] } ?? []
+        }
+        return all.filter { header in
             switch selection {
+            case .highestUID: return false
+            case .newerUIDs(let uid): return Self.uid(from: header.id) > Int(uid)
             case .window(let token): return imapWindows[key]?[token]?.contains(Self.uid(from: header.id)) == true
             case .olderThan(let date): return header.date < date
             case .invalidDates: return header.date == .distantPast

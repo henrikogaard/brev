@@ -11,6 +11,7 @@
  */
 
 import Foundation
+import Observation
 
 /// Represents an inline image staged for compose.
 struct ComposeInlineImage: Equatable {
@@ -56,14 +57,29 @@ enum ComposeInlineImagePolicy {
 }
 
 /// A registry for staging inline images in compose.
+@Observable
 final class ComposeInlineImageRegistry {
+    /// Explicit saves and sends must not overtake a slow file or Photos import.
+    private(set) var pendingImport: UUID?
+
+    func beginImport() -> UUID? {
+        guard pendingImport == nil else { return nil }
+        let id = UUID()
+        pendingImport = id
+        return id
+    }
+
+    func finishImport(_ id: UUID) {
+        if pendingImport == id { pendingImport = nil }
+    }
+
     /// Images currently staged for composition.
-    private(set) var staged: [ComposeInlineImage] = []
+    @ObservationIgnored private(set) var staged: [ComposeInlineImage] = []
 
     /// Normalized Content-IDs referenced by read-only preserved quoted HTML
     /// outside the editable text storage. Protected IDs always count toward the
     /// aggregate inline byte cap and are never evicted as undo history.
-    private(set) var protectedContentIDs: Set<String> = []
+    @ObservationIgnored private(set) var protectedContentIDs: Set<String> = []
 
     /// Updates the set of Content-IDs protected by read-only preserved quoted HTML.
     func setProtectedContentIDs(_ contentIDs: Set<String>) {
@@ -72,6 +88,7 @@ final class ComposeInlineImageRegistry {
 
     /// Clears all staged images and protected Content-IDs when ending or resetting a session.
     func clear() {
+        pendingImport = nil
         staged = []
         protectedContentIDs = []
     }

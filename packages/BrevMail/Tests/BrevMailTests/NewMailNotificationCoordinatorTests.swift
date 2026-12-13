@@ -19,6 +19,100 @@ import Testing
 @Suite("NewMailNotificationCoordinator")
 @MainActor
 struct NewMailNotificationCoordinatorTests {
+    @Test("an older-dated higher IMAP UID is delivered while read alerts are dismissed by scoped ID")
+    func delayedUIDArrivalAndScopedDismissal() async {
+        func mail(_ uid: Int, date: Double) -> MessageHeader {
+            MessageHeader(id: "INBOX:\(uid)", threadID: "thread", folderID: "INBOX", from: Correspondent(email: "s@example.org"),
+                          subject: "Test", snippet: "", date: Date(timeIntervalSince1970: date), isRead: false)
+        }
+        let old = mail(42, date: 1_760_000_000)
+        let incoming = mail(43, date: 1_750_000_000)
+        let backend = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: ["INBOX": [old]])
+        let account = backend.account.id
+        var posted: [String] = [], dismissed: [String] = []
+        let coordinator = NewMailNotificationCoordinator(notificationSettingsProvider: { .defaults }, refreshBackends: { _ in
+            backend.markRead(old.id, in: "INBOX")
+            backend.insert(incoming)
+            return nil
+        }, postNotification: { posted.append($0.messageID) }, dismissNotifications: { _, ids in dismissed += ids },
+        deliveredRoutes: {
+            [NotificationMailRoute(accountID: account, folderID: "INBOX", messageID: old.id),
+             NotificationMailRoute(
+                 accountID: account,
+                 folderID: "INBOX",
+                 messageID: "other-alert",
+                 sourceID: MailSourceID(accountID: account, mailboxID: "other")
+             )]
+        }, applyBadgeCount: { _ in })
+        _ = await coordinator.performBackgroundRefreshWithNotifications(backends: [backend])
+        #expect(posted == [incoming.id])
+        #expect(dismissed == [old.id])
+        #expect(backend.unboundedCallCount == 0)
+    }
+
+    @Test("badge bursts reuse unaffected accounts and invalidate mailbox and connection changes", .timeLimit(.minutes(1)))
+    func coalescesBadgeLifecycleChanges() async {
+        let first = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: ["INBOX": []])
+        let second = BoundedHeaderTrackingBackend(
+            account: BrevAccount(id: "two", displayName: "Two", emailAddress: "two@example.org"),
+            headersByFolderID: ["INBOX": []]
+        )
+        let (updates, signal) = AsyncStream<Int>.makeStream()
+        var iterator = updates.makeAsyncIterator()
+        let coordinator = NewMailNotificationCoordinator(
+            notificationSettingsProvider: { .defaults },
+            applyBadgeCount: { signal.yield($0) }
+        )
+        await coordinator.refreshUnreadBadge(backends: [first, second])
+        _ = await iterator.next()
+        for event in [
+            MailEvent.mailboxChanged(mailboxID: "primary"),
+            .accountConnected(accountID: first.account.id),
+            .folderRefreshed(folderID: "INBOX")
+        ] {
+            await coordinator.handleBackendEvent(event, from: first, allBackends: [first, second])
+        }
+        _ = await iterator.next()
+        #expect(first.folderReadCount == 2)
+        #expect(second.folderReadCount == 1)
+        await coordinator.handleBackendEvent(
+            .accountDisconnected(accountID: first.account.id),
+            from: first,
+            allBackends: [second]
+        )
+        _ = await iterator.next()
+        #expect(first.folderReadCount == 2)
+        #expect(second.folderReadCount == 1)
+        await coordinator.handleBackendEvent(
+            .accountConnected(accountID: first.account.id),
+            from: first,
+            allBackends: [first, second]
+        )
+        _ = await iterator.next()
+        #expect(first.folderReadCount == 3)
+        signal.finish()
+    }
+
+    @Test("bounded notification refresh excludes the prior Unix timestamp and tolerates default mailbox lookup failure",
+          arguments: [false, true])
+    func boundedNotificationWatermark(failingMailbox: Bool) async throws {
+        let date = Date(timeIntervalSince1970: 1_760_000_000)
+        let header = MessageHeader(id: "old", threadID: "t", folderID: "INBOX", from: Correspondent(email: "s@example.org"),
+                                   subject: "Old", snippet: "", date: date)
+        let backend = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: ["INBOX": [header]])
+        backend.failsMailboxRead = failingMailbox
+        let coordinator = NewMailNotificationCoordinator(refreshBackends: { _ in nil }, postNotification: { _ in
+            Issue.record("A cached message was redelivered")
+        }, deliveredRoutes: { [] }, applyBadgeCount: { _ in })
+        _ = await coordinator.performBackgroundRefreshWithNotifications(backends: [backend])
+        let requests = backend.boundedRequests
+        #expect(requests.count == 2)
+        #expect(requests.first?.limit == 1)
+        let cutoff = try #require(requests.last?.since)
+        #expect(cutoff.timeIntervalSince1970 > date.timeIntervalSince1970)
+        #expect(backend.unboundedCallCount == 0)
+    }
+
     @Test("background refresh diffs new unread Inbox arrivals, filters alerts, dismisses read mail, and updates badge")
     func backgroundRefreshPostsNewArrivalsDismissesReadAndUpdatesBadge() async {
         let now = Date(timeIntervalSince1970: 1_760_000_000)
@@ -94,6 +188,9 @@ struct NewMailNotificationCoordinatorTests {
             postNotification: { delivered.append($0) },
             dismissNotifications: { accountID, ids in
                 dismissed.append((accountID: accountID, messageIDs: ids))
+            },
+            deliveredRoutes: {
+                [NotificationMailRoute(accountID: backend.account.id, folderID: inbox.id, messageID: oldUnread.id)]
             },
             applyBadgeCount: { badges.append($0) },
             now: { now }

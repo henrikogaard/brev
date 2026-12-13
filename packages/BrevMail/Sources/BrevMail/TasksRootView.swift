@@ -83,9 +83,11 @@ public struct TasksRootView: View {
     }
 
     public var body: some View {
-        NavigationSplitView(
+        PIMNavigation(
             columnVisibility: $columnVisibility,
-            preferredCompactColumn: $preferredCompactColumn
+            preferredCompactColumn: $preferredCompactColumn,
+            hasSources: model.hasSources,
+            onDismiss: onDismiss
         ) {
             listColumn
                 .navigationTitle(
@@ -209,7 +211,13 @@ public struct TasksRootView: View {
             }
             content
         }
-        .toolbar { toolbarContent }
+        .toolbar {
+            #if os(iOS)
+            if model.hasSources { toolbarContent }
+            #else
+            toolbarContent
+            #endif
+        }
         // The sidebar renders ~90pt wide in a small aux window on macOS,
         // which wraps empty-state copy mid-word. Give the column a floor
         // wide enough for the copy and the source list.
@@ -559,12 +567,5 @@ public struct TasksRootView: View {
                 String(localized: "Sync tasks now", bundle: .module)
             )
         }
-        #if os(iOS)
-        if let onDismiss {
-            ToolbarItem(placement: .primaryAction) {
-                PIMDoneButton(action: onDismiss)
-            }
-        }
-        #endif
     }
 }

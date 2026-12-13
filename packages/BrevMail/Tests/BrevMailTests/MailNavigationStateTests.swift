@@ -11,7 +11,7 @@
  */
 
 import BrevBackend
-import BrevMail
+@testable import BrevMail
 import BrevThemes
 import Foundation
 import Observation
@@ -20,6 +20,18 @@ import Testing
 @Suite("MailNavigationState")
 @MainActor
 struct MailNavigationStateTests {
+    @Test("Reading focus follows navigation and ends with the selection")
+    func readerTools() {
+        let state = MailNavigationState(selectedMessageID: "a")
+        state.isReadingFocused = true
+        state.isFindingInMessage = true
+        state.selectedMessageID = "b"
+        #expect(state.isReadingFocused)
+        #expect(!state.isFindingInMessage)
+        state.selectedMessageID = nil
+        #expect(!state.isReadingFocused)
+    }
+
     @Test("a row selection repairs cleared reader headers without changing folder scope")
     func rowSelectionRestoresReaderContext() {
         let source = MailSourceID(accountID: "work", mailboxID: "work")
@@ -376,6 +388,22 @@ struct MailNavigationStateTests {
         #expect(state.selectedHeader == edited)
     }
 
+    @Test("the sender inspector observes selection presence only when the reader opens or closes")
+    func inspectorSelectionPresence() {
+        let state = MailNavigationState(selectedMessageID: "first")
+        var invalidations = 0
+        withObservationTracking {
+            #expect(state.hasSelectedMessage)
+        } onChange: { invalidations += 1 }
+        state.selectedMessageID = "second"
+        #expect(invalidations == 0)
+        state.selectedMessageID = nil
+        #expect(invalidations == 1)
+        #expect(!state.hasSelectedMessage)
+        state.selectedMessageID = "third"
+        #expect(state.hasSelectedMessage)
+    }
+
     @Test("hasActiveSearch only invalidates on empty-to-non-empty query transitions")
     func hasActiveSearchIgnoresMidQueryKeystrokes() {
         let state = MailNavigationState()
@@ -438,8 +466,10 @@ struct MailNavigationStateTests {
             currentFolderHeaders: [first, second]
         )
 
+        let before = state.readerSelectionRevision
         state.selectPreviousHeader()
         #expect(state.selectedMessageID == first.id)
+        #expect(state.readerSelectionRevision == before)
 
         state.selectedMessageID = second.id
         state.selectNextHeader()
@@ -691,6 +721,13 @@ struct MailNavigationStateTests {
 
         state.updateHeader(id: "a") { $0.isRead = true }
         #expect(state.selectedHeader?.isRead == true)
+
+        state.updateHeaders(ids: ["x", "a", "missing"]) { $0.isRead = true }
+        #expect(state.currentFolderHeaders.map(\.isRead) == [true, true, duplicate.isRead])
+        state.updateHeader(id: "a") { $0 = Self.makeHeader(id: "renamed") }
+        #expect(state.selectedHeader?.isFlagged == true)
+        state.selectedMessageID = "renamed"
+        #expect(state.selectedHeader?.id == "renamed")
 
         state.currentFolderHeaders = [Self.makeHeader(id: "b")]
         #expect(state.selectedHeader == nil)

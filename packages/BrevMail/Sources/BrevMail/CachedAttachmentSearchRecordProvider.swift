@@ -13,19 +13,19 @@
 import BrevBackend
 import Foundation
 
-/// A single already-cached message with its body, used to derive attachment records.
+/// Cache metadata without the message body or attachment bytes.
 struct CachedAttachmentSource: Sendable {
     let sourceID: MailSourceID
     let sourceName: String
     let folderName: String
     let header: MessageHeader
-    let body: MessageBody
+    let attachments: [Attachment]
 }
 
 /// Read-only enumeration of cached messages that have a cached body.
 /// Implementations MUST NOT trigger downloads or network (ADR-0041).
 protocol CachedAttachmentEnumerating: Sendable {
-    func cachedMessagesWithBodies() async -> [CachedAttachmentSource]
+    func visitBatches(_ receive: ([CachedAttachmentSource]) async -> Void) async
 }
 
 /// Derives `[AttachmentSearchRecord]` from cached message bodies, excluding inline parts.
@@ -33,40 +33,73 @@ struct CachedAttachmentSearchRecordProvider: AttachmentSearchRecordProviding {
     let enumerator: any CachedAttachmentEnumerating
     /// Optional local-index lookup for attachment *content* matches (ADR-0078).
     /// Must be cache-only; nil leaves the filter metadata-only.
-    let contentMatcher: (@Sendable (String, [MessageHeader.ID]) async -> [MessageHeader.ID: String])?
+    typealias ContentMatcher = @Sendable (String, MailSourceID, [MessageHeader.ID]) async -> Set<MessageHeader.ID>
+    let contentMatcher: ContentMatcher?
 
     init(
         enumerator: any CachedAttachmentEnumerating,
-        contentMatcher: (@Sendable (String, [MessageHeader.ID]) async -> [MessageHeader.ID: String])? = nil
+        contentMatcher: ContentMatcher? = nil
     ) {
         self.enumerator = enumerator
         self.contentMatcher = contentMatcher
     }
 
-    func attachmentContentMatchedMessageIDs(
-        query: String,
-        candidateMessageIDs: [MessageHeader.ID]
-    ) async -> Set<MessageHeader.ID> {
-        guard let contentMatcher, !query.isEmpty else { return [] }
-        return await Set(contentMatcher(query, candidateMessageIDs).keys)
+    /// Keep metadata and local content lookup on the same set of account backends.
+    init(backends: [any MailBackend], sourceSections: [MailSourceSection]) {
+        enumerator = BackendCachedAttachmentEnumerator(backends: backends, sourceSections: sourceSections)
+        let indexingBackends = backends.filter { $0.extendedCapabilities.contains(.localAttachmentIndex) }
+        guard !indexingBackends.isEmpty else {
+            contentMatcher = nil
+            return
+        }
+        contentMatcher = { @Sendable query, source, messageIDs in
+            guard let backend = indexingBackends.first(where: { $0.account.id == source.accountID }) else { return [] }
+            let names = await backend.matchedAttachmentNames(
+                matching: SearchQuery(text: query, execution: .cacheOnly),
+                account: backend.account,
+                messageIDs: messageIDs
+            )
+            return Set(names.keys)
+        }
     }
 
-    func attachmentRecords() async -> [AttachmentSearchRecord] {
-        let cached = await enumerator.cachedMessagesWithBodies()
-        return cached.flatMap { item in
-            item.body.attachments
-                .filter { !$0.isInline }
-                .map { attachment in
-                    AttachmentSearchRecord(
-                        sourceID: item.sourceID,
-                        sourceName: item.sourceName,
-                        header: item.header,
-                        folderName: item.folderName,
-                        attachment: attachment,
-                        bodyCacheState: .cached,
-                        contentIndexState: .notIndexed
-                    )
-                }
+    func attachmentContentMatchedMessageIDs(
+        query: String,
+        candidates: [AttachmentSearchRecord]
+    ) async -> Set<SourceMessageID> {
+        await matchedIDs(query: query, candidateMessageIDs: candidates.lazy.map(\.sourceMessageID))
+    }
+
+    func matchedIDs(query: String, candidateMessageIDs: some Sequence<SourceMessageID>) async -> Set<SourceMessageID> {
+        guard let contentMatcher, !query.isEmpty else { return [] }
+        var matches = Set<SourceMessageID>()
+        for (source, candidates) in Dictionary(grouping: Set(candidateMessageIDs), by: \.sourceID) {
+            guard !Task.isCancelled else { return [] }
+            let hits = await contentMatcher(query, source, candidates.map(\.messageID))
+            matches.formUnion(candidates.filter { hits.contains($0.messageID) })
+        }
+        return matches
+    }
+
+    func visitRecords(_ receive: ([AttachmentSearchRecord]) async -> Void) async {
+        await enumerator.visitBatches { batch in
+            guard !Task.isCancelled else { return }
+            let records = batch.flatMap { item in
+                item.attachments
+                    .filter { !$0.isInline }
+                    .map { attachment in
+                        AttachmentSearchRecord(
+                            sourceID: item.sourceID,
+                            sourceName: item.sourceName,
+                            header: item.header,
+                            folderName: item.folderName,
+                            attachment: attachment,
+                            bodyCacheState: .cached,
+                            contentIndexState: .notIndexed
+                        )
+                    }
+            }
+            if !records.isEmpty { await receive(records) }
         }
     }
 }

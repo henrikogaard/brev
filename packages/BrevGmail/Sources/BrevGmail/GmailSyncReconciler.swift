@@ -115,11 +115,17 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     /// account snapshot only after all pages and detail requests succeed.
     @discardableResult
     public func fullSync() async throws -> GmailAccountState {
+        try await fullSyncWithCoverage().state
+    }
+
+    /// Only the provider exhausting its account-wide listing proves that all
+    /// labels are complete. Legacy snapshots have no such proof.
+    func fullSyncWithCoverage() async throws -> (state: GmailAccountState, complete: Bool) {
         try Task.checkCancellation()
         let profile = try await api { try await client.getProfile() }
         let rawLabels = try await api { try await client.listLabels() }
         let labels = await hydrateSystemLabelCounts(rawLabels)
-        let references = try await collectMessageReferences()
+        let (references, complete) = try await collectMessageReferences()
         let details = try await fetchDetails(for: references.map(\.id))
         try Task.checkCancellation()
 
@@ -133,7 +139,7 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             try await store.replaceSnapshot(
                 GmailAccountSnapshot(accountID: accountID, state: state, labels: labels, messages: details.messages)
             )
-            return state
+            return (state, complete)
         } catch let error as GmailAccountStoreError {
             throw GmailSyncError.store(error)
         } catch {
@@ -154,6 +160,11 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     /// delta (ADR-0088 fresh-delivery provenance).
     @discardableResult
     public func deltaSyncWithProvenance() async throws -> GmailSyncOutcome {
+        try await deltaSyncWithProvenance(beforeCommit: { _ in })
+    }
+
+    /// Exposes the exact write set before the atomic commit so the event producer can capture prior membership.
+    func deltaSyncWithProvenance(beforeCommit: ([String]?) async throws -> Void) async throws -> GmailSyncOutcome {
         try Task.checkCancellation()
         guard let current = try await store.accountState(accountID: accountID),
               let historyID = current.historyID,
@@ -243,6 +254,9 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             lastDeltaSyncAt: Date(),
             metadataHeadersVersion: needsMetadataBackfill ? GmailAPIClient.metadataHeadersVersion : nil
         )
+        // Removing a label also rewrites cached members absent from this history page.
+        try await beforeCommit(delta.removedLabelIDs.isEmpty ? delta.upsertedMessages.map(\.id) + delta.removedMessageIDs : nil)
+        try Task.checkCancellation()
         do {
             try await store.apply(delta)
             guard let updated = try await store.accountState(accountID: accountID) else {
@@ -343,14 +357,18 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         )
     }
 
-    private func collectMessageReferences() async throws -> [GmailMessageReference] {
+    private func collectMessageReferences() async throws -> ([GmailMessageReference], Bool) {
         var pageToken: String?
+        var visited = Set<String>()
         var references: [GmailMessageReference] = []
         var seen = Set<String>()
         repeat {
             try Task.checkCancellation()
             let remaining = configuration.maxInitialMessages - references.count
-            guard remaining > 0 else { break }
+            guard remaining > 0 else { return (references, false) }
+            if let pageToken, !visited.insert(pageToken).inserted {
+                throw GmailSyncError.api(.malformedResponse)
+            }
             let page = try await api {
                 try await client.listMessages(
                     maxResults: min(configuration.pageSize, remaining),
@@ -361,12 +379,12 @@ public final class GmailSyncReconciler: @unchecked Sendable {
                 )
             }
             for reference in page.messages where seen.insert(reference.id).inserted {
+                guard references.count < configuration.maxInitialMessages else { return (references, false) }
                 references.append(reference)
-                if references.count == configuration.maxInitialMessages { break }
             }
-            pageToken = references.count < configuration.maxInitialMessages ? page.nextPageToken : nil
+            pageToken = page.nextPageToken
         } while pageToken != nil
-        return references
+        return (references, true)
     }
 
     private func collectHistoryPages(startHistoryID: String) async throws -> [GmailHistoryPage] {

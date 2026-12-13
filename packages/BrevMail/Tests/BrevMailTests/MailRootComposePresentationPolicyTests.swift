@@ -118,6 +118,10 @@ struct MailRootComposePresentationPolicyTests {
 
 @Suite("MailRootQuickReplyPolicy")
 struct MailRootQuickReplyPolicyTests {
+    private let policy = MailRootQuickReplyPolicy(
+        sections: [], owner: nil, defaultSourceID: nil, accountEmail: "henrik@example.org"
+    )
+
     @Test("outbound-ended thread selects the newest replyable inbound message")
     func outboundEndedThreadSelectsPriorInbound() {
         let inbound = Self.header(
@@ -132,12 +136,18 @@ struct MailRootQuickReplyPolicyTests {
             recipients: ["henrik@example.org"]
         )
 
-        let target = MailRootQuickReplyPolicy.target(
-            in: [inbound, outbound],
-            accountEmail: "henrik@example.org"
-        )
+        let target = policy.target(in: [inbound, outbound], anchor: outbound)
 
-        #expect(target?.id == "inbound")
+        #expect(target?.header.id == "inbound")
+        #expect(policy.target(in: [inbound, outbound], anchor: outbound, explicitID: outbound.id) == nil)
+    }
+
+    @Test("a malformed reply address cannot be used for Quick Reply")
+    func malformedRecipient() {
+        let invalid = Self.header(id: "invalid", sender: "no-address", date: 1)
+        let valid = Self.header(id: "valid", sender: "jonas@example.org", date: 2)
+        #expect(policy.target(in: [invalid], anchor: invalid) == nil)
+        #expect(policy.target(in: [invalid, valid], anchor: invalid, explicitID: invalid.id) == nil)
     }
 
     @Test("all-self thread has no quick-reply target")
@@ -147,27 +157,105 @@ struct MailRootQuickReplyPolicyTests {
             Self.header(id: "newer", sender: "henrik@example.org", date: 2),
         ]
 
-        #expect(MailRootQuickReplyPolicy.target(
-            in: headers,
-            accountEmail: "henrik@example.org"
-        ) == nil)
+        #expect(policy.target(in: headers, anchor: headers[0]) == nil)
+    }
+
+    @MainActor
+    @Test("folder, All Inboxes and Today preserve the selected child through late mail", arguments: ["folder", "all", "today"])
+    func explicitChild(_ scope: String) throws {
+        let account = BrevAccount(id: "account", displayName: "Demo", emailAddress: "private@example.org")
+        let owner = MailSourceID(accountID: account.id, mailboxID: "private")
+        let work = MailSourceID(accountID: account.id, mailboxID: "work")
+        let sections = [owner, work].map { source in
+            MailSourceSection(
+                id: source, account: account,
+                mailbox: Mailbox(id: source.mailboxID, email: "\(source.mailboxID)@example.org", displayName: source.mailboxID),
+                folders: []
+            )
+        }
+        let child = Self.header(id: "child", sender: "sigrid@example.org", date: 1, recipients: ["work@example.org"])
+        let parent = Self.header(id: "parent", sender: "jonas@example.org", date: 2)
+        let late = Self.header(id: "late", sender: "ingrid@example.org", date: 3)
+        let navigation = MailNavigationState()
+        if scope == "folder" {
+            navigation.selectFolder("inbox", in: owner)
+            navigation.selectMessage(child, from: [parent, child])
+        } else {
+            if scope == "today" { navigation.selectTodaySmartView() } else { navigation.selectUnifiedInbox() }
+            navigation.selectMessage(child, in: owner, headers: [parent, child])
+        }
+        navigation.replaceCurrentFolderHeaders([late, parent, child])
+        let resolver = MailRootQuickReplyPolicy(
+            sections: sections, owner: navigation.selectedSourceID, defaultSourceID: owner, accountEmail: account.emailAddress
+        )
+        let anchor = try #require(navigation.selectedHeader)
+        let reply = try #require(resolver.target(
+            in: navigation.currentFolderHeaders, anchor: anchor, explicitID: navigation.readerExpansionSelectionID
+        ))
+        #expect(reply.recipients == ["sigrid@example.org"])
+        #expect(reply.senderEmail == "work@example.org")
+        #expect(reply.routing.sendingSourceID == work)
+        #expect(reply.routing.quotedMessageSourceID == owner)
+        let draft = try #require(NotificationInlineReplyComposer.draft(
+            id: "quick", userText: "Hello", header: reply.header, accountEmail: reply.senderEmail,
+            signatureBody: nil, securityMode: .none
+        ))
+        #expect(draft.to.map(\.email) == reply.recipients)
+        #expect(draft.inReplyToMessageID == child.messageID)
+        navigation.presentInlineReply(
+            to: reply.header, sourceID: reply.routing.sendingSourceID,
+            quotedMessageSourceID: reply.routing.quotedMessageSourceID, prefillBodyText: "Hello"
+        )
+        navigation.selectMessage(late, in: owner, headers: [late, child])
+        #expect(navigation.inlineReply?.replyTo == child)
+        #expect(navigation.inlineReply?.sourceID == work)
+        #expect(navigation.inlineReply?.quotedMessageSourceID == owner)
+        #expect(navigation.inlineReply?.prefill?.bodyText == "Hello")
+        navigation.dismissInlineReply()
+        navigation.presentReply(to: reply.header, sourceID: reply.routing.quotedMessageSourceID)
+        #expect(navigation.composeReplyTo == child)
+        #expect(navigation.composeSourceID == owner)
+    }
+
+    @MainActor
+    @Test("conversation defaults follow new arrivals only while the quick draft is empty")
+    func lateArrival() throws {
+        let first = Self.header(id: "first", sender: "one@example.org", date: 1)
+        let late = Self.header(id: "late", sender: "two@example.org", date: 2)
+        let draft = ReaderReplyDraft()
+        let target = try #require(policy.target(in: [first], anchor: first))
+        let text = draft.binding(to: target, isConversation: true)
+        text.wrappedValue = "Private"
+        let other = Self.header(id: "third", sender: "three@example.org", date: 3, thread: "other")
+        let another = try #require(policy.reply(to: other))
+        draft.binding(to: another, isConversation: true).wrappedValue = "Unrelated"
+        #expect(draft.pinnedHeader(for: other, owner: nil) == other)
+        let pinned = draft.pinnedHeader(for: first, owner: nil)
+        #expect(policy.target(in: [first, late], anchor: first, pinned: pinned)?.header == first)
+        #expect(policy.target(in: [first, late], anchor: late, explicitID: late.id, pinned: pinned)?.header == late)
+        #expect(draft.pinnedHeader(for: first, owner: MailSourceID(accountID: "other", mailboxID: "b")) == nil)
+        text.wrappedValue = ""
+        #expect(draft.pinnedHeader(for: first, owner: nil) == nil)
+        #expect(policy.target(in: [first, late], anchor: first)?.header == late)
     }
 
     private static func header(
         id: String,
         sender: String,
         date: TimeInterval,
-        recipients: [String] = []
+        recipients: [String] = [],
+        thread: String = "thread"
     ) -> MessageHeader {
         MessageHeader(
             id: id,
-            threadID: "thread",
+            threadID: thread,
             folderID: "inbox",
             from: Correspondent(name: sender, email: sender),
             to: recipients.map { Correspondent(email: $0) },
             subject: "Subject",
             snippet: "Snippet",
-            date: Date(timeIntervalSince1970: date)
+            date: Date(timeIntervalSince1970: date),
+            messageID: "\(id)@example.org"
         )
     }
 }
@@ -310,14 +398,12 @@ struct MailRootSettingsToolbarPolicyTests {
         let wide = MailRootDetailToolbarPolicy.extendedActionsMinimumReaderWidth
         let narrow = MailRootDetailToolbarPolicy.extendedActionsMinimumReaderWidth - 1
         for width in [wide, narrow, 420, nil] as [CGFloat?] {
-            #expect(MailRootDetailToolbarPolicy.showsExtendedResponseActions(platform: .macOS, readerWidth: width))
             #expect(MailRootDetailToolbarPolicy.showsFilingActions(platform: .macOS, readerWidth: width))
         }
     }
 
     @Test("iOS keeps secondary actions in More at every width")
     func iOSKeepsSecondaryActionsInMore() {
-        #expect(!MailRootDetailToolbarPolicy.showsExtendedResponseActions(platform: .iOS, readerWidth: 2000))
         #expect(!MailRootDetailToolbarPolicy.showsFilingActions(platform: .iOS, readerWidth: 2000))
     }
 

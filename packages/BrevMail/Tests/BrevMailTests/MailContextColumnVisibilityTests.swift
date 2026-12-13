@@ -16,6 +16,26 @@ import Testing
 
 @Suite("MailContextColumnVisibility")
 struct MailContextColumnVisibilityTests {
+    @Test("a saved inspector preference follows the selected sender and keeps mailbox chat accessible")
+    func visibilityTracksContext() {
+        #expect(!MailContextColumnVisibility.isPresented(requested: false, showsChat: false, hasMessage: true))
+        #expect(!MailContextColumnVisibility.isPresented(requested: true, showsChat: false, hasMessage: false))
+        #expect(MailContextColumnVisibility.isPresented(requested: true, showsChat: false, hasMessage: true))
+        #expect(MailContextColumnVisibility.isPresented(requested: true, showsChat: true, hasMessage: false))
+    }
+
+    @Test("the inspector only yields space when all three mail columns are visible")
+    func narrowLayout() {
+        for width: CGFloat in [1000, 1024] {
+            #expect(MailContextColumnVisibility.needsOverlay(width: width, columnCount: 3, sidebarHidden: false))
+            #expect(!MailContextColumnVisibility.needsOverlay(width: width, columnCount: 2, sidebarHidden: false))
+            #expect(!MailContextColumnVisibility.needsOverlay(width: width, columnCount: 3, sidebarHidden: true))
+        }
+        for width: CGFloat in [1100, 1200, 1280, 1440] {
+            #expect(!MailContextColumnVisibility.needsOverlay(width: width, columnCount: 3, sidebarHidden: false))
+        }
+    }
+
     @Test("mail context width on macOS matches inspector budgets")
     func mailContextWidthOnMacOS() {
         let width = MailPaneColumnWidthPolicy.mailContext(platform: MailPanePlatform.macOS)

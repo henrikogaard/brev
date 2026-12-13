@@ -12,9 +12,7 @@
 
 import Foundation
 
-public protocol IMAPMessageBodyCache: Sendable {
-    /// Lists cached message IDs in one account/folder without decoding body payloads.
-    func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) async -> Set<MessageHeader.ID>
+public protocol IMAPMessageBodyCache: IMAPCachedMessageIDProviding {
     func body(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async -> MessageBody?
     func setBody(_ body: MessageBody, accountID: BrevAccount.ID, messageID: MessageHeader.ID) async
     func removeBody(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async
@@ -47,6 +45,12 @@ public actor InMemoryIMAPMessageBodyCache: IMAPMessageBodyCache {
     private var bodiesByMessageByAccount: [BrevAccount.ID: [MessageHeader.ID: MessageBody]] = [:]
 
     public init() {}
+
+    /// Finds candidates in the account dictionary without traversing other folders.
+    public func cachedMessageIDs(accountID: BrevAccount.ID, matching candidates: Set<MessageHeader.ID>) -> Set<MessageHeader.ID> {
+        guard let entries = bodiesByMessageByAccount[accountID] else { return [] }
+        return candidates.filter { entries[$0] != nil }
+    }
 
     /// Lists keys in the requested folder without reading body payloads.
     public func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) -> Set<MessageHeader.ID> {
@@ -104,6 +108,16 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
 
     /// Reads scoped cache filenames only; payload decoding remains on demand.
     public func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) -> Set<MessageHeader.ID> {
+        listedMessageIDs(accountID: accountID) { Self.messageID($0, belongsToFolder: folderID) }
+    }
+
+    /// Scans the flat account directory once for the whole subscription lookup.
+    public func cachedMessageIDs(accountID: BrevAccount.ID, matching candidates: Set<MessageHeader.ID>) -> Set<MessageHeader.ID> {
+        guard !candidates.isEmpty else { return [] }
+        return listedMessageIDs(accountID: accountID, including: candidates.contains)
+    }
+
+    private func listedMessageIDs(accountID: BrevAccount.ID, including: (MessageHeader.ID) -> Bool) -> Set<MessageHeader.ID> {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: accountDirectory(accountID: accountID), includingPropertiesForKeys: [.isRegularFileKey]
         )) ?? []
@@ -111,7 +125,7 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
             guard url.pathExtension == "json",
                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                   let id = Self.value(fromFileKey: url.deletingPathExtension().lastPathComponent),
-                  Self.messageID(id, belongsToFolder: folderID) else { return nil }
+                  including(id) else { return nil }
             return id
         })
     }
@@ -280,6 +294,12 @@ public actor FileBackedIMAPMessageBodyCache: IMAPMessageBodyCache {
     /// Lists IDs through the underlying account/folder-scoped file cache.
     public func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) async -> Set<MessageHeader.ID> {
         await inner.cachedMessageIDs(accountID: accountID, folderID: folderID)
+    }
+
+    /// Forwards the whole candidate set to the account directory index.
+    public func cachedMessageIDs(accountID: BrevAccount.ID,
+                                 matching candidates: Set<MessageHeader.ID>) async -> Set<MessageHeader.ID> {
+        await inner.cachedMessageIDs(accountID: accountID, matching: candidates)
     }
 
     public init() {

@@ -191,7 +191,7 @@ struct PureSwiftCMSEncoderTests {
         var itemsOpt: CFArray?
         let status = SecPKCS12Import(
             p12Data as CFData,
-            [kSecImportExportPassphrase as String: "brevtest"] as CFDictionary,
+            smimeFixtureImportOptions(),
             &itemsOpt
         )
         try #require(status == errSecSuccess)
@@ -563,7 +563,7 @@ struct PureSwiftCMSEncoderTests {
         try #require(
             SecPKCS12Import(
                 p12Data as CFData,
-                [kSecImportExportPassphrase as String: "brevtest"] as CFDictionary,
+                smimeFixtureImportOptions(),
                 &itemsOpt
             ) == errSecSuccess
         )

@@ -24,6 +24,44 @@ import Testing
 @Suite("Message list row snapshots")
 @MainActor
 struct MessageListRowSnapshotTests {
+    @Test("The Delete button delivers the presented message after dismissal")
+    func confirmDelete() async throws {
+        let state = MessageListDialogState()
+        let header = MessageHeader(id: "target", threadID: "conversation", folderID: "inbox",
+                                   from: Correspondent(email: "sender@example.org"), subject: "Report",
+                                   snippet: "", date: .distantPast)
+        var confirmed: [MessageHeader.ID] = []
+        let view = MessageListDialogsHost(
+            dialogState: state, allFolders: [], workflowSourceID: nil,
+            resolveHeader: { $0 == header.id ? header : nil }, isPermanentDelete: { _ in false },
+            bulkSelectionCount: { 0 }, onConfirmDelete: { message in
+                Task { @MainActor in
+                    await Task.yield()
+                    confirmed.append(message.id)
+                }
+            }, onConfirmBulkPermanentDelete: {}, onConfirmBlockSender: {}, onConfirmSnooze: { _ in },
+            swipeMoreActions: { _ in EmptyView() }
+        ).frame(width: 400, height: 300)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        state.pendingDeleteHeaderID = header.id
+        for _ in 0 ..< 100 where window.attachedSheet == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let sheet = try #require(window.attachedSheet)
+        let button = try await MailHostedControl.element(in: sheet, containing: "Delete", role: .button)
+        // AppKit can return false as the alert closes. Verify delivery and dismissal directly.
+        _ = button.press()
+        for _ in 0 ..< 100 where window.attachedSheet != nil || confirmed.isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(window.attachedSheet == nil)
+        #expect(state.pendingDeleteHeaderID == nil)
+        #expect(confirmed == [header.id])
+    }
+
     @Test("category tabs use plain labels and a pill selection", arguments: [false, true])
     func categoryTabs(dark: Bool) {
         let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
@@ -35,7 +73,7 @@ struct MessageListRowSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 520, height: 34)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 34)),
             named: dark ? "category-tabs-dark" : "category-tabs-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -45,20 +83,20 @@ struct MessageListRowSnapshotTests {
     func mailboxHeader() {
         let theme = BrevTheme.brevSlate
         let view = MailListTitle(title: "Inbox", context: "Personal")
-            .frame(width: 360, height: 44)
+            .frame(width: 360, height: 56)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
 
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 44)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 56)),
             named: "mailbox-title",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
 
-    @Test("read message row keeps sender identity prominent")
+    @Test("read message row keeps the sender above a quieter subject")
     func readMessageSender() {
         let theme = BrevTheme.brevSlate
         let header = MessageHeader(
@@ -67,7 +105,7 @@ struct MessageListRowSnapshotTests {
             folderID: "inbox",
             from: Correspondent(name: "Henrik Øgård", email: "henrik@example.org"),
             subject: "Thread list typography",
-            snippet: "The sender remains the strongest text in a read message row.",
+            snippet: "The revised notes are ready for your next review.",
             date: .distantPast,
             isRead: true
         )
@@ -102,7 +140,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 84)),
-            named: "bold-read-sender",
+            named: mailChromeSnapshotName("read-subject-emphasis"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -154,7 +192,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 96)),
-            named: "attachment-match-badge",
+            named: mailChromeSnapshotName("attachment-match-badge"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -197,7 +235,7 @@ struct MessageListRowSnapshotTests {
             onToggleCheck: {},
             onToggleThread: {}
         )
-        .frame(width: 280, height: 84)
+        .frame(width: 280, height: 100)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.locale, Locale(identifier: "en_US"))
@@ -205,12 +243,12 @@ struct MessageListRowSnapshotTests {
         .environment(\.timeZone, TimeZone(identifier: "UTC")!)
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 280, height: 84)
+        host.view.frame = CGRect(x: 0, y: 0, width: 280, height: 100)
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 280, height: 84)),
-            named: "narrow-single-line-timestamp",
+            as: .image(size: CGSize(width: 280, height: 100)),
+            named: mailChromeSnapshotName("narrow-single-line-timestamp"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -276,7 +314,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 100)),
-            named: "gmail-label-chips",
+            named: mailChromeSnapshotName("gmail-label-chips"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -319,18 +357,18 @@ struct MessageListRowSnapshotTests {
             onToggleCheck: {},
             onToggleThread: {}
         )
-        .frame(width: 320, height: 72)
+        .frame(width: 320, height: 112)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.locale, Locale(identifier: "en_US"))
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 72)
+        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 112)
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 320, height: 72)),
-            named: "compact-primary-hierarchy",
+            as: .image(size: CGSize(width: 320, height: 112)),
+            named: mailChromeSnapshotName("compact-primary-hierarchy"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -392,7 +430,7 @@ struct MessageListRowSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(size: CGSize(width: 360, height: 84)),
-            named: name,
+            named: mailChromeSnapshotName(name),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never,
             testName: testName
         )

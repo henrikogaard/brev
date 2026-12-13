@@ -36,6 +36,21 @@ struct ThreadMessageDerivationTests {
         )
     }
 
+    @Test("conversation projection reuses unchanged input and reacts to read state and ordering")
+    func conversationProjection() {
+        let cache = ThreadHeaderProjectionCache()
+        var input = [Self.makeHeader(id: "a", threadID: "t"), Self.makeHeader(id: "b", threadID: "t")]
+        let first = cache.project(input, order: .newestFirst, unreadOnly: true)
+        #expect(first.ids == ["b", "a"])
+        #expect(first.participants.count == 1)
+        #expect(first.ids.sharesRetainedBuffer(with: cache.project(input, order: .newestFirst, unreadOnly: true).ids))
+        input[1].isRead = true
+        let filtered = cache.project(input, order: .newestFirst, unreadOnly: true)
+        #expect(filtered.ids == ["a"])
+        #expect(filtered.hiddenReadCount == 1)
+        #expect(cache.project(input, order: .oldestFirst, unreadOnly: false).ids == ["a", "b"])
+    }
+
     @Test("returns only headers matching the given threadID")
     func returnsOnlyHeadersMatchingThreadID() {
         let a1 = Self.makeHeader(id: "a1", threadID: "thread-a")

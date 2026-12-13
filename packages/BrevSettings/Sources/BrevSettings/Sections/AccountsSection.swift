@@ -370,78 +370,97 @@ struct AccountsSection: View {
 
     // MARK: - Sub-views
 
+    @ViewBuilder
     private var accountListGroup: some View {
-        SettingsGroup(
-            title: String(localized: "Signed-in accounts", bundle: .module),
-            subtitle: String(localized: "Manage the mail accounts connected to Brev.", bundle: .module),
-            symbolName: "person.crop.circle"
-        ) {
-            SettingsRowStack {
-                if accounts.isEmpty {
-                    Text("No accounts signed in.", bundle: .module)
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textSecondary.color)
-                } else {
-                    #if os(iOS)
-                    ForEach(accounts) { account in
-                        NavigationLink {
-                            accountDetail(account)
-                        } label: {
-                            accountSummaryRow(account)
-                        }
-                    }
-                    #else
-                    SettingsRowStack(spacing: BrevSpacing.sm) {
-                        ForEach(accounts) { account in
-                            if account.id != accounts.first?.id {
-                                BrevDivider()
-                            }
-                            AccountRow(
-                                account: account,
-                                isCurrent: account.id == currentAccountID,
-                                mailboxes: mailboxesByAccountID[account.id] ?? [],
-                                availableSourceIDs: availableSourceIDs,
-                                mailboxPreferences: mailboxPreferences,
-                                isLoadingMailboxes: loadingMailboxAccountIDs.contains(account.id),
-                                mailboxLoadError: mailboxLoadErrorsByAccountID[account.id],
-                                replayConflictCount: conflictsByAccountID[account.id]?.count ?? 0,
-                                setDefaultPresentation: setDefaultPresentation(for: account),
-                                signOutPresentation: signOutPresentation(for: account),
-                                removePresentation: removePresentation,
-                                onSetDefault: { startSetDefault(account) },
-                                onSignOut: { startSignOut(account) },
-                                onRemove: { prepareRemoval(account) },
-                                onReviewConflicts: { conflictReviewAccountID = account.id },
-                                onToggleMailbox: { mailbox, isEnabled in
-                                    setMailbox(mailbox, for: account, isEnabled: isEnabled)
-                                },
-                                onSetDefaultMailbox: { mailbox in
-                                    setDefaultMailbox(mailbox, for: account)
-                                }
-                            )
-                        }
-                    }
-                    #endif
-                }
+        let title = String(localized: "Signed-in accounts", bundle: .module)
+        #if os(iOS)
+        SettingsGroup(title: title, subtitle: "", symbolName: "person.crop.circle") {
+            addAccountButton
+            accountRows
+        }
+        #else
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            HStack(spacing: BrevSpacing.md) {
+                Text(verbatim: title)
+                    .id(title)
+                    .brevFont(.headline, desktopSize: SettingsLayout.groupTitleSize)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                addAccountButton
+            }
+            accountRows.settingsGroupedSurface()
+        }
+        #endif
+    }
 
-                if AccountsSectionPresentation.showsAddAccountAction(
-                    isAddAccountAvailable: isAddAccountAvailable
-                ) {
-                    #if os(iOS)
-                    Button {
-                        startAddAccount()
+    @ViewBuilder
+    private var addAccountButton: some View {
+        if AccountsSectionPresentation.showsAddAccountAction(isAddAccountAvailable: isAddAccountAvailable) {
+            #if os(iOS)
+            Button {
+                startAddAccount()
+            } label: {
+                Label(addAccountPresentation.title, systemImage: "plus.circle.fill")
+            }
+            .foregroundStyle((addAccountPresentation.isDisabled ? theme.textSecondary : theme.semanticAccent).color)
+            .disabled(addAccountPresentation.isDisabled)
+            #else
+            SettingsButton(addAccountPresentation.title, systemImage: SettingsButton.addSymbol, style: .primary) {
+                startAddAccount()
+            }
+            .disabled(addAccountPresentation.isDisabled)
+            #endif
+        }
+    }
+
+    private var accountRows: some View {
+        SettingsRowStack {
+            if accounts.isEmpty {
+                Text("No accounts signed in.", bundle: .module)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+            } else {
+                #if os(iOS)
+                ForEach(accounts) { account in
+                    NavigationLink {
+                        accountDetail(account)
                     } label: {
-                        Label(addAccountPresentation.title, systemImage: "plus.circle.fill")
+                        accountSummaryRow(account)
                     }
-                    .foregroundStyle((addAccountPresentation.isDisabled ? theme.textSecondary : theme.accent).color)
-                    .disabled(addAccountPresentation.isDisabled)
-                    #else
-                    SettingsButton(addAccountPresentation.title, systemImage: SettingsButton.addSymbol) {
-                        startAddAccount()
-                    }
-                    .disabled(addAccountPresentation.isDisabled)
-                    #endif
                 }
+                #else
+                SettingsRowStack(spacing: BrevSpacing.sm) {
+                    ForEach(accounts) { account in
+                        if account.id != accounts.first?.id {
+                            BrevDivider()
+                        }
+                        AccountRow(
+                            account: account,
+                            isCurrent: account.id == currentAccountID,
+                            mailboxes: mailboxesByAccountID[account.id] ?? [],
+                            availableSourceIDs: availableSourceIDs,
+                            mailboxPreferences: mailboxPreferences,
+                            isLoadingMailboxes: loadingMailboxAccountIDs.contains(account.id),
+                            mailboxLoadError: mailboxLoadErrorsByAccountID[account.id],
+                            replayConflictCount: conflictsByAccountID[account.id]?.count ?? 0,
+                            setDefaultPresentation: setDefaultPresentation(for: account),
+                            signOutPresentation: signOutPresentation(for: account),
+                            removePresentation: removePresentation,
+                            onSetDefault: { startSetDefault(account) },
+                            onSignOut: { startSignOut(account) },
+                            onRemove: { prepareRemoval(account) },
+                            onReviewConflicts: { conflictReviewAccountID = account.id },
+                            onToggleMailbox: { mailbox, isEnabled in
+                                setMailbox(mailbox, for: account, isEnabled: isEnabled)
+                            },
+                            onSetDefaultMailbox: { mailbox in
+                                setDefaultMailbox(mailbox, for: account)
+                            }
+                        )
+                    }
+                }
+                #endif
             }
         }
     }
@@ -547,14 +566,7 @@ struct AccountsSection: View {
             .accessibilityElement(children: .combine)
         } else {
             HStack(spacing: BrevSpacing.md) {
-                Circle()
-                    .fill(theme.accent.color.opacity(0.15))
-                    .frame(width: 36, height: 36)
-                    .overlay {
-                        Text(String(AccountsSectionPresentation.title(for: account).prefix(1)))
-                            .brevFont(.callout)
-                            .foregroundStyle(theme.accent.color)
-                    }
+                SettingsAccountBadge(account: account, diameter: 40)
                     .accessibilityHidden(true)
                 accountSummaryText(account)
                 Spacer(minLength: BrevSpacing.sm)
@@ -1102,7 +1114,7 @@ struct AccountsSection: View {
     }
 }
 
-private struct AccountRow: View {
+struct AccountRow: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsAccountSources) private var orderedSourceIDs
     #if os(iOS)
@@ -1153,7 +1165,7 @@ private struct AccountRow: View {
         }
     }
 
-    private static let badgeDiameter: CGFloat = 32
+    private static let badgeDiameter: CGFloat = 36
 
     private func conflictBanner(title: String) -> some View {
         HStack(spacing: BrevSpacing.sm) {
@@ -1199,6 +1211,7 @@ private struct AccountRow: View {
 
             compactActionsMenu
         }
+        .padding(.vertical, BrevSpacing.xs)
     }
 
     private var compactLayout: some View {
@@ -1227,8 +1240,8 @@ private struct AccountRow: View {
     private func accountIdentity(emailLineLimit: Int) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             HStack(spacing: BrevSpacing.xs) {
-                Text(account.displayName)
-                    .settingsListTitle()
+                Text(AccountsSectionPresentation.title(for: account))
+                    .brevFont(.headline, desktopSize: 16)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1236,18 +1249,20 @@ private struct AccountRow: View {
                     defaultBadge
                 }
             }
-            Text(account.emailAddress)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(emailLineLimit)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: false, vertical: true)
+            if AccountsSectionPresentation.title(for: account) != account.emailAddress {
+                Text(account.emailAddress)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(emailLineLimit)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     private var backendBadge: some View {
         Text(account.backendDisplayName)
-            .brevFont(.caption)
+            .brevFont(.body)
             .foregroundStyle(theme.textSecondary.color)
             .lineLimit(1)
             .accessibilityLabel(String(localized: "Account type: \(account.backendDisplayName)", bundle: .module))
@@ -1326,10 +1341,10 @@ private struct AccountRow: View {
         } else {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 Text("Mailboxes", bundle: .module)
-                    .brevFont(.caption)
+                    .brevFont(.headline, desktopSize: 13)
                     .foregroundStyle(theme.textSecondary.color)
-
-                ForEach(mailboxes) { mailbox in
+                    .accessibilityAddTraits(.isHeader)
+                SettingsList(mailboxes) { mailbox in
                     mailboxRow(mailbox)
                 }
             }
@@ -1367,11 +1382,10 @@ private struct AccountRow: View {
 
                     Spacer(minLength: BrevSpacing.sm)
 
-                    mailboxToggle(presentation: presentation, mailbox: mailbox)
-
                     mailboxDefaultControl(presentation: presentation, mailbox: mailbox)
                         .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: 122, minHeight: 28, alignment: .leading)
+                        .frame(minWidth: 122, minHeight: 28, alignment: mailboxDefaultAlignment)
+                    mailboxToggle(presentation: presentation, mailbox: mailbox)
                 }
             }
         }
@@ -1390,15 +1404,18 @@ private struct AccountRow: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(mailbox.displayName)
-                    .brevFont(.body)
+                Text(mailbox.displayName.isEmpty ? mailbox.email : mailbox.displayName)
+                    .brevFont(.subheadline, desktopSize: 14)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
-                Text(mailbox.email)
-                    .brevFont(.footnote)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
                     .truncationMode(.middle)
+                if !mailbox.displayName.isEmpty, mailbox.displayName != mailbox.email {
+                    Text(mailbox.email)
+                        .brevFont(.callout, desktopSize: 13)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
         }
     }
@@ -1417,14 +1434,26 @@ private struct AccountRow: View {
         .disabled(!presentation.canToggle)
     }
 
+    private var mailboxDefaultAlignment: Alignment {
+        #if os(macOS)
+        .trailing
+        #else
+        .leading
+        #endif
+    }
+
     private func mailboxDefaultControl(
         presentation: AccountMailboxRowPresentation,
         mailbox: Mailbox
     ) -> some View {
         // Every row lays out both and shows one, so the column is as wide as
         // the wider of the two in any language and the switches line up.
-        ZStack(alignment: .leading) {
+        ZStack(alignment: mailboxDefaultAlignment) {
             Label(String(localized: "Default mailbox", bundle: .module), systemImage: "checkmark.circle.fill")
+            #if os(macOS)
+                // Match the compact button’s text inset so both labels end the same distance from the switch.
+                .padding(.trailing, BrevSpacing.md)
+            #endif
                 .foregroundStyle(theme.textSecondary.color)
                 .shown(presentation.isDefault)
             SettingsButton(String(localized: "Make default", bundle: .module), style: .tertiary) {
@@ -1434,7 +1463,7 @@ private struct AccountRow: View {
             .accessibilityLabel(String(localized: "Make default mailbox \(mailbox.email)", bundle: .module))
             .shown(!presentation.isDefault)
         }
-        .brevFont(.footnote)
+        .brevFont(.footnote, desktopSize: 12)
     }
 }
 

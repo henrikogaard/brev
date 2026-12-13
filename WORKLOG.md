@@ -9791,3 +9791,323 @@ buttons, and package-aware localization.
   - `tools/push-wake-relay/` & `docs/design/push-wake-relay.md`: Added audited zero-content Cloudflare Worker (`worker.mjs`), `wrangler.toml.example`, `README.md`, Node test suite (`worker.test.mjs`), and design spec; updated `scripts/test-remote-push-retired.sh`, `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/design/providers.md`, `docs/design/README.md`, and `CHANGELOG.md`.
 - **Verification:** `BrevBackendTests`, `BrevGmailTests`, `BrevSettingsTests`, `node --test tools/push-wake-relay/worker.test.mjs`, `scripts/format.sh`, `scripts/lint.sh`, and `tuist generate` cleanliness check.
 - **Skipped:** Live physical-device APNs delivery and live GCP Pub/Sub end-to-end wake test (requires deploying the user's own Cloudflare Worker with Apple Developer APNs `.p8` key + GCP Pub/Sub topic).
+
+## 2026-12-11 — Agent — PR #430 (initial performance fixes)
+
+- Fixed cancellation during reader navigation, kept deep folder cursors when page one was unchanged, and batched optimistic read and flag updates. WebKit document wrapping and tracker counting moved outside the UI actor.
+- Scoped Gmail history comparisons to committed changes, grouped retention by source, and guarded sync publication across disconnects. Notification reconciliation now checks arrival watermarks and delivered alerts. Badge refreshes reuse unaffected account sections and SQLite label counts.
+- Verified formatting, strict lint, and both IMAP index stores. The Gmail suite includes a scan-count regression for empty history, a post-commit disconnect race, and label-count invalidation after a store write.
+- On the Mac mini at `33be51e2`, all 238 Gmail tests, 5 IMAP index tests (each using both stores), and 127 mail tests passed. The selected mail suites were `HTMLBodyDocumentTests|NewMailNotificationCoordinatorTests|ThreadConversationRenderPoolTests|MessageTrackerStripTests|MessageListAppearLoadTests|MailNavigationStateTests|MailRetentionSweepPlanTests|MessageListRefreshMergeTests`. BrevMail also built for arm64 and x86_64 iOS Simulator. The hosted macOS reader test mounted WebKit and verified that the replacement document rendered. The fixtures use synthetic mail. Live-account latency and physical-device frame times remain unmeasured.
+
+## 2026-12-11 — Agent — PR #430 (review fixes)
+
+- Reproduced two notification failures on the previous head. The stored Unix timestamp equalled the cutoff, and a failed default-mailbox lookup skipped the second cache read. Fixed both and covered an older-dated, higher-UID arrival and scoped dismissal.
+- Preserved displaced first-page rows, bounded pagination replay to two requests per action, and rejected responses from superseded loads. The hosted list test exercises insertion and deletion after paging.
+- Moved remote-asset inspection into document preparation. Retry and teardown now cancel obsolete work. Hosted WebKit tests replaced and remounted the reader. Tracker-note snapshots passed in light and dark appearances.
+- Coalesced badge invalidations across account lifecycle events. Silent pushes use bounded arrival queries and per-folder mutation revisions for off-page updates and removals. Backends without a revision retain full local comparisons. Gmail label counts use one SQL snapshot and retention uses a reader connection. SQLite's database-wide invalidation remains conservative across concurrent writers.
+- Mac mini, Xcode 27.2: 238 Gmail tests, 28 Graph tests, 49 JMAP tests and the focused IMAP `BoundedCachedHeaderTests` passed. BrevMail passed 165 tests in 14 suites with `--filter 'BodyRendererTests|HTMLBodyDocumentTests|MailNavigationStateTests|MessageListRefreshMergeTests|NewMailNotificationCoordinatorTests|ThreadConversationRenderPoolTests|MessageListAppearLoadTests|MessageRemoteContentDetectorTests|MessageHTMLRenderPolicyTests|MailRetentionSweepPlanTests|BrevLocalNotificationCenterTests|MessageDetailLoadResponsePolicyTests|PushWakeCoordinatorTests|MessageTrackerNoteSnapshotTests'`. The iOS Simulator BrevMail build succeeded and the output contained arm64 and x86_64.
+- Repository formatting, strict lint, lint coverage and whitespace checks passed. Tests used synthetic mail. Live-account latency, physical-device frame times and end-to-end APNs delivery were not measured.
+
+## 2026-12-11 — Agent — PR #430 (pagination, retry and IMAP revision regressions)
+
+- Off-page IMAP CONDSTORE flag updates publish the changed IDs with either cache implementation. An account cache clear advances the revision for every folder, including after UIDVALIDITY changes.
+- Refreshing an exhausted list checks older mail again. A stale tail cursor that errors or loses overlap falls back to the refreshed first-page continuation within the two-request budget. The manual paging row uses the shared theme and only appears in a folder. Message-detail responses and deferred enrichment check the retry attempt.
+- Fixed a CI timing failure in the background-indexing suite by awaiting the scheduled pass in the two affected tests.
+- On the previous head, the off-page flag tests failed with both caches, the UID reset left the revision unchanged, and the hosted list timed out waiting for an older moved message. All three regressions passed with the fixes.
+- Mac mini, Xcode 27.2: 43 tests across the hosted list, merge, reader response and push wake suites, 14 background-indexing tests, 14 IMAP legacy recovery tests and 8 UIDVALIDITY/CONDSTORE tests passed. BrevMail built for arm64 and x86_64 iOS Simulator. Repository format, strict lint, lint coverage and whitespace checks passed. The fixtures use synthetic mail. Live-provider timing and physical-device frame times remain unmeasured.
+
+## 2026-12-11 — Agent — PR #430 (interrupted refresh and return visits)
+
+- Retained the loaded folder window when a refresh rechecks the page boundary after an interrupted older-page fetch. The hosted test simulates a failed fetch and two successive arrivals. With the previous list implementation it dropped row A from the middle. With the fix all five rows stayed visible.
+- Scoped body responses, cancellation cleanup and deferred enrichment to the individual reader visit. The response-policy test reproduced a stale response being accepted on a return visit at 4a3ad9c1. Duplicate invite requests for an active selection are still suppressed.
+- Mac mini, Xcode 27.2: both regressions and all 32 tests across the hosted list, list merge, detail response policy and conversation render pool suites passed. BrevMail built for arm64 and x86_64 iOS Simulator. Repository format, strict lint, lint coverage and whitespace checks passed. These checks use synthetic messages. Live-account latency and physical-device frame times remain unmeasured.
+
+## 2026-12-11 — Agent — PR #430 (BrevMail CI timing failures)
+
+- The full BrevMail job on b5622e6a reported three failed assertions under concurrent load. The body lookup fixture could complete before cancellation, the permit timeout could fire before the test cancelled its waiter, and triage could finish after its eight-second polling deadline.
+- The reader fixture now stays suspended until cancellation. The permit test waits for a queued waiter, checks cancellation directly and verifies that the queue drains. The triage test awaits the scheduled task before checking both the initial snippet summary and the coalesced full-body upgrade.
+- Mac mini, Xcode 27.2: all 19 tests across ThreadConversationRenderPoolTests and OnDeviceThreadTriageStoreTests passed, including the three CI failures. Repository format, strict lint, lint coverage and whitespace checks passed. The full BrevMail CI job reruns on the new head. No user-visible behavior changed.
+
+## 2026-12-11 — Agent — Desktop mailbox and reader
+
+- Scope the macOS digest to Today and show a single folder-specific empty state in Flagged. Preserve the saved inspector preference when the sender disappears, open sender details from the message header, and allow mailbox chat without a selection.
+- Give subjects priority over sender metadata. Move recoverable sync status and retry into the account sidebar, with provider details in a popover and a fallback when the sidebar is hidden. Keep reconnect and offline actions in the priority rail.
+- Simplify preview-only and message-security notices. Localize the displayed and destination domains in Bokmål, preserve receipt column alignment, and give prose and long code blocks separate width behavior.
+- Mac mini, macOS 27.0 and Xcode 27.2: the final run passed all 161 focused tests in 23 suites. Checked native reader and empty-state renders in light and dark. The WebKit fixture confirmed that long preformatted content scrolls within its block and that the receipt's right-aligned total stays aligned. BrevMail built for arm64 and x86_64 iOS Simulator. Format, strict lint, lint coverage and whitespace checks passed.
+- Used synthetic messages. Live-provider recovery and physical-device UI were outside this pass.
+
+## 2026-12-11 — Agent — PR #431, mailbox responsiveness
+
+- Merge newly accepted search hits by source and keep the open reader stable during partial results. Reuse conversation headers, participant lists and command palette rankings when navigating.
+- Autosave now observes raw editor changes. Draft persistence still resolves recipients, managed signatures and inline images. Recipient lookup publishes recent addresses first and retains the keyboard selection as other sources arrive.
+- Show distinct attachment loading and filtered-empty states. Batch subscription metadata by source while retaining folder memberships. Stage attachment files off the main actor and defer the Drive read until upload confirmation.
+- Today offers every counted conversation from a separate list. Reply has a native primary action and alternate-action menu. Archive and Delete remain direct toolbar actions.
+- Reproduced the previous Today limit with a nine-conversation fixture. Fixed the obsolete row reference in the iOS baseline check. Reviewed the macOS 26 reader and row artifacts against macOS 27, and added renderer-specific references for 19 cases with glyph rasterization differences.
+- On the Mac mini (macOS 27.0, Xcode 27.2), 235 focused BrevMail tests passed across 22 suites, plus the Subscriptions archive/undo test, six backend tests and the Gmail batch-read test. BrevMail built for arm64 and x86_64 iOS Simulator. Inspected the native Reply split control in both themes and widths. All 22 macOS 26 reader and row references matched the CI artifact. Format, strict lint, lint coverage, iOS baseline integrity and whitespace checks passed.
+- Verification used synthetic or cached fixtures. Live-account timings, physical-device testing and a fresh macOS 26 CI run were outside local verification.
+
+## 2026-12-11 — Agent — PR #431 review fixes
+
+- Track selection presence independently of the selected message ID for the Sender inspector. Keep keyboard palette rows keyed by command identity. Scope recipient lookups to their field, cancel them on selection or sender changes, and check live input before publishing a contact stage.
+- Apply the active sheet appearance to Today, distinguish both expansion buttons for accessibility, and open a selected conversation after the sheet dismisses. Protect the localized Retry button and wrap long provider details. Restore natural header alignment in semantic tables while preserving explicit sender alignment.
+- Treat a missing staged attachment as a fresh-save condition. File-backed IMAP body and source caches intersect the requested IDs across folders in one account-directory traversal each.
+- The WebKit heading and missing-file assertions both failed on the previous implementation. Replaced off-window attachment fixtures with window-hosted provider loads and assertions for visible content before capture.
+- On the previous PR head the final BrevMail release-mode test passed, then Actions cancelled the job at its 30-minute limit. Allow 45 minutes for the BrevMail matrix entry and retain the existing tests and limits for the other packages. Actionlint passed.
+- On the Mac mini (macOS 27.0, Xcode 27.2), 155 BrevMail tests across 17 suites passed twice. The native tests opened the seventh Today conversation after sheet dismissal, pressed the full-width Bokmål Retry action beside Settings at 208 pt, and restored the attachment list with Clear Filters. Inspected the narrow sidebar and all five refreshed macOS attachment images. The window fixture now fixes the list viewport during async loading after a combined run exposed a zero-size capture.
+- Twelve backend tests and the Gmail batch test passed. The Gmail test covers 130 IDs and exercises both success and fallback. BrevMail built for arm64 and x86_64 iOS Simulator after the final product edit. Format, strict lint, lint coverage, iOS snapshot inventory and whitespace checks passed. Live-provider timings and physical-device behavior were not measured.
+
+## 2026-12-11 — Agent — PR #431 second review
+
+- On `e6168974`, two rapid activations of the same Today sheet row opened it twice while the AppKit sheet was still attached. The sheet now accepts one selection and the owning macOS window delivers it when the sheet ends. The hosted test checks the section-specific accessibility label, callback count and window state inside the callback.
+- Keep the Drive sheet header at the top and center short content in the space below it. Check the Bokmål Retry control at the sidebar width policy's actual 180-point minimum.
+- The macOS 26 visual-review job now verifies the hosted Today and sidebar controls and all five attachment snapshots. It publishes candidate images for inspection alongside the reader and row evidence.
+- On the Mac mini (macOS 27.0, Xcode 27.2), 22 affected tests and a broader run of 156 tests in 17 suites passed. Inspected the rendered Drive sheet and built BrevMail for arm64 and x86_64 iOS Simulator. Format, strict lint, lint coverage, actionlint and whitespace checks passed. The new macOS 26 verification runs on GitHub Actions.
+
+## 2026-12-11 — Agent — PR #431 selection and source isolation
+
+- Restrict visible and actionable suggestions to their input, source and field. Group local attachment-content lookups by source and isolate the state of saved searches. Step through loaded headers by index and publish retained search context atomically.
+- On the Mac mini, the previous code failed the cross-account attachment and end-of-list selection tests. With these changes, 79 tests passed in seven suites, including the hosted attachment snapshots and autocomplete policies. Strict lint, formatting and whitespace checks passed. Live accounts and physical devices were not used. The broader reader and refresh changes follow on a dependent branch.
+
+## 2026-12-11 — Agent — PR #431 triage test
+
+- The BrevMail job for `0a092fbb` exceeded the eight-second polling deadline before publishing the snippet summary. Await the scheduled pass for this owner and thread at each step. Keep the cache-read, summary, priority and inference-count checks and the separate gated race test.
+- All 14 on-device triage store tests passed on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting and whitespace checks passed. No production code changed, so no additional UI or provider run was needed. Carry this test change through #432 and check CI on both branches.
+
+## 2026-12-11 — Agent — PR #431 installer self-test
+
+- In job `150337018878` on `217ffbd1`, both valid test DMGs passed. The runner exhausted all six attempts to attach the malformed export-log image before checking its contents.
+- Extracted the existing mounted-directory validator unchanged. Both packaging paths still create and verify real DMGs. The four malformed layouts use that same validator directly and require their original diagnostics, avoiding four additional mounts. Release verification still checks the checksum and mounts each image read-only before validating its contents.
+- The Mac mini was reachable through Cua Spaces after SSH timed out. On macOS 27.0 the installer self-test passed, and a separate real DMG containing Packaging.log passed checksum validation and was rejected by the full verifier for unexpected contents. ShellCheck, shell syntax, a comparison with the previous validator and whitespace checks passed. No signing or publication was performed. The complete repository job runs on macOS 15 in CI.
+
+## 2026-12-11 — Agent — PR #431 follow-up
+
+- Reuse the folder projection for preview-only changes and preserve the open message and loaded rows during a failed refresh. Stream cached attachment metadata in batches and show each complete account in Today. An interrupted scan now replaces an equal-sized batch on reappearance.
+- Add macOS Focus Reading and Find in Message, reusable quote segmentation, expandable reply history, more readable receipts and Bokmål labels. A hosted window caught the middle column staying visible in focus. Temporarily enable AppKit collapse for that column and restore it on exit.
+- The Mac mini release profile on this branch recorded one projection build and 1,267.35 ms of projection work over 462 preview updates in 10,000 synthetic rows (2.74 ms per update). This preceded the final reader controls. The projection algorithm stayed the same. The earlier CI profile on `041d217e` used different hardware, so this does not establish an end-to-end speedup.
+- On macOS 27.0 with Xcode 27.2 the hosted scan test initially kept the old file. A separate combined test run stalled with a sampled lock cycle between the first off-main NSFont initialization during HTML import and the main thread creating a toolbar. Stopped that test process, prepared fonts on the main actor before background parsing and ran the font fixtures on the main actor.
+- All 275 focused BrevMail tests in 30 suites passed, including the interrupted scan and concurrent HTML imports. Six backend cache tests and one Gmail cache test passed. Built BrevMail for arm64 and x86_64 iOS Simulator. Checked focus width and restoration, HTML table scrolling, quote search, four toolbar captures and native reader controls in light and dark appearances and Bokmål. Retained the macOS 26 banner references and added separate macOS 27 references after reproducing the renderer differences on the earlier revision.
+- Formatting, strict lint, coverage of lint inputs, privacy audit, iOS snapshot inventory and whitespace checks passed. Synthetic and cached mail covered the changed paths. No live-provider latency or physical-device measurements were taken. Review this branch after #431.
+
+## 2026-12-11 — Agent — PR #432 plain reader width
+
+- Put the font-scaled width constraint on the shared plain reader so a single message, a thread and a blocked-content fallback wrap consistently. Removed the duplicate wrappers from thread cards.
+- On the Mac mini, a new hosted test failed all four wide-layout cases before the fix. Both spacing modes now wrap at the expected width at both font scales. All 290 focused BrevMail tests in 31 suites passed on macOS 27.0 with Xcode 27.2, including the triage fix from #431. BrevMail built for both iOS Simulator architectures. Formatting, strict lint and whitespace checks passed. No live accounts or physical devices were needed for the layout check.
+
+## 2026-12-11 — Agent — PR #432 reader recording check
+
+- The macOS 26 run on `d5f001d5` passed baseline and hosted-control verification. Its recording result contained 27 expected recording assertions and five passing interaction or layout cases. The validator counted those passes as missing images.
+- Keep all tests in verification. Select only the image-producing methods from the two mixed suites while recording and require all 27 cases. Changes to the shared reader controls now trigger this workflow.
+- Replayed the validator with the run’s legacy result JSON. The original 32-case input failed. Filtering the five non-recording cases preserved every recorded method and passed. A missing case, an unexpected assertion and a runner error each failed. Actionlint and whitespace checks passed. The SSH agent could not authenticate to the Mac mini, so the full Xcode run is pending on GitHub Actions. No app code or baselines changed.
+
+## 2026-12-12 — Agent — Gmail cache and Unified Inbox responsiveness
+
+- Continued from `67e634b0`. Added on-demand label history beyond the capped Gmail snapshot, per-account retry deadlines, cache-first search during pauses and serialized offline replay with durable conflict recording. Empty folders show cache and connectivity state. The active view refreshes when its provider pause ends.
+- Unified Inbox keeps valid per-source windows through refresh and partial failure. Reader and backend events reconcile older rows. Indexed keyboard navigation and grouped mutations avoid repeated full-list searches. Added pane focus, contrast and Reduce Motion handling.
+- Mac mini, macOS 27.0 and Xcode 27.2. Two Gmail paging regressions failed before correction. All 251 Gmail tests passed. All 145 focused mail tests passed on the isolated mailbox changes, with the package files checked against the staged tree. Inspected paused mailbox renders in both appearances. The synthetic 10,000-step walk took 6.64 ms with an existing index, excluding snapshot construction, events and drawing.
+- Follow-up on #433. Reproduced missing rows and a premature end of history in a second window when another had paged farther through a sparse label. Retain each continuation’s message IDs for the session, reread their current membership and clear the entries when the session or snapshot changes. The new regression failed on `67722d58` and all 252 Gmail tests passed with the correction. Strict lint and formatting passed again.
+- Strict lint, format, privacy audit, iOS snapshot inventory and whitespace checks passed. Updated architecture, provider, sync and inbox notes. Existing Gmail endpoints and consent apply. No live accounts, device runs or end-to-end latency measurements. Review before the dependent reader and compose changes.
+
+## 2026-12-12 — Codex — Microsoft 365 sign-in in macOS Nightly
+
+- The installed December 11 Nightly had an empty Microsoft client ID. Pass the existing repository setting to the archive step and check both release workflows and both archive dry runs.
+- Recognize the Exchange Online IMAP and SMTP host pair for work domains. Remove obsolete Exchange roadmap guidance, explain an unconfigured build in English and Bokmål, and align the setup and provider docs. No change to OAuth scopes, endpoints or storage.
+- Reproduced the missing workflow setting, stale guidance and missing work-domain action before the fix. Afterward, release configuration, actionlint, Bash syntax, ShellCheck at warning level, lint, format (zero changes), string catalog and diff checks passed.
+- On macmini-devbox with Xcode 27.2, 53 tests passed across setup presentation, OAuth login flow and login snapshots. This includes a temporary hosted render test of the shared reauthentication sheet with a synthetic Microsoft 365 MX record, with and without a client ID. Inspected both renders and ran the two existing manual setup snapshots.
+- No live mailbox login, signed archive or publication. Verify the next signed Nightly with an authorized Microsoft account. Organization consent policies may still require approval.
+
+## 2026-12-12 — Codex — PR #437 CI follow-up
+
+- Build job 150646332559 on a84215aa missed the hosted reader Find and concurrent mailbox publication deadlines during a parallel 3,020-test run. Run the two main-actor-sensitive suites serially in their own SwiftPM invocation against the same Debug build. Keep all assertions, safety deadlines, snapshot exclusions and Release checks intact.
+- Verified on macmini-devbox with Xcode 27.2. All 19 tests in the isolated suites passed, including both Find inputs and the mailbox barrier. Comparing the discovered test names against the old and new macOS 15 filters gave the same 3,020 eligible tests split into 3,001 and 19, with no overlap. Actionlint and diff checks passed.
+- CI-only follow-up. No app code changed. The full hosted run on the new head gates merge.
+- Kept the December 12 notes together away from the conflicting insertion points after #435 landed. Verified both sets of notes in the proposed merge tree.
+
+## 2026-12-12 — Agent — Reader and compose continuity after #433
+
+- Added one automatic recovery attempt for the active WebKit document, a local text fallback with Retry, and early text display for slow remote images. Updated typography and loading layout, Focus Reading dismissal, Reduce Motion and contrast. Long quote segmentation and run formatting are cancellable. Platform font lookup stays on the main actor in short batches.
+- Find in Message counts matches across segments and supports wrapped navigation, highlighting and scrolling through quoted content. Compose avoids restyling unchanged runs and prepares file and Photos previews asynchronously. Imports validate the active editor and selection before insertion and guard explicit Save and Send.
+- Reproduced unnecessary quote styling and an intermittent lost attachment after native Undo during autosave. AppKit could restore text storage before publishing the edit to SwiftUI. Observe Undo and Redo on the editing window’s manager and verify restoration through draft reopening.
+- Mac mini, macOS 27.0 with Xcode 27.2. All 455 focused BrevMail tests in 45 suites passed, including hosted Find controls in a narrow window, scrolling, light and dark snapshots, real WebKit, compose, draft and mailbox regressions. The tested package changes matched the working files by hash. BrevMail built for arm64 and x86_64 iOS Simulator. Strict lint, formatting, privacy audit, snapshot inventory and whitespace checks passed.
+- Review after #433. Updated the reader and compose design notes. No changes to setup, external calls, privacy settings, distribution or QA procedures. No live mailbox, physical device or end-to-end latency run.
+
+## 2026-12-12 — Agent — PR #434 integration checks
+
+- Merged #433 at `b3af6625` after 25 checks passed. Retargeted #434 to main and confirmed the rebased tree matched `53d62234` before making the CI fixes.
+- On iOS, restore missing rich text colors when the text already matches its binding and reapply quote styling. The original light–dark–light test had failed on the first foreground color assertion. The macOS reader check now drives the field delegate in its offscreen window. The count, navigation, layout and snapshot assertions are unchanged. The recording validator had accepted all 27 images.
+- A separate S/MIME fixture failed to yield an identity. Use in-memory imports in both test suites on macOS 15 and later. The exact cause of the empty result was inconclusive. Production certificate handling is unchanged.
+- Mac mini, macOS 27.0 and Xcode 27.2. All 36 focused macOS tests passed, as did a second run of the three hosted controls. All 30 BrevCrypto tests passed twice. The five iOS appearance tests passed on the iPhone 17 Pro simulator running iOS 27.2 in Debug. Strict lint, formatting, privacy audit, iOS snapshot inventory and whitespace checks passed. CI covers the Release simulator configuration and macOS 26 renderer. No changes to external services, setup, baselines or design contracts.
+
+## 2026-12-12 — Agent — PR #434 hosted Find count
+
+- Run 48951345088 accepted all 27 image recordings. The earlier macOS 26 verification step timed out locating “1 of 8” after the fixture simulated a field edit. The log does not establish whether input, layout or accessibility delivery stalled.
+- Render the localized position as one unbroken label. Start the fixture with a known query and verify its value in the native field. Keep the live search, geometry checks, accessible next and previous actions and workspace restoration. Only the first asynchronous count gets a longer deadline. The app still starts with an empty query.
+- All 55 focused tests across five suites passed on the Mac mini running macOS 27.0 with Xcode 27.2, including hosted controls, snapshots and WebKit. Formatting, strict lint, iOS baseline inventory and whitespace checks passed. CI covers macOS 26. No reference images, architecture, privacy or release procedures changed.
+
+## 2026-12-12 — Agent — PR #434 Find result accessibility
+
+- Run 48952946143 on macOS 26 verified the native query value but could not locate the first count even with a 25-second deadline. All 27 image recordings were accepted. The same 24 verification tests passed before the change on macOS 27, so the exact macOS 26 cause remains unconfirmed.
+- Expose the count as a single, explicitly labelled accessibility element and disable autocorrection in the search field. Exercise the reader inside a scroll view, wait for the actual search results before querying accessibility, and assert the body and quoted match counts separately. Preserve the navigation, positioning and dismissal checks. Removed the longer accessibility timeout.
+- The full 24-test verification set passed again on the Mac mini using Xcode 27.2 with the workflow’s English locale and serial test settings. Formatting, strict lint, iOS baseline inventory and whitespace checks passed. The macOS 26 check remains with CI. No workflow, baseline, privacy or architecture changes.
+
+## 2026-12-12 — Agent — PR #434 ordered Find results
+
+- Run 48954534244 accepted all 27 recordings on macOS 26. The reader showed the query but reported no search sections where the test expected zero body hits and eight quoted hits.
+- Moved query handling to the reader and publish one ordered result for plain text and quoted sections outside the selectable text. Added a hosted test that changes the query and checks replacement counts across four sections. Kept the accessibility and navigation assertions.
+- All 72 focused tests across seven suites passed on the Mac mini with Xcode 27.2 and macOS 27.0, including the image verification tests. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI covers macOS 26 and iOS. No changes to workflows, baselines or privacy boundaries.
+
+## 2026-12-12 — Agent — PR #434 hosted Find display
+
+- In run 48956116442 the macOS 26 host published a pending group but no completed counts before the deadline. All 27 recording assertions were expected.
+- Give the three hosted Find tests a display pass on screen without requesting keyboard focus. Previously their windows were positioned 4,000 points off screen. Preserve the timeouts, accessibility, ordered result and scrolling assertions.
+- All 72 focused tests passed on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS reference inventory and whitespace checks passed. Only CI has the macOS 26 environment needed to confirm the fix. No app, baseline or workflow changes.
+
+## 2026-12-12 — Agent — PR #434 short plain-text Find
+
+- On macOS 26 run 48957468167 still observed only a pending group in a visible window. All 27 recording assertions were accepted. Window placement alone did not resolve the failure.
+- Compute the first result with the body for plain messages up to 512 UTF-8 bytes and queries up to 128 bytes. Retain one result per reader to keep navigation stable. Longer searches and rich text retain cancellable background matching.
+- The short-query test observed pending results for both queries before the fix. Both short and larger query replacement cases passed afterward along with all 72 focused tests in seven suites on the Mac mini with macOS 27.0 and Xcode 27.2. Strict lint, formatting, iOS snapshot inventory and whitespace checks passed. CI must verify macOS 26. No changes to snapshots, workflows, privacy or architecture.
+
+## 2026-12-12 — Agent — Inbox disclosure, deletion and reading
+
+- Capture the confirmed single-message target in both inboxes before SwiftUI clears the dialog binding. Keep the existing Trash, permanent-delete, Undo and rollback paths.
+- Show thread and date arrows continuously on Mac. Add Collapse All and Expand All to the first of multiple sections. Reuse thread buckets for counts and skip sorting and grouping on folder disclosure changes. Preserve hidden metadata and update selection targets.
+- Show failed image alternatives as text and restore an outline to styled links in dark HTML messages. No changes to remote-content consent or network calls.
+- Before the changes, the new projection reuse and broken-image cases failed. On the Mac mini running macOS 27 with Xcode 27.2, 134 tests in 18 suites passed, including hosted confirmation, row hit routing, snapshots, WebKit and rollback. Reviewed the changed heading and row layouts and refreshed 18 affected images. The generic iOS Simulator package build passed for arm64 and x86_64. Repository lint, formatting, privacy audit, iOS baseline inventory and whitespace checks passed.
+- macOS 26 has separate compact and narrow row images. Review its CI artifacts before updating those references. No real messages were deleted. Provider behavior, live mailbox latency and physical devices remain unverified.
+
+## 2026-12-12 — Agent — PR #435 macOS 26 review images
+
+- Run 48975193499 passed the hosted Delete test. Only the narrow and compact thread rows differed in verification. Reviewed both macOS 26 captures from artifact 16616878601 and updated their references for the persistent chevrons.
+- Recording also ran the passing Delete interaction, producing 28 cases for 27 images. Select the image methods explicitly during recording. Full verification still includes Delete and the recording validator still requires exactly 27 assertions.
+- The new selectors passed on the Mac mini with recording off using the cd4384a3 build (18 test methods across three suites, 27 cases). Actionlint and whitespace checks passed. CI verifies the macOS 26 images and recording mode. No app behavior changes.
+
+## 2026-12-12 — Agent — PR #435 persistent disclosure gestures
+
+- BrevMail run 48976665370 still expected the collapsed thread arrow to disappear before and after hover. The macOS 26 image review passed on 9a68c64a.
+- Test the actual row before hover, during hover and after exit at widths of 190, 340 and 600 points. Confirm the same hit target expands again without activating the parent or changing the selected reply.
+- All 22 tests across gesture delivery, tap routing and inline expansion passed on the Mac mini with macOS 27 and Xcode 27.2. Focused strict lint, format and whitespace checks passed. CI covers the full package. Test-only change.
+
+## 2026-12-12 — Agent — PR #435 hosted reader replacement
+
+- Run 48977820398 timed out waiting for the replacement document in the same mounted reader. The other variant and the updated thread gesture checks passed. The exact CI timing cause remains unconfirmed.
+- Explicitly lay out the hosting view after replacing its root and process pending layout while checking WebKit. Serialize the two variants and verify delegate identity for both reuse and remount. The original document assertion and retry budget remain intact.
+- On the Mac mini with Xcode 27.2 and macOS 27, all 31 HTMLBodyDocument tests passed with three iterations, including six replacement cases. Focused format, strict lint and whitespace checks passed. CI covers the full concurrent package run. No app changes.
+
+## 2026-12-12 — Agent — PR #435 failed refresh synchronization
+
+- Run 48978970481 passed both WebKit replacement cases. The failed refresh test observed only the initial fetch after its fixed settling interval.
+- Keep the backend configured to reject the first page until it receives the second fetch, bounded by the existing test timeout. Preserve the duplicate request, loaded mail and reader checks and require exactly three first-page fetches after recovery.
+- All nine MessageListAppearLoad tests passed with three iterations on the Mac mini with Xcode 27.2 and macOS 27. Focused strict lint, formatting and whitespace checks passed. The full package runs in CI. No app changes.
+
+## 2026-12-12 — Agent — macOS mailbox onboarding
+
+- Replaced the Mac welcome and Add Account entry points with a shared provider picker. Preserved direct account repair, provider availability checks, manual setup and JMAP. Applied the root theme to the sheet and deferred connection actions until details are shown.
+- Mac mini, macOS 27.0 and Xcode 27.2, 73 focused BrevMail tests passed, including light/dark snapshots, recovery, OAuth cancellation and JMAP. Inspected the rendered sheets, checked Norwegian strings, parsed the app entry point, and passed scripts/lint.sh including SwiftFormat.
+- Package-level verification used test coordinators. Full app builds and live provider sign-in were outside this visual check. Review the sheet in the integrated app before release. Broader iPhone and desktop design explorations remain proposals only.
+
+## 2026-12-12 — Agent — PR #436
+
+- Extended the shared picker to iPhone, added Outlook recovery and reorganized Accounts. Updated the Mac sidebar, sender panel and message hierarchy. Split the unfolded Duo workspace at its reported division and retained the current unsent reply across display changes.
+- Local Xcode 27.2 with permission. Built the isolated Mac mock app and iOS app. Verified the four-column Mac view and search toggle, iPhone Settings → Accounts → Other → Outlook discovery → manual settings, and Duo landscape, portrait and cover-screen continuity with mock mail. No messages sent.
+- Passed 285 BrevMail and 27 BrevSettings tests, 18 focused iOS tests, lint including format, snapshot metadata and diff checks. Reviewed Mac references including the existing native-toolbar migration. The broader iOS 27.2 run found 16 unrelated render mismatches identical to 1d8f42b1. Left those references intact. iOS 27.0 was unavailable.
+- Feature parity remains a review gate. Live provider authorization and delivery, real Keychain persistence, full keyboard and VoiceOver passes, every appearance combination and physical Duo hardware remain unverified. No provider, storage, privacy or theme-setting changes.
+
+## 2026-12-12 — Agent — PR #436 inbox typography
+
+- Aligned Mac sidebar, list, reader, sender and Settings typography. Fresh Mac defaults use Comfortable density and two preview lines. Explicit preferences still win. Matched the mail preview to the list and kept the empty search field open at launch.
+- Replaced the bright split rule with a theme hairline. Selected rows carry focus, with an outline retained for empty selection and Increase Contrast. Removed redundant recent-mail rules.
+- Local Xcode mock builds on macOS and iPhone 18 Pro Simulator. Checked Norwegian dark inbox and Settings, including Smart Views and the preview. The Mac divider measured 59 instead of 245 on the 0–255 red channel at six heights. Stabilized settings snapshot widths across scrollbar layouts.
+- Passed 9 Design, 136 Mail and 55 Settings tests, lint, formatting and diff checks. No architecture, privacy or release procedure changes. Live sign-in, full VoiceOver, every theme/transparency combination and physical Duo remain outside this visual pass. Keep feature parity as the acceptance gate on #436.
+
+## 2026-12-12 — Agent — PR #436 thread disclosure integration
+
+- Integrated main's persistent disclosure and reviewed the affected inbox and reader snapshots. Brought the deterministic toolbar fixture forward from #446 so both widths exercise a selected message.
+- Passed 112 focused Mail tests on macOS 27. Reviewed the matching macOS 26 row and reader captures from #436's earlier CI run. The two thread-row images need a fresh macOS 26 runner because their disclosure changed on main.
+
+## 2026-12-12 — Agent — PR #436 macOS 26 thread references
+
+- Reviewed compact and narrow thread rows from run 48999126269 at 1fa0d89e. The macOS 26 references still used the previous 72 and 84 point heights. The current fixtures require 112 and 100 points.
+- Compared each recorded candidate with its independent failing verification capture after decoding to sRGB. Both matched pixel for pixel and retained a readable preview and persistent disclosure. The unchanged macOS 27 references show the same layout.
+- Only macOS 26 test images changed. The local host runs 27.2.1, so the strict 26 rerun stays with CI.
+
+## 2026-12-12 — Agent — PR #436 search performance check
+
+- Run 49009337296 measured 171.11 ms for one scoped search and 134.70 ms for 20 separate searches. The unchanged local run reversed that result. Warm both paths and alternate which runs first across six measured pairs. Keep the strict median comparison and check every run against all 1,000 expected IDs without duplicates.
+- On macOS 27.2.1 with Xcode 27.2, all 70 BrevSyncEngine tests passed. The final package run measured 13.04 ms scoped and 29.50 ms per folder group. Three concurrent benchmark processes also passed. Strict lint, format and diff checks passed.
+- Updated the benchmark methodology. No production, schema, network or UI changes. App builds and live mail checks were unnecessary for this test change. The hosted runner will exercise the new sampling on the next push.
+
+## 2026-12-12 — Agent — PR #436 BrevMail CI
+
+- Addressed all three failures from run 49009337296. Pass the sidebar button its semantic accent without setting the window color scheme. Bring the search test forward from #446 to check the visible field, Escape, reopening, placement and typing.
+- Reproduced the appearance and search failures locally. The longer Find case passed in isolation but timed out with a pending result on CI. Serialize the hosted reader fixtures and count bounded display passes while waiting for SwiftUI. Both query changes still require exact ordered counts and distinct IDs.
+- macOS 27.2.1, Xcode 27.2. Passed all 3,023 tests in the CI behavior selection and 27 focused tests including window transparency and wide/narrow light/dark toolbar snapshots. Strict lint, format and diff checks passed. Hosted macOS 15 timing remains for CI. No provider or iOS changes requiring live or device verification.
+
+## 2026-12-12 — Agent — PR #436 follow-up for mail and Settings
+
+- Brought the Mac sender header, inbox, reader, compose, command palette, connection screens and Settings closer to the approved layout. Shared joined tabs, kept account-aware actions and moved sender history dates into Details. Kept existing avatar, theme, density and transparency preferences.
+- All Attachments uses its own search and themed list. On unfolded Duo, selecting a conversation leaves list expansion to the disclosure control. Fixed clipped sidebar and search labels, Norwegian attachment status and the contact editor's undersized test viewport.
+- On macOS 27.2.1 with Xcode 27.2, passed 435 focused Mail tests and 594 Settings tests. Reviewed 133 Mail and 77 Settings image changes, including new setup and mailbox fixtures. Seeded static attachment snapshots and selected a loaded message for the toolbar snapshots to avoid asynchronous capture races.
+- Built isolated Mac and iOS Simulator test apps locally. Checked the Norwegian mock inbox, sender details and shortcuts, Settings, compose, Calendar and Contacts, iPhone 18 Pro and both unfolded Duo orientations. Standard formatting, strict lint and diff checks passed.
+- Feature parity remains an acceptance gate on #436 and its dependent PR. No live authorization, sending, physical device or full VoiceOver and theme matrix in this mock pass. iOS 27.0 snapshot runtime was unavailable, so checked current simulator renders on 27.2 and kept the iOS pixel references. No privacy, network, storage or release changes.
+
+## 2026-12-12 — Agent — PR #446 mailbox and setup refinements
+
+- Kept desktop profile cards, colors, counts and switching. Aligned inbox titles, the Quick Reply column and Settings controls. Recent mail now marks attachments. Reduced the iPhone and Duo list fade, separated the portrait reader toolbar and retained explicit thread disclosure.
+- Added retry inside an expanded message, resolved username previews with editable templates, full-width host fields and unavailable sign-in guidance. Isolated demo discovery uses only built-in and manual profiles. Test and Add remain disabled there.
+- Local macOS 27.2.1 and Xcode 27.2. Built and inspected the isolated Mac inbox, light/dark Settings with two mailbox switches, iPhone 18 Pro and unfolded Duo in both orientations. Verified the manual Outlook path in Norwegian. Passed 346 Mail, 594 Settings and 23 focused iOS tests, format, strict lint, iOS snapshot metadata and diff checks.
+- The broader iOS 27.2 run had 18 image mismatches. An independent build of ad9a528f produced the identical 18 images byte for byte on the same simulator. Preserved iOS references because 27.0 was unavailable. Reviewed 11 applicable macOS 26 captures from 6368aba7. Fresh macOS 26 checks, including two thread rows changed by main, still require CI.
+- Feature parity remains an acceptance gate. The locked screen prevented a fresh desktop accessibility walkthrough. No live sign-in, delivery, physical device or exhaustive theme and VoiceOver pass. No privacy, storage, release or architectural changes.
+
+## 2026-12-12 — Agent — PR #446 macOS 26 rows and preview keyboard
+
+- Reviewed both thread rows from macOS 26 run 49001340594 at 4202db3a. The updated 320×112 and 280×100 images matched the independent failing verification captures pixel for pixel in sRGB. Preserved per-branch styling and strict comparisons.
+- Offline setup now skips the disabled password field after discovery and when selecting the Google fallback. The display name field finishes input in a preview and still advances to an editable password in live setup.
+- Xcode 27.2 on iPhone 18 Pro Simulator reproduced the incorrect Next key only in preview. Both keyboard tests passed after the fix, including both capability cases. Passed 89 focused Mail tests on macOS 27.2.1, strict lint, format, iOS snapshot metadata and diff checks.
+- The macOS 26 comparison requires its CI runner. No live sign-in or delivery was needed. No provider, storage, theme or profile-switching changes.
+
+## 2026-12-12 — Agent — PR #446 Mac inbox search
+
+- Matched the inbox field to the approved 40 pt shape, preserved native editing and moved the example query into localized help. Kept the scope and type size consistent across inbox changes. Delay click-away collapse until the row receives the click.
+- Reproduced the undersized field, font change and early collapse before fixing them. On macOS 27.2.1 with Xcode 27.2, 148 focused tests passed, including light and dark snapshots, command routing and row gestures. Strict lint, format and diff checks passed.
+- Checked the Norwegian isolated demo with All Inboxes. Searching returned two matches, clearing restored the list, and clicking the first thread opened that thread. No live mail, full VoiceOver pass or iOS run for this Mac-only edit. The macOS 26 renderer needs CI.
+- The active search controls and nested message menus follow separately. No change to providers, data, permissions or window materials.
+
+## 2026-12-12 — Agent — PR #446 inherited appearance
+
+- Rebased on #436 at 0ad66272. The sheet appearance check caught two more window color scheme overrides, in the mailbox toolbar title and the shared Calendar, Contacts and Tasks empty state. Pass the theme through the environment, keeping the button accent and the user's appearance setting.
+- On macOS 27.2.1 with Xcode 27.2, all 29 focused tests passed, including both empty-state renders, all four toolbar renders, search, Find and transparency. Strict lint, format and diff checks passed. Only macOS views changed, so no live account or iOS run was needed. No change to design tokens, privacy or provider behavior.
+
+## 2026-12-12 — Agent — PR #446 expanded message retry
+
+- Run 49020822922 pressed Retry but missed the recovered body in the accessibility tree. A temporary 5.5-second successful response reproduced the failure at 5.2 seconds. Wait for the card's loaded-message callback before looking up the visible text. Verify the loaded ID, both mailbox and message requests, and that the card never collapses. The delayed case passed in 5.7 seconds. Removed the delay.
+- Updated the stack onto main at 716db818. All 68 account setup, sign-in and snapshot tests passed on #436 at 93f2ffce. On #446, 109 focused tests and the CI Debug selections passed locally on macOS 27.2.1 with Xcode 27.2. Swift Testing reported 3,012 parallel, 19 isolated main-actor and 7 Contacts tests, with opt-in Release navigation profiling disabled. Retry passed under parallel load in 7.5 seconds. Strict lint, format and diff checks passed.
+- Test-only fix. No app, provider, theme, privacy or design changes in this commit. No live sign-in, iOS or Release build needed. The hosted macOS 15 run remains the CI check.
+
+## 2026-12-12 — Agent — Mail list interactions after PR #446
+
+- Branched from 1b6e0c64 after the previous layer reached about 1,500 implementation lines. Reused the folder and unified menus for individual replies, including their source and message identity. Nested Mac rows support double-click and accessible selection. Drafts use the existing composer route.
+- Grouped Mac search scope, progress, count and Filters. Compact lists use a scope menu when the segmented control does not fit. Kept search execution options and existing iOS search controls. Corrected the Norwegian Schedule action and the day label for the next 8 PM after the current evening has passed.
+- Reproduced the absent menu in the parent demo. In the Norwegian isolated build, right-click opened the exact child in All Inboxes and in a regular folder. Verified a reply recipient, double-click, one accessible Filters menu, the one-result layout and the scheduling labels. No message sent or scheduled.
+- macOS 27.2.1 and Xcode 27.2 passed 221 focused tests in 19 suites, including five reviewed search references. Strict lint, format, diff and iOS snapshot metadata passed. On iPhone 18 Pro with iOS 27.2, 18 focused tests passed, including expanded rows at two text sizes and phone search.
+- Two additional Schedule Send snapshots differed from the published iOS references. An independent build of 1b6e0c64 on the same simulator produced byte-identical images for both. Kept the references. No local iOS 27.0 or macOS 26 renderer, physical device, live provider, full theme matrix or VoiceOver walkthrough. No changes to provider, storage, privacy or release workflows.
+
+## 2026-12-13 — Agent — Reply selection, composer and preview review
+
+- Started from merged main at 3cafc7e0. Covered review findings 1–8. Use the selected message and account for replies, keep conversation drafts independent and use a narrow inspector overlay without overwriting the wide preference. Make each local approval target inspectable and remove duplicate schedule instants.
+- The composer separates inline image insertion from ordinary attachments. It previews a staged copy of the draft bytes. The detached reader keeps its native window title and gains a reply action. Kept the profile cards, toolbar actions, account capabilities and theme preferences.
+- On macOS 27.2.1 and Xcode 27.2 the isolated Content QA build showed a generated PDF in the draft's preview sheet. The first render reserved 120 pt for one file. The updated build measured 36 pt and the height test passed. The iOS 27.2 phone Simulator showed an inline image and attached image together and opened the selected file in Quick Look. Both phone compose reference tests passed. The mixed image test verified draft reopening, preview bytes and both MIME dispositions without sending.
+- Verified the selected child and its quote in the expanded editor and in a detached reply after switching the main reader. Resized from 1,440 to 1,000 pt, opened the overlay and widened again. Both profile cards stayed visible. The first draft test exposed a lost target when a second thread received a draft. Keeping a separate target per source and thread fixed it.
+- Checked Duo editor continuity through keyboard, rotation and folding, full-width empty Calendar, Contacts and Tasks setup, and separate 44 pt mailbox controls on the 52b4fd6b simulator build. Combined checks passed 290 focused Mac tests, another overlapping set of 57 compose and toolbar checks, 74 focused iOS tests, strict lint, formatting, snapshot metadata and diff checks. Six other iOS snapshot differences matched earlier 1d8f42b1 iOS 27.2 renders byte for byte. See the baseline log.
+- No live delivery, real account, physical device, production configuration, spoken VoiceOver, system Reduce Transparency change or external approval. The tests used mock mail and generated files. No new network access. The next review layer covers search, Settings and Smart Views.
+
+## 2026-12-13 — Agent — Search, Settings and empty states above #448
+
+- Review findings 9–11. Shared the full and compact AppKit search editor in BrevDesign, preserved focus and navigation, removed repeated Settings paths and setup text, and made Smart Views and the Assistant explain the next action. All Attachments and Subscriptions use the full workspace when no reader or draft is needed. The approval sheet and Assistant share one plural-aware archive command.
+- The integrated Duo check exposed a partially covered Quick Reply bar when switching to Search in portrait. Use the compact reader toolbar treatment for either active editor in stacked panes. Retested typing through a fold and reopen, switching to Search, rotating and expanding the reply. The original child, quote and text stayed together.
+- Xcode 27.2, macOS 27.2.1 and iOS 27.2. Built both apps, passed 252 focused Mac mail, 70 Settings and 75 iOS tests, SwiftLint, SwiftFormat, both catalog compilations, duplicate-key checks, iOS snapshot metadata and diff checks. Seven phone Settings comparisons also passed on the isolated fc436bc8 change. Checked the actual Mac search results, Rules, Snoozed, All Attachments and Subscriptions, and navigated from phone Settings search to the font controls.
+- Four unrelated phone differences from the wider first-layer run matched the earlier 1d8f42b1 render (Favorites editor, detached reader, two conversation sizes). Kept those references. The two changed Settings references passed. The iOS 27.0 runtime and physical Duo were unavailable. Used demo accounts and generated files only. No live delivery, spoken VoiceOver, full custom theme matrix or change to system accessibility settings.
+
+## 2026-12-13 — Agent — PR #449 plural fallback
+
+- Reproduced both failures from 3866e62a with native SwiftPM. It copies the string catalog without compiling plural tables, so the Assistant summary and shared Archive action displayed the plural key for a single message. Added count-aware English defaults and included both keys in the English and Norwegian catalog checks. The original runtime assertions remain enabled.
+- Xcode 27.2 passed 111 focused tests with native SwiftPM and 115 with compiled catalogs, including the Assistant and approval sheet snapshots. Strict lint, formatting and diff checks passed. Checked the compiled English and Norwegian labels for zero, one and multiple messages. The existing Unreleased entry covers singular labels. No new UI layout, privacy or delivery behavior. Hosted macOS 15 verification remains with CI.

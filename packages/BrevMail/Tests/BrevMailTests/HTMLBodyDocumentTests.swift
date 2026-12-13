@@ -15,6 +15,10 @@ import BrevDesign
 import BrevThemes
 import Foundation
 import Testing
+#if os(macOS)
+import SwiftUI
+import WebKit
+#endif
 
 @Suite("HTMLBodyDocument")
 struct HTMLBodyDocumentTests {
@@ -39,6 +43,209 @@ struct HTMLBodyDocumentTests {
     }
 
     #if os(macOS)
+    @MainActor
+    @Test("A pending image does not hide the local message body")
+    func readableBeforeImagesFinish() async throws {
+        final class PendingImage: NSObject, WKURLSchemeHandler {
+            var pending = false
+            func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) { pending = true }
+            func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) { pending = false }
+        }
+        let image = PendingImage()
+        let store = HTMLBodyWebViewStore(scheme: "test-image", handler: image)
+        var ready = false
+        let reader = HTMLBodyWebView(
+            store: store, html: "<p>Read this first</p><img src='test-image://fixture/image.png'>",
+            allowRemoteContent: true, stripTrackingPixels: false, fontFamily: .system, textSize: .medium,
+            renderingMode: .dark, onOpenURL: { _ in }, onDidFinishRendering: { ready = true }
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: reader.frame(width: 480, height: 280)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer {
+            store.webView.stopLoading()
+            window.close()
+        }
+        for _ in 0 ..< 150 where !ready || !image.pending {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(image.pending && store.webView.isLoading)
+        #expect(ready)
+    }
+
+    @Test("HTML recovery keeps paragraphs and strips styles and scripts")
+    func fallbackProse() async {
+        let html = "<style>p { color: red }</style><p>R&amp;D</p><p>Next</p><script>ignored</script>"
+        let fallback = await HTMLBodyDocument.recoveredText(from: html)
+        #expect(fallback.split(separator: "\n") == ["R&D", "Next"])
+    }
+
+    @MainActor
+    @Test("The reader retries one terminated renderer, falls back to cached text and can retry again")
+    func terminatesTwice() async throws {
+        let store = HTMLBodyWebViewStore()
+        var completions = 0
+        let reader = HTMLBodyWebView(
+            store: store, html: "<p>Formatted reply</p>", allowRemoteContent: false, stripTrackingPixels: true,
+            fontFamily: .system, textSize: .medium, renderingMode: .dark, onOpenURL: { _ in },
+            onDidFinishRendering: { completions += 1 }, fallbackText: "Saved reply"
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: reader.frame(width: 480, height: 280)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        func awaitPaint(_ count: Int) async throws {
+            for _ in 0 ..< 150 where completions < count {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            #expect(completions == count)
+        }
+        try await awaitPaint(1)
+        let view = store.webView
+        let delegate = try #require(view.navigationDelegate)
+        delegate.webViewWebContentProcessDidTerminate?(view)
+        try await awaitPaint(2)
+        delegate.webViewWebContentProcessDidTerminate?(view)
+        try await awaitPaint(3)
+        _ = try await MailHostedControl.element(in: window, containing: "Saved reply")
+        let retry = try await MailHostedControl.element(in: window, containing: "Retry", role: .button)
+        #expect(retry.press())
+        try await awaitPaint(4)
+    }
+
+    @MainActor
+    @Test("HTML reply history expands for Find without replacing the document")
+    func findRevealsQuote() async throws {
+        let store = HTMLBodyWebViewStore()
+        let history = String(repeating: "An ear<em>lier</em> message. ", count: 40)
+        let html = "<p>Original</p><blockquote type='cite' id='history'>\(history)</blockquote>"
+        func content(query: String) -> some View {
+            HTMLBodyWebView(store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
+                            fontFamily: .system, textSize: .medium, renderingMode: .dark, onOpenURL: { _ in })
+                .environment(\.readerFindQuery, query)
+        }
+        let host = NSHostingView(rootView: content(query: ""))
+        let window = NSWindow(contentRect: CGRect(x: -4000, y: 0, width: 480, height: 320),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        func waitForHistory(hidden: Bool) async throws {
+            for _ in 0 ..< 100 {
+                let value = try? await store.webView.evaluateJavaScript("document.getElementById('history')?.hidden")
+                if value as? Bool == hidden { return }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            Issue.record("Quoted text did not follow the reader search state")
+        }
+        try await waitForHistory(hidden: true)
+        host.rootView = content(query: "earlier")
+        try await waitForHistory(hidden: false)
+        var matches = 0
+        for _ in 0 ..< 100 {
+            let count = try? await store.webView.evaluateJavaScript(
+                "globalThis.brevMatches?.length", in: nil, contentWorld: .defaultClient
+            )
+            matches = count as? Int ?? 0
+            if matches == 40 { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(matches == 40)
+        host.rootView = content(query: "")
+        try await waitForHistory(hidden: true)
+    }
+
+    @MainActor
+    @Test("WebKit keeps prose readable, code scrollable and receipt columns aligned")
+    func renderedReceiptAndCode() async throws {
+        let store = HTMLBodyWebViewStore()
+        let longLine = String(repeating: "0123456789", count: 24)
+        let html = """
+        <p id="intro">Order confirmation</p>
+        <img src="data:image/png;base64,AAAA" alt="Shop logo" width="80" height="80">
+        <a id="action" href="https://example.org" style="display:inline-block;padding:12px;background:#224466">Review order</a>
+        <table style="width:100%"><tr><th id="itemHeading">Item</th><th id="priceHeading" align="right">Total</th></tr>
+        <tr><td>Notebook</td><td id="total" align="right">42.00</td></tr></table>
+        <table id="wide" style="width:1400px;min-width:1400px"><tr><th>Item</th><th>Sum</th></tr>
+        <tr><td>Notebook</td><td id="amount">1 204,50 kr</td></tr></table>
+        <pre id="log"><code>  receipt    processed
+        \(longLine)</code></pre>
+        """
+        let host = NSHostingView(rootView: HTMLBodyWebView(
+            store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
+            fontFamily: .system, textSize: .medium, renderingMode: .dark, onOpenURL: { _ in }
+        ))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 880, height: 320),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        let check = """
+        (() => {
+          const log = document.getElementById('log');
+          if (!log || !log.clientWidth) return null;
+          if (document.querySelector('img:not([hidden])')) return null;
+          return [document.body.innerText.includes('Shop logo'),
+                  getComputedStyle(document.getElementById('action')).borderTopStyle === 'solid',
+                  document.getElementById('intro').clientWidth < document.body.clientWidth,
+                  log.scrollWidth > log.clientWidth && getComputedStyle(log).overflowX === 'auto',
+                  document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+                  getComputedStyle(document.getElementById('total')).textAlign.endsWith('right'),
+                  ['start', 'left'].includes(getComputedStyle(document.getElementById('itemHeading')).textAlign),
+                  getComputedStyle(document.getElementById('priceHeading')).textAlign.endsWith('right'),
+                  getComputedStyle(document.getElementById('amount')).textAlign.endsWith('right'),
+                  getComputedStyle(document.getElementById('wide').parentElement).overflowX === 'auto'];
+        })()
+        """
+        for _ in 0 ..< 200 {
+            if let checks = try? await store.webView.evaluateJavaScript(check) as? [Bool] {
+                #expect(checks == Array(repeating: true, count: 10))
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("The receipt did not finish laying out in WebKit")
+    }
+
+    @MainActor
+    @Test("replacing or remounting a reader displays the latest document", .serialized, arguments: [false, true])
+    func displaysReplacementDocument(remount: Bool) async throws {
+        let store = HTMLBodyWebViewStore()
+        func reader(_ html: String) -> HTMLBodyWebView {
+            HTMLBodyWebView(store: store, html: html, allowRemoteContent: false, stripTrackingPixels: true,
+                            fontFamily: .serif, textSize: .large, renderingMode: .original, onOpenURL: { _ in })
+        }
+        let host = NSHostingView(rootView: reader(String(repeating: "<p>Older message</p>", count: 2000)).id(0))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 300),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        let oldDelegate = try #require(store.webView.navigationDelegate)
+        host.rootView = reader("<p id='current'>Replacement message</p>").id(remount ? 1 : 0)
+        // Reading the retained WKWebView does not drive the SwiftUI host's layout.
+        // Flush the replacement before querying the document, even in a background window.
+        host.layoutSubtreeIfNeeded()
+        for _ in 0 ..< 200 {
+            window.layoutIfNeeded()
+            let value = try? await store.webView.evaluateJavaScript("document.getElementById('current')?.textContent")
+            if value as? String == "Replacement message" {
+                let delegate = try #require(store.webView.navigationDelegate)
+                #expect((delegate !== oldDelegate) == remount)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("WebKit did not display the replacement document")
+    }
+
     @MainActor
     @Test("reader requests a new body height when its mounted frame narrows")
     func mountedReaderRemeasuresAfterResize() throws {

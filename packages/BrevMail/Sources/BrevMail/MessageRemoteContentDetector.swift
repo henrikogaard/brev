@@ -188,7 +188,7 @@ enum MessageRemoteContentDetector {
             return cached.html
         }
         let rewritten = uncachedReplacingBlockedRemoteImages(html)
-        blockedImageCache.setObject(CachedBlockedHTML(rewritten), forKey: key)
+        blockedImageCache.setObject(CachedBlockedHTML(rewritten), forKey: key, cost: html.utf8.count + rewritten.utf8.count)
         return rewritten
     }
 

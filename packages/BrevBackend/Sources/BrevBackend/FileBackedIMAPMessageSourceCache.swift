@@ -34,6 +34,12 @@ public actor FileBackedIMAPMessageSourceCache: IMAPMessageSourceCache {
         await inner.cachedMessageIDs(accountID: accountID, folderID: folderID)
     }
 
+    /// Forwards the whole candidate set to the account directory index.
+    public func cachedMessageIDs(accountID: BrevAccount.ID,
+                                 matching candidates: Set<MessageHeader.ID>) async -> Set<MessageHeader.ID> {
+        await inner.cachedMessageIDs(accountID: accountID, matching: candidates)
+    }
+
     /// Creates a cache in `Application Support/Brev/Cache` with a 50 MiB cap.
     public init() {
         let base = FileManager.default

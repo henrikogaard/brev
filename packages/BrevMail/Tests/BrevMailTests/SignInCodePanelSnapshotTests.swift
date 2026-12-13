@@ -186,7 +186,7 @@ struct SignInCodePanelSnapshotTests {
         let view = TodayPageView(
             displayName: "Alex Chen",
             refreshKey: 0,
-            load: { digest },
+            load: { _ in digest },
             onOpen: { _ in },
             onAsk: nil,
             activeSignInCode: activeCode,

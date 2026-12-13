@@ -16,6 +16,23 @@ import Testing
 
 @Suite("IMAP structured body cache")
 struct IMAPMessageBodyCacheTests {
+    @Test("file cache candidate lookups span folders and respect account scope")
+    func cachedCandidatesAcrossFolders() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bodies = FileIMAPMessageBodyCache(rootDirectory: root.appendingPathComponent("bodies"))
+        let sources = FileIMAPMessageSourceCache(rootDirectory: root.appendingPathComponent("raw"))
+        let candidates: Set<String> = ["INBOX:1", "Lists:Swift:2", "sent:3", "missing:5"]
+        for (account, id) in [("a", "INBOX:1"), ("a", "Lists:Swift:2"), ("a", "other:4"), ("b", "sent:3")] {
+            await bodies.setBody(MessageBody(messageID: id), accountID: account, messageID: id)
+            await sources.setSource(IMAPMessageSource(uid: 1, rawMessage: "body"), accountID: account, messageID: id)
+        }
+        for index: any IMAPCachedMessageIDProviding in [bodies as any IMAPCachedMessageIDProviding, sources] {
+            #expect(await index.cachedMessageIDs(accountID: "a", matching: candidates) == ["INBOX:1", "Lists:Swift:2"])
+            #expect(await index.cachedMessageIDs(accountID: "a", folderID: "INBOX") == ["INBOX:1"])
+        }
+    }
+
     @Test("file cache persists structured bodies and removes a folder scope")
     func fileCacheRoundTripAndFolderRemoval() async throws {
         let root = FileManager.default.temporaryDirectory

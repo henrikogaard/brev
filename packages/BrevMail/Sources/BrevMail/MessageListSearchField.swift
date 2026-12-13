@@ -23,7 +23,7 @@ struct MailListSearchConfiguration: Equatable {
     var showsMailboxScope: Bool
     /// "From" and "Subject" field tokens, which the folder list's field scope implements.
     var offersFieldTokens: Bool
-    /// Quick filters, senders and recents. Off for the attachments pane, which has its own query.
+    /// Quick filters, senders and recents.
     var offersSuggestions: Bool
     /// Search locations the backend supports (local, automatic, server).
     var availableExecutions: [SearchExecution]
@@ -31,11 +31,16 @@ struct MailListSearchConfiguration: Equatable {
 
 extension View {
     /// Gives a mail list the system search field: scopes, tokens and local suggestions.
+    @ViewBuilder
     func mailListSearch(
         navigation: MailNavigationState,
-        configuration: MailListSearchConfiguration
+        configuration: MailListSearchConfiguration?
     ) -> some View {
-        modifier(MailListSearchModifier(navigation: navigation, configuration: configuration))
+        if let configuration {
+            modifier(MailListSearchModifier(navigation: navigation, configuration: configuration))
+        } else {
+            self
+        }
     }
 }
 
@@ -43,6 +48,7 @@ private struct MailListSearchModifier: ViewModifier {
     @Bindable var navigation: MailNavigationState
     let configuration: MailListSearchConfiguration
 
+    @Environment(\.unfoldedMailEditor) private var unfoldedEditor
     @State private var isPresented = false
     @State private var recents = MailRecentSearches.load()
 
@@ -53,18 +59,13 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
-    /// Before iOS 26 the field would otherwise hide above the list until pulled down.
-    private var placement: SearchFieldPlacement {
-        if #available(iOS 26.0, *) { .automatic } else { .navigationBarDrawer(displayMode: .always) }
-    }
-
     func body(content: Content) -> some View {
         content
             .searchable(
                 text: $navigation.searchFreeText,
                 tokens: $navigation.searchTokens,
                 isPresented: $isPresented,
-                placement: placement,
+                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text(MessageListSearchFieldPolicy.searchPrompt(platform: .iOS))
             ) { token in
                 Label(token.title, systemImage: token.symbolName)
@@ -83,7 +84,15 @@ private struct MailListSearchModifier: ViewModifier {
             .onChange(of: navigation.searchFocusRequestID) { isPresented = true }
             // Cancel dismisses search and takes the query, its tokens and the scope with it.
             .onChange(of: isPresented) { _, presented in
-                if !presented { navigation.clearSearch() }
+                if presented {
+                    unfoldedEditor?.wrappedValue = .search
+                } else {
+                    if unfoldedEditor?.wrappedValue == .search { unfoldedEditor?.wrappedValue = nil }
+                    navigation.clearSearch()
+                }
+            }
+            .onDisappear {
+                if unfoldedEditor?.wrappedValue == .search { unfoldedEditor?.wrappedValue = nil }
             }
     }
 
@@ -199,16 +208,13 @@ private struct MailListSearchModifier: ViewModifier {
 #if os(macOS)
 import AppKit
 import BrevDesign
+import BrevThemes
 import SwiftUI
 
 /// The message list search field on macOS.
 ///
-/// Wraps `NSSearchField` rather than drawing a SwiftUI approximation so the
-/// field gets the platform's search idiom for free: the recessed bezel, the
-/// magnifying glass, the cancel button, Escape-to-clear, and the standard
-/// focus ring. Mounted inside the message list column rather than via
-/// `.searchable`, whose window-level `NSSearchToolbarItem` shifts and collapses
-/// to an icon when the AI Sidebar column appears.
+/// Keep the native editor inside the list column so opening the AI sidebar
+/// cannot collapse search into a toolbar icon.
 struct MessageListSearchField: View {
     @Binding var text: String
     let prompt: String
@@ -223,161 +229,18 @@ struct MessageListSearchField: View {
     var onEndEditing: (() -> Void)?
     /// Called when Escape is pressed while the field is already empty.
     var onCancel: (() -> Void)?
-    private let configuration = MessageListSearchFieldPolicy.configuration(platform: .macOS)
-
     var body: some View {
-        NativeSearchField(
+        BrevSearchField(
             text: $text,
             prompt: prompt,
+            size: .full,
+            help: String(localized: "Search, like “from Maya last week”", bundle: .module),
             focusRequestID: focusRequestID,
             onBeginEditing: onBeginEditing,
             onEndEditing: onEndEditing,
             onCancel: onCancel
         )
-        .frame(height: configuration.chromeHeight ?? 24)
         .dynamicTypeSize(MailDenseChromeDynamicType.compactRange)
-    }
-}
-
-private struct NativeSearchField: NSViewRepresentable {
-    @Binding var text: String
-    let prompt: String
-    let focusRequestID: Int
-    let onBeginEditing: (() -> Void)?
-    let onEndEditing: (() -> Void)?
-    let onCancel: (() -> Void)?
-
-    func makeNSView(context: Context) -> NSSearchField {
-        let searchField = NSSearchField()
-        searchField.delegate = context.coordinator
-        context.coordinator.startMonitoringOutsideClicks(of: searchField)
-        searchField.placeholderString = prompt
-        searchField.controlSize = .small
-        searchField.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
-        searchField.sendsSearchStringImmediately = true
-        // Debouncing already happens downstream in the search task; AppKit's
-        // own throttle would only add a second, invisible delay.
-        searchField.sendsWholeSearchString = false
-        searchField.focusRingType = .default
-        return searchField
-    }
-
-    func updateNSView(_ searchField: NSSearchField, context: Context) {
-        if searchField.stringValue != text {
-            searchField.stringValue = text
-        }
-        searchField.placeholderString = prompt
-        context.coordinator.onBeginEditing = onBeginEditing
-        context.coordinator.onEndEditing = onEndEditing
-        context.coordinator.onCancel = onCancel
-        guard focusRequestID != context.coordinator.lastHandledFocusRequestID else { return }
-        context.coordinator.lastHandledFocusRequestID = focusRequestID
-        guard focusRequestID > 0 else { return }
-        // Deferred: the window may still be laying out the column that owns
-        // this field when the menu command fires.
-        DispatchQueue.main.async {
-            searchField.window?.makeFirstResponder(searchField)
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            text: $text,
-            onBeginEditing: onBeginEditing,
-            onEndEditing: onEndEditing,
-            onCancel: onCancel
-        )
-    }
-
-    static func dismantleNSView(_: NSSearchField, coordinator: Coordinator) {
-        coordinator.stopMonitoringOutsideClicks()
-    }
-
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
-        @Binding private var text: String
-        var lastHandledFocusRequestID = 0
-        var onBeginEditing: (() -> Void)?
-        var onEndEditing: (() -> Void)?
-        var onCancel: (() -> Void)?
-        private var outsideClickMonitor: Any?
-
-        init(
-            text: Binding<String>,
-            onBeginEditing: (() -> Void)?,
-            onEndEditing: (() -> Void)?,
-            onCancel: (() -> Void)?
-        ) {
-            _text = text
-            self.onBeginEditing = onBeginEditing
-            self.onEndEditing = onEndEditing
-            self.onCancel = onCancel
-        }
-
-        func controlTextDidBeginEditing(_: Notification) {
-            onBeginEditing?()
-        }
-
-        func controlTextDidEndEditing(_: Notification) {
-            onEndEditing?()
-        }
-
-        func control(
-            _ control: NSControl,
-            textView _: NSTextView,
-            doCommandBy commandSelector: Selector
-        ) -> Bool {
-            guard commandSelector == #selector(NSResponder.cancelOperation(_:)),
-                  let searchField = control as? NSSearchField,
-                  searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return false
-            }
-            searchField.window?.makeFirstResponder(nil)
-            onCancel?()
-            return true
-        }
-
-        /// Clicking a message row does not resign first responder from the
-        /// field — SwiftUI's list rows do not take it — so ending the edit on a
-        /// click elsewhere needs an explicit monitor rather than the delegate
-        /// callback alone.
-        ///
-        /// The hit test runs in screen coordinates so clicks in toolbar windows
-        /// and split columns compare reliably against the field's bounds.
-        func startMonitoringOutsideClicks(of searchField: NSSearchField) {
-            stopMonitoringOutsideClicks()
-            outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.leftMouseDown, .rightMouseDown]
-            ) { [weak self, weak searchField] event in
-                guard let self, let searchField, let window = searchField.window else { return event }
-                let screenPoint = event.window?.convertPoint(toScreen: event.locationInWindow)
-                    ?? NSEvent.mouseLocation
-                let fieldFrame = window.convertToScreen(searchField.convert(searchField.bounds, to: nil))
-                guard !fieldFrame.contains(screenPoint) else { return event }
-                if let editor = searchField.currentEditor(), window.firstResponder === editor {
-                    window.makeFirstResponder(nil)
-                }
-                // Notify the host so an empty bar still collapses even if the
-                // field was not currently first responder when clicked away.
-                onEndEditing?()
-                return event
-            }
-        }
-
-        func stopMonitoringOutsideClicks() {
-            guard let outsideClickMonitor else { return }
-            NSEvent.removeMonitor(outsideClickMonitor)
-            self.outsideClickMonitor = nil
-        }
-
-        deinit {
-            guard let outsideClickMonitor else { return }
-            NSEvent.removeMonitor(outsideClickMonitor)
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            guard let searchField = notification.object as? NSSearchField else { return }
-            text = searchField.stringValue
-        }
     }
 }
 #endif

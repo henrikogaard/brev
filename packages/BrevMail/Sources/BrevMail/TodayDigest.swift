@@ -44,6 +44,7 @@ struct TodayDigest: Equatable, Sendable {
     var youreWaitingOn: [Row] = []
     var youreWaitingOnCount = 0
     var unreadUpdatesCount = 0
+    var incomplete = false
 
     static let empty = TodayDigest()
 
@@ -55,7 +56,7 @@ struct TodayDigest: Equatable, Sendable {
 
 /// Builds a `TodayDigest` from cached Inbox and Sent headers.
 enum TodayDigestBuilder {
-    /// Rows per list; the counts above each list stay exact.
+    /// Rows shown in each overview section before opening the full list.
     static let rowLimit = 5
     /// Only mail from the last two weeks is "today" business.
     static let window: TimeInterval = 14 * 24 * 3600
@@ -177,9 +178,9 @@ enum TodayDigestBuilder {
         let newestFirst: (TodayDigest.Row, TodayDigest.Row)
             -> Bool = { ($0.dueAt ?? $0.header.date) > ($1.dueAt ?? $1.header.date) }
         digest.waitingOnYouCount = waiting.count
-        digest.waitingOnYou = Array(waiting.sorted(by: newestFirst).prefix(rowLimit))
+        digest.waitingOnYou = waiting.sorted(by: newestFirst)
         digest.youreWaitingOnCount = waitingOn.count
-        digest.youreWaitingOn = Array(waitingOn.sorted(by: newestFirst).prefix(rowLimit))
+        digest.youreWaitingOn = waitingOn.sorted(by: newestFirst)
         return digest
     }
 
@@ -191,6 +192,48 @@ enum TodayDigestBuilder {
     private struct ThreadKey: Hashable {
         let sourceID: MailSourceID
         let threadID: String
+    }
+}
+
+/// Read Inbox and Sent as one unit for each source. A partial account would mislabel answered mail.
+enum TodayDigestLoader {
+    struct Mail: Sendable {
+        var inbox: [MessageHeader] = []
+        var sent: [MessageHeader] = []
+    }
+
+    static func load(
+        sources: [MailSourceID], addresses: Set<String>, now: Date, reminders: [FollowUpReminder],
+        read: @escaping @Sendable (MailSourceID) async -> Mail?,
+        publish: @MainActor @Sendable (TodayDigest) -> Void
+    ) async -> TodayDigest? {
+        await withTaskGroup(of: (MailSourceID, Mail?).self) { group in
+            for source in sources {
+                group.addTask { await (source, read(source)) }
+            }
+            var loaded: [MailSourceID: Mail] = [:]
+            var result = TodayDigest()
+            let overrides = InboxCategoryOverrideStore()
+            for await (source, mail) in group {
+                guard !Task.isCancelled else { return nil }
+                guard let mail else { continue }
+                loaded[source] = mail
+                let ordered = sources.compactMap { id in loaded[id].map { (id, $0) } }
+                result = TodayDigestBuilder.build(
+                    inbox: ordered.map { ($0.0, $0.1.inbox) }, sent: ordered.map { ($0.0, $0.1.sent) },
+                    myAddresses: addresses, now: now, noReplyReminders: reminders,
+                    classify: { header, id in
+                        InboxClassificationPolicy.classification(for: header, sourceID: id, overrideStore: overrides).category
+                    }
+                )
+                if loaded.count < sources.count, !Task.isCancelled {
+                    result.incomplete = true
+                    await publish(result)
+                }
+            }
+            result.incomplete = loaded.count < sources.count
+            return Task.isCancelled ? nil : result
+        }
     }
 }
 

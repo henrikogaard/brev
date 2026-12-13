@@ -88,6 +88,10 @@ struct BoundedCachedHeaderTests {
 
         let service = try #require(backend.extensionService(BoundedCachedHeaderProviding.self))
 
+        let uid = try #require(backend.extensionService(CachedInboxUIDProviding.self))
+        #expect(try await uid.highestCachedUID(in: folder) == 40)
+        #expect(try await Set(uid.cachedHeaders(in: folder, afterUID: 38).map(\.id)) == ["INBOX:39", "INBOX:40"])
+
         let topTen = try await service.cachedMessageHeaders(in: folder, sourceID: sourceID, limit: 10)
         #expect(topTen.count == 10)
         #expect(topTen.first?.id == "INBOX:40")

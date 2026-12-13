@@ -19,6 +19,7 @@ import Testing
 struct SettingsSearchKeyTests {
     @Test("Return, Enter and the arrows are search keys")
     func plainKeys() {
+        #expect(SettingsSearchKey(keyCode: 3, modifierFlags: .command) == .focus)
         #expect(SettingsSearchKey(keyCode: 36, modifierFlags: []) == .submit)
         #expect(SettingsSearchKey(keyCode: 76, modifierFlags: []) == .submit)
         #expect(SettingsSearchKey(keyCode: 125, modifierFlags: [.numericPad, .function]) == .down)

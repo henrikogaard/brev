@@ -254,6 +254,36 @@ import Testing
 @Suite("AI Writer macOS snapshots")
 @MainActor
 struct AIWriterSectionMacSnapshotTests {
+    @Test("The Rules source is subordinate to the category tabs", arguments: ["light", "dark"])
+    func ruleSources(_ mode: String) throws {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let suite = "RuleSources-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = BrevAccount(id: "account", displayName: "Personal", emailAddress: "personal@example.org")
+        let backend = MockBackend(account: account, automaticDeliveryEnabled: false)
+        let view = SettingsView(
+            accountStore: InMemoryAccountStore(accounts: [account], current: account),
+            activeTheme: .constant(theme), sectionAvailability: .allVisible, initialSection: .rules,
+            initialAccounts: [account], initialCurrentAccountID: account.id,
+            settingsStore: SettingsPersistenceStore(defaults: defaults), backendProvider: { _ in backend }
+        )
+        capture(view, theme: theme, name: "rules-" + mode, size: CGSize(width: 960, height: 680))
+    }
+
+    @Test("Settings tabs use a full control height and fit both account destinations")
+    func accountTabs() {
+        let picker = SettingsChipPicker(
+            label: SettingsCategory.accountsConnections.title,
+            options: [SettingsSection.accounts, .calendarContacts],
+            title: \.title,
+            selection: .constant(.accounts)
+        )
+        let size = NSHostingView(rootView: picker).fittingSize
+        #expect(size.height >= 30)
+        #expect(size.width <= 500)
+    }
+
     @Test("reorganised settings preserve compact task navigation", arguments: ["light", "dark"])
     func navigationPolish(_ mode: String) throws {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
@@ -310,7 +340,8 @@ struct AIWriterSectionMacSnapshotTests {
         let theme = BrevTheme.brevMonoLight
         let view = SettingsView(accountStore: InMemoryAccountStore(), activeTheme: .constant(theme),
                                 initialSection: .appearance, settingsStore: SettingsPersistenceStore(defaults: defaults))
-        capture(view, theme: theme, name: large ? "desktop-large-spacious" : "desktop-small-compact",
+        // Keep the text width independent of the host Mac’s scrollbar preference.
+        capture(view.scrollIndicators(.hidden), theme: theme, name: large ? "desktop-large-spacious" : "desktop-small-compact",
                 size: CGSize(width: 960, height: 640))
     }
 
@@ -367,6 +398,45 @@ struct AIWriterSectionMacSnapshotTests {
             theme: theme,
             name: "accounts-" + mode,
             size: CGSize(width: 700, height: 540)
+        )
+
+        let personal = BrevAccount(id: "personal", displayName: "Personal", emailAddress: "alex@example.org")
+        let work = BrevAccount(id: "work", displayName: "Work", emailAddress: "alex@work.example.org")
+        let accounts = [personal, work]
+        let view = SettingsView(
+            accountStore: InMemoryAccountStore(accounts: accounts, current: personal),
+            activeTheme: .constant(theme),
+            sectionAvailability: .allVisible,
+            initialAccounts: accounts,
+            initialCurrentAccountID: personal.id,
+            settingsStore: SettingsPersistenceStore(defaults: defaults)
+        )
+        capture(view, theme: theme, name: "account-mailboxes-" + mode, size: CGSize(width: 960, height: 640))
+
+        // The settings window loads mailboxes asynchronously. Capture both
+        // trailing controls together after discovery, including their insets.
+        let mailboxes = [
+            Mailbox(id: "inbox", email: personal.emailAddress, displayName: "Personal"),
+            Mailbox(id: "team", email: "team@example.org", displayName: "Team")
+        ]
+        let sources = mailboxes.map { MailSourceID(accountID: personal.id, mailboxID: $0.id) }
+        let row = AccountRow(
+            account: personal, isCurrent: true, mailboxes: mailboxes, availableSourceIDs: sources,
+            mailboxPreferences: .init(defaultSourceID: sources.first), isLoadingMailboxes: false,
+            mailboxLoadError: nil, replayConflictCount: 0,
+            setDefaultPresentation: AccountsSectionPresentation.setDefaultAction(
+                accountID: personal.id, currentAccountID: personal.id, isAddingAccount: false, signingOutAccountIDs: []
+            ),
+            signOutPresentation: AccountsSectionPresentation.signOutAction(
+                accountID: personal.id, isAddingAccount: false, signingOutAccountIDs: []
+            ),
+            removePresentation: AccountsSectionPresentation.removeAction(isAddingAccount: false, signingOutAccountIDs: []),
+            onSetDefault: {}, onSignOut: {}, onRemove: {}, onReviewConflicts: {},
+            onToggleMailbox: { _, _ in }, onSetDefaultMailbox: { _ in }
+        )
+        capture(
+            row.padding().background(theme.bgPrimary.color), theme: theme,
+            name: "mailbox-switches-" + mode, size: CGSize(width: 680, height: 216)
         )
     }
 

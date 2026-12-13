@@ -22,6 +22,32 @@ import Testing
 @Suite("Compose body editor appearance", .serialized)
 @MainActor
 struct ComposeBodyEditorAppearanceTests {
+    @Test("selection-only updates leave long protected quotes untouched")
+    func unchangedQuoteDoesNotEditStorage() throws {
+        let harness = Harness(
+            text: "Reply\nQuoted original:\n" + String(repeating: "> Previous message\n", count: 500),
+            format: .richTextHTML
+        )
+        let host = harness.host()
+        let editor = try #require(Self.editor(in: host))
+        let storage = try #require(editor.textStorage)
+        @MainActor final class Observation {
+            var edited = false
+        }
+        let edits = Observation()
+        let observation = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil
+        ) { _ in MainActor.assumeIsolated { edits.edited = true } }
+        defer { NotificationCenter.default.removeObserver(observation) }
+        try harness.rerender(host, editor: editor)
+        #expect(!edits.edited)
+        let oldRange = try #require(editor.quoteBarRange)
+        editor.insertText("abc", replacementRange: NSRange(location: 0, length: 0))
+        try harness.rerender(host, editor: editor)
+        #expect(editor.quoteBarRange?.location == oldRange.location + 3)
+        #expect(editor.quoteBarRange?.length == oldRange.length)
+    }
+
     @Test("programmatic rich text changes retain quote and attachment attributes")
     func textDeltaPreservesAttributes() throws {
         let fixture = Self.richFixture()

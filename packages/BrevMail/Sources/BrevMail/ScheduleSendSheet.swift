@@ -73,7 +73,7 @@ struct ScheduleSendSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    ForEach(ScheduleSendDateResolver.Option.allCases) { option in
+                    ForEach(ScheduleSendDateResolver.options(now: now(), calendar: calendar)) { option in
                         nativeOptionRow(option)
                     }
                 }
@@ -134,7 +134,7 @@ struct ScheduleSendSheet: View {
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(option.title)
+                    Text(option.title(now: now(), calendar: calendar))
                         .brevFont(.body)
                         .foregroundStyle(theme.textPrimary.color)
                     if let resolved = optionSubtitle(option) {
@@ -202,9 +202,9 @@ struct ScheduleSendSheet: View {
 
     private var optionsList: some View {
         VStack(spacing: 0) {
-            ForEach(ScheduleSendDateResolver.Option.allCases) { option in
+            ForEach(ScheduleSendDateResolver.options(now: now(), calendar: calendar)) { option in
                 optionRow(option)
-                if option != ScheduleSendDateResolver.Option.allCases.last {
+                if option != .custom {
                     BrevDivider()
                         .padding(.leading, BrevSpacing.xl)
                 }
@@ -222,7 +222,7 @@ struct ScheduleSendSheet: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: 22)
                     .accessibilityHidden(true)
-                Text(option.title)
+                Text(option.title(now: now(), calendar: calendar))
                     .brevFont(.body)
                     .foregroundStyle(theme.textPrimary.color)
                 Spacer(minLength: BrevSpacing.sm)
@@ -244,7 +244,7 @@ struct ScheduleSendSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(option.title)
+        .accessibilityLabel(option.title(now: now(), calendar: calendar))
         .accessibilityAddTraits(selectedOption == option ? .isSelected : [])
     }
 
@@ -351,7 +351,7 @@ struct ScheduleSendSheet: View {
             return ResolvedInitialOption(option: .tomorrowNine, customDate: initialCustom)
         }
 
-        for option in ScheduleSendDateResolver.Option.allCases where option != .custom {
+        for option in ScheduleSendDateResolver.options(now: now, calendar: calendar) where option != .custom {
             guard let resolved = ScheduleSendDateResolver.date(for: option, now: now, calendar: calendar) else {
                 continue
             }

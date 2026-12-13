@@ -32,6 +32,7 @@ public struct MailCommands: Commands {
     @FocusedValue(\.mailListSelectAll) private var listSelectAll
     @FocusedValue(\.mailTriageAction) private var triageAction
     @AppStorage("folders.showIcons") private var showSidebarIcons = true
+    @AppStorage(FolderAliasPreferencesStorage.storageKey) private var folderAliasData = Data()
 
     /// Creates the cross-platform command set.
     public init() {}
@@ -171,9 +172,16 @@ public struct MailCommands: Commands {
                 currentFolderID: navigation?.selectedHeader?.folderID
             )
             if !moveFolderCandidates.isEmpty {
+                let aliases = FolderAliasPreferencesStorage.decode(folderAliasData) ?? .defaults
                 Menu(String(localized: "Move", bundle: .module)) {
                     ForEach(moveFolderCandidates) { destination in
-                        Button(destination.name) {
+                        let title = FolderSidebarPresentation.displayName(
+                            for: destination,
+                            sourceID: navigation?.selectedSourceID,
+                            aliasPreferences: aliases,
+                            capabilities: mailBackendCapabilities
+                        )
+                        Button(title) {
                             guard isMessageActionAvailable,
                                   let header = navigation?.selectedHeader else { return }
                             Task {
@@ -307,6 +315,21 @@ public struct MailCommands: Commands {
         #if os(macOS)
         SidebarCommands()
         CommandGroup(after: .sidebar) {
+            Button(navigation?.isReadingFocused == true
+                ? String(localized: "Exit Focus Reading", bundle: .module)
+                : String(localized: "Focus Reading", bundle: .module)) {
+                    navigation?.isReadingFocused.toggle()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .control])
+                .disabled(navigation?.hasSelectedMessage != true)
+
+            Button(String(localized: "Find in Message", bundle: .module)) {
+                navigation?.isFindingInMessage = true
+            }
+            .keyboardShortcut("f", modifiers: [.command, .option, .shift])
+            .disabled(navigation?.hasSelectedMessage != true)
+            Divider()
+
             Toggle(String(localized: "Show Sidebar Icons", bundle: .module), isOn: $showSidebarIcons)
 
             Divider()

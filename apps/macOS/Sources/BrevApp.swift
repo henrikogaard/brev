@@ -129,6 +129,8 @@ struct BrevApp: App {
                             addAccountPrefillEmail = account.emailAddress
                             isShowingAddAccountSheet = true
                         },
+                        onOpenCalendar: { openWindow(id: BrevWindowID.calendar) },
+                        onOpenContacts: { openWindow(id: BrevWindowID.contacts) },
                         onSettingsMailboxContextChange: { settingsMailboxContext = $0 },
                         onAddAccount: {
                             addAccountPrefillEmail = ""
@@ -226,6 +228,7 @@ struct BrevApp: App {
                     isShowingAddAccountSheet = false
                     addAccountPrefillEmail = ""
                 }
+                .brevRootAppearance(session: session)
             }
             .sheet(
                 isPresented: $isShowingPrivacyOnboardingSheet,
