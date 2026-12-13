@@ -280,4 +280,37 @@ struct CalendarConflictAnalyzerTests {
         #expect(cleanReport.incompleteSeries.isEmpty)
         #expect(!cleanReport.slots.isEmpty)
     }
+
+    @Test("analyzeFreeSlots clamps extreme bufferMinutes without overflowing arithmetic")
+    func analyzeFreeSlotsClampsExtremeBufferWithoutOverflow() {
+        let interval = DateInterval(start: date(hours: 9), end: date(hours: 17))
+        let hours = CalendarWorkingHours(
+            startHour: 9,
+            startMinute: 0,
+            endHour: 17,
+            endMinute: 0,
+            weekdays: [2, 3, 4, 5, 6],
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        )
+
+        let hugeBufferReport = CalendarConflictAnalyzer.analyzeFreeSlots(
+            events: [],
+            in: interval,
+            duration: 1800,
+            workingHours: hours,
+            bufferMinutes: Int.max
+        )
+        #expect(hugeBufferReport.isComplete)
+        #expect(!hugeBufferReport.slots.isEmpty)
+
+        let negativeBufferReport = CalendarConflictAnalyzer.analyzeFreeSlots(
+            events: [],
+            in: interval,
+            duration: 1800,
+            workingHours: hours,
+            bufferMinutes: Int.min
+        )
+        #expect(negativeBufferReport.isComplete)
+        #expect(!negativeBufferReport.slots.isEmpty)
+    }
 }

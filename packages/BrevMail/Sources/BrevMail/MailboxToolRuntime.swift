@@ -1530,6 +1530,9 @@ public final class MailboxToolRuntime {
         guard durationMinutes > 0, durationMinutes <= 480 else {
             throw MailboxToolError.invalidArgument("Duration must be between 1 and 480 minutes.")
         }
+        guard bufferMinutes >= 0, bufferMinutes <= 120 else {
+            throw MailboxToolError.invalidArgument("Buffer must be between 0 and 120 minutes.")
+        }
         let interval = try validatedCalendarInterval(start: start, end: end)
         let snapshot = await calendarProvider()
         let resolvedWorkingHours = workingHours ?? .standard(timeZone: timeZone())

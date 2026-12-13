@@ -327,7 +327,8 @@ public enum CalendarConflictAnalyzer {
         guard duration > 0, maxSuggestions > 0, interval.duration >= duration else {
             return CalendarFreeSlotReport(interval: interval, slots: [], incompleteSeries: [])
         }
-        let clampedBuffer = TimeInterval(max(0, bufferMinutes) * 60)
+        // Clamp and widen to TimeInterval before multiplying so extreme inputs cannot overflow.
+        let clampedBuffer = TimeInterval(min(max(0, bufferMinutes), 1440)) * 60
 
         let queryInterval = DateInterval(
             start: interval.start.addingTimeInterval(-clampedBuffer),

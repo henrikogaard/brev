@@ -1253,9 +1253,19 @@ public final class LocalMCPBroker {
             )
             return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
         }
-        let durationMinutes = arguments["duration_minutes"] as? Int ?? 30
-        let bufferMinutes = arguments["buffer_minutes"] as? Int ?? 0
-        let maxSuggestions = arguments["max_suggestions"] as? Int ?? 5
+        guard let durationMinutes = Self.parseOptionalIntArgument(arguments["duration_minutes"], default: 30),
+              let bufferMinutes = Self.parseOptionalIntArgument(arguments["buffer_minutes"], default: 0),
+              let maxSuggestions = Self.parseOptionalIntArgument(arguments["max_suggestions"], default: 5)
+        else {
+            recordAudit(
+                client: client,
+                toolName: "find_free_slots",
+                accountID: "calendar",
+                parameterSummary: "invalid_argument",
+                outcome: .denied
+            )
+            return errorResponse(id: id, code: -32602, message: "Slot duration, buffer, and suggestion limits must be integers.")
+        }
         do {
             let report = try await toolRuntime.analyzeFreeSlots(
                 start: start,
@@ -1522,6 +1532,14 @@ public final class LocalMCPBroker {
 
     private static func parseISO8601Date(_ raw: String?) -> Date? {
         MailboxToolRuntime.parseStrictISO8601Timestamp(raw)
+    }
+
+    private static func parseOptionalIntArgument(_ raw: Any?, default defaultValue: Int) -> Int? {
+        guard let raw, !(raw is NSNull) else { return defaultValue }
+        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return nil
+        }
+        return raw as? Int
     }
 
     private func handleReadMessage(

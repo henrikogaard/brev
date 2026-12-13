@@ -2573,6 +2573,90 @@ struct MailboxToolRuntimeTests {
             #expect(rows.first?["end_date"] as? String == "2026-12-15")
         }
     }
+
+    @Test("find_free_slots validates buffer_minutes bounds at runtime and MCP boundary without overflowing")
+    @MainActor
+    func findFreeSlotsRejectsOutOfBoundsBufferMinutes() async throws {
+        let store = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { .empty },
+            memoryStore: store,
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let start = Date(timeIntervalSince1970: 1_797_152_400) // 2026-12-13T09:00:00Z
+        let end = start.addingTimeInterval(8 * 3600)
+
+        for badBuffer in [-1, 121, Int.max, Int.min] {
+            await #expect(throws: MailboxToolError.self) {
+                _ = try await runtime.analyzeFreeSlots(
+                    start: start,
+                    end: end,
+                    durationMinutes: 30,
+                    bufferMinutes: badBuffer,
+                    scope: .builtInAssistant()
+                )
+            }
+        }
+
+        let validReport = try await runtime.analyzeFreeSlots(
+            start: start,
+            end: end,
+            durationMinutes: 30,
+            bufferMinutes: 120,
+            scope: .builtInAssistant()
+        )
+        #expect(validReport.isComplete)
+
+        let auditStore = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: auditStore,
+            calendarProvider: { .empty },
+            memoryStore: store,
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let client = MCPClientContext(processName: "buffer-bounds-client", pid: 99)
+
+        let badBufferPayloads: [Any] = [Int.max, -1, 121, 1.5, 1.0e30, true, "15"]
+        for (idx, rawBuffer) in badBufferPayloads.enumerated() {
+            let countBefore = auditStore.entries().count
+            let req: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": "free-slot-buffer-\(idx)",
+                "method": "tools/call",
+                "params": [
+                    "name": "find_free_slots",
+                    "arguments": [
+                        "start": "2026-12-13T09:00:00Z",
+                        "end": "2026-12-13T17:00:00Z",
+                        "duration_minutes": 30,
+                        "buffer_minutes": rawBuffer,
+                    ],
+                ],
+            ]
+            let data = try #require(
+                try await broker.handleJSONRPCData(
+                    JSONSerialization.data(withJSONObject: req),
+                    client: client
+                )
+            )
+            let obj = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let errorDict = obj["error"] as? [String: Any]
+            let code = errorDict?["code"] as? Int
+            #expect(code == -32602)
+            #expect(auditStore.entries().count == countBefore + 1)
+            let entry = try #require(auditStore.entries().first)
+            #expect(entry.toolName == "find_free_slots")
+            #expect(entry.outcome == .denied)
+        }
+    }
 }
 
 private actor NoopPIMCredentialStore: CalDAVCredentialStore {
