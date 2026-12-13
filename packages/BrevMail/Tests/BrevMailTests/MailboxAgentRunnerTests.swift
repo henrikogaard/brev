@@ -2405,6 +2405,135 @@ struct MailboxAgentRunnerTests {
         #expect(await streamingAI.recordedRequests.isEmpty)
     }
 
+    @Test("deterministic non-tool cleanup preserves older-than age constraints and refuses unsupported filters")
+    @MainActor
+    func deterministicCleanupPreservesAgeConstraints() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let account = BrevAccount(id: "acct-cleanup-age", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "trash", name: "Trash", role: .trash)
+        let oldAlert = MessageHeader(
+            id: "m-old",
+            threadID: "t-old",
+            folderID: "inbox",
+            from: Correspondent(name: "Service", email: "alerts@example.com"),
+            to: [Correspondent(email: "henrik@ogard.no")],
+            subject: "Old alert",
+            snippet: "45 days old",
+            date: now.addingTimeInterval(-45 * 86400),
+            isRead: true
+        )
+        let recentAlert = MessageHeader(
+            id: "m-recent",
+            threadID: "t-recent",
+            folderID: "inbox",
+            from: Correspondent(name: "Service", email: "alerts@example.com"),
+            to: [Correspondent(email: "henrik@ogard.no")],
+            subject: "Recent alert",
+            snippet: "2 days old",
+            date: now.addingTimeInterval(-2 * 86400),
+            isRead: false
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, trash],
+            messagesByFolder: ["inbox": [oldAlert, recentAlert], "trash": []]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore, now: { now })
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore, now: { now })
+        let nonToolAI = BudgetedStreamingOnlyAIBackend(
+            budget: AIBackendContextBudget(maxSourceMessages: 8, maxTotalContextBytes: 8192),
+            chunks: ["I need more detail before staging a filtered cleanup."]
+        )
+        let context = MailboxAgentActiveContext(accountID: account.id, selectedFolderID: "inbox")
+
+        let agedOutcome = try await runner.runTurn(
+            userText: "trash messages older than 30 days from alerts@example.com",
+            history: [],
+            activeContext: context,
+            aiBackend: nonToolAI
+        )
+        let plan = try #require(agedOutcome.pendingCleanupPlan)
+        #expect(plan.mode == .moveToTrash)
+        #expect(plan.messageIDs == ["m-old"])
+
+        // Unsupported qualifiers (e.g. unread-only, before date, or invalid 0-day age) must not be silently dropped.
+        #expect(MailboxAgentCleanupIntentParser.parse(
+            userText: "trash unread messages from alerts@example.com",
+            activeContext: context
+        ) == nil)
+        #expect(MailboxAgentCleanupIntentParser.parse(
+            userText: "trash messages from alerts@example.com before 2026-01-01",
+            activeContext: context
+        ) == nil)
+        #expect(MailboxAgentCleanupIntentParser.parse(
+            userText: "trash messages older than 0 days from alerts@example.com",
+            activeContext: context
+        ) == nil)
+        // Norwegian age constraints and causal "since it is spam" continue to parse cleanly.
+        let norwegianParsed = try #require(MailboxAgentCleanupIntentParser.parse(
+            userText: "slett meldinger eldre enn 2 uker fra alerts@example.com",
+            activeContext: context
+        ))
+        #expect(norwegianParsed.olderThanDays == 14)
+        let spamParsed = try #require(MailboxAgentCleanupIntentParser.parse(
+            userText: "remove all mails from this sender since it is spam",
+            activeContext: MailboxAgentActiveContext(
+                accountID: account.id,
+                selectedSenderEmail: "spam@example.com"
+            )
+        ))
+        #expect(spamParsed.mode == .moveToSpam)
+        #expect(spamParsed.olderThanDays == nil)
+    }
+
+    @Test("agent citations store bare senderEmail and display senderName so automated classification works")
+    @MainActor
+    func agentCitationsStoreBareSenderEmailAndDisplayName() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let account = BrevAccount(id: "acct-cite-sender", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let alert = MessageHeader(
+            id: "m-alert-cite",
+            threadID: "t-alert-cite",
+            folderID: "inbox",
+            from: Correspondent(name: "Service", email: "alerts@example.com"),
+            to: [Correspondent(email: "henrik@ogard.no")],
+            subject: "Weekly status notice",
+            snippet: "Automated build summary.",
+            date: now.addingTimeInterval(-300),
+            isRead: false
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox],
+            messagesByFolder: ["inbox": [alert]]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore, now: { now })
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore, now: { now })
+        let streamingAI = BudgetedStreamingOnlyAIBackend(
+            budget: AIBackendContextBudget(maxSourceMessages: 8, maxTotalContextBytes: 8192),
+            chunks: ["Found the automated status notice."]
+        )
+        let outcome = try await runner.runTurn(
+            userText: "Summarize the weekly status notice",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id, selectedFolderID: "inbox"),
+            aiBackend: streamingAI
+        )
+
+        let citation = try #require(outcome.citations.first(where: { $0.id == "m-alert-cite" }))
+        #expect(citation.senderEmail == "alerts@example.com")
+        #expect(citation.senderName == "Service")
+        let presentation = AssistantAnswerCardsBuilder.build(citations: outcome.citations)
+        #expect(!presentation.sections.contains(where: { $0.kind == .needsYou }))
+        let updatesSection = try #require(presentation.sections.first(where: { $0.kind == .updatesAndNewsletters }))
+        #expect(updatesSection.cards.map(\.citation.id) == ["m-alert-cite"])
+        #expect(updatesSection.cards.first?.senderName == "Service")
+    }
+
     @MainActor
     private func waitUntilChatNotSending(_ controller: MailboxChatController) async throws {
         let deadline = Date().addingTimeInterval(3)

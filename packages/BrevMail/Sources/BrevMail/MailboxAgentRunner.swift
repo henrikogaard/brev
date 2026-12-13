@@ -169,6 +169,25 @@ enum MailboxAgentCleanupIntentParser {
         let mode: MailboxToolCleanupMode
         let senderEmail: String
         let alsoBlockSender: Bool
+        let olderThanDays: Int?
+
+        init(
+            mode: MailboxToolCleanupMode,
+            senderEmail: String,
+            alsoBlockSender: Bool,
+            olderThanDays: Int? = nil
+        ) {
+            self.mode = mode
+            self.senderEmail = senderEmail
+            self.alsoBlockSender = alsoBlockSender
+            self.olderThanDays = olderThanDays
+        }
+    }
+
+    private enum AgeParseResult {
+        case none
+        case days(Int, Range<String.Index>)
+        case unsupported
     }
 
     static func parse(
@@ -193,20 +212,136 @@ enum MailboxAgentCleanupIntentParser {
             ?? (mentionsSelectedSender ? activeContext.selectedSenderEmail : nil)
         guard let senderEmail = extractedEmail, !senderEmail.isEmpty else { return nil }
 
+        let olderThanDays: Int?
+        let matchedAgeRange: Range<String.Index>?
+        switch parseOlderThanDays(in: lower) {
+        case .none:
+            olderThanDays = nil
+            matchedAgeRange = nil
+        case .days(let days, let range):
+            olderThanDays = days
+            matchedAgeRange = range
+        case .unsupported:
+            return nil
+        }
+
+        // Never drop filters that planCleanup cannot represent (such as unread-only,
+        // before/after dates, subject predicates, exclusions, or folder clauses).
+        if containsUnsupportedConstraint(in: lower, excluding: matchedAgeRange) {
+            return nil
+        }
+
         if mentionsSpam {
-            return ParsedIntent(mode: .moveToSpam, senderEmail: senderEmail, alsoBlockSender: true)
+            return ParsedIntent(
+                mode: .moveToSpam,
+                senderEmail: senderEmail,
+                alsoBlockSender: true,
+                olderThanDays: olderThanDays
+            )
         }
         if lower.contains("permanently") || lower.contains("forever") || lower.contains("permanent") {
-            return ParsedIntent(mode: .deletePermanently, senderEmail: senderEmail, alsoBlockSender: false)
+            return ParsedIntent(
+                mode: .deletePermanently,
+                senderEmail: senderEmail,
+                alsoBlockSender: false,
+                olderThanDays: olderThanDays
+            )
         }
         if lower.contains("archive") || lower.contains("arkiver") {
-            return ParsedIntent(mode: .archive, senderEmail: senderEmail, alsoBlockSender: false)
+            return ParsedIntent(
+                mode: .archive,
+                senderEmail: senderEmail,
+                alsoBlockSender: false,
+                olderThanDays: olderThanDays
+            )
         }
         if lower.contains("trash") || lower.contains("remove") || lower.contains("delete")
             || lower.contains("slett") || lower.contains("fjern") {
-            return ParsedIntent(mode: .moveToTrash, senderEmail: senderEmail, alsoBlockSender: false)
+            return ParsedIntent(
+                mode: .moveToTrash,
+                senderEmail: senderEmail,
+                alsoBlockSender: false,
+                olderThanDays: olderThanDays
+            )
         }
         return nil
+    }
+
+    private static func parseOlderThanDays(in lower: String) -> AgeParseResult {
+        let patterns = [
+            #"\b(?:older\s+than|eldre\s+enn)\s+(\d+|a|an|one|en|ett|et)\s+(days?|weeks?|months?|years?|dager?|uker?|måneder?|måned|år)\b"#,
+            #"\b(?:more\s+than|over|at\s+least|mer\s+enn)\s+(\d+|a|an|one|en|ett|et)\s+(days?|weeks?|months?|years?|dager?|uker?|måneder?|måned|år)\s+(?:old|ago|gamle|gammel)\b"#,
+            #"\b(\d+|a|an|one|en|ett|et)\+?\s+(days?|weeks?|months?|years?|dager?|uker?|måneder?|måned|år)\s+(?:old|ago|or\s+older|and\s+older|gamle|gammel|eller\s+eldre)\b"#,
+        ]
+        let nsRange = NSRange(lower.startIndex ..< lower.endIndex, in: lower)
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: lower, range: nsRange),
+                  match.numberOfRanges >= 3,
+                  let fullRange = Range(match.range(at: 0), in: lower),
+                  let countRange = Range(match.range(at: 1), in: lower),
+                  let unitRange = Range(match.range(at: 2), in: lower)
+            else {
+                continue
+            }
+            let countToken = String(lower[countRange])
+            let unitToken = String(lower[unitRange])
+            let count: Int
+            switch countToken {
+            case "a", "an", "one", "en", "ett", "et":
+                count = 1
+            default:
+                guard let parsed = Int(countToken) else { return .unsupported }
+                count = parsed
+            }
+            guard count >= 1 else { return .unsupported }
+            let multiplier: Int
+            if unitToken.hasPrefix("day") || unitToken.hasPrefix("dag") {
+                multiplier = 1
+            } else if unitToken.hasPrefix("week") || unitToken.hasPrefix("uke") {
+                multiplier = 7
+            } else if unitToken.hasPrefix("month") || unitToken.hasPrefix("måned") {
+                multiplier = 30
+            } else if unitToken.hasPrefix("year") || unitToken == "år" {
+                multiplier = 365
+            } else {
+                return .unsupported
+            }
+            let (totalDays, overflow) = count.multipliedReportingOverflow(by: multiplier)
+            guard !overflow, totalDays >= 1, totalDays <= 36500 else {
+                return .unsupported
+            }
+            return .days(totalDays, fullRange)
+        }
+        return .none
+    }
+
+    private static func containsUnsupportedConstraint(
+        in lower: String,
+        excluding matchedAgeRange: Range<String.Index>?
+    ) -> Bool {
+        var residual = lower
+        if let matchedAgeRange {
+            residual.replaceSubrange(matchedAgeRange, with: " ")
+        }
+        let unsupportedPatterns = [
+            // Unparsed or additional age/date constraints
+            #"\b(?:older\s+than|eldre\s+enn|newer\s+than|nyere\s+enn|within\s+(?:the\s+)?(?:last|past))\b"#,
+            #"\b(?:before|after|until|between|før|etter)\s+(?:yesterday|today|last|this|\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"#,
+            #"\b(?:since|siden)\s+(?:yesterday|today|last|this|\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"#,
+            #"\b(?:from\s+(?:yesterday|today|last\s+(?:week|month|year)|this\s+(?:week|month|year))|i\s+dag|i\s+går|forrige\s+(?:uke|måned|år))\b"#,
+            #"\b\d{4}-\d{2}-\d{2}\b"#,
+            // Status, attachment, content, exclusion, or folder constraints
+            #"\b(?:unread|flagged|starred|unflagged|ulest|uleste|flagget)\b"#,
+            #"\b(?:only\s+|already\s+|are\s+)?(?:read|lest|leste)\s+(?:mails?|emails?|messages?|e-?poster?|meldinger?)\b"#,
+            #"\b(?:already|only|are)\s+read\b"#,
+            #"\b(?:with|without|med|uten)\s+attachments?|vedlegg\b"#,
+            #"\b(?:subject|emne|containing|contains|except|excluding|but\s+not|unntatt|behold)\b"#,
+            #"\b(?:in|inside)\s+(?:the\s+)?(?:inbox|sent|archive|drafts|important|innboks|sendt|arkiv|utkast|viktig)\b"#,
+        ]
+        return unsupportedPatterns.contains { pattern in
+            residual.range(of: pattern, options: .regularExpression) != nil
+        }
     }
 
     private static func firstEmailAddress(in text: String) -> String? {
@@ -282,6 +417,7 @@ public final class MailboxAgentRunner {
                     accountID: accountID,
                     senderEmail: parsed.senderEmail,
                     folderID: activeContext.restrictedFolderID,
+                    olderThanDays: parsed.olderThanDays,
                     mode: parsed.mode,
                     alsoBlockSender: parsed.alsoBlockSender,
                     scope: scope
@@ -1102,19 +1238,56 @@ public final class MailboxAgentRunner {
     ) {
         guard map[summary.id] == nil else { return }
         order.append(summary.id)
+        let sender = Self.parseCitationSender(from: summary.from, fromEmail: summary.fromEmail)
         map[summary.id] = MailboxChatCitation(
             id: summary.id,
             folderID: summary.folderID,
             sourceID: sourceID,
             subject: summary.subject,
             date: summary.date,
-            senderName: nil,
-            senderEmail: summary.from,
+            senderName: sender.name,
+            senderEmail: sender.email,
             snippet: summary.snippet,
             isRead: summary.isRead,
             isFlagged: summary.isFlagged,
             isAnswered: false
         )
+    }
+
+    private static func parseCitationSender(
+        from formatted: String,
+        fromEmail: String
+    ) -> (name: String?, email: String) {
+        let trimmedFormatted = formatted.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEmail = fromEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var extractedName: String?
+        var extractedEmail: String?
+        if let open = trimmedFormatted.lastIndex(of: "<"),
+           let close = trimmedFormatted.lastIndex(of: ">"),
+           open < close {
+            let inside = trimmedFormatted[trimmedFormatted.index(after: open) ..< close]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inside.isEmpty {
+                extractedEmail = inside
+            }
+            var rawName = String(trimmedFormatted[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawName.count >= 2, rawName.hasPrefix("\""), rawName.hasSuffix("\"") {
+                rawName = String(rawName.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if !rawName.isEmpty {
+                extractedName = rawName
+            }
+        }
+
+        let email = !trimmedEmail.isEmpty ? trimmedEmail : (extractedEmail ?? trimmedFormatted)
+        let name: String? = if let extractedName,
+                               extractedName.caseInsensitiveCompare(email) != .orderedSame {
+            extractedName
+        } else {
+            nil
+        }
+        return (name: name, email: email)
     }
 
     private nonisolated static let untrustedContentStartMarker = "<<<UNTRUSTED_EMAIL_CONTENT>>>\n"
