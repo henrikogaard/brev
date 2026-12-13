@@ -16,6 +16,7 @@ import BrevBackend
 @testable import BrevMail
 import BrevSettings
 import Darwin
+import Dispatch
 import Foundation
 import Testing
 
@@ -61,7 +62,9 @@ struct AppSessionACPRoutingTests {
         private let lock = NSLock()
         private var capturedSessionMCPArgs: [[String]] = []
         private var nextSessionCounter = 0
-        private var readerTask: Task<Void, Never>?
+        private var readerActive = false
+        private var shutdownRequested = false
+        private var closed = false
 
         init(socketURL: URL) throws {
             let clientFD = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -93,24 +96,41 @@ struct AppSessionACPRoutingTests {
                 "method": "bridge/hello",
                 "params": ["bridgeVersion": "1.0.0", "bridgePID": 4242, "protocolVersion": 1],
             ])
-            readerTask = Task.detached { [weak self] in
-                self?.readLoop()
+            // Run the blocking POSIX read(2) loop on GCD so it never pins threads in Swift's cooperative pool.
+            readerActive = true
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                readLoop()
             }
         }
 
         func snapshotSessionMCPArgs() -> [[String]] {
-            lock.lock()
-            defer { lock.unlock() }
-            return capturedSessionMCPArgs
+            lock.withLock { capturedSessionMCPArgs }
         }
 
         func closePeer() {
-            readerTask?.cancel()
-            shutdown(fd, SHUT_RDWR)
-            close(fd)
+            lock.withLock {
+                guard !closed else { return }
+                if !shutdownRequested {
+                    shutdownRequested = true
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                }
+                if !readerActive {
+                    Darwin.close(fd)
+                    closed = true
+                }
+            }
         }
 
         private func readLoop() {
+            defer {
+                lock.withLock {
+                    readerActive = false
+                    if shutdownRequested, !closed {
+                        Darwin.close(fd)
+                        closed = true
+                    }
+                }
+            }
             var buffer = Data()
             var chunk = [UInt8](repeating: 0, count: 4096)
             while true {
@@ -457,6 +477,7 @@ struct AppSessionACPRoutingTests {
         }
         #expect(secondReply == "Reply from acp-sess-2")
         #expect(peer.snapshotSessionMCPArgs().count == 2)
+        await host.stop()
     }
 
     @Test(
@@ -575,6 +596,7 @@ struct AppSessionACPRoutingTests {
         let persistedAssignments = try AIProviderAccountAssignmentStore(defaults: defaults).load()
         #expect(persistedAssignments.providerID(forAccountID: accountA.id) == AIProviderID("local-server-ollama"))
         #expect(persistedAssignments.providerID(forAccountID: accountB.id) == AIProviderID("local-server-ollama"))
+        await host.stop()
     }
 
     @Test("AppSession replaces unused ACP backend when a new bridge connection replaces the previous connection")
@@ -656,6 +678,7 @@ struct AppSessionACPRoutingTests {
             }
         }
         #expect(reply == "Reply from acp-sess-1")
+        await host.stop()
     }
 }
 
