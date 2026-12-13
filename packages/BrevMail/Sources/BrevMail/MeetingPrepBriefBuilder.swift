@@ -105,7 +105,7 @@ public enum MeetingPrepBriefBuilder {
 
         let openTasks: [PIMTask] = tasks
             .filter { task in
-                guard task.status != .completed, task.status != .cancelled else { return false }
+                guard !task.isCompleted else { return false }
                 let taskText = "\(task.title ?? "") \(task.notes ?? "")".lowercased()
                 guard !taskText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
                 if !titleKeywords.isEmpty, titleKeywords.contains(where: { taskText.contains($0) }) {

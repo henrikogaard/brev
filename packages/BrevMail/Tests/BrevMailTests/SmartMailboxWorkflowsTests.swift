@@ -142,12 +142,21 @@ struct SmartMailboxWorkflowsTests {
             title: "Send Q4 roadmap numbers to Maya",
             status: .needsAction
         )
+        let completedWithoutStatusTask = PIMTask(
+            id: "task-completed-no-status",
+            sourceID: "tasks-work",
+            collectionID: "tasks",
+            providerItemKey: "task-completed-no-status",
+            title: "Share Q4 roadmap slides with Maya",
+            completedAt: start.addingTimeInterval(-3600),
+            status: .needsAction
+        )
 
         let brief = MeetingPrepBriefBuilder.build(
             for: occurrence,
             cachedHeaders: [goodMsg, trashMsg],
             excludedFolderIDs: ["trash", "spam"],
-            tasks: [task],
+            tasks: [task, completedWithoutStatusTask],
             userEmails: ["henrik@ogard.no"]
         )
         #expect(brief.relatedMessages.map(\.id) == ["m-good"])
