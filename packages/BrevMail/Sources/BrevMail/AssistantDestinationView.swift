@@ -14,6 +14,7 @@ import BrevAI
 import BrevAvatars
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -131,6 +132,7 @@ struct AssistantDestinationView: View {
     let onOpenCard: (AssistantConversationCard) -> Void
     let onReplyCard: (AssistantConversationCard) -> Void
     let onOpenSettings: (() -> Void)?
+    let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     let availableAIProviders: [AIProviderConfiguration]
     let onSelectAIProvider: ((AIProviderID) -> Void)?
     let proactiveBriefing: TodayProactiveBriefing?
@@ -159,6 +161,7 @@ struct AssistantDestinationView: View {
         onOpenCard: @escaping (AssistantConversationCard) -> Void,
         onReplyCard: @escaping (AssistantConversationCard) -> Void,
         onOpenSettings: (() -> Void)? = nil,
+        onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil,
         availableAIProviders: [AIProviderConfiguration] = [],
         onSelectAIProvider: ((AIProviderID) -> Void)? = nil,
         proactiveBriefing: TodayProactiveBriefing? = nil,
@@ -182,6 +185,7 @@ struct AssistantDestinationView: View {
         self.onOpenCard = onOpenCard
         self.onReplyCard = onReplyCard
         self.onOpenSettings = onOpenSettings
+        self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.availableAIProviders = availableAIProviders
         self.onSelectAIProvider = onSelectAIProvider
         self.proactiveBriefing = proactiveBriefing
@@ -201,6 +205,7 @@ struct AssistantDestinationView: View {
             memoryStore: memoryStore,
             activeContext: activeContext,
             undoQueue: undoQueue,
+            onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: preloadedTurns,
             search: search
         ))
@@ -310,6 +315,7 @@ struct AssistantDestinationView: View {
             memoryStore: memoryStore,
             activeContext: activeContext,
             undoQueue: undoQueue,
+            onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             search: search
         )
     }
@@ -465,7 +471,11 @@ struct AssistantDestinationView: View {
                  .cleanupReview(_, let label),
                  .memoryReview(_, let label),
                  .memorySaved(_, _, let label),
-                 .draftReview(_, let label):
+                 .draftReview(_, let label),
+                 .ruleReview(_, let label),
+                 .smartMailboxReview(_, let label),
+                 .commitmentReminders(_, let label),
+                 .receiptFilingReview(_, _, let label):
                 if previous != label { changes[index] = label }
                 previous = label
             }
@@ -547,6 +557,51 @@ struct AssistantDestinationView: View {
                 },
                 onCancel: {
                     controller.cancelDraftProposal(id: proposal.id)
+                }
+            )
+        case .ruleReview(let proposal, _):
+            MailboxAgentRuleReviewCard(
+                proposal: proposal,
+                providerLabel: nil,
+                onConfirm: {
+                    controller.confirmRuleProposal(proposal)
+                },
+                onCancel: {
+                    controller.cancelRuleProposal(id: proposal.id)
+                }
+            )
+        case .smartMailboxReview(let proposal, _):
+            MailboxAgentSmartMailboxReviewCard(
+                proposal: proposal,
+                providerLabel: nil,
+                onConfirm: {
+                    controller.confirmSmartMailboxProposal(proposal)
+                },
+                onCancel: {
+                    controller.cancelSmartMailboxProposal(id: proposal.id)
+                }
+            )
+        case .commitmentReminders(let items, _):
+            MailboxAgentCommitmentRemindersCard(
+                commitments: items,
+                providerLabel: nil,
+                onRemind: { item in
+                    controller.saveCommitmentReminder(item)
+                },
+                onDismiss: {
+                    controller.dismissCommitmentReminders()
+                }
+            )
+        case .receiptFilingReview(let proposal, let accountID, _):
+            MailboxAgentReceiptFilingReviewCard(
+                proposal: proposal,
+                providerLabel: nil,
+                isExecuting: controller.isSending,
+                onConfirm: {
+                    Task { await controller.confirmReceiptFiling(proposal, accountID: accountID) }
+                },
+                onCancel: {
+                    controller.cancelReceiptFiling(proposal)
                 }
             )
         }

@@ -131,6 +131,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
     public let pendingCleanupPlan: MailboxToolCleanupPlan?
     public let pendingMemoryProposal: MailboxAgentMemoryProposal?
     public let pendingDraftProposal: MailboxAgentDraftProposal?
+    public let pendingRuleProposal: MailboxRuleProposal?
+    public let pendingSmartMailboxProposal: MailboxSmartMailboxProposal?
+    public let pendingCommitmentReminders: [ExtractedCommitment]
+    public let pendingReceiptFiling: ReceiptFilingProposal?
+    public let pendingReceiptFilingAccountID: String?
     /// When the turn paused on a tool call awaiting user confirmation, carries the exact paused `AIToolCall`
     /// so the chat controller can append a matching `.toolResult` upon approval, dismissal, or error.
     public let pendingApprovalToolCall: AIToolCall?
@@ -146,6 +151,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
         pendingCleanupPlan: MailboxToolCleanupPlan?,
         pendingMemoryProposal: MailboxAgentMemoryProposal?,
         pendingDraftProposal: MailboxAgentDraftProposal?,
+        pendingRuleProposal: MailboxRuleProposal? = nil,
+        pendingSmartMailboxProposal: MailboxSmartMailboxProposal? = nil,
+        pendingCommitmentReminders: [ExtractedCommitment] = [],
+        pendingReceiptFiling: ReceiptFilingProposal? = nil,
+        pendingReceiptFilingAccountID: String? = nil,
         pendingApprovalToolCall: AIToolCall? = nil,
         updatedHistory: [AIAgentMessage],
         didReadUntrustedContent: Bool,
@@ -156,6 +166,11 @@ public struct MailboxAgentTurnOutcome: Equatable, Sendable {
         self.pendingCleanupPlan = pendingCleanupPlan
         self.pendingMemoryProposal = pendingMemoryProposal
         self.pendingDraftProposal = pendingDraftProposal
+        self.pendingRuleProposal = pendingRuleProposal
+        self.pendingSmartMailboxProposal = pendingSmartMailboxProposal
+        self.pendingCommitmentReminders = pendingCommitmentReminders
+        self.pendingReceiptFiling = pendingReceiptFiling
+        self.pendingReceiptFilingAccountID = pendingReceiptFilingAccountID
         self.pendingApprovalToolCall = pendingApprovalToolCall
         self.updatedHistory = updatedHistory
         self.didReadUntrustedContent = didReadUntrustedContent
@@ -481,6 +496,8 @@ public final class MailboxAgentRunner {
         var usedToolCallIDs = Self.collectToolCallIDs(in: compactedHistory)
         var verifiedCitationsByID: [String: MailboxChatCitation] = [:]
         var citationOrder: [String] = []
+        var extractedCommitments: [ExtractedCommitment] = []
+        var stagedReceiptFiling: (proposal: ReceiptFilingProposal, accountID: String)?
         var latestAssistantText = ""
 
         // For streaming-only backends without native tool calling (e.g., on-device Apple Intelligence),
@@ -558,6 +575,9 @@ public final class MailboxAgentRunner {
                     pendingCleanupPlan: nil,
                     pendingMemoryProposal: nil,
                     pendingDraftProposal: nil,
+                    pendingCommitmentReminders: Array(extractedCommitments.prefix(5)),
+                    pendingReceiptFiling: stagedReceiptFiling?.proposal,
+                    pendingReceiptFilingAccountID: stagedReceiptFiling?.accountID,
                     updatedHistory: Self.stripSystemAndCompact(workingMessages),
                     didReadUntrustedContent: readUntrustedContentInSession,
                     reachedToolRoundLimit: false
@@ -574,7 +594,9 @@ public final class MailboxAgentRunner {
                     scope: scope,
                     readUntrustedContentInSession: &readUntrustedContentInSession,
                     verifiedCitationsByID: &verifiedCitationsByID,
-                    citationOrder: &citationOrder
+                    citationOrder: &citationOrder,
+                    extractedCommitments: &extractedCommitments,
+                    stagedReceiptFiling: &stagedReceiptFiling
                 )
 
                 func appendDeferredSiblingResults() {
@@ -634,6 +656,36 @@ public final class MailboxAgentRunner {
                         didReadUntrustedContent: readUntrustedContentInSession,
                         reachedToolRoundLimit: false
                     )
+                case .pauseForRuleApproval(let proposal):
+                    appendDeferredSiblingResults()
+                    let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                    return MailboxAgentTurnOutcome(
+                        assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
+                        citations: groundedCitations,
+                        pendingCleanupPlan: nil,
+                        pendingMemoryProposal: nil,
+                        pendingDraftProposal: nil,
+                        pendingRuleProposal: proposal,
+                        pendingApprovalToolCall: call,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
+                        reachedToolRoundLimit: false
+                    )
+                case .pauseForSmartMailboxApproval(let proposal):
+                    appendDeferredSiblingResults()
+                    let groundedCitations = citationOrder.compactMap { verifiedCitationsByID[$0] }
+                    return MailboxAgentTurnOutcome(
+                        assistantText: latestAssistantText.trimmingCharacters(in: .whitespacesAndNewlines),
+                        citations: groundedCitations,
+                        pendingCleanupPlan: nil,
+                        pendingMemoryProposal: nil,
+                        pendingDraftProposal: nil,
+                        pendingSmartMailboxProposal: proposal,
+                        pendingApprovalToolCall: call,
+                        updatedHistory: Self.stripSystemAndCompact(workingMessages, allowPendingToolCallID: call.id),
+                        didReadUntrustedContent: readUntrustedContentInSession,
+                        reachedToolRoundLimit: false
+                    )
                 }
             }
 
@@ -671,6 +723,8 @@ public final class MailboxAgentRunner {
         case pauseForCleanup(MailboxToolCleanupPlan)
         case pauseForMemoryApproval(MailboxAgentMemoryProposal)
         case pauseForDraftApproval(MailboxAgentDraftProposal)
+        case pauseForRuleApproval(MailboxRuleProposal)
+        case pauseForSmartMailboxApproval(MailboxSmartMailboxProposal)
     }
 
     private func executeToolCall(
@@ -679,7 +733,9 @@ public final class MailboxAgentRunner {
         scope: MailboxToolCallerScope,
         readUntrustedContentInSession: inout Bool,
         verifiedCitationsByID: inout [String: MailboxChatCitation],
-        citationOrder: inout [String]
+        citationOrder: inout [String],
+        extractedCommitments: inout [ExtractedCommitment],
+        stagedReceiptFiling: inout (proposal: ReceiptFilingProposal, accountID: String)?
     ) async -> ToolExecutionDisposition {
         let args = call.decodedArguments()
         do {
@@ -1057,6 +1113,169 @@ public final class MailboxAgentRunner {
                 )
                 return .pauseForDraftApproval(proposal)
 
+            case "prepare_meeting_brief":
+                readUntrustedContentInSession = true
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let calendar = localCalendar()
+                let start = try Self.parseOptionalISO8601(args["start"], field: "start") ?? now()
+                let end = try Self.parseOptionalISO8601(args["end"], field: "end")
+                    ?? calendar.date(byAdding: .day, value: 1, to: start)
+                    ?? start.addingTimeInterval(86400)
+                let report = try await toolRuntime.analyzeMeetingBriefs(
+                    accountID: accountID,
+                    start: start,
+                    end: end,
+                    restrictedFolderID: activeContext.restrictedFolderID,
+                    restrictedSenderEmail: activeContext.restrictedSenderEmail,
+                    scope: scope
+                )
+                let briefRows: [[String: Any]] = report.briefs.map { brief in
+                    let startString: String
+                    if brief.event.event.isAllDay, let eventStart = brief.event.start {
+                        startString = Self.utcDateOnlyString(eventStart)
+                    } else {
+                        startString = brief.event.start.map(Self.isoString) ?? ""
+                    }
+                    let openTaskRows: [[String: Any]] = brief.openTasks.map { task in
+                        var taskRow: [String: Any] = [
+                            "title": Self.redactUntrustedField(task.title ?? ""),
+                            "status": task.status.rawValue,
+                        ]
+                        if let due = task.due {
+                            taskRow["due"] = task.dueIsDateOnly
+                                ? Self.utcDateOnlyString(due)
+                                : Self.isoString(due)
+                            taskRow["due_is_date_only"] = task.dueIsDateOnly
+                        }
+                        if let notes = task.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !notes.isEmpty {
+                            taskRow["notes"] = Self.redactUntrustedField(String(notes.prefix(160)))
+                        }
+                        return taskRow
+                    }
+                    var row: [String: Any] = [
+                        "title": brief.event.event.summary ?? "",
+                        "start": startString,
+                        "attendees": brief.attendeeEmails,
+                        "summary": brief.oneLineSummary,
+                        "relatedSubjects": brief.relatedMessages.map(\.subject),
+                        "open_tasks": openTaskRows,
+                        "conflict_coverage_complete": brief.isConflictCoverageComplete,
+                        "incomplete_recurrence_series_count": brief.incompleteRecurrenceSeriesCount,
+                        "unreadable_calendar_source_count": brief.unreadableCalendarSourceCount,
+                    ]
+                    if let conflictSummary = brief.conflictSummary {
+                        row["conflict_summary"] = conflictSummary
+                    }
+                    return row
+                }
+                var payload: [String: Any] = [
+                    "briefs": briefRows,
+                    "coverage_complete": report.isCoverageComplete,
+                    "incomplete_recurrence_series_count": report.incompleteRecurrenceSeriesCount,
+                    "unreadable_calendar_source_count": report.unreadableCalendarSourceCount,
+                ]
+                if let warning = report.coverageWarning {
+                    payload["warning"] = warning
+                }
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrustedJSON(payload)
+                ))
+
+            case "extract_commitments":
+                readUntrustedContentInSession = true
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let limit = (args["limit"] as? Int) ?? 15
+                let items = try await toolRuntime.extractCommitments(
+                    accountID: accountID,
+                    limit: limit,
+                    restrictedFolderID: activeContext.restrictedFolderID,
+                    restrictedSenderEmail: activeContext.restrictedSenderEmail,
+                    scope: scope
+                )
+                extractedCommitments = items
+                let payload = items.map { item in
+                    [
+                        "direction": item.direction.rawValue,
+                        "summary": item.summary,
+                        "counterpart": item.counterpartEmail,
+                        "dueDate": item.suggestedDueDate.map(Self.isoString) ?? "",
+                    ]
+                }
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrustedJSON(payload)
+                ))
+
+            case "scan_invoices_and_receipts":
+                readUntrustedContentInSession = true
+                let accountID = try requireAccountID(args["account_id"] as? String, activeContext: activeContext, scope: scope)
+                let scan = try await toolRuntime.scanInvoicesAndReceipts(
+                    accountID: accountID,
+                    restrictedFolderID: activeContext.restrictedFolderID,
+                    restrictedSenderEmail: activeContext.restrictedSenderEmail,
+                    scope: scope
+                )
+                if let filing = scan.filingProposal {
+                    stagedReceiptFiling = (filing, accountID)
+                }
+                let payload = scan.items.prefix(20).map { item in
+                    [
+                        "category": item.category.rawValue,
+                        "vendor": item.vendor,
+                        "amount": item.amountText ?? "",
+                        "subject": item.header.subject,
+                        "date": Self.isoString(item.header.date),
+                    ]
+                }
+                return .toolResult(AIToolResult(
+                    toolCallID: call.id,
+                    name: call.name,
+                    content: Self.wrapUntrustedJSON(payload)
+                ))
+
+            case "propose_mail_rule":
+                let name = (args["name"] as? String) ?? ""
+                let sender = args["sender_contains"] as? String
+                let subject = args["subject_contains"] as? String
+                let actionRaw = (args["action"] as? String ?? "mark_read").lowercased()
+                let action: ServerRuleAction
+                switch actionRaw {
+                case "archive": action = .archive
+                case "flag": action = .flag
+                case "mark_read": action = .markRead
+                case "delete": action = .delete
+                case "forward": action = .forward(to: "")
+                default: action = .markRead
+                }
+                let proposal = try toolRuntime.proposeMailRule(
+                    name: name,
+                    senderContains: sender,
+                    subjectContains: subject,
+                    actions: [action],
+                    scope: scope
+                )
+                return .pauseForRuleApproval(proposal)
+
+            case "propose_smart_mailbox":
+                let name = (args["name"] as? String) ?? ""
+                let text = (args["text"] as? String) ?? ""
+                let from = args["from"] as? String
+                let hasAttachment = args["has_attachment"] as? Bool
+                let isUnread = args["is_unread"] as? Bool
+                let proposal = try toolRuntime.proposeSmartMailbox(
+                    name: name,
+                    text: text,
+                    from: from,
+                    hasAttachment: hasAttachment,
+                    isUnread: isUnread,
+                    scope: scope
+                )
+                return .pauseForSmartMailboxApproval(proposal)
+
             default:
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,
@@ -1375,6 +1594,15 @@ public final class MailboxAgentRunner {
 
     private static func wrapUntrusted(_ text: String) -> String {
         wrapPreRedactedUntrusted(redactUntrustedField(text))
+    }
+
+    private static func wrapUntrustedJSON(_ object: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8)
+        else {
+            return wrapUntrusted("[]")
+        }
+        return wrapUntrusted(text)
     }
 
     private static func buildSystemPrompt(
@@ -2134,6 +2362,31 @@ public final class MailboxAgentRunner {
                 name: "get_cache_coverage",
                 description: "Report local cache completeness per folder.",
                 parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"}}}"#
+            ),
+            AIToolDefinition(
+                name: "prepare_meeting_brief",
+                description: "Prepare cache-only meeting briefs linking upcoming meetings to recent attendee threads, open tasks, and conflicts.",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"}}}"#
+            ),
+            AIToolDefinition(
+                name: "extract_commitments",
+                description: "Scan cached Sent and Inbox mail for promises you made and asks waiting on you.",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"},"limit":{"type":"integer"}}}"#
+            ),
+            AIToolDefinition(
+                name: "scan_invoices_and_receipts",
+                description: "Find payment failures, unpaid invoices, and receipts with extracted amounts from cached mail.",
+                parametersJSONSchema: #"{"type":"object","properties":{"account_id":{"type":"string"}}}"#
+            ),
+            AIToolDefinition(
+                name: "propose_mail_rule",
+                description: "Draft a non-destructive local mail rule proposal (mark_read, flag, archive) for user review.",
+                parametersJSONSchema: #"{"type":"object","properties":{"name":{"type":"string"},"sender_contains":{"type":"string"},"subject_contains":{"type":"string"},"action":{"type":"string","enum":["mark_read","flag","archive"]}},"required":["name"]}"#
+            ),
+            AIToolDefinition(
+                name: "propose_smart_mailbox",
+                description: "Draft a Smart View saved-search proposal for user review.",
+                parametersJSONSchema: #"{"type":"object","properties":{"name":{"type":"string"},"text":{"type":"string"},"from":{"type":"string"},"has_attachment":{"type":"boolean"},"is_unread":{"type":"boolean"}},"required":["name"]}"#
             )
         ]
     }

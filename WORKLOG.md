@@ -1,5 +1,24 @@
 # Worklog
 
+## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 7 (voice-matched compose, meeting prep, commitments, invoice radar, rule/smart-view proposals, calendar-aware summaries)
+
+- Goal: Deliver high-value, cache-only, zero-network smart mailbox and calendar workflows integrated with `AgentMemoryStore`, `MailboxToolRuntime`, `MailboxAgentRunner`, Compose AI, and Thread AI summaries (Slice 7 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #443 `feat/acp-cli-discovery-and-login`).
+- Changed:
+  - `BrevMail`:
+    - Upgraded `ComposeAIGenerativeContext.swift` with `ComposeVoiceStyleContext` (injecting `.identityAndStyle` memory + up to 3 OTP-redacted cached Sent samples for the recipient/domain).
+    - Added `MeetingPrepBriefBuilder.swift` (cache-only attendee thread, open task, and conflict linkage excluding Trash/Spam).
+    - Added `CommitmentExtractor.swift` (English + Norwegian Bokmål promise/ask extraction, relative deadline resolution, `toFollowUpReminder`).
+    - Added `InvoiceRadar.swift` (English + Norwegian payment-failure / due-invoice / receipt scanner with currency amount extraction and reversible receipt-filing target selection).
+    - Added `MailboxAutomationProposals.swift` (`MailboxRuleProposal` rejecting `.delete`/`.forward` fail-closed + `MailboxSmartMailboxProposal`, persisting strictly on explicit confirmation).
+    - Upgraded `ThreadAISummary.swift` with `ThreadCalendarSummaryContext` for calendar-aware "Catch Me Up + Next Step" summaries.
+    - Wired all 5 new workflow tools (`prepare_meeting_brief`, `extract_commitments`, `scan_invoices_and_receipts`, `propose_mail_rule`, `propose_smart_mailbox`) into `MailboxToolRuntime` and `MailboxAgentRunner`.
+    - Added `SmartMailboxWorkflowsTests.swift`.
+  - Docs: updated `docs/design/ai-and-agents.md`, `CHANGELOG.md`, and `WORKLOG.md` (zero new external network calls; `PRIVACY.md` and `docs/design/privacy-and-security.md` unchanged).
+- Verification:
+  - `swift test --package-path packages/BrevMail --filter "SmartMailboxWorkflowsTests|MailboxAgentRunnerTests|ThreadAISummary"` (16/16 tests in 3 suites passed).
+  - `swiftformat --lint`, `swiftlint lint --strict`, `scripts/test-swiftlint-coverage.sh`, and privacy/telemetry grep checks passed (`rg` not installed locally; full `scripts/privacy-audit.sh` runs in CI).
+- Next: open PR 7 targeting `feat/acp-cli-discovery-and-login`, then branch Slice 8 (`feat/attachment-qa-and-semantic-search`) off `feat/smart-mailbox-workflows`.
+
 ## 2026-12-12 — Agent — Expand mailbox agent harness: Slice 6 (CLI auto-detection, ACP login UX, Mistral Vibe guard, loopback local servers)
 
 - Goal: Add macOS Settings UI and session orchestration for auto-detecting local ACP CLI harnesses, driving ACP `authenticate` sign-in (with Mistral Vibe `MISTRAL_API_KEY` subscription-login guard), custom ACP commands, and direct `127.0.0.1` attach for `opencode serve` / `codex app-server` (Slice 6 of `docs/specs/2026-12-12-mailbox-agent-harness-and-acp-design.md`, stacked on PR #442 `feat/acp-sandbox-bridge`).

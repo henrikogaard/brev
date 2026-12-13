@@ -28,6 +28,10 @@ enum MailboxChatTurnKind: Equatable, Sendable {
     case memoryReview(MailboxAgentMemoryProposal, providerLabel: String)
     case memorySaved(AgentMemoryEntry, receiptID: UUID?, providerLabel: String)
     case draftReview(MailboxAgentDraftProposal, providerLabel: String)
+    case ruleReview(MailboxRuleProposal, providerLabel: String)
+    case smartMailboxReview(MailboxSmartMailboxProposal, providerLabel: String)
+    case commitmentReminders([ExtractedCommitment], providerLabel: String)
+    case receiptFilingReview(ReceiptFilingProposal, accountID: String, providerLabel: String)
     case clarification(text: String, providerLabel: String)
     case error(text: String, providerLabel: String)
 }

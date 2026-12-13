@@ -11,6 +11,7 @@
  */
 
 import BrevAI
+import BrevBackend
 import Foundation
 
 struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
@@ -27,6 +28,7 @@ struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
     let operation: ComposeAIPreviewOperation
     let applyTarget: ComposeAIPreviewApplyTarget
     let originalTextOverride: String?
+    let promptText: String?
     var phase: Phase
 
     init(
@@ -37,7 +39,8 @@ struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
         phase: Phase,
         operation: ComposeAIPreviewOperation? = nil,
         applyTarget: ComposeAIPreviewApplyTarget = .body,
-        originalText: String? = nil
+        originalText: String? = nil,
+        promptText: String? = nil
     ) {
         self.id = id
         self.action = action
@@ -47,6 +50,7 @@ struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
         self.operation = operation ?? .shortcut(request.action)
         self.applyTarget = applyTarget
         originalTextOverride = originalText
+        self.promptText = promptText
     }
 
     var title: String {
@@ -115,6 +119,99 @@ struct ComposeAIPreviewState: Equatable, Identifiable, Sendable {
             return currentSubject == subjectSnapshot
         }
         return true
+    }
+}
+
+/// Rebuilds a Compose AI preview operation before retry using current draft, recipient, and
+/// consent state so revoked voice-matching context or stale recipients are never replayed.
+enum ComposeAIPreviewRetryResolver {
+    @MainActor
+    static func rebuildForRetry(
+        preview: ComposeAIPreviewState,
+        providerLabel: String,
+        currentBodyText: String,
+        currentSelection: ComposeBodyTextSelection?,
+        currentSubject: String,
+        replyingTo: MessageHeader?,
+        loadVoiceStyle: () async -> ComposeVoiceStyleContext
+    ) async -> ComposeAIPreviewState? {
+        guard preview.canRetry(
+            currentBodyText: currentBodyText,
+            currentSelection: currentSelection,
+            currentSubject: currentSubject
+        ) else {
+            return nil
+        }
+
+        let rebuiltOperation: ComposeAIPreviewOperation
+        let rebuiltOriginalText: String?
+        let rebuiltPromptText: String?
+
+        switch preview.action {
+        case .shortcut(let shortcut, _):
+            rebuiltOperation = .shortcut(shortcut)
+            rebuiltOriginalText = preview.originalTextOverride
+            rebuiltPromptText = nil
+        case .suggestSubject:
+            guard let context = ComposeAIGenerativeContext.subjectSuggestion(
+                bodyText: currentBodyText,
+                currentSubject: currentSubject
+            ) else {
+                return nil
+            }
+            rebuiltOperation = .generateReply(messages: context.messages, instruction: context.instruction)
+            rebuiltOriginalText = currentBodyText
+            rebuiltPromptText = nil
+        case .draftFromPrompt:
+            let prompt = preview.promptText ?? preview.originalTextOverride ?? ""
+            let voiceStyle = await loadVoiceStyle()
+            guard let context = ComposeAIGenerativeContext.promptDraft(
+                prompt: prompt,
+                voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
+            ) else {
+                return nil
+            }
+            rebuiltOperation = .generateReply(messages: context.messages, instruction: context.instruction)
+            rebuiltOriginalText = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            rebuiltPromptText = rebuiltOriginalText
+        case .draftReply:
+            let voiceStyle = await loadVoiceStyle()
+            guard let context = ComposeAIGenerativeContext.replyDraft(
+                replyingTo: replyingTo,
+                draftBody: currentBodyText,
+                voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
+            ) else {
+                return nil
+            }
+            rebuiltOperation = .generateReply(messages: context.messages, instruction: context.instruction)
+            rebuiltOriginalText = context.messages.map(\.content).joined(separator: "\n\n")
+            rebuiltPromptText = nil
+        case .replyStarter(let starter):
+            let voiceStyle = await loadVoiceStyle()
+            guard let context = ComposeAIGenerativeContext.replyDraft(
+                replyingTo: replyingTo,
+                draftBody: currentBodyText,
+                guidance: starter.guidance,
+                voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
+            ) else {
+                return nil
+            }
+            rebuiltOperation = .generateReply(messages: context.messages, instruction: context.instruction)
+            rebuiltOriginalText = context.messages.map(\.content).joined(separator: "\n\n")
+            rebuiltPromptText = nil
+        }
+
+        return ComposeAIPreviewState(
+            id: preview.id,
+            action: preview.action,
+            request: preview.request,
+            providerLabel: providerLabel,
+            phase: .loading,
+            operation: rebuiltOperation,
+            applyTarget: preview.applyTarget,
+            originalText: rebuiltOriginalText,
+            promptText: rebuiltPromptText
+        )
     }
 }
 
