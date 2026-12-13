@@ -196,15 +196,25 @@ public actor ACPBridgeHost {
         prompt: String,
         maxTokens: Int
     ) async throws -> String {
+        let inferenceID = "llm-\(UUID().uuidString)"
+        let cancelFrame: [String: Any] = [
+            "jsonrpc": "2.0",
+            "method": "bridge/cancel_local_model",
+            "params": ["inferenceID": inferenceID],
+        ]
+        var cancelPayload = try JSONSerialization.data(withJSONObject: cancelFrame)
+        cancelPayload.append(0x0A)
         let response = try await sendControlRequest(
             method: "bridge/run_local_model",
             params: [
+                "inferenceID": inferenceID,
                 "modelPath": modelPath,
                 "prompt": prompt,
                 "maxTokens": maxTokens,
             ],
             responseTimeoutNanoseconds: localInferenceTimeoutNanoseconds,
-            disconnectOnResponseTimeout: false
+            disconnectOnResponseTimeout: false,
+            cancelNotificationPayload: cancelPayload
         )
         guard let result = response["result"] as? [String: Any],
               let output = result["output"] as? String
@@ -330,14 +340,24 @@ public actor ACPBridgeHost {
         id: Int,
         error: Error,
         disconnectIfStalled: Bool = false,
-        expectedGeneration: UInt64? = nil
+        expectedGeneration: UInt64? = nil,
+        cancelNotificationPayload: Data? = nil
     ) {
         controlTimeoutTasks.removeValue(forKey: id)?.cancel()
-        if let continuation = pendingControlCalls.removeValue(forKey: id) {
+        let continuation = pendingControlCalls.removeValue(forKey: id)
+        if let continuation {
             continuation.resume(throwing: error)
         }
         if disconnectIfStalled {
             disconnectCurrentBridge(ifGenerationMatches: expectedGeneration)
+        } else if continuation != nil,
+                  let cancelNotificationPayload,
+                  let expectedGeneration,
+                  connectionGeneration == expectedGeneration,
+                  let connection = activeConnection,
+                  connection.generation == expectedGeneration {
+            let writeTimeoutMs = Self.pollTimeoutMilliseconds(from: controlTimeoutNanoseconds)
+            connection.enqueueWrite(cancelNotificationPayload, timeoutMilliseconds: writeTimeoutMs) { _ in }
         }
     }
 
@@ -345,7 +365,8 @@ public actor ACPBridgeHost {
         method: String,
         params: [String: Any],
         responseTimeoutNanoseconds: UInt64? = nil,
-        disconnectOnResponseTimeout: Bool = true
+        disconnectOnResponseTimeout: Bool = true,
+        cancelNotificationPayload: Data? = nil
     ) async throws -> [String: Any] {
         try Task.checkCancellation()
         guard let connection = activeConnection else {
@@ -369,6 +390,10 @@ public actor ACPBridgeHost {
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 pendingControlCalls[id] = continuation
                 if timeoutNanos > 0 {
                     controlTimeoutTasks[id] = Task { [weak self] in
@@ -381,7 +406,8 @@ public actor ACPBridgeHost {
                                 message: "Bridge control request '\(method)' timed out"
                             ),
                             disconnectIfStalled: disconnectOnResponseTimeout,
-                            expectedGeneration: generation
+                            expectedGeneration: generation,
+                            cancelNotificationPayload: cancelNotificationPayload
                         )
                     }
                 }
@@ -402,7 +428,13 @@ public actor ACPBridgeHost {
             }
         } onCancel: {
             Task {
-                await self.failPendingControl(id: id, error: CancellationError())
+                await self.failPendingControl(
+                    id: id,
+                    error: CancellationError(),
+                    disconnectIfStalled: false,
+                    expectedGeneration: generation,
+                    cancelNotificationPayload: cancelNotificationPayload
+                )
             }
         }
     }

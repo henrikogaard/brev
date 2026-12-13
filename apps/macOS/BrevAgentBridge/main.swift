@@ -390,10 +390,15 @@ enum BrevAgentBridgeCLI {
                 return
             }
             let maxTokens = (params["maxTokens"] as? Int) ?? 512
+            let rawInferenceID = (params["inferenceID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let inferenceID = (rawInferenceID?.isEmpty == false ? rawInferenceID : nil) ?? "llm-\(UUID().uuidString)"
+            sessionManager.beginAuxiliaryRun(id: inferenceID)
             DispatchQueue.global(qos: .userInitiated).async {
-                guard connection.isActive else { return }
+                defer { sessionManager.finishAuxiliaryRun(id: inferenceID) }
+                guard connection.isActive, !sessionManager.isAuxiliaryRunCancelled(id: inferenceID) else { return }
                 do {
                     let output = try runLocalLlamaCLI(
+                        inferenceID: inferenceID,
                         modelPath: modelPath,
                         prompt: prompt,
                         maxTokens: maxTokens,
@@ -401,14 +406,21 @@ enum BrevAgentBridgeCLI {
                         sessionManager: sessionManager,
                         isConnectionActive: { connection.isActive }
                     )
-                    if let requestID {
+                    if let requestID, !sessionManager.isAuxiliaryRunCancelled(id: inferenceID) {
                         sendFrame(["jsonrpc": "2.0", "id": requestID.jsonValue, "result": ["output": output]])
                     }
                 } catch {
-                    if let requestID {
+                    if let requestID, connection.isActive {
                         sendFrame(errorFrame(id: requestID.jsonValue, code: -32000, message: error.localizedDescription))
                     }
                 }
+            }
+        case "bridge/cancel_local_model":
+            if let inferenceID = params["inferenceID"] as? String, !inferenceID.isEmpty {
+                sessionManager.cancelAuxiliaryRun(id: inferenceID)
+            }
+            if let requestID {
+                sendFrame(["jsonrpc": "2.0", "id": requestID.jsonValue, "result": ["cancelled": true]])
             }
         default:
             if let requestID {
@@ -488,6 +500,7 @@ enum BrevAgentBridgeCLI {
     // MARK: - Offline llama-cli runner (prompt via private 0600 temp file)
 
     private static func runLocalLlamaCLI(
+        inferenceID: String,
         modelPath: String,
         prompt: String,
         maxTokens: Int,
@@ -495,11 +508,11 @@ enum BrevAgentBridgeCLI {
         sessionManager: BridgeSessionManager,
         isConnectionActive: @Sendable () -> Bool
     ) throws -> String {
-        guard isConnectionActive() else {
+        guard isConnectionActive(), !sessionManager.isAuxiliaryRunCancelled(id: inferenceID) else {
             throw NSError(
                 domain: "BrevAgentBridge",
                 code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "Bridge connection closed before starting local model."]
+                userInfo: [NSLocalizedDescriptionKey: "Local model inference cancelled before launch."]
             )
         }
         guard let binary = findExecutable("llama-completion", in: searchPaths)
@@ -521,6 +534,14 @@ enum BrevAgentBridgeCLI {
         try Data(prompt.utf8).write(to: promptFile, options: [.atomic])
         _ = chmod(promptFile.path, mode_t(0o600))
 
+        guard isConnectionActive(), !sessionManager.isAuxiliaryRunCancelled(id: inferenceID) else {
+            throw NSError(
+                domain: "BrevAgentBridge",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Local model inference cancelled before launch."]
+            )
+        }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = [
@@ -536,11 +557,10 @@ enum BrevAgentBridgeCLI {
         process.standardOutput = outPipe
         process.standardError = errPipe
 
-        let localRunID = UUID()
-        sessionManager.registerAuxiliaryProcess(process, id: localRunID)
-        defer { sessionManager.unregisterAuxiliaryProcess(id: localRunID) }
-
         try process.run()
+        if !sessionManager.attachRunningAuxiliaryProcess(process, id: inferenceID) {
+            sessionManager.forceTerminate(process)
+        }
         let outBox = LockedDataBox()
         let group = DispatchGroup()
         group.enter()
@@ -556,6 +576,13 @@ enum BrevAgentBridgeCLI {
         process.waitUntilExit()
         group.wait()
 
+        guard !sessionManager.isAuxiliaryRunCancelled(id: inferenceID) else {
+            throw NSError(
+                domain: "BrevAgentBridge",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Local model inference cancelled."]
+            )
+        }
         guard process.terminationStatus == 0 else {
             throw NSError(
                 domain: "BrevAgentBridge",
@@ -860,16 +887,65 @@ private final class BridgeSessionManager: @unchecked Sendable {
         let scratchDir: URL
     }
 
-    private let lock = NSLock()
-    private var sessions: [String: ActiveSession] = [:]
-    private var auxiliaryProcesses: [UUID: Process] = [:]
-
-    func registerAuxiliaryProcess(_ process: Process, id: UUID) {
-        lock.withLock { auxiliaryProcesses[id] = process }
+    private enum AuxiliaryRunState {
+        case pending
+        case running(Process)
+        case cancelled
     }
 
-    func unregisterAuxiliaryProcess(id: UUID) {
-        _ = lock.withLock { auxiliaryProcesses.removeValue(forKey: id) }
+    private let lock = NSLock()
+    private var sessions: [String: ActiveSession] = [:]
+    private var auxiliaryRuns: [String: AuxiliaryRunState] = [:]
+
+    func beginAuxiliaryRun(id: String) {
+        lock.withLock { auxiliaryRuns[id] = .pending }
+    }
+
+    func isAuxiliaryRunCancelled(id: String) -> Bool {
+        lock.withLock {
+            switch auxiliaryRuns[id] {
+            case .pending, .running:
+                return false
+            case .cancelled, .none:
+                return true
+            }
+        }
+    }
+
+    func attachRunningAuxiliaryProcess(_ process: Process, id: String) -> Bool {
+        lock.withLock {
+            guard case .pending = auxiliaryRuns[id] else {
+                return false
+            }
+            auxiliaryRuns[id] = .running(process)
+            return true
+        }
+    }
+
+    func cancelAuxiliaryRun(id: String) {
+        let processToKill: Process? = lock.withLock {
+            switch auxiliaryRuns[id] {
+            case .pending:
+                auxiliaryRuns[id] = .cancelled
+                return nil
+            case .running(let process):
+                auxiliaryRuns[id] = .cancelled
+                return process
+            case .cancelled, .none:
+                return nil
+            }
+        }
+        if let processToKill {
+            terminateProcess(processToKill, forceKillIfUnresponsive: true)
+        }
+    }
+
+    func finishAuxiliaryRun(id: String) {
+        _ = lock.withLock { auxiliaryRuns.removeValue(forKey: id) }
+    }
+
+    func forceTerminate(_ process: Process) {
+        terminateProcess(process, forceKillIfUnresponsive: true)
     }
 
     func spawn(
@@ -1007,9 +1083,12 @@ private final class BridgeSessionManager: @unchecked Sendable {
     func terminateAll() {
         let (allSessions, allAuxiliary) = lock.withLock { () -> ([ActiveSession], [Process]) in
             let sessionValues = Array(sessions.values)
-            let auxValues = Array(auxiliaryProcesses.values)
+            let auxValues = auxiliaryRuns.values.compactMap { state -> Process? in
+                if case .running(let process) = state { return process }
+                return nil
+            }
             sessions.removeAll()
-            auxiliaryProcesses.removeAll()
+            auxiliaryRuns.removeAll()
             return (sessionValues, auxValues)
         }
         for session in allSessions {

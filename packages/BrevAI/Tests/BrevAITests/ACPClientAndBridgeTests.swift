@@ -999,6 +999,124 @@ struct ACPClientAndBridgeTests {
         #expect(agentsAfterTimeout.isEmpty)
         await host.stop()
     }
+
+    @Test("ACPBridgeHost sends bridge/cancel_local_model on task cancellation and timeout without disconnecting")
+    func bridgeHostPropagatesLocalInferenceCancellationAndTimeout() async throws {
+        actor InferenceFrameRecorder {
+            var startedIDs: [String] = []
+            var cancelledIDs: [String] = []
+
+            func recordStart(_ id: String) { startedIDs.append(id) }
+            func recordCancel(_ id: String) { cancelledIDs.append(id) }
+            func snapshot() -> (started: [String], cancelled: [String]) { (startedIDs, cancelledIDs) }
+        }
+
+        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpcnl-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: shortDir) }
+        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
+
+        let host = ACPBridgeHost(
+            socketURL: socketURL,
+            controlTimeoutNanoseconds: 200_000_000,
+            localInferenceTimeoutNanoseconds: 250_000_000
+        )
+        try await host.start()
+        defer { Task { await host.stop() } }
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketURL.path.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.initializeMemory(as: UInt8.self, repeating: 0)
+            for (index, byte) in pathBytes.enumerated() {
+                raw[index] = byte
+            }
+        }
+        let connected = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        #expect(connected == 0)
+        for _ in 0 ..< 40 where await !host.isBridgeConnected {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await host.isBridgeConnected == true)
+
+        let recorder = InferenceFrameRecorder()
+        let responder = Task.detached {
+            var buffer = Data()
+            var temp = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = read(fd, &temp, temp.count)
+                if n <= 0 { break }
+                buffer.append(temp, count: n)
+                while let nl = buffer.firstIndex(of: 0x0A) {
+                    let line = buffer.prefix(upTo: nl)
+                    buffer.removeSubrange(...nl)
+                    guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                          let method = obj["method"] as? String
+                    else { continue }
+                    let params = obj["params"] as? [String: Any]
+                    if method == "bridge/run_local_model", let inferenceID = params?["inferenceID"] as? String {
+                        await recorder.recordStart(inferenceID)
+                    } else if method == "bridge/cancel_local_model", let inferenceID = params?["inferenceID"] as? String {
+                        await recorder.recordCancel(inferenceID)
+                    } else if method == "bridge/detect_agents", let id = obj["id"] as? Int {
+                        let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"agents\":[]}}\n"
+                        _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
+                            write(fd, ptr.baseAddress, reply.utf8.count)
+                        }
+                    }
+                }
+            }
+        }
+        defer { responder.cancel() }
+
+        // 1. Task cancellation propagates bridge/cancel_local_model with the exact inferenceID.
+        let cancelledTask = Task {
+            try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Cancel me", maxTokens: 32)
+        }
+        for _ in 0 ..< 50 where await recorder.snapshot().started.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        cancelledTask.cancel()
+        do {
+            _ = try await cancelledTask.value
+            Issue.record("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+        for _ in 0 ..< 50 where await recorder.snapshot().cancelled.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let afterCancel = await recorder.snapshot()
+        #expect(afterCancel.started.count == 1)
+        #expect(afterCancel.cancelled == afterCancel.started)
+        #expect(await host.isBridgeConnected == true)
+
+        // 2. Response timeout also propagates bridge/cancel_local_model without disconnecting the bridge.
+        do {
+            _ = try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Time out", maxTokens: 32)
+            Issue.record("Expected timeout error")
+        } catch let error as ACPError {
+            guard case .remoteError(code: -32008, _) = error else {
+                Issue.record("Unexpected ACPError: \(error)")
+                return
+            }
+        }
+        for _ in 0 ..< 50 where await recorder.snapshot().cancelled.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let afterTimeout = await recorder.snapshot()
+        #expect(afterTimeout.started.count == 2)
+        #expect(afterTimeout.cancelled == afterTimeout.started)
+        #expect(await host.isBridgeConnected == true)
+        #expect(try await host.detectAgents().isEmpty)
+        await host.stop()
+    }
     #endif
 
     @Test(
