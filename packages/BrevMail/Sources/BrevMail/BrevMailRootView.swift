@@ -1560,7 +1560,8 @@ public struct BrevMailRootView: View {
                     onOpenCitation: { citation in
                         openMailContextMessage(citation.recentItem)
                     },
-                    onOpenSettings: onOpenSettings
+                    onOpenSettings: onOpenSettings,
+                    onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder
                 )
                 .navigationTitle(Text("Ask AI", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
@@ -2175,6 +2176,7 @@ public struct BrevMailRootView: View {
                 }
             },
             onOpenSettings: onOpenSettings,
+            onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
             availableAIProviders: availableAIProviders,
             onSelectAIProvider: onSelectAIProvider.map { handler in
                 { providerID in
@@ -2246,6 +2248,7 @@ public struct BrevMailRootView: View {
                         onOpenCalendar: onOpenCalendar,
                         onOpenContacts: onOpenContacts,
                         showsOverlay: usesInspectorOverlay && showsMailInspector,
+                        onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
                         toolRuntime: mailboxToolRuntime,
                         memoryStore: agentMemoryStore,
                         undoQueue: undoQueue
@@ -3127,6 +3130,22 @@ public struct BrevMailRootView: View {
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
             syncBriefingDayBucket()
+        }
+    }
+
+    /// Schedules (or replaces) a local notification for a follow-up reminder saved from chat.
+    private func scheduleCommittedFollowUpReminder(_ reminder: FollowUpReminder, subject: String) {
+        let reminderSourceID: MailSourceID? = if let accountID = reminder.accountID {
+            MailSourceID(accountID: accountID, mailboxID: reminder.mailboxID ?? accountID)
+        } else {
+            nil
+        }
+        notificationCenter.cancelFollowUpReminder(
+            messageID: reminder.messageID,
+            sourceID: reminderSourceID
+        )
+        Task {
+            await notificationCenter.scheduleFollowUpReminder(reminder, subject: subject)
         }
     }
 

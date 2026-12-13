@@ -2315,6 +2315,118 @@ struct SmartMailboxWorkflowsTests {
         #expect(backendB.recordedQueries.isEmpty)
         #expect(abVoice.recentSentSamples.isEmpty)
     }
+
+    @Test(
+        "saveCommitmentReminder preserves cross-account reminders with identical IMAP IDs, posts change notification, and schedules notification"
+    )
+    @MainActor
+    func saveCommitmentReminderPreservesSourceScopeAndSchedulesNotification() throws {
+        let suiteName = "CommitmentReminderScope-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date(timeIntervalSince1970: 1_797_152_400)
+        let sourceA = MailSourceID(accountID: "acct-imap-a", mailboxID: "acct-imap-a")
+        let sourceB = MailSourceID(accountID: "acct-imap-b", mailboxID: "acct-imap-b")
+
+        // Pre-seed manual reminders on BOTH accounts with the exact same IMAP folder/UID messageID "INBOX:42".
+        var initial = FollowUpSettings(reminders: [])
+        initial.add(FollowUpReminder(
+            messageID: "INBOX:42",
+            threadID: "t-a",
+            accountID: sourceA.accountID,
+            mailboxID: sourceA.mailboxID,
+            folderID: "INBOX",
+            dueAt: now.addingTimeInterval(3600)
+        ))
+        initial.add(FollowUpReminder(
+            messageID: "INBOX:42",
+            threadID: "t-b",
+            accountID: sourceB.accountID,
+            mailboxID: sourceB.mailboxID,
+            folderID: "INBOX",
+            dueAt: now.addingTimeInterval(7200)
+        ))
+        initial.save(to: defaults)
+
+        var scheduled: [(FollowUpReminder, String)] = []
+        var notificationCount = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: .brevFollowUpDidChange,
+            object: nil,
+            queue: nil
+        ) { _ in
+            notificationCount += 1
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let controller = MailboxChatController(
+            scope: .account,
+            sourceID: sourceA,
+            aiBackend: nil,
+            onScheduleFollowUpReminder: { reminder, subject in
+                scheduled.append((reminder, subject))
+            },
+            search: { _, _ in [] }
+        )
+
+        let commitment = ExtractedCommitment(
+            id: "commit-a-42",
+            messageID: "INBOX:42",
+            threadID: "t-a",
+            folderID: "INBOX",
+            sourceID: sourceA,
+            direction: .promisedByMe,
+            summary: "Send Q4 slides to Ingrid",
+            counterpartName: "Ingrid",
+            counterpartEmail: "ingrid@northwind.example",
+            suggestedDueDate: now.addingTimeInterval(86400),
+            sourceDate: now
+        )
+        controller.saveCommitmentReminder(commitment, defaults: defaults)
+
+        let saved = FollowUpSettings.load(from: defaults)
+        #expect(saved.reminders.count == 2)
+        let acctAReminders = saved.reminders.filter { $0.accountID == sourceA.accountID }
+        let acctBReminders = saved.reminders.filter { $0.accountID == sourceB.accountID }
+        #expect(acctAReminders.count == 1)
+        #expect(acctAReminders.first?.dueAt == now.addingTimeInterval(86400))
+        #expect(acctBReminders.count == 1)
+        #expect(acctBReminders.first?.dueAt == now.addingTimeInterval(7200))
+        #expect(notificationCount >= 1)
+        #expect(scheduled.count == 1)
+        #expect(scheduled.first?.0.accountID == sourceA.accountID)
+        #expect(scheduled.first?.0.messageID == "INBOX:42")
+        #expect(scheduled.first?.1 == "Send Q4 slides to Ingrid")
+    }
+
+    @Test("buildSmartMailboxProposal accepts explicit false boolean filters as valid Smart View criteria")
+    func smartMailboxProposalAcceptsExplicitFalseFilters() throws {
+        let readOnlyProposal = try MailboxAutomationProposalBuilder.buildSmartMailboxProposal(
+            name: "Read Mail",
+            isUnread: false
+        )
+        #expect(readOnlyProposal.mailbox.query.isUnread == false)
+        #expect(readOnlyProposal.mailbox.query.searchQuery.hasSearchCriteria)
+
+        let noAttachmentsProposal = try MailboxAutomationProposalBuilder.buildSmartMailboxProposal(
+            name: "Text-Only Messages",
+            hasAttachment: false
+        )
+        #expect(noAttachmentsProposal.mailbox.query.hasAttachment == false)
+        #expect(noAttachmentsProposal.mailbox.query.searchQuery.hasSearchCriteria)
+
+        let unstarredProposal = try MailboxAutomationProposalBuilder.buildSmartMailboxProposal(
+            name: "Unstarred",
+            isStarred: false
+        )
+        #expect(unstarredProposal.mailbox.query.isStarred == false)
+        #expect(unstarredProposal.mailbox.query.searchQuery.hasSearchCriteria)
+
+        #expect(throws: MailboxAutomationProposalError.emptyConditions) {
+            _ = try MailboxAutomationProposalBuilder.buildSmartMailboxProposal(name: "Empty View")
+        }
+    }
 }
 
 private actor ProbeCounter {

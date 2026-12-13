@@ -64,6 +64,7 @@ final class MailboxChatController: ObservableObject {
     private var memoryStore: AgentMemoryStore?
     private var activeContext: MailboxAgentActiveContext
     private var undoQueue: UndoQueue?
+    private var onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     private var agentHistory: [AIAgentMessage] = []
     private var hasReadUntrustedContentInPartition = false
     private var pendingToolCallsByCardID: [String: AIToolCall] = [:]
@@ -97,6 +98,7 @@ final class MailboxChatController: ObservableObject {
         memoryStore: AgentMemoryStore? = nil,
         activeContext: MailboxAgentActiveContext? = nil,
         undoQueue: UndoQueue? = nil,
+        onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil,
         externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
             AgentAccessSettings.load(from: .standard)
         },
@@ -124,6 +126,7 @@ final class MailboxChatController: ObservableObject {
             focusedFolder: focusedFolder
         )
         self.undoQueue = undoQueue
+        self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.externalAccessSettingsProvider = externalAccessSettingsProvider
         sessionPartitionKey = Self.partitionKey(
             scope: scope,
@@ -153,6 +156,7 @@ final class MailboxChatController: ObservableObject {
         memoryStore: AgentMemoryStore? = nil,
         activeContext: MailboxAgentActiveContext? = nil,
         undoQueue: UndoQueue? = nil,
+        onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil,
         search: @escaping Search
     ) {
         let nextKey = Self.partitionKey(
@@ -192,6 +196,7 @@ final class MailboxChatController: ObservableObject {
             focusedFolder: focusedFolder
         )
         self.undoQueue = undoQueue
+        self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.search = search
     }
 
@@ -1202,9 +1207,10 @@ final class MailboxChatController: ObservableObject {
     func saveCommitmentReminder(_ commitment: ExtractedCommitment, defaults: UserDefaults = .standard) {
         let reminder = commitment.toFollowUpReminder()
         var settings = FollowUpSettings.load(from: defaults)
-        settings.reminders.removeAll { $0.messageID == reminder.messageID && !$0.isAutomaticNoReply }
-        settings.reminders.append(reminder)
+        settings.add(reminder)
         settings.save(to: defaults)
+        NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
+        onScheduleFollowUpReminder?(reminder, commitment.summary)
         turns = turns.compactMap { turn in
             guard case .commitmentReminders(let items, let label) = turn else { return turn }
             let remaining = items.filter { $0.id != commitment.id }

@@ -13,6 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -50,6 +51,7 @@ struct MailContextColumn: View {
     var contactActions: MailSenderContactActions?
     var onOpenCalendar: (() -> Void)?
     var onOpenContacts: (() -> Void)?
+    var onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     /// Set by a host that shows the tabs in its own toolbar (the inspector);
     /// nil draws them at the top of the column.
     var tabSelection: Binding<MailContextColumnTab>?
@@ -154,7 +156,8 @@ struct MailContextColumn: View {
                         onOpenCitation: { citation in
                             onOpenMessage(citation.recentItem)
                         },
-                        onOpenSettings: onOpenSettings
+                        onOpenSettings: onOpenSettings,
+                        onScheduleFollowUpReminder: onScheduleFollowUpReminder
                     )
                 } else {
                     unconfiguredChatState
@@ -546,6 +549,7 @@ struct MailContextInspectorModifier: ViewModifier {
     var onOpenCalendar: (() -> Void)?
     var onOpenContacts: (() -> Void)?
     var showsOverlay = false
+    var onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     var toolRuntime: MailboxToolRuntime?
     var memoryStore: AgentMemoryStore?
     var undoQueue: UndoQueue?
@@ -594,6 +598,7 @@ struct MailContextInspectorModifier: ViewModifier {
             contactActions: contactActions,
             onOpenCalendar: onOpenCalendar,
             onOpenContacts: onOpenContacts,
+            onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             // The opt-in AppKit toolbar has no SwiftUI items, so the
             // column draws its own tabs there.
             tabSelection: $selectedTab,

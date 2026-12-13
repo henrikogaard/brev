@@ -13,6 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -205,6 +206,7 @@ struct MailboxChatPanel: View {
     /// Absent when the host has no Settings surface to open; the notice's button
     /// disables itself rather than pretending it leads somewhere.
     let onOpenSettings: (() -> Void)?
+    let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
 
     @State private var draft = ""
     @State private var showAIConsent = false
@@ -231,7 +233,8 @@ struct MailboxChatPanel: View {
         search: @escaping MailboxChatSearch = { _, _ in [] },
         initialTurns: [MailboxChatTurnKind] = [],
         onOpenCitation: @escaping (MailboxChatCitation) -> Void = { _ in },
-        onOpenSettings: (() -> Void)? = nil
+        onOpenSettings: (() -> Void)? = nil,
+        onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil
     ) {
         let context = MailboxMailContextScopeWiring.chatScopeContext(
             mailboxChatScope: scope,
@@ -262,6 +265,7 @@ struct MailboxChatPanel: View {
         self.search = search
         self.onOpenCitation = onOpenCitation
         self.onOpenSettings = onOpenSettings
+        self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         _selectedChipKind = State(initialValue: initialChipKind)
         _controller = StateObject(wrappedValue: MailboxChatController(
             scope: initialScope,
@@ -277,6 +281,7 @@ struct MailboxChatPanel: View {
             memoryStore: memoryStore,
             activeContext: activeContext,
             undoQueue: undoQueue,
+            onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: initialTurns,
             search: search
         ))
@@ -333,6 +338,7 @@ struct MailboxChatPanel: View {
                 memoryStore: memoryStore,
                 activeContext: activeContext,
                 undoQueue: undoQueue,
+                onScheduleFollowUpReminder: onScheduleFollowUpReminder,
                 search: controllerSearch
             )
         }

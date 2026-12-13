@@ -160,9 +160,9 @@ public enum MailboxAutomationProposalBuilder {
         let trimmedFrom = from?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasAnyCriterion = !trimmedText.isEmpty
             || (trimmedFrom?.isEmpty == false)
-            || hasAttachment == true
-            || isUnread == true
-            || isStarred == true
+            || hasAttachment != nil
+            || isUnread != nil
+            || isStarred != nil
         guard hasAnyCriterion else {
             throw MailboxAutomationProposalError.emptyConditions
         }

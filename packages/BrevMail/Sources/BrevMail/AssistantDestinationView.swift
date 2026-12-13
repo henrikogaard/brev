@@ -14,6 +14,7 @@ import BrevAI
 import BrevAvatars
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -131,6 +132,7 @@ struct AssistantDestinationView: View {
     let onOpenCard: (AssistantConversationCard) -> Void
     let onReplyCard: (AssistantConversationCard) -> Void
     let onOpenSettings: (() -> Void)?
+    let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     let availableAIProviders: [AIProviderConfiguration]
     let onSelectAIProvider: ((AIProviderID) -> Void)?
     let proactiveBriefing: TodayProactiveBriefing?
@@ -159,6 +161,7 @@ struct AssistantDestinationView: View {
         onOpenCard: @escaping (AssistantConversationCard) -> Void,
         onReplyCard: @escaping (AssistantConversationCard) -> Void,
         onOpenSettings: (() -> Void)? = nil,
+        onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil,
         availableAIProviders: [AIProviderConfiguration] = [],
         onSelectAIProvider: ((AIProviderID) -> Void)? = nil,
         proactiveBriefing: TodayProactiveBriefing? = nil,
@@ -182,6 +185,7 @@ struct AssistantDestinationView: View {
         self.onOpenCard = onOpenCard
         self.onReplyCard = onReplyCard
         self.onOpenSettings = onOpenSettings
+        self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.availableAIProviders = availableAIProviders
         self.onSelectAIProvider = onSelectAIProvider
         self.proactiveBriefing = proactiveBriefing
@@ -201,6 +205,7 @@ struct AssistantDestinationView: View {
             memoryStore: memoryStore,
             activeContext: activeContext,
             undoQueue: undoQueue,
+            onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: preloadedTurns,
             search: search
         ))
@@ -310,6 +315,7 @@ struct AssistantDestinationView: View {
             memoryStore: memoryStore,
             activeContext: activeContext,
             undoQueue: undoQueue,
+            onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             search: search
         )
     }
