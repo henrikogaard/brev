@@ -1741,6 +1741,11 @@ public final class AppSession {
     }
 
     private func attachDirectLoopbackServer(_ server: ACPLocalServerDetection) async throws -> String {
+        let providerKind: AIProviderKind = switch server.id {
+        case "ollama": .ollamaLocal
+        case "lm-studio": .lmStudio
+        default: .customOpenAICompatible
+        }
         let discoveredModelID: String?
         let preloaded = server.modelIDs
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1749,7 +1754,7 @@ public final class AppSession {
             discoveredModelID = preloaded
         } else {
             discoveredModelID = await (try? AIProviderModelDiscovery.fetchModels(
-                kind: .openCodeLocalServer,
+                kind: providerKind,
                 baseURL: server.baseURL,
                 apiKey: nil
             ).map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty })
@@ -1765,7 +1770,7 @@ public final class AppSession {
         let id = AIProviderID("local-server-\(server.id)")
         guard let config = AIProviderConfiguration(
             id: id,
-            kind: .openCodeLocalServer,
+            kind: providerKind,
             displayName: server.displayName,
             endpointURL: server.baseURL,
             modelID: modelID,

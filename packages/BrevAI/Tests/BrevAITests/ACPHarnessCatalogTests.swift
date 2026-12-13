@@ -145,9 +145,9 @@ struct ACPHarnessCatalogTests {
         // 4. Valid /v1/models payload marks reachable, trims IDs, and exposes exact model IDs.
         StubProbeProtocol.responseBody = Data(#"{"data":[{"id":"  claude-sonnet-4-5  "},{"id":"gpt-5"}]}"#.utf8)
         let validProbe = await ACPLocalServerProbe.probe(
-            id: "opencode-serve",
-            displayName: "OpenCode Server",
-            baseURL: URL(string: "http://127.0.0.1:4096/v1")!,
+            id: "ollama",
+            displayName: "Ollama (127.0.0.1:11434)",
+            baseURL: ACPLocalServerProbe.ollamaLocalURL,
             urlSession: session
         )
         #expect(validProbe.isReachable)

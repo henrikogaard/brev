@@ -290,7 +290,7 @@ public struct LocalACPAgentSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// Result of probing a user-run loopback HTTP server (`opencode serve` / `codex app-server`).
+/// Result of probing a user-run OpenAI-compatible loopback HTTP server (Ollama / LM Studio).
 public struct ACPLocalServerDetection: Identifiable, Equatable, Sendable {
     public let id: String
     public let displayName: String
@@ -317,13 +317,14 @@ public struct ACPLocalServerDetection: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Strictly loopback-only (`127.0.0.1` / `localhost`) probe for already-running local servers
-/// (such as `opencode serve` on `127.0.0.1:4096`), requiring zero companion bridge.
+/// Strictly loopback-only (`127.0.0.1` / `localhost`) probe for already-running OpenAI-compatible
+/// local servers (such as Ollama on `127.0.0.1:11434` or LM Studio on `127.0.0.1:1234`),
+/// requiring zero companion bridge.
 ///
 /// Invoked ONLY on explicit user button press — never runs in the background.
 public enum ACPLocalServerProbe {
-    public static let openCodeServeURL = URL(string: "http://127.0.0.1:4096/v1")!
-    public static let codexAppServerURL = URL(string: "http://127.0.0.1:8787/v1")!
+    public static let ollamaLocalURL = URL(string: "http://127.0.0.1:11434/v1")!
+    public static let lmStudioLocalURL = URL(string: "http://127.0.0.1:1234/v1")!
 
     /// Verifies that `url` targets strictly a loopback host (`127.0.0.1`, `localhost`, or `::1`).
     public static func isStrictlyLoopback(_ url: URL) -> Bool {
@@ -331,13 +332,13 @@ public enum ACPLocalServerProbe {
         return host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
-    /// Probes `opencode serve` and `codex app-server` on loopback only.
+    /// Probes Ollama and LM Studio OpenAI-compatible servers on loopback only.
     public static func probeKnownLocalServers(
         urlSession: URLSession = AIProviderModelDiscovery.makeNoRedirectSession()
     ) async -> [ACPLocalServerDetection] {
         let targets: [(id: String, name: String, url: URL)] = [
-            ("opencode-serve", "OpenCode Server (opencode serve)", openCodeServeURL),
-            ("codex-app-server", "Codex App Server", codexAppServerURL),
+            ("ollama", "Ollama (127.0.0.1:11434)", ollamaLocalURL),
+            ("lm-studio", "LM Studio (127.0.0.1:1234)", lmStudioLocalURL),
         ]
         var results: [ACPLocalServerDetection] = []
         for target in targets {
@@ -386,7 +387,7 @@ public enum ACPLocalServerProbe {
                     modelCount: 0
                 )
             }
-            let models = try AIProviderModelDiscovery.parseModels(data: data, kind: .openCodeLocalServer)
+            let models = try AIProviderModelDiscovery.parseModels(data: data, kind: .customOpenAICompatible)
             guard !models.isEmpty else {
                 return ACPLocalServerDetection(
                     id: id,

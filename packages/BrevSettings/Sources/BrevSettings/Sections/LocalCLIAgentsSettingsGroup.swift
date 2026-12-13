@@ -343,7 +343,7 @@ struct LocalCLIAgentsSettingsGroup: View {
                     Text("Direct local servers (no bridge needed)", bundle: .module)
                         .brevFont(.subheadline)
                         .foregroundStyle(theme.textPrimary.color)
-                    Text("Attach directly to opencode serve or codex app-server running on 127.0.0.1.", bundle: .module)
+                    Text("Attach directly to Ollama or LM Studio running on 127.0.0.1.", bundle: .module)
                         .brevFont(.caption)
                         .foregroundStyle(theme.textSecondary.color)
                 }

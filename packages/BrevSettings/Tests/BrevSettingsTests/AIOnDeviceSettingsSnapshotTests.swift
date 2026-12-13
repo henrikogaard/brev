@@ -244,9 +244,9 @@ struct AIOnDeviceSettingsSnapshotTests {
             ],
             localServers: [
                 ACPLocalServerDetection(
-                    id: "opencode-serve",
-                    displayName: "OpenCode Server (opencode serve)",
-                    baseURL: ACPLocalServerProbe.openCodeServeURL,
+                    id: "ollama",
+                    displayName: "Ollama (127.0.0.1:11434)",
+                    baseURL: ACPLocalServerProbe.ollamaLocalURL,
                     isReachable: true,
                     modelCount: 4
                 ),
