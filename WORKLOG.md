@@ -10909,3 +10909,9 @@ buttons, and package-aware localization.
 - The BrevAI job on 396987e7 exited with signal 13. Reproduced that exit on b4f82de7 by writing to the old test socket after the replacement handshake. The test arrived on main independently of the phone changes.
 - Set SO_NOSIGPIPE on both simulated peers, as the shipping bridge already does. Wait for each hello, check complete writes, keep the race during handover, then require EPIPE on the superseded connection while the new peer remains active.
 - On macOS 27.2.1 with Swift 6.4.2, the regression passed 50 repetitions and all 139 BrevAI tests passed. Repository lint, formatting and whitespace checks passed. Hosted runner verification is left to CI. No product, visual, privacy or release behavior changed, so no app build, snapshot or changelog update was needed.
+
+## 2026-12-13 — Agent — PR #451 macOS bridge routing
+
+- BrevMail CI on bd515b34 lost local routes after activation in two tests. One test continued through its hosted fixture and received HTTP 401. Both tests now require the fake ACP backend before sending and use a reserved test endpoint for the other provider.
+- Skip idle and duplicate bridge callbacks, refresh the saved selection after listener startup, and keep restoring the selected agent after replacement or reconnection. Added disconnect and reconnect checks and matched the real bridge's per-socket broken pipe handling in the mail test peer.
+- The idle callback regression failed before the fix. On macOS 27.2.1 with Swift 6.4.2, all three routing tests passed 20 repetitions each, 72 focused BrevMail tests passed, and repository lint, formatting and whitespace checks passed. Full hosted test concurrency remains with CI. No live providers or UI tests were needed for this macOS session change. Updated the changelog. No new network calls, permission changes or storage changes.

@@ -71,6 +71,13 @@ struct AppSessionACPRoutingTests {
             guard clientFD >= 0 else {
                 throw NSError(domain: "FakeACPBridgePeer", code: Int(errno))
             }
+            // Closing the bridge while a test response is in flight must not terminate the runner.
+            var noSigPipe: Int32 = 1
+            guard setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                let err = errno
+                close(clientFD)
+                throw NSError(domain: "FakeACPBridgePeer", code: Int(err))
+            }
             var addr = sockaddr_un()
             addr.sun_family = sa_family_t(AF_UNIX)
             let pathBytes = Array(socketURL.path.utf8)
@@ -292,7 +299,7 @@ struct AppSessionACPRoutingTests {
             id: hostedProviderID,
             kind: .openAICompatible,
             displayName: "OpenAI Hosted",
-            endpointURL: URL(string: "https://api.openai.com/v1")!,
+            endpointURL: URL(string: "https://ai.example.test/v1")!,
             modelID: "gpt-4.1-mini",
             isEnabled: true,
             isDefault: false,
@@ -370,7 +377,7 @@ struct AppSessionACPRoutingTests {
         #expect(session.aiBackends["acct-b"]?.identifier == "acp-opencode")
 
         // H-03: Stream a prompt on acct-b via ACP and verify session/new received a scoped --session-token.
-        let acpBackend = try #require(session.aiBackends["acct-b"])
+        let acpBackend = try #require(session.aiBackends["acct-b"] as? ACPAgentBackend)
         var replyText = ""
         for try await event in acpBackend.streamTurn(AIAgentTurnRequest(
             messages: [.user("Summarize B")],
@@ -499,7 +506,7 @@ struct AppSessionACPRoutingTests {
             id: hostedProviderID,
             kind: .openAICompatible,
             displayName: "OpenAI Hosted",
-            endpointURL: URL(string: "https://api.openai.com/v1")!,
+            endpointURL: URL(string: "https://ai.example.test/v1")!,
             modelID: "gpt-4.1-mini",
             isEnabled: true,
             isDefault: false,
@@ -564,7 +571,7 @@ struct AppSessionACPRoutingTests {
         #expect(session.aiBackends[accountB.id]?.identifier == "acp-opencode")
 
         // Confirm the existing OpenCode ACP client was NOT closed and still serves prompts cleanly.
-        let preservedBackend = try #require(session.aiBackends[accountA.id])
+        let preservedBackend = try #require(session.aiBackends[accountA.id] as? ACPAgentBackend)
         var preservedReply = ""
         for try await event in preservedBackend.streamTurn(AIAgentTurnRequest(
             messages: [.user("Still working?")],
@@ -644,10 +651,21 @@ struct AppSessionACPRoutingTests {
         #expect(await host.isBridgeConnected)
         let firstGeneration = try #require(await host.activeBridgeConnectionGeneration)
 
+        // A first connection has no agent to restore. Its callback must leave account routes untouched.
+        let beforeConnection = session.aiBackendsGeneration
+        await session.acpBridgeConnectionDidChange()
+        #expect(session.aiBackendsGeneration == beforeConnection)
+
         // Activate OpenCode on peer1, and intentionally DO NOT send a chat turn yet
         // (so ACPClient's lazy reader has not started observing stream termination).
         _ = try await controller.activateHarness("opencode")
         let firstBackend = try #require(session.aiBackends[account.id] as? ACPAgentBackend)
+
+        // A delayed callback for the connection already used by activation is also a no-op.
+        let afterActivation = session.aiBackendsGeneration
+        await session.acpBridgeConnectionDidChange()
+        #expect(session.aiBackendsGeneration == afterActivation)
+        #expect(session.aiBackends[account.id] as? ACPAgentBackend === firstBackend)
 
         // Connect a replacement bridge peer directly (without disconnecting peer1 first),
         // simulating a LaunchAgent restart replacing the socket connection.
@@ -678,6 +696,25 @@ struct AppSessionACPRoutingTests {
             }
         }
         #expect(reply == "Reply from acp-sess-1")
+
+        // A full disconnect retires the live route but keeps the user's selection for the next connection.
+        peer2?.closePeer()
+        for _ in 0 ..< 50 {
+            if session.aiBackends[account.id] == nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(session.aiBackends[account.id] == nil)
+        #expect(LocalACPAgentSettings.load(from: defaults).activeHarnessID == "opencode")
+
+        let reconnectedPeer = try FakeACPBridgePeer(socketURL: socketURL)
+        defer { reconnectedPeer.closePeer() }
+        for _ in 0 ..< 50 {
+            if session.aiBackends[account.id] is ACPAgentBackend { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let restoredBackend = try #require(session.aiBackends[account.id] as? ACPAgentBackend)
+        #expect(restoredBackend !== replacementBackend)
+        #expect(restoredBackend.identifier == "acp-opencode")
         await host.stop()
     }
 }
