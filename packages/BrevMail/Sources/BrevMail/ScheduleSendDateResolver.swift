@@ -31,11 +31,16 @@ enum ScheduleSendDateResolver {
 
         var id: String { rawValue }
 
-        var title: String {
+        func title(now: Date, calendar: Calendar) -> String {
             switch self {
             case .sendNow: String(localized: "Send now", bundle: .module)
             case .inOneHour: String(localized: "In 1 hour", bundle: .module)
-            case .tonightEight: String(localized: "Tonight 8:00 PM", bundle: .module)
+            case .tonightEight:
+                if calendar.isDate(eveningAnchor(now: now, calendar: calendar), inSameDayAs: now) {
+                    String(localized: "Tonight 8:00 PM", bundle: .module)
+                } else {
+                    String(localized: "Tomorrow 8:00 PM", bundle: .module)
+                }
             case .tomorrowNine: String(localized: "Tomorrow 9:00 AM", bundle: .module)
             case .nextMonday: String(localized: "Next Monday 9:00 AM", bundle: .module)
             case .custom: String(localized: "Custom…", bundle: .module)

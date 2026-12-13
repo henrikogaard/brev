@@ -86,12 +86,19 @@ struct UnifiedInboxThreadGroupingTests {
         #expect(children.map(\.header.id) == ["oldest", "middle"])
     }
 
-    @Test("opening an unselected unified item preserves the owning selection")
+    @Test("opening a nested message targets its own source and preserves the owning selection", arguments: [true, false])
     @MainActor
-    func openInNewWindowPreservesSelection() {
+    func openInNewWindowPreservesSelection(sameSource: Bool) throws {
         let navigation = MailNavigationState()
         let selected = Self.item(id: "selected", threadID: "selected", sourceID: Self.source)
-        let target = Self.item(id: "target", threadID: "target", sourceID: Self.otherSource)
+        let source = sameSource ? Self.source : Self.otherSource
+        let parent = sameSource ? selected : Self.item(id: "parent", threadID: "selected", sourceID: source)
+        let child = Self.item(id: "child", threadID: "selected", sourceID: source)
+        let target = try #require(UnifiedInboxThreadGrouping.children(
+            for: UnifiedInboxThreadGrouping.key(for: parent),
+            excludingParentID: parent.id,
+            from: [parent, child]
+        ).first)
         navigation.selectMessage(selected.header, in: selected.sourceID, headers: [selected.header])
         var opened: UnifiedInboxItem?
         var selectionCallbackCount = 0
@@ -104,7 +111,8 @@ struct UnifiedInboxThreadGroupingTests {
             onOpenInNewWindow: { opened = $0 }
         )
         view.openInNewWindow(target)
-        #expect(opened?.id == target.id)
+        #expect(opened?.header.id == child.header.id)
+        #expect(opened?.sourceID == source)
         #expect(navigation.selectedMessageID == selected.header.id)
         #expect(navigation.selectedSourceID == selected.sourceID)
         #expect(selectionCallbackCount == 0)

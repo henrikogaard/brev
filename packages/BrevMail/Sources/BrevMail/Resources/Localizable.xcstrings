@@ -13833,6 +13833,17 @@
         }
       }
     },
+    "Schedule": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planlegg"
+          }
+        }
+      }
+    },
     "Schedule send": {
       "extractionState": "manual",
       "localizations": {
@@ -16967,6 +16978,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "I morgen"
+          }
+        }
+      }
+    },
+    "Tomorrow 8:00 PM": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I morgen 20:00"
           }
         }
       }

@@ -2348,6 +2348,9 @@ public struct MessageListView: View {
                     isInSelectionMode: navigation.isInSelectionMode,
                     onSelect: {
                         if !navigation.isInSelectionMode {
+                            if folder?.role == .drafts, composeActions.openDraft(child, sourceID: sourceID) {
+                                return
+                            }
                             selectMessage(child)
                         } else {
                             toggleSelection(for: child)
@@ -2360,6 +2363,15 @@ public struct MessageListView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .messageListThemedRowBackground()
+                #if os(macOS)
+                    .contextMenu {
+                        FolderMessageRowContextMenu(header: child, buildMenu: { messageContextMenu(for: $0) })
+                    }
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        guard !navigation.isInSelectionMode, folder?.role != .drafts else { return }
+                        onOpenInNewWindow?(child)
+                    })
+                #endif
             }
         }
     }
@@ -2515,7 +2527,9 @@ public struct MessageListView: View {
                     capabilities: backend.capabilities
                 ),
                 folderScope: folderScopeSelection,
-                fieldScope: $navigation.searchFieldScope
+                fieldScope: $navigation.searchFieldScope,
+                resultCount: resultCount,
+                isSearching: searchProgress.isSearching || isLoading
             )
             if !naturalLanguageSearchChips.isEmpty {
                 ScrollView(.horizontal) {
@@ -2536,10 +2550,6 @@ public struct MessageListView: View {
                 ServerSearchSyntaxHint(description: searchSyntaxDescription)
                     .padding(.horizontal, BrevSpacing.md)
             }
-            MailSearchResultCountRow(
-                resultCount: resultCount,
-                isSearching: searchProgress.isSearching || isLoading
-            )
         }
     }
 
