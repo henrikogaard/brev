@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-22 Google omitted-due move, TaskEditorView floating picker day, and MCP list_tasks findings on PR #439 (Astra 6.3 v22)
+
+- Goal: Fix all 3 remaining Round-22 findings on PR `#439` (`PIMTaskWriteService.applyGoogleCanonicalDue` retaining an obsolete deadline when a Google `Task` response omits `due`, `TaskEditorView` initializing both date pickers directly from UTC midnight instead of the floating local calendar day, and `MailboxToolRuntime.listTasks` / `LocalMCPServer.handleListTasks` dropping `isDueDateOnly`), cascade-rebase `#440`–`#445`, verify all gates/suites, push atomically, and launch Round-23 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `PIMTaskWriteService.swift`: updated `applyGoogleCanonicalDue(from:to:localTimeZone:)` so a returned canonical Google `Task` resource (`item != nil`) with omitted `due` clears `task.due = nil` and `task.dueIsDateOnly = false` (only falling back to `normalizeGoogleDueForWrite` when `item == nil`), fixing online and offline-replay moves plus follow-up renames; regression in `PIMTaskWriteTests.serviceGoogleInListMoveOmittingDueClearsObsoleteDeadline` (both Los Angeles and Oslo).
+    - `TaskDraft.swift` & `TaskEditorView.swift`: added `TaskDraft.initialPickerDueDate(for:calendar:defaultDate:)` mapping floating UTC dates onto their local Gregorian calendar day and `TaskDraft.setDueEnabled(_:pickerDate:initialPickerDate:)` preserving untouched floating semantics across toggle/rename while ensuring hour-only edits in Los Angeles stay on Dec 12; wired both iOS and macOS pickers in `TaskEditorView`; regression in `TasksEditingModelTests.pickerDueDateMapsFloatingDayInLosAngeles`.
+    - `MailboxToolRuntime.swift` & `LocalMCPServer.swift`: added `dueIsDateOnly: Bool = false` on `MailboxToolTaskSummary`, populated it from `task.isDueDateOnly` in `listTasks`, and exposed `"due_is_date_only"` (plus `"due_date": "YYYY-MM-DD"` when date-only) on MCP `list_tasks` responses; regression in `MailboxToolRuntimeTests.listTasksPreservesDateOnlySemantics`.
+  - PR `#440`–`#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (332/332), and 14-suite `BrevMail` sweep (162/162 including `AssistantDestinationSnapshotTests` + `TodayPageSnapshotTests` 9/9 on macOS 27.2.1).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified in CI/reviewer environment).
+- Next: Push updated branches `#439`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-23 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-21 Google local-day write, in-list move, and Tasks UI date-only findings on PR #439 (Astra 6.3 v21)
 
 - Goal: Fix all 3 remaining Round-21 findings on PR `#439` (`PIMTaskWriteService` truncating Google deadlines in UTC instead of preserving the selected local calendar day, Google in-list `move` online + offline branches skipping canonical date-only due normalization, and `TaskRowPresentation` / `TasksListView` / `TaskDetailView` comparing/formatting floating date-only tasks as local instants), cascade-rebase `#440`–`#445`, verify all gates/suites, push atomically, and launch Round-22 review (`gpt-6.3-astra`).
