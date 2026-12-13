@@ -738,21 +738,29 @@ public final class LocalMCPBroker {
         let folderID = (arguments["folder_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let requestedLimit = arguments["limit"] as? Int ?? 20
         let limit = min(max(1, requestedLimit), Self.maxSearchResults)
-        let filter = MailboxToolSearchFilter(
-            query: rawQuery,
-            from: arguments["from"] as? String,
-            to: arguments["to"] as? String,
-            subject: arguments["subject"] as? String,
-            folderID: folderID?.isEmpty == false ? folderID : nil,
-            after: Self.parseISO8601Date(arguments["after"] as? String),
-            before: Self.parseISO8601Date(arguments["before"] as? String),
-            isUnread: arguments["is_unread"] as? Bool,
-            isFlagged: arguments["is_flagged"] as? Bool,
-            hasAttachments: arguments["has_attachments"] as? Bool,
-            limit: limit
-        )
 
         do {
+            let afterDate = try MailboxToolRuntime.parseOptionalStrictISO8601Timestamp(
+                arguments["after"],
+                field: "after"
+            )
+            let beforeDate = try MailboxToolRuntime.parseOptionalStrictISO8601Timestamp(
+                arguments["before"],
+                field: "before"
+            )
+            let filter = MailboxToolSearchFilter(
+                query: rawQuery,
+                from: arguments["from"] as? String,
+                to: arguments["to"] as? String,
+                subject: arguments["subject"] as? String,
+                folderID: folderID?.isEmpty == false ? folderID : nil,
+                after: afterDate,
+                before: beforeDate,
+                isUnread: arguments["is_unread"] as? Bool,
+                isFlagged: arguments["is_flagged"] as? Bool,
+                hasAttachments: arguments["has_attachments"] as? Bool,
+                limit: limit
+            )
             let searchResult = try await toolRuntime.searchMessages(
                 accountID: accountID,
                 filter: filter,
@@ -807,6 +815,8 @@ public final class LocalMCPBroker {
                 code: -32602,
                 message: "Searching Trash or Spam is permanently excluded from MCP."
             )
+        } catch let error as MailboxToolError {
+            return errorResponse(id: id, code: -32602, message: error.localizedDescription)
         } catch {
             recordAudit(
                 client: client,
@@ -1070,11 +1080,14 @@ public final class LocalMCPBroker {
             var payload: [String: Any] = [
                 "conflicts": rows,
                 "coverage_complete": report.isComplete,
-                "incomplete_recurrence_series_count": report.incompleteRecurrenceSeriesCount
+                "incomplete_recurrence_series_count": report.incompleteRecurrenceSeriesCount,
+                "unreadable_calendar_source_count": report.unreadableCalendarSourceCount
             ]
-            if !report.isComplete {
-                payload["warning"] =
-                    "Conflict detection may be incomplete because \(report.incompleteRecurrenceSeriesCount) recurring calendar series could not be fully projected in this window."
+            if let reason = MailboxToolRuntime.calendarIncompleteCoverageReason(
+                incompleteRecurrenceSeriesCount: report.incompleteRecurrenceSeriesCount,
+                unreadableCalendarSourceCount: report.unreadableCalendarSourceCount
+            ) {
+                payload["warning"] = "Conflict detection may be incomplete because \(reason)."
             }
             recordAudit(
                 client: client,
@@ -1138,11 +1151,14 @@ public final class LocalMCPBroker {
             var payload: [String: Any] = [
                 "slots": rows,
                 "coverage_complete": report.isComplete,
-                "incomplete_recurrence_series_count": report.incompleteSeries.count
+                "incomplete_recurrence_series_count": report.incompleteSeries.count,
+                "unreadable_calendar_source_count": report.unreadableCalendarSourceCount
             ]
-            if !report.isComplete {
-                payload["warning"] =
-                    "Free-slot suggestions were suppressed because recurring calendar series could not be fully projected in this window."
+            if let reason = MailboxToolRuntime.calendarIncompleteCoverageReason(
+                incompleteRecurrenceSeriesCount: report.incompleteSeries.count,
+                unreadableCalendarSourceCount: report.unreadableCalendarSourceCount
+            ) {
+                payload["warning"] = "Free-slot suggestions were suppressed because \(reason)."
             }
             recordAudit(
                 client: client,
@@ -1309,11 +1325,7 @@ public final class LocalMCPBroker {
     }
 
     private static func parseISO8601Date(_ raw: String?) -> Date? {
-        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let parsed = fractional.date(from: raw) { return parsed }
-        return ISO8601DateFormatter().date(from: raw)
+        MailboxToolRuntime.parseStrictISO8601Timestamp(raw)
     }
 
     private func handleReadMessage(

@@ -118,27 +118,34 @@ public struct CalendarConflictReport: Sendable, Hashable {
 }
 
 /// Result of free meeting-slot computation over a bounded interval, including any busy
-/// recurring series whose occurrences could not be fully projected inside that window.
+/// recurring series whose occurrences could not be fully projected inside that window or
+/// calendar sources whose cache could not be read.
 public struct CalendarFreeSlotReport: Sendable, Hashable {
     /// The analyzed half-open date window.
     public let interval: DateInterval
-    /// Suggested open meeting slots (`[]` whenever `incompleteSeries` is non-empty).
+    /// Suggested open meeting slots (`[]` whenever `isComplete` is `false`).
     public let slots: [MeetingTimeSlot]
     /// Busy recurring series that could not be reliably projected into `interval`.
     public let incompleteSeries: [PIMIncompleteSeries]
+    /// Number of connected calendar sources whose collection index or events could not be read.
+    public let unreadableCalendarSourceCount: Int
 
-    /// `true` when every busy recurring series affecting `interval` was fully projected.
-    public var isComplete: Bool { incompleteSeries.isEmpty }
+    /// `true` when every calendar source was readable and every busy recurring series projected cleanly.
+    public var isComplete: Bool {
+        incompleteSeries.isEmpty && unreadableCalendarSourceCount == 0
+    }
 
     /// Creates a free-slot analysis report.
     public init(
         interval: DateInterval,
         slots: [MeetingTimeSlot],
-        incompleteSeries: [PIMIncompleteSeries]
+        incompleteSeries: [PIMIncompleteSeries],
+        unreadableCalendarSourceCount: Int = 0
     ) {
         self.interval = interval
         self.slots = slots
         self.incompleteSeries = incompleteSeries
+        self.unreadableCalendarSourceCount = max(0, unreadableCalendarSourceCount)
     }
 }
 

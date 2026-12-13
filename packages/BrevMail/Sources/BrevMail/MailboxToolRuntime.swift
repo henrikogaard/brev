@@ -62,6 +62,10 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
     public let calendarNamesByCollectionID: [PIMCollection.ID: String]
     public let taskListNamesByCollectionID: [PIMCollection.ID: String]
     public let userEmails: Set<String>
+    /// Number of calendar sources whose visibility index or event cache could not be read.
+    public let unreadableCalendarSourceCount: Int
+    /// Number of task sources whose visibility index or task cache could not be read.
+    public let unreadableTaskSourceCount: Int
 
     /// Empty calendar/tasks snapshot when no PIM sources are connected.
     public static let empty = MailboxToolCalendarSnapshot()
@@ -72,13 +76,17 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
         tasks: [PIMTask] = [],
         calendarNamesByCollectionID: [PIMCollection.ID: String] = [:],
         taskListNamesByCollectionID: [PIMCollection.ID: String] = [:],
-        userEmails: Set<String> = []
+        userEmails: Set<String> = [],
+        unreadableCalendarSourceCount: Int = 0,
+        unreadableTaskSourceCount: Int = 0
     ) {
         self.events = events
         self.tasks = tasks
         self.calendarNamesByCollectionID = calendarNamesByCollectionID
         self.taskListNamesByCollectionID = taskListNamesByCollectionID
         self.userEmails = userEmails
+        self.unreadableCalendarSourceCount = max(0, unreadableCalendarSourceCount)
+        self.unreadableTaskSourceCount = max(0, unreadableTaskSourceCount)
     }
 
     /// Reads already-cached local PIM events and tasks across connected sources with zero network calls.
@@ -89,14 +97,33 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
         taskSyncService: PIMTaskSyncService?,
         userEmails: Set<String>
     ) async -> MailboxToolCalendarSnapshot {
-        guard let coordinator, let collectionService else {
+        guard let coordinator else {
             return MailboxToolCalendarSnapshot(userEmails: userEmails)
         }
-        let sources = await (try? coordinator.allSources()) ?? []
+        let sources: [PIMSource]
+        do {
+            sources = try await coordinator.allSources()
+        } catch {
+            return MailboxToolCalendarSnapshot(
+                userEmails: userEmails,
+                unreadableCalendarSourceCount: 1,
+                unreadableTaskSourceCount: 1
+            )
+        }
+        guard let collectionService else {
+            return MailboxToolCalendarSnapshot(
+                userEmails: userEmails,
+                unreadableCalendarSourceCount: sources.filter { $0.kind == .calendar }.count,
+                unreadableTaskSourceCount: sources.filter { $0.kind == .tasks }.count
+            )
+        }
+
         var allEvents: [PIMEvent] = []
         var allTasks: [PIMTask] = []
         var calendarNames: [PIMCollection.ID: String] = [:]
         var taskListNames: [PIMCollection.ID: String] = [:]
+        var unreadableCalendarSources = 0
+        var unreadableTaskSources = 0
 
         for source in sources {
             let collections: [PIMCollection]
@@ -104,7 +131,13 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
                 collections = try await collectionService.collections(for: source.id)
             } catch {
                 // Fail closed for this source when its collection visibility index
-                // cannot be read so hidden calendars/task lists never leak cached items.
+                // cannot be read so hidden calendars/task lists never leak cached items,
+                // while preserving evidence of incomplete calendar/task coverage.
+                if source.kind == .calendar {
+                    unreadableCalendarSources += 1
+                } else if source.kind == .tasks {
+                    unreadableTaskSources += 1
+                }
                 continue
             }
             var hiddenCollectionIDs = Set<PIMCollection.ID>()
@@ -124,11 +157,29 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
                     break
                 }
             }
-            if source.kind == .calendar, let events = try? await eventSyncService?.events(for: source.id) {
-                allEvents.append(contentsOf: events.filter { !hiddenCollectionIDs.contains($0.collectionID) })
+            if source.kind == .calendar {
+                if let eventSyncService {
+                    do {
+                        let events = try await eventSyncService.events(for: source.id)
+                        allEvents.append(contentsOf: events.filter { !hiddenCollectionIDs.contains($0.collectionID) })
+                    } catch {
+                        unreadableCalendarSources += 1
+                    }
+                } else {
+                    unreadableCalendarSources += 1
+                }
             }
-            if source.kind == .tasks, let tasks = try? await taskSyncService?.tasks(for: source.id) {
-                allTasks.append(contentsOf: tasks.filter { !hiddenCollectionIDs.contains($0.collectionID) })
+            if source.kind == .tasks {
+                if let taskSyncService {
+                    do {
+                        let tasks = try await taskSyncService.tasks(for: source.id)
+                        allTasks.append(contentsOf: tasks.filter { !hiddenCollectionIDs.contains($0.collectionID) })
+                    } catch {
+                        unreadableTaskSources += 1
+                    }
+                } else {
+                    unreadableTaskSources += 1
+                }
             }
         }
         return MailboxToolCalendarSnapshot(
@@ -136,7 +187,9 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
             tasks: allTasks,
             calendarNamesByCollectionID: calendarNames,
             taskListNamesByCollectionID: taskListNames,
-            userEmails: userEmails
+            userEmails: userEmails,
+            unreadableCalendarSourceCount: unreadableCalendarSources,
+            unreadableTaskSourceCount: unreadableTaskSources
         )
     }
 }
@@ -477,19 +530,28 @@ public struct MailboxToolConflictSummary: Identifiable, Equatable, Sendable {
     public let isCrossCalendar: Bool
 }
 
-/// Result of conflict inspection over a bounded interval, including recurrence-coverage completeness.
+/// Result of conflict inspection over a bounded interval, including recurrence and source-read completeness.
 public struct MailboxToolConflictAnalysisReport: Equatable, Sendable {
     /// Detected overlaps and duplicate bookings inside the inspected interval.
     public let conflicts: [MailboxToolConflictSummary]
     /// Number of busy recurring calendar series whose occurrences could not be fully projected.
     public let incompleteRecurrenceSeriesCount: Int
-    /// `true` when every busy recurring series affecting the interval was fully projected.
-    public var isComplete: Bool { incompleteRecurrenceSeriesCount == 0 }
+    /// Number of calendar sources whose collection index or cached events could not be read.
+    public let unreadableCalendarSourceCount: Int
+    /// `true` when every calendar source was readable and every busy recurring series projected cleanly.
+    public var isComplete: Bool {
+        incompleteRecurrenceSeriesCount == 0 && unreadableCalendarSourceCount == 0
+    }
 
     /// Creates a conflict analysis report.
-    public init(conflicts: [MailboxToolConflictSummary], incompleteRecurrenceSeriesCount: Int) {
+    public init(
+        conflicts: [MailboxToolConflictSummary],
+        incompleteRecurrenceSeriesCount: Int,
+        unreadableCalendarSourceCount: Int = 0
+    ) {
         self.conflicts = conflicts
-        self.incompleteRecurrenceSeriesCount = incompleteRecurrenceSeriesCount
+        self.incompleteRecurrenceSeriesCount = max(0, incompleteRecurrenceSeriesCount)
+        self.unreadableCalendarSourceCount = max(0, unreadableCalendarSourceCount)
     }
 }
 
@@ -1434,7 +1496,8 @@ public final class MailboxToolRuntime {
         )
         return MailboxToolConflictAnalysisReport(
             conflicts: conflicts,
-            incompleteRecurrenceSeriesCount: blockingIncompleteCount
+            incompleteRecurrenceSeriesCount: blockingIncompleteCount,
+            unreadableCalendarSourceCount: snapshot.unreadableCalendarSourceCount
         )
     }
 
@@ -1447,12 +1510,12 @@ public final class MailboxToolRuntime {
         try await analyzeSchedulingConflicts(start: start, end: end, scope: scope).conflicts
     }
 
-    /// Suggests open meeting slots inside `[start, end)` together with recurrence-coverage completeness.
+    /// Suggests open meeting slots inside `[start, end)` together with recurrence and source-read completeness.
     public func analyzeFreeSlots(
         start: Date,
         end: Date,
         durationMinutes: Int,
-        workingHours: CalendarWorkingHours = .standard(),
+        workingHours: CalendarWorkingHours? = nil,
         bufferMinutes: Int = 0,
         maxSuggestions: Int = 5,
         scope: MailboxToolCallerScope
@@ -1463,15 +1526,27 @@ public final class MailboxToolRuntime {
         }
         let interval = try validatedCalendarInterval(start: start, end: end)
         let snapshot = await calendarProvider()
-        return CalendarConflictAnalyzer.analyzeFreeSlots(
+        let resolvedWorkingHours = workingHours ?? .standard(timeZone: timeZone())
+        let rawReport = CalendarConflictAnalyzer.analyzeFreeSlots(
             events: snapshot.events,
             in: interval,
             duration: TimeInterval(durationMinutes * 60),
-            workingHours: workingHours,
+            workingHours: resolvedWorkingHours,
             bufferMinutes: bufferMinutes,
             maxSuggestions: min(max(1, maxSuggestions), 15),
             userEmails: snapshot.userEmails
         )
+        if snapshot.unreadableCalendarSourceCount > 0 {
+            // Suppress all slot suggestions when any calendar source could not be read
+            // so Brev never recommends an occupied slot from an unreadable calendar.
+            return CalendarFreeSlotReport(
+                interval: interval,
+                slots: [],
+                incompleteSeries: rawReport.incompleteSeries,
+                unreadableCalendarSourceCount: snapshot.unreadableCalendarSourceCount
+            )
+        }
+        return rawReport
     }
 
     /// Suggests open meeting slots inside `[start, end)` after subtracting busy projected events.
@@ -1479,7 +1554,7 @@ public final class MailboxToolRuntime {
         start: Date,
         end: Date,
         durationMinutes: Int,
-        workingHours: CalendarWorkingHours = .standard(),
+        workingHours: CalendarWorkingHours? = nil,
         bufferMinutes: Int = 0,
         maxSuggestions: Int = 5,
         scope: MailboxToolCallerScope
@@ -1619,7 +1694,141 @@ public final class MailboxToolRuntime {
         throw MailboxToolError.invalidArgument("Provide a memory ID or matching text to forget.")
     }
 
-    // MARK: - Shared Sanitization & Redaction Helpers
+    // MARK: - Shared Sanitization, Timestamp & Coverage Helpers
+
+    /// Composes a human-readable explanation of incomplete calendar coverage when either
+    /// busy recurring series could not be projected or local calendar sources could not be read.
+    public nonisolated static func calendarIncompleteCoverageReason(
+        incompleteRecurrenceSeriesCount: Int,
+        unreadableCalendarSourceCount: Int
+    ) -> String? {
+        var reasons: [String] = []
+        if unreadableCalendarSourceCount > 0 {
+            reasons.append(
+                "\(unreadableCalendarSourceCount) local calendar source\(unreadableCalendarSourceCount == 1 ? "" : "s") could not be read"
+            )
+        }
+        if incompleteRecurrenceSeriesCount > 0 {
+            reasons.append(
+                "\(incompleteRecurrenceSeriesCount) recurring calendar series could not be fully projected in this window"
+            )
+        }
+        guard !reasons.isEmpty else { return nil }
+        return reasons.joined(separator: " and ")
+    }
+
+    /// Strictly parses a complete RFC-3339 / ISO-8601 timestamp with explicit timezone offset
+    /// (`Z`, `z`, `±HH:MM`, or `±HHMM`) and optional fractional seconds.
+    /// Rejects trailing junk (e.g. `...Zjunk`) and out-of-range calendar dates (e.g. Feb 30).
+    public nonisolated static func parseStrictISO8601Timestamp(_ raw: String?) -> Date? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty
+        else { return nil }
+
+        let pattern =
+            #"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?([Zz]|([+-])(\d{2}):?(\d{2}))$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(
+                  in: trimmed,
+                  range: NSRange(trimmed.startIndex ..< trimmed.endIndex, in: trimmed)
+              )
+        else { return nil }
+
+        func captureInt(_ index: Int) -> Int? {
+            let range = match.range(at: index)
+            guard range.location != NSNotFound,
+                  let swiftRange = Range(range, in: trimmed)
+            else { return nil }
+            return Int(trimmed[swiftRange])
+        }
+
+        guard let year = captureInt(1),
+              let month = captureInt(2), (1 ... 12).contains(month),
+              let day = captureInt(3), (1 ... 31).contains(day),
+              let hour = captureInt(4), (0 ... 23).contains(hour),
+              let minute = captureInt(5), (0 ... 59).contains(minute),
+              let second = captureInt(6), (0 ... 59).contains(second)
+        else { return nil }
+
+        let nanoseconds: Int
+        let fracRange = match.range(at: 7)
+        if fracRange.location != NSNotFound, let swiftRange = Range(fracRange, in: trimmed) {
+            let fracStr = String(trimmed[swiftRange])
+            let padded = fracStr.padding(toLength: 9, withPad: "0", startingAt: 0)
+            guard let ns = Int(padded) else { return nil }
+            nanoseconds = ns
+        } else {
+            nanoseconds = 0
+        }
+
+        let offsetSeconds: Int
+        let tzRange = match.range(at: 8)
+        guard tzRange.location != NSNotFound, let tzSwiftRange = Range(tzRange, in: trimmed) else {
+            return nil
+        }
+        let tzToken = trimmed[tzSwiftRange]
+        if tzToken == "Z" || tzToken == "z" {
+            offsetSeconds = 0
+        } else {
+            let signRange = match.range(at: 9)
+            guard signRange.location != NSNotFound,
+                  let signSwiftRange = Range(signRange, in: trimmed),
+                  let offHour = captureInt(10), (0 ... 23).contains(offHour),
+                  let offMinute = captureInt(11), (0 ... 59).contains(offMinute)
+            else { return nil }
+            let sign = trimmed[signSwiftRange] == "-" ? -1 : 1
+            offsetSeconds = sign * (offHour * 3600 + offMinute * 60)
+        }
+
+        guard let timeZone = TimeZone(secondsFromGMT: offsetSeconds) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        let wholeComponents = DateComponents(
+            calendar: calendar,
+            timeZone: timeZone,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute,
+            second: second
+        )
+        guard wholeComponents.isValidDate(in: calendar),
+              let baseDate = calendar.date(from: wholeComponents)
+        else { return nil }
+
+        let check = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: baseDate)
+        guard check.year == year,
+              check.month == month,
+              check.day == day,
+              check.hour == hour,
+              check.minute == minute,
+              check.second == second
+        else { return nil }
+
+        return nanoseconds > 0
+            ? baseDate.addingTimeInterval(TimeInterval(nanoseconds) / 1_000_000_000.0)
+            : baseDate
+    }
+
+    /// Parses an optional JSON timestamp argument strictly: omitted/`nil`/`NSNull`/empty returns `nil`,
+    /// valid RFC-3339 timestamps return `Date`, and malformed non-empty values throw `.invalidArgument`.
+    public nonisolated static func parseOptionalStrictISO8601Timestamp(
+        _ raw: Any?,
+        field: String
+    ) throws -> Date? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        guard let text = raw as? String else {
+            throw MailboxToolError.invalidArgument("Invalid ISO-8601 '\(field)' timestamp.")
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsed = parseStrictISO8601Timestamp(trimmed) else {
+            throw MailboxToolError.invalidArgument("Invalid ISO-8601 '\(field)' timestamp.")
+        }
+        return parsed
+    }
 
     /// Fail-closed sign-in code and magic-link redactor shared across Mailbox Chat, `MailboxToolRuntime`,
     /// and `LocalMCPBroker` (ADR-0088 / ADR-0095).

@@ -1863,6 +1863,8 @@ struct MailboxToolRuntimeTests {
         let summaries = Set(snapshot.events.compactMap(\.summary))
         #expect(summaries == ["Healthy Visible Event", "Empty Discovery Event"])
         #expect(snapshot.tasks.isEmpty)
+        #expect(snapshot.unreadableCalendarSourceCount == 1)
+        #expect(snapshot.unreadableTaskSourceCount == 1)
 
         // Missing collection service fails closed rather than treating visibility as unrestricted.
         let nilServiceSnapshot = await MailboxToolCalendarSnapshot.loadCached(
@@ -1874,6 +1876,165 @@ struct MailboxToolRuntimeTests {
         )
         #expect(nilServiceSnapshot.events.isEmpty)
         #expect(nilServiceSnapshot.tasks.isEmpty)
+        #expect(nilServiceSnapshot.unreadableCalendarSourceCount == 3)
+        #expect(nilServiceSnapshot.unreadableTaskSourceCount == 1)
+
+        // An unreadable calendar source must suppress definitive free-slot and conflict claims.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let windowStart = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+        let windowEnd = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore,
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let freeReport = try await runtime.analyzeFreeSlots(
+            start: windowStart,
+            end: windowEnd,
+            durationMinutes: 30,
+            scope: .builtInAssistant()
+        )
+        #expect(!freeReport.isComplete)
+        #expect(freeReport.slots.isEmpty)
+        #expect(freeReport.unreadableCalendarSourceCount == 1)
+
+        let conflictReport = try await runtime.analyzeSchedulingConflicts(
+            start: windowStart,
+            end: windowEnd,
+            scope: .builtInAssistant()
+        )
+        #expect(!conflictReport.isComplete)
+        #expect(conflictReport.unreadableCalendarSourceCount == 1)
+
+        // External MCP find_free_slots and find_scheduling_conflicts also surface unreadable-source coverage.
+        let mcpSettings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { mcpSettings },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore,
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let mcpClient = MCPClientContext(processName: "unreadable-source-mcp", pid: 85)
+        let freeReq: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": [
+                "name": "find_free_slots",
+                "arguments": [
+                    "start": "2026-12-14T00:00:00Z",
+                    "end": "2026-12-15T00:00:00Z",
+                ],
+            ],
+        ]
+        let freeData = try #require(
+            try await broker.handleJSONRPCData(JSONSerialization.data(withJSONObject: freeReq), client: mcpClient)
+        )
+        let freeEnvelope = try #require(JSONSerialization.jsonObject(with: freeData) as? [String: Any])
+        let freeResult = try #require(freeEnvelope["result"] as? [String: Any])
+        let freeContent = try #require((freeResult["content"] as? [[String: Any]])?.first?["text"] as? String)
+        let freePayload = try #require(
+            JSONSerialization.jsonObject(with: Data(freeContent.utf8)) as? [String: Any]
+        )
+        #expect(freePayload["coverage_complete"] as? Bool == false)
+        #expect(freePayload["unreadable_calendar_source_count"] as? Int == 1)
+        #expect((freePayload["slots"] as? [[String: Any]])?.isEmpty == true)
+        #expect((freePayload["warning"] as? String)?.contains("could not be read") == true)
+    }
+
+    @Test("analyzeFreeSlots defaults working hours to runtime timeZone and MCP rejects malformed ISO-8601 timestamps")
+    @MainActor
+    func freeSlotsUseRuntimeTimeZoneAndMCPRejectsMalformedISO8601() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let laTZ = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        var laCal = Calendar(identifier: .gregorian)
+        laCal.timeZone = laTZ
+
+        // Monday Dec 14, 2026 full LA day: 09:00 PST == 17:00 UTC.
+        let laStart = try #require(laCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+        let laEnd = try #require(laCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+        let expectedFirstSlotStart = try #require(
+            laCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9))
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { .empty },
+            memoryStore: memoryStore,
+            timeZone: { laTZ }
+        )
+
+        let report = try await runtime.analyzeFreeSlots(
+            start: laStart,
+            end: laEnd,
+            durationMinutes: 30,
+            scope: .builtInAssistant()
+        )
+        #expect(report.isComplete)
+        let firstSlot = try #require(report.slots.first)
+        #expect(firstSlot.start == expectedFirstSlotStart)
+
+        // Direct strict parser checks: valid RFC-3339 (including leap day & fractional seconds) pass,
+        // while trailing junk and out-of-range calendar dates fail closed.
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-12-14T08:00:00Z") != nil)
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-12-14T08:00:00.125Z") != nil)
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2024-02-29T08:00:00+01:00") != nil)
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-12-14T08:00:00.125Zjunk") == nil)
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-02-30T08:00:00Z") == nil)
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2025-02-29T08:00:00Z") == nil)
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-04-31T08:00:00Z") == nil)
+        #expect(MailboxToolRuntime.parseStrictISO8601Timestamp("2026-12-14T24:00:00Z") == nil)
+
+        // MCP must reject trailing junk and non-existent calendar dates like Feb 30.
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            calendarProvider: { .empty },
+            memoryStore: memoryStore,
+            timeZone: { laTZ }
+        )
+        let client = MCPClientContext(processName: "strict-iso-client", pid: 84)
+        for badTimestamp in ["2026-12-14T08:00:00.125Zjunk", "2026-02-30T08:00:00Z", "2025-02-29T08:00:00Z"] {
+            let req: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": [
+                    "name": "list_calendar_events",
+                    "arguments": [
+                        "start": badTimestamp,
+                        "end": "2026-12-15T08:00:00Z",
+                    ],
+                ],
+            ]
+            let data = try #require(
+                try await broker.handleJSONRPCData(
+                    JSONSerialization.data(withJSONObject: req),
+                    client: client
+                )
+            )
+            let response = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let errorDict = response["error"] as? [String: Any]
+            #expect(errorDict?["code"] as? Int == -32602)
+        }
     }
 
     @Test("analyzeSchedulingConflicts and MCP find_scheduling_conflicts propagate incomplete recurrence coverage")
