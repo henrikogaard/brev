@@ -110,7 +110,8 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
         calendarSnapshot: MailboxToolCalendarSnapshot?,
         allowCalendarContext: Bool,
         sourceID: MailSourceID?,
-        now: Date = Date()
+        now: Date = Date(),
+        timeZone: TimeZone = .current
     ) -> ThreadCalendarSummaryContext {
         var normalizedUserEmails = Set(
             (calendarSnapshot?.userEmails ?? [])
@@ -134,16 +135,25 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
         var conflictNotes: [String] = []
         if allowCalendarContext, let snapshot = calendarSnapshot, !snapshot.events.isEmpty {
             let window = DateInterval(start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(7 * 86400))
-            let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
-                .filter { $0.event.status != .cancelled }
+            let occurrences = MailboxToolRuntime.projectActiveOccurrences(
+                from: snapshot.events,
+                in: window,
+                timeZone: timeZone
+            )
             let report = CalendarConflictAnalyzer.analyze(
                 events: snapshot.events,
                 in: window,
                 userEmails: snapshot.userEmails
             )
-            let formatter = DateFormatter()
-            formatter.dateStyle = .short
-            formatter.timeStyle = .short
+            let timedFormatter = DateFormatter()
+            timedFormatter.dateStyle = .short
+            timedFormatter.timeStyle = .short
+            timedFormatter.timeZone = timeZone
+
+            let allDayFormatter = DateFormatter()
+            allDayFormatter.dateStyle = .short
+            allDayFormatter.timeStyle = .none
+            allDayFormatter.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
 
             func isRelevantToThread(_ occurrence: PIMEventOccurrence) -> Bool {
                 let externalAttendees = Set(
@@ -170,7 +180,11 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
                 relevantOccurrenceIDs.insert(occurrence.id)
                 let title = occurrence.event.summary ?? String(localized: "Untitled event", bundle: .module)
                 if let start = occurrence.start {
-                    meetingLines.append("\(title) (\(formatter.string(from: start)))")
+                    if occurrence.event.isAllDay {
+                        meetingLines.append("\(title) (\(allDayFormatter.string(from: start)), all-day)")
+                    } else {
+                        meetingLines.append("\(title) (\(timedFormatter.string(from: start)))")
+                    }
                 } else {
                     meetingLines.append(title)
                 }
@@ -214,6 +228,40 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
             upcomingMeetingLines: meetingLines,
             conflictNotes: conflictNotes,
             commitmentSummaries: Array(commitmentSummaries.prefix(3))
+        )
+    }
+
+    /// Loads calendar context for a thread summary while revalidating both calendar consent
+    /// and request liveness across the async calendar-snapshot await boundary.
+    /// Returns `nil` when the originating summary request is no longer active.
+    @MainActor
+    public static func loadWithConsentRevalidation(
+        headers: [MessageHeader],
+        bodies: [MessageHeader.ID: MessageBody],
+        userEmail: String,
+        isCalendarConsentAllowed: () -> Bool,
+        isRequestStillActive: () -> Bool,
+        snapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)?,
+        sourceID: MailSourceID?,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) async -> ThreadCalendarSummaryContext? {
+        guard isRequestStillActive() else { return nil }
+        let allowedBefore = isCalendarConsentAllowed()
+        let snapshot: MailboxToolCalendarSnapshot? = allowedBefore
+            ? await snapshotProvider?()
+            : nil
+        guard isRequestStillActive() else { return nil }
+        let allowedAfter = isCalendarConsentAllowed()
+        return build(
+            headers: headers,
+            bodies: bodies,
+            userEmail: userEmail,
+            calendarSnapshot: allowedAfter ? snapshot : nil,
+            allowCalendarContext: allowedAfter,
+            sourceID: sourceID,
+            now: now,
+            timeZone: timeZone
         )
     }
 

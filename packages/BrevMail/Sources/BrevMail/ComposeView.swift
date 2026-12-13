@@ -3971,50 +3971,65 @@ public struct ComposeView: View {
         await executeAIRequest(preview, backend: backend)
     }
 
-    private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
-        guard AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable else {
-            return .empty
+    private func currentVoiceStyleConsentPolicy(for aiBackend: any AIBackend) -> ComposeVoiceStyleContext.ConsentPolicy {
+        let allowVoiceMatching = AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable
+        guard allowVoiceMatching else {
+            return ComposeVoiceStyleContext.ConsentPolicy(
+                allowVoiceMatching: false,
+                allowSentSamples: false,
+                allowMemoryFacts: false
+            )
         }
-        let isExternalSession = aiBackend.capabilities.contains(.externalAgentSession)
-        let allowSentSamples: Bool
-        let effectiveMemoryStore: AgentMemoryStore?
-        if isExternalSession {
+        if aiBackend.capabilities.contains(.externalAgentSession) {
             let access = AgentAccessSettings.load(from: .standard)
             let accountConsented = access.isEnabled && access.isAccountEnabled(selectedComposeBackend.account.id)
-            allowSentSamples = accountConsented
-            effectiveMemoryStore = (accountConsented && access.canReadAgentMemory) ? memoryStore : nil
-        } else {
-            allowSentSamples = true
-            effectiveMemoryStore = memoryStore
+            return ComposeVoiceStyleContext.ConsentPolicy(
+                allowVoiceMatching: true,
+                allowSentSamples: accountConsented,
+                allowMemoryFacts: accountConsented && access.canReadAgentMemory
+            )
         }
+        return ComposeVoiceStyleContext.ConsentPolicy(
+            allowVoiceMatching: true,
+            allowSentSamples: true,
+            allowMemoryFacts: true
+        )
+    }
 
-        var cachedSentHeaders: [MessageHeader] = []
-        if allowSentSamples {
-            let folders = await (try? selectedComposeBackend.folders()) ?? []
-            if let sentFolder = folders.first(where: { $0.role == .sent }) {
-                cachedSentHeaders = await (try? selectedComposeBackend.search(
-                    SearchQuery(text: "", folderID: sentFolder.id, execution: .cacheOnly)
-                )) ?? []
-            }
-        }
+    private func currentVoiceStyleRecipients() -> [String] {
         var recipients = to + cc
         if let replyFrom = replyingTo?.from.email, !replyFrom.isEmpty {
             recipients.append(replyFrom)
         }
-        return await ComposeVoiceStyleContext.loadLocal(
-            recipientEmails: recipients,
-            memoryStore: effectiveMemoryStore,
-            cachedSentHeaders: cachedSentHeaders
+        return recipients
+    }
+
+    private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
+        await ComposeVoiceStyleContext.loadLocalWithConsentRevalidation(
+            recipientEmails: { currentVoiceStyleRecipients() },
+            consentPolicy: { currentVoiceStyleConsentPolicy(for: aiBackend) },
+            memoryStore: memoryStore,
+            sentHeadersProvider: {
+                let folders = await (try? selectedComposeBackend.folders()) ?? []
+                guard let sentFolder = folders.first(where: { $0.role == .sent }) else {
+                    return []
+                }
+                return await (try? selectedComposeBackend.search(
+                    SearchQuery(text: "", folderID: sentFolder.id, execution: .cacheOnly)
+                )) ?? []
+            }
         )
     }
 
     private func runAIPromptDraft(_ prompt: String, backend: any AIBackend) async {
         guard disabledReasonForPromptEntry() == nil else { return }
         let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+        guard disabledReasonForPromptEntry() == nil else { return }
         guard let context = ComposeAIGenerativeContext.promptDraft(
             prompt: prompt,
             voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
         ) else { return }
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
@@ -4025,7 +4040,8 @@ public struct ComposeView: View {
             request: request,
             backend: backend,
             operation: .generateReply(messages: context.messages, instruction: context.instruction),
-            originalText: prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            originalText: trimmedPrompt,
+            promptText: trimmedPrompt
         )
         await executeAIRequest(preview, backend: backend)
     }
@@ -4091,7 +4107,8 @@ public struct ComposeView: View {
         backend: any AIBackend,
         operation: ComposeAIPreviewOperation,
         applyTarget: ComposeAIPreviewApplyTarget = .body,
-        originalText: String? = nil
+        originalText: String? = nil,
+        promptText: String? = nil
     ) -> ComposeAIPreviewState {
         nextAIPreviewID += 1
         let preview = ComposeAIPreviewState(
@@ -4102,7 +4119,8 @@ public struct ComposeView: View {
             phase: .loading,
             operation: operation,
             applyTarget: applyTarget,
-            originalText: originalText
+            originalText: originalText,
+            promptText: promptText
         )
         aiPreview = preview
         return preview
@@ -4242,6 +4260,19 @@ public struct ComposeView: View {
 
     private func retryAIPreview(_ preview: ComposeAIPreviewState) {
         guard let aiBackend else { return }
+        let canStartRetry: () -> Bool = {
+            guard AIWriterSettings.load(from: .standard).isAvailable else {
+                return false
+            }
+            if preview.action == .draftFromPrompt {
+                return disabledReasonForPromptEntry() == nil
+            }
+            return canStartAIAction(preview.action)
+        }
+        guard canStartRetry() else {
+            aiPreview = nil
+            return
+        }
         guard preview.canRetry(
             currentBodyText: bodyText,
             currentSelection: bodySelection,
@@ -4254,15 +4285,43 @@ public struct ComposeView: View {
             id: preview.id,
             action: preview.action,
             request: preview.request,
-            providerLabel: preview.providerLabel,
+            providerLabel: aiBackend.transparencyLabel,
             phase: .loading,
             operation: preview.operation,
             applyTarget: preview.applyTarget,
-            originalText: preview.originalTextOverride
+            originalText: preview.originalTextOverride,
+            promptText: preview.promptText
         )
         aiPreview = loadingPreview
         Task {
-            await executeAIRequest(loadingPreview, backend: aiBackend)
+            guard let rebuilt = await ComposeAIPreviewRetryResolver.rebuildForRetry(
+                preview: loadingPreview,
+                providerLabel: aiBackend.transparencyLabel,
+                currentBodyText: bodyText,
+                currentSelection: bodySelection,
+                currentSubject: subject,
+                replyingTo: replyingTo,
+                loadVoiceStyle: { await loadLocalVoiceStyleContext(for: aiBackend) }
+            ) else {
+                updateAIPreview(loadingPreview) { current in
+                    current.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)
+                }
+                return
+            }
+            guard aiPreview?.id == loadingPreview.id else { return }
+            guard canStartRetry(),
+                  rebuilt.canRetry(
+                      currentBodyText: bodyText,
+                      currentSelection: bodySelection,
+                      currentSubject: subject
+                  ) else {
+                updateAIPreview(loadingPreview) { current in
+                    current.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)
+                }
+                return
+            }
+            aiPreview = rebuilt
+            await executeAIRequest(rebuilt, backend: aiBackend)
         }
     }
 

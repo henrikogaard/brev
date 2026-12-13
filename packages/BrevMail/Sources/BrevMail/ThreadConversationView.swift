@@ -989,11 +989,24 @@ public struct ThreadConversationView: View {
             guard aiSummarySession.isActive(request) else {
                 return
             }
-            let calendarContext = await buildThreadCalendarSummaryContext(
+            guard let calendarContext = await buildThreadCalendarSummaryContext(
                 headers: includedHeaders,
                 bodies: bodies,
-                aiBackend: aiBackend
-            )
+                aiBackend: aiBackend,
+                request: request
+            ) else {
+                return
+            }
+            guard aiSummarySession.isActive(request),
+                  aiEnabled,
+                  aiConsentGiven,
+                  AIWriterSettings.load(from: .standard).isAvailable
+            else {
+                if aiSummarySession.isActive(request) {
+                    aiSummarySession.cancelRequest(request)
+                }
+                return
+            }
             guard let context = ThreadAISummaryContextBuilder.context(
                 headers: threadHeaders,
                 bodies: bodies,
@@ -1039,25 +1052,30 @@ public struct ThreadConversationView: View {
     private func buildThreadCalendarSummaryContext(
         headers: [MessageHeader],
         bodies: [MessageHeader.ID: MessageBody],
-        aiBackend: any AIBackend
-    ) async -> ThreadCalendarSummaryContext {
-        let aiSettings = AIWriterSettings.load(from: .standard)
-        var allowCalendarForBackend = aiSettings.isThreadSummaryCalendarContextAvailable
-        if allowCalendarForBackend, aiBackend.capabilities.contains(.externalAgentSession) {
-            let access = AgentAccessSettings.load(from: .standard)
-            allowCalendarForBackend = access.isEnabled
-                && access.isAccountEnabled(backend.account.id)
-                && access.canReadCalendarAndTasks
-        }
-        let snapshot: MailboxToolCalendarSnapshot? = allowCalendarForBackend
-            ? await calendarSnapshotProvider?()
-            : nil
-        return ThreadCalendarSummaryContext.build(
+        aiBackend: any AIBackend,
+        request: ThreadAISummaryRequest
+    ) async -> ThreadCalendarSummaryContext? {
+        let isExternalSession = aiBackend.capabilities.contains(.externalAgentSession)
+        let accountID = backend.account.id
+        return await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
             headers: headers,
             bodies: bodies,
             userEmail: backend.account.emailAddress,
-            calendarSnapshot: snapshot,
-            allowCalendarContext: allowCalendarForBackend,
+            isCalendarConsentAllowed: {
+                let aiSettings = AIWriterSettings.load(from: .standard)
+                guard aiSettings.isThreadSummaryCalendarContextAvailable else {
+                    return false
+                }
+                if isExternalSession {
+                    let access = AgentAccessSettings.load(from: .standard)
+                    return access.isEnabled
+                        && access.isAccountEnabled(accountID)
+                        && access.canReadCalendarAndTasks
+                }
+                return true
+            },
+            isRequestStillActive: { aiSummarySession.isActive(request) },
+            snapshotProvider: calendarSnapshotProvider,
             sourceID: sourceID
         )
     }

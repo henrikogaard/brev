@@ -1127,9 +1127,15 @@ public final class MailboxAgentRunner {
                     scope: scope
                 )
                 let payload = briefs.map { brief in
-                    [
+                    let startString: String
+                    if brief.event.event.isAllDay, let eventStart = brief.event.start {
+                        startString = Self.utcDateOnlyString(eventStart)
+                    } else {
+                        startString = brief.event.start.map(Self.isoString) ?? ""
+                    }
+                    return [
                         "title": brief.event.event.summary ?? "",
-                        "start": brief.event.start.map(Self.isoString) ?? "",
+                        "start": startString,
                         "attendees": brief.attendeeEmails,
                         "summary": brief.oneLineSummary,
                         "relatedSubjects": brief.relatedMessages.map(\.subject),

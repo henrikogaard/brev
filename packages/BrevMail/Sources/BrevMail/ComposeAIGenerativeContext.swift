@@ -115,6 +115,72 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
 
         return ComposeVoiceStyleContext(styleFacts: styleFacts, recentSentSamples: rankedSent)
     }
+
+    /// Snapshot of current consent flags governing Compose voice matching.
+    public struct ConsentPolicy: Equatable, Sendable {
+        public let allowVoiceMatching: Bool
+        public let allowSentSamples: Bool
+        public let allowMemoryFacts: Bool
+
+        /// Creates a Compose voice-matching consent policy snapshot.
+        public init(
+            allowVoiceMatching: Bool,
+            allowSentSamples: Bool,
+            allowMemoryFacts: Bool
+        ) {
+            self.allowVoiceMatching = allowVoiceMatching
+            self.allowSentSamples = allowSentSamples
+            self.allowMemoryFacts = allowMemoryFacts
+        }
+    }
+
+    /// Loads local Compose voice-matching cues while evaluating live consent and recipients
+    /// both before and after awaiting local stores so revoked consent or edited recipients
+    /// never leak stale Sent snippets or memory facts into an outgoing AI request.
+    @MainActor
+    public static func loadLocalWithConsentRevalidation(
+        recipientEmails: () -> [String],
+        consentPolicy: () -> ConsentPolicy,
+        memoryStore: AgentMemoryStore?,
+        sentHeadersProvider: () async -> [MessageHeader]
+    ) async -> ComposeVoiceStyleContext {
+        let before = consentPolicy()
+        guard before.allowVoiceMatching else { return .empty }
+
+        let cachedSentHeaders: [MessageHeader] = before.allowSentSamples
+            ? await sentHeadersProvider()
+            : []
+        let after = consentPolicy()
+        guard after.allowVoiceMatching else { return .empty }
+
+        let effectiveMemoryStore: AgentMemoryStore? = after.allowMemoryFacts ? memoryStore : nil
+        let effectiveSentHeaders: [MessageHeader] = after.allowSentSamples ? cachedSentHeaders : []
+        let loaded = await loadLocal(
+            recipientEmails: recipientEmails(),
+            memoryStore: effectiveMemoryStore,
+            cachedSentHeaders: effectiveSentHeaders
+        )
+        let finalConsent = consentPolicy()
+        guard finalConsent.allowVoiceMatching else { return .empty }
+
+        let currentRecipients = recipientEmails()
+        let finalMemoryFacts = finalConsent.allowMemoryFacts ? loaded.styleFacts : []
+        let finalSentSamples: [String]
+        if finalConsent.allowSentSamples, !effectiveSentHeaders.isEmpty {
+            let revalidated = await loadLocal(
+                recipientEmails: currentRecipients,
+                memoryStore: nil,
+                cachedSentHeaders: effectiveSentHeaders
+            )
+            finalSentSamples = revalidated.recentSentSamples
+        } else {
+            finalSentSamples = []
+        }
+        return ComposeVoiceStyleContext(
+            styleFacts: finalMemoryFacts,
+            recentSentSamples: finalSentSamples
+        )
+    }
 }
 
 struct ComposeAIGenerativeContext: Equatable, Sendable {

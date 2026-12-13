@@ -1527,6 +1527,290 @@ struct SmartMailboxWorkflowsTests {
         #expect(threadContext.upcomingMeetingLines.contains { $0.contains("Active Kickoff") })
         #expect(threadContext.upcomingMeetingLines.contains { $0.contains("Active Follow-Up") })
     }
+
+    @Test("Compose AI retry rebuilds voice context using live consent and recipients and revalidates across awaits")
+    @MainActor
+    func composeRetryRebuildsVoiceContextUsingLiveConsentAndRecipients() async throws {
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        _ = try await memoryStore.remember("Always sign off with Hilsen Henrik", category: .identityAndStyle)
+
+        let aliceSent = MessageHeader(
+            id: "sent-alice",
+            threadID: "t-a",
+            folderID: "sent",
+            from: Correspondent(name: "Henrik", email: "henrik@ogard.no"),
+            to: [Correspondent(name: "Alice", email: "alice@northwind.example")],
+            subject: "Re: Q4",
+            snippet: "Hei Alice, secret-alice-phrase!",
+            date: Date()
+        )
+        let bobSent = MessageHeader(
+            id: "sent-bob",
+            threadID: "t-b",
+            folderID: "sent",
+            from: Correspondent(name: "Henrik", email: "henrik@ogard.no"),
+            to: [Correspondent(name: "Bob", email: "bob@other.example")],
+            subject: "Re: Contract",
+            snippet: "Hi Bob, fresh-bob-phrase!",
+            date: Date()
+        )
+
+        var currentRecipients = ["alice@northwind.example"]
+        var currentPolicy = ComposeVoiceStyleContext.ConsentPolicy(
+            allowVoiceMatching: true,
+            allowSentSamples: true,
+            allowMemoryFacts: true
+        )
+        var revokeDuringAwait = false
+
+        let loadVoice: () async -> ComposeVoiceStyleContext = {
+            await ComposeVoiceStyleContext.loadLocalWithConsentRevalidation(
+                recipientEmails: { currentRecipients },
+                consentPolicy: { currentPolicy },
+                memoryStore: memoryStore,
+                sentHeadersProvider: {
+                    if revokeDuringAwait {
+                        currentPolicy = ComposeVoiceStyleContext.ConsentPolicy(
+                            allowVoiceMatching: false,
+                            allowSentSamples: false,
+                            allowMemoryFacts: false
+                        )
+                    }
+                    return [aliceSent, bobSent]
+                }
+            )
+        }
+
+        // Initial preview captured Alice's Sent snippet + memory fact.
+        let initialVoice = await loadVoice()
+        let initialContext = try #require(
+            ComposeAIGenerativeContext.promptDraft(prompt: "Draft a short follow-up", voiceStyle: initialVoice)
+        )
+        let initialJoined = initialContext.messages.map(\.content).joined(separator: "\n")
+        #expect(initialJoined.contains("secret-alice-phrase"))
+        #expect(initialJoined.contains("Hilsen Henrik"))
+
+        let failedPreview = ComposeAIPreviewState(
+            id: 1,
+            action: .draftFromPrompt,
+            request: ComposeAIShortcutRequest(action: .improveWriting, bodyText: "", target: .wholeDraft),
+            providerLabel: "Provider A",
+            phase: .failure("Network error"),
+            operation: .generateReply(messages: initialContext.messages, instruction: initialContext.instruction),
+            originalText: "Draft a short follow-up",
+            promptText: "Draft a short follow-up"
+        )
+
+        // 1. Disabling voice matching before retry removes Sent snippets and memory facts.
+        currentPolicy = ComposeVoiceStyleContext.ConsentPolicy(
+            allowVoiceMatching: false,
+            allowSentSamples: false,
+            allowMemoryFacts: false
+        )
+        let disabledRetry = try #require(
+            await ComposeAIPreviewRetryResolver.rebuildForRetry(
+                preview: failedPreview,
+                providerLabel: "Provider A",
+                currentBodyText: "",
+                currentSelection: nil,
+                currentSubject: "",
+                replyingTo: nil,
+                loadVoiceStyle: loadVoice
+            )
+        )
+        if case .generateReply(let messages, _) = disabledRetry.operation {
+            let joined = messages.map(\.content).joined(separator: "\n")
+            #expect(!joined.contains("secret-alice-phrase"))
+            #expect(!joined.contains("Hilsen Henrik"))
+            #expect(joined.contains("Draft a short follow-up"))
+        } else {
+            Issue.record("Expected generateReply operation on retry")
+        }
+
+        // 2. Re-enabling voice matching with changed recipients replaces Alice's sample with Bob's.
+        currentPolicy = ComposeVoiceStyleContext.ConsentPolicy(
+            allowVoiceMatching: true,
+            allowSentSamples: true,
+            allowMemoryFacts: true
+        )
+        currentRecipients = ["bob@other.example"]
+        let recipientChangedRetry = try #require(
+            await ComposeAIPreviewRetryResolver.rebuildForRetry(
+                preview: failedPreview,
+                providerLabel: "Provider A",
+                currentBodyText: "",
+                currentSelection: nil,
+                currentSubject: "",
+                replyingTo: nil,
+                loadVoiceStyle: loadVoice
+            )
+        )
+        if case .generateReply(let messages, _) = recipientChangedRetry.operation {
+            let joined = messages.map(\.content).joined(separator: "\n")
+            #expect(!joined.contains("secret-alice-phrase"))
+            #expect(joined.contains("fresh-bob-phrase"))
+            #expect(joined.contains("Hilsen Henrik"))
+        } else {
+            Issue.record("Expected generateReply operation on retry")
+        }
+
+        // 3. Revoking voice consent mid-await drops revoked Sent snippets and memory facts post-await.
+        revokeDuringAwait = true
+        let midAwaitRevokedRetry = try #require(
+            await ComposeAIPreviewRetryResolver.rebuildForRetry(
+                preview: failedPreview,
+                providerLabel: "Provider A",
+                currentBodyText: "",
+                currentSelection: nil,
+                currentSubject: "",
+                replyingTo: nil,
+                loadVoiceStyle: loadVoice
+            )
+        )
+        if case .generateReply(let messages, _) = midAwaitRevokedRetry.operation {
+            let joined = messages.map(\.content).joined(separator: "\n")
+            #expect(!joined.contains("fresh-bob-phrase"))
+            #expect(!joined.contains("Hilsen Henrik"))
+        } else {
+            Issue.record("Expected generateReply operation on retry")
+        }
+    }
+
+    @Test(
+        "ThreadCalendarSummaryContext revalidates consent and request liveness across snapshot await and formats floating all-day dates outside UTC"
+    )
+    @MainActor
+    func threadSummaryRevalidatesConsentAndFormatsFloatingAllDayDatesOutsideUTC() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let laTZ = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        var laCal = Calendar(identifier: .gregorian)
+        laCal.timeZone = laTZ
+        let laDec14Noon = try #require(laCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 12)))
+        let dec14UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14)))
+        let dec15UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15)))
+        let dec16UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 16)))
+
+        let maya = PIMEventPerson(name: "Maya", email: "maya@northwind.example")
+        let dec14AllDay = PIMEvent(
+            id: "work|allday-dec14",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "allday-dec14",
+            summary: "Board Retreat",
+            start: dec14UTC,
+            end: dec15UTC,
+            isAllDay: true,
+            status: .confirmed,
+            attendees: [maya]
+        )
+        let dec15AllDay = PIMEvent(
+            id: "work|allday-dec15",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "allday-dec15",
+            summary: "Next Day Offsite",
+            start: dec15UTC,
+            end: dec16UTC,
+            isAllDay: true,
+            status: .confirmed,
+            attendees: [maya]
+        )
+        let header = MessageHeader(
+            id: "m-board",
+            threadID: "t-board",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Board retreat notes",
+            snippet: "See you at the retreat.",
+            date: laDec14Noon
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [dec14AllDay, dec15AllDay],
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        // 1. Floating all-day date in Los Angeles displays Dec 14 as all-day, never Dec 13 at 16:00 / 4:00 PM.
+        let formattedContext = ThreadCalendarSummaryContext.build(
+            headers: [header],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: laDec14Noon,
+            timeZone: laTZ
+        )
+        let firstLine = try #require(formattedContext.upcomingMeetingLines.first)
+        #expect(firstLine.contains("Board Retreat"))
+        #expect(firstLine.contains("all-day"))
+        #expect(firstLine.contains("14"))
+        #expect(!firstLine.contains("13"))
+        #expect(!firstLine.contains("16:00"))
+        #expect(!firstLine.contains("4:00"))
+
+        // 2. prepareMeetingBriefs for local Dec 14 in Los Angeles returns only Dec 14 all-day, never Dec 15.
+        let laDec14Start = try #require(laCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+        let laDec15Start = try #require(laCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+        let account = BrevAccount(id: "acct-la-briefs", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let backend = MockBackend(account: account, folders: [inbox], messagesByFolder: [inbox.id: [header]])
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { snapshot },
+            timeZone: { laTZ }
+        )
+        let laBriefs = try await runtime.prepareMeetingBriefs(
+            accountID: account.id,
+            start: laDec14Start,
+            end: laDec15Start,
+            scope: .builtInAssistant()
+        )
+        #expect(laBriefs.compactMap(\.event.event.summary) == ["Board Retreat"])
+
+        // 3. Calendar consent revoked mid-await strips calendar context before returning.
+        var consentAllowed = true
+        var requestActive = true
+        let revokedMidAwait = try #require(
+            await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
+                headers: [header],
+                bodies: [:],
+                userEmail: "henrik@ogard.no",
+                isCalendarConsentAllowed: { consentAllowed },
+                isRequestStillActive: { requestActive },
+                snapshotProvider: {
+                    await MainActor.run { consentAllowed = false }
+                    return snapshot
+                },
+                sourceID: nil,
+                now: laDec14Noon,
+                timeZone: laTZ
+            )
+        )
+        #expect(revokedMidAwait.upcomingMeetingLines.isEmpty)
+        #expect(revokedMidAwait.conflictNotes.isEmpty)
+
+        // 4. Request superseded/cancelled mid-await returns nil so caller never invokes AI provider.
+        consentAllowed = true
+        requestActive = true
+        let cancelledMidAwait = await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
+            headers: [header],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            isCalendarConsentAllowed: { consentAllowed },
+            isRequestStillActive: { requestActive },
+            snapshotProvider: {
+                await MainActor.run { requestActive = false }
+                return snapshot
+            },
+            sourceID: nil,
+            now: laDec14Noon,
+            timeZone: laTZ
+        )
+        #expect(cancelledMidAwait == nil)
+    }
 }
 
 private final class SlowMoveBackend: MailBackend, @unchecked Sendable {

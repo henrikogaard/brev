@@ -2658,8 +2658,11 @@ public final class MailboxToolRuntime {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let snapshot = await calendarProvider()
         let window = DateInterval(start: start, end: max(start, end))
-        let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
-            .filter { $0.event.status != .cancelled }
+        let occurrences = Self.projectActiveOccurrences(
+            from: snapshot.events,
+            in: window,
+            timeZone: timeZone()
+        )
         let report = CalendarConflictAnalyzer.analyze(
             events: snapshot.events,
             in: window,
