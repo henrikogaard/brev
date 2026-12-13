@@ -829,16 +829,17 @@ public struct BrevMailRootView: View {
             }
             // Keep reading continuity across live fold/unfold transitions
             // (e.g. iPhone Duo outer cover <-> inner display, iPad Slide Over).
-            .onChange(of: horizontalSizeClass) { oldSizeClass, newSizeClass in
+            .onChange(of: workspaceLayout) { previous, current in
                 guard let outcome = MailRootSizeClassTransitionPolicy.transition(
-                    from: oldSizeClass,
-                    to: newSizeClass,
+                    from: previous.sizeClass,
+                    to: current.sizeClass,
                     compactReaderHeader: compactReaderHeader,
                     selectedHeader: unfoldedEditor == .search ? nil : navigation.selectedHeader,
                     selectedMessageID: navigation.selectedMessageID,
                     hasSelectedMessageDestination: hasSelectedMessageDestination,
                     readingPanePresentation: readingPanePresentation,
                     currentSplitViewVisibility: splitViewVisibility,
+                    wasUsingHingePanes: previous.usesHingePanes,
                     showingMailboxes: !showsUnfoldedList && unfoldedEditor == nil
                 ) else { return }
                 if let messageID = outcome.selectedMessageIDToPreserve,
@@ -5080,6 +5081,20 @@ public struct BrevMailRootView: View {
     }
 
     #if os(iOS)
+    // Observe the outgoing layout. By the time the size class becomes compact,
+    // unfoldedDivision already returns nil, even on a folding Duo.
+    private struct WorkspaceLayout: Equatable {
+        let sizeClass: UserInterfaceSizeClass?
+        let usesHingePanes: Bool
+    }
+
+    private var workspaceLayout: WorkspaceLayout {
+        WorkspaceLayout(
+            sizeClass: horizontalSizeClass,
+            usesHingePanes: triageSession == nil && unfoldedDivision != nil
+        )
+    }
+
     private var unfoldedDivision: MailPaneDivisionGeometry? {
         guard horizontalSizeClass == .regular, !navigation.isAssistantSelected,
               readingPanePresentation == .splitDetailColumn else { return nil }

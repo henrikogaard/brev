@@ -226,6 +226,19 @@ struct MailRootReadingPanePresentationPolicyTests {
         ))
     }
 
+    @Test("a previous compact Mailboxes visit cannot displace an iPad reader on resize")
+    func resizingAfterOpeningMessageInRegularSplit() {
+        let header = Self.sampleHeader(id: "msg-ipad")
+        let result = MailRootSizeClassTransitionPolicy.transition(
+            from: .regular, to: .compact, compactReaderHeader: nil,
+            selectedHeader: header, selectedMessageID: header.id,
+            hasSelectedMessageDestination: true, readingPanePresentation: .splitDetailColumn,
+            showingMailboxes: true
+        )
+        #expect(result?.preferredCompactColumn == .detail)
+        #expect(result?.compactReaderHeader == header)
+    }
+
     @Test("folding while browsing mailboxes keeps the sidebar even with a selected reader")
     func foldingWhileBrowsingMailboxes() {
         let header = Self.sampleHeader(id: "msg-3")
@@ -233,7 +246,7 @@ struct MailRootReadingPanePresentationPolicyTests {
             from: .regular, to: .compact, compactReaderHeader: nil,
             selectedHeader: header, selectedMessageID: header.id,
             hasSelectedMessageDestination: true, readingPanePresentation: .splitDetailColumn,
-            showingMailboxes: true
+            wasUsingHingePanes: true, showingMailboxes: true
         )
         #expect(result?.preferredCompactColumn == .sidebar)
         #expect(result?.compactReaderHeader == nil)
