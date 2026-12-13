@@ -66,7 +66,14 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     /// True when `due` represents a floating calendar date (e.g. VTODO
     /// `DUE;VALUE=DATE:...` or a Google Tasks due date) stored at UTC
     /// midnight rather than a specific instant in time.
-    public var dueIsDateOnly: Bool
+    public var dueIsDateOnly: Bool {
+        didSet { hasExplicitDueFormat = true }
+    }
+
+    /// True once `dueIsDateOnly` has been explicitly set or decoded from a
+    /// record that carried the key; prevents legacy `rawPayload` fallback from
+    /// overriding an explicit conversion from floating to timed at the same instant.
+    private var hasExplicitDueFormat = false
     /// When the task was completed; presence implies completion.
     public var completedAt: Date?
     public var status: PIMTaskStatus
@@ -142,12 +149,12 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
 
     /// True when `due` should be interpreted as a floating UTC calendar date
     /// rather than an exact instant. Checks the explicit `dueIsDateOnly` flag
-    /// first and falls back to inspecting `rawPayload` for legacy cached VTODO
-    /// (`DUE;VALUE=DATE:...`) or Google Tasks records whose stored due instant
-    /// still matches the payload.
+    /// first and falls back to inspecting `rawPayload` only for legacy records
+    /// without an explicitly resolved format.
     public var isDueDateOnly: Bool {
         guard let due else { return false }
         if dueIsDateOnly { return true }
+        if hasExplicitDueFormat { return false }
         guard let rawPayload, !rawPayload.isEmpty else { return false }
         let trimmed = rawPayload.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.contains("BEGIN:VTODO") {
@@ -205,7 +212,9 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         title = try container.decodeIfPresent(String.self, forKey: .title)
         notes = try container.decodeIfPresent(String.self, forKey: .notes)
         due = try container.decodeIfPresent(Date.self, forKey: .due)
-        dueIsDateOnly = try container.decodeIfPresent(Bool.self, forKey: .dueIsDateOnly) ?? false
+        let decodedDueIsDateOnly = try container.decodeIfPresent(Bool.self, forKey: .dueIsDateOnly)
+        dueIsDateOnly = decodedDueIsDateOnly ?? false
+        hasExplicitDueFormat = decodedDueIsDateOnly != nil
         completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
         status = try container.decode(PIMTaskStatus.self, forKey: .status)
         position = try container.decodeIfPresent(String.self, forKey: .position)
@@ -214,6 +223,70 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         rawPayload = try container.decodeIfPresent(String.self, forKey: .rawPayload)
         providerUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .providerUpdatedAt)
         syncedAt = try container.decode(Date.self, forKey: .syncedAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(sourceID, forKey: .sourceID)
+        try container.encode(collectionID, forKey: .collectionID)
+        try container.encode(providerItemKey, forKey: .providerItemKey)
+        try container.encodeIfPresent(providerVersion, forKey: .providerVersion)
+        try container.encodeIfPresent(uid, forKey: .uid)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(notes, forKey: .notes)
+        try container.encodeIfPresent(due, forKey: .due)
+        try container.encode(isDueDateOnly, forKey: .dueIsDateOnly)
+        try container.encodeIfPresent(completedAt, forKey: .completedAt)
+        try container.encode(status, forKey: .status)
+        try container.encodeIfPresent(position, forKey: .position)
+        try container.encodeIfPresent(parentKey, forKey: .parentKey)
+        try container.encode(links, forKey: .links)
+        try container.encodeIfPresent(rawPayload, forKey: .rawPayload)
+        try container.encodeIfPresent(providerUpdatedAt, forKey: .providerUpdatedAt)
+        try container.encode(syncedAt, forKey: .syncedAt)
+    }
+
+    public static func == (lhs: PIMTask, rhs: PIMTask) -> Bool {
+        lhs.id == rhs.id
+            && lhs.sourceID == rhs.sourceID
+            && lhs.collectionID == rhs.collectionID
+            && lhs.providerItemKey == rhs.providerItemKey
+            && lhs.providerVersion == rhs.providerVersion
+            && lhs.uid == rhs.uid
+            && lhs.title == rhs.title
+            && lhs.notes == rhs.notes
+            && lhs.due == rhs.due
+            && lhs.dueIsDateOnly == rhs.dueIsDateOnly
+            && lhs.completedAt == rhs.completedAt
+            && lhs.status == rhs.status
+            && lhs.position == rhs.position
+            && lhs.parentKey == rhs.parentKey
+            && lhs.links == rhs.links
+            && lhs.rawPayload == rhs.rawPayload
+            && lhs.providerUpdatedAt == rhs.providerUpdatedAt
+            && lhs.syncedAt == rhs.syncedAt
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(sourceID)
+        hasher.combine(collectionID)
+        hasher.combine(providerItemKey)
+        hasher.combine(providerVersion)
+        hasher.combine(uid)
+        hasher.combine(title)
+        hasher.combine(notes)
+        hasher.combine(due)
+        hasher.combine(dueIsDateOnly)
+        hasher.combine(completedAt)
+        hasher.combine(status)
+        hasher.combine(position)
+        hasher.combine(parentKey)
+        hasher.combine(links)
+        hasher.combine(rawPayload)
+        hasher.combine(providerUpdatedAt)
+        hasher.combine(syncedAt)
     }
 }
 

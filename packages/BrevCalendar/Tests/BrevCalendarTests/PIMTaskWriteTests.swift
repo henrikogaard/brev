@@ -1619,7 +1619,8 @@ struct PIMTaskWriteTests {
             }
             #expect(patchBody?["due"] is NSNull)
 
-            // 2. Offline move queued while task still had a deadline, then replayed when Google omits `due`.
+            // 2. Offline move + offline title-only rename queued before reconnecting:
+            //    move response omits `due`, and replayed rename must send `"due": null` (never restoring Dec 12).
             try await taskStore.saveTasks([task], for: source.id, collectionID: collection.id)
             let queue = PIMOfflineWriteQueue.inMemory(now: { Date(timeIntervalSince1970: 1_800_000_000) })
             let offlineCoordinator = PIMSourceCoordinator(
@@ -1632,6 +1633,10 @@ struct PIMTaskWriteTests {
                 .response(
                     200,
                     body: #"{"id":"g-clear","etag":"\"v4\"","title":"Buy milk","position":"0003","parent":"g-p2"}"#
+                ),
+                .response(
+                    200,
+                    body: #"{"id":"g-clear","etag":"\"v5\"","title":"Buy almond milk","position":"0003","parent":"g-p2"}"#
                 ),
             ])
             let offlineToggle = OfflineFlag()
@@ -1652,13 +1657,17 @@ struct PIMTaskWriteTests {
                 now: { Date(timeIntervalSince1970: 1_800_000_000) },
                 localTimeZone: { tz }
             )
-            _ = try await replayService.move(
+            let offlineMoved = try await replayService.move(
                 task,
                 in: collection,
                 source: source,
                 parent: "g-p2",
                 previous: nil
             )
+            var offlineRenamed = offlineMoved
+            offlineRenamed.title = "Buy almond milk"
+            _ = try await replayService.update(offlineRenamed, in: collection, source: source)
+
             offlineToggle.setOffline(false)
             let replayer = PIMOfflineWriteReplayer(
                 queue: queue,
@@ -1666,10 +1675,83 @@ struct PIMTaskWriteTests {
                 taskWriteService: replayService
             )
             _ = await replayer.replayAllPendingWrites()
+            #expect(replayTransport.requests.count == 2)
+            let replayedPatchBody = replayTransport.requests.last?.httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+            #expect(replayedPatchBody?["title"] as? String == "Buy almond milk")
+            #expect(replayedPatchBody?["due"] is NSNull)
             let replayedCached = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+            #expect(replayedCached.first?.title == "Buy almond milk")
             #expect(replayedCached.first?.due == nil)
             #expect(replayedCached.first?.dueIsDateOnly == false)
             #expect(replayedCached.first?.isDueDateOnly == false)
+
+            // 3. Offline move + explicit deadline edit queued before reconnecting:
+            //    even when move omits `due`, the explicit user deadline edit still sends the new date.
+            try await taskStore.saveTasks([task], for: source.id, collectionID: collection.id)
+            let dec15MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+            let editQueue = PIMOfflineWriteQueue.inMemory(now: { Date(timeIntervalSince1970: 1_800_000_000) })
+            let editCoordinator = PIMSourceCoordinator(
+                store: sourceStore,
+                credentials: credentials,
+                localData: InMemoryLocalDataStore(),
+                offlineWriteQueue: editQueue
+            )
+            let editTransport = ScriptedTransport(steps: [
+                .response(
+                    200,
+                    body: #"{"id":"g-clear","etag":"\"v6\"","title":"Buy milk","position":"0004","parent":"g-p3"}"#
+                ),
+                .response(
+                    200,
+                    body: #"{"id":"g-clear","etag":"\"v7\"","title":"Buy milk","due":"2026-12-15T00:00:00.000Z","position":"0004","parent":"g-p3"}"#
+                ),
+            ])
+            let editOfflineToggle = OfflineFlag()
+            let editService = PIMTaskWriteService(
+                coordinator: editCoordinator,
+                collectionStore: collectionStore,
+                taskStore: taskStore,
+                credentials: credentials,
+                googleWriter: GoogleTaskWriter(transport: { req in
+                    if editOfflineToggle.isOffline {
+                        throw URLError(.notConnectedToInternet)
+                    }
+                    return try await editTransport.send(req)
+                }),
+                davWriter: PIMDAVTaskWriter(transport: { _ in fatalError("unexpected DAV") }),
+                offlineQueue: editQueue,
+                googleAccessToken: { _ in "token" },
+                now: { Date(timeIntervalSince1970: 1_800_000_000) },
+                localTimeZone: { tz }
+            )
+            let movedForEdit = try await editService.move(
+                task,
+                in: collection,
+                source: source,
+                parent: "g-p3",
+                previous: nil
+            )
+            var explicitDueEdit = movedForEdit
+            explicitDueEdit.due = dec15MidnightUTC
+            explicitDueEdit.dueIsDateOnly = true
+            _ = try await editService.update(explicitDueEdit, in: collection, source: source)
+
+            editOfflineToggle.setOffline(false)
+            let editReplayer = PIMOfflineWriteReplayer(
+                queue: editQueue,
+                coordinator: editCoordinator,
+                taskWriteService: editService
+            )
+            _ = await editReplayer.replayAllPendingWrites()
+            let explicitPatchBody = editTransport.requests.last?.httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+            #expect(explicitPatchBody?["due"] as? String == "2026-12-15T00:00:00.000Z")
+            let editedCached = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+            #expect(editedCached.first?.due == dec15MidnightUTC)
+            #expect(editedCached.first?.dueIsDateOnly == true)
         }
     }
 

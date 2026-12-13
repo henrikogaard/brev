@@ -795,4 +795,83 @@ struct TasksEditingModelTests {
         )
         #expect(TaskDraft.initialPickerDueDate(for: timedTask, calendar: la) == changedHour)
     }
+
+    @Test(
+        "explicit picker edits matching the original UTC instant (01:00 Oslo and Dec 11 16:00 LA) serialize as timed, not VALUE=DATE"
+    )
+    func explicitPickerEditAtOriginalUTCInstantPreservesSelectedTime() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: [
+                "s1": [Self.collection(id: "list1", sourceID: "s1")],
+            ]
+        )
+        await model.load()
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        var oslo = Calendar(identifier: .gregorian)
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let osloDec12_0100 = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 1)))
+        #expect(osloDec12_0100 == dec12MidnightUTC)
+
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let laDec11_1600 = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 16)))
+        #expect(laDec11_1600 == dec12MidnightUTC)
+
+        let floatingICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:utc-collision-1
+        SUMMARY:Submit filing
+        DUE;VALUE=DATE:20261212
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        END:VCALENDAR
+        """
+        let floatingTask = PIMTask(
+            id: "list1|utc-collision-1",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "utc-collision-1",
+            uid: "utc-collision-1",
+            title: "Submit filing",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true,
+            status: .needsAction,
+            rawPayload: floatingICS
+        )
+
+        for (index, chosenInstant) in [osloDec12_0100, laDec11_1600].enumerated() {
+            var draft = TaskDraft(task: floatingTask)
+            draft.setDueFromPicker(chosenInstant)
+            #expect(draft.resolvedDueIsDateOnly == false)
+
+            _ = try await model.update(draft, for: floatingTask)
+            guard writer.calls.count == index + 1, case .update(let saved) = writer.calls[index] else {
+                Issue.record("expected update call \(index)")
+                return
+            }
+            #expect(saved.due == chosenInstant)
+            #expect(saved.dueIsDateOnly == false)
+            #expect(saved.isDueDateOnly == false)
+
+            let ics = PIMTaskICSWriter.vcalendar(for: saved, dtstamp: Self.fixedNow)
+            #expect(ics.contains("DUE:20261212T000000Z"))
+            #expect(!ics.contains("DUE;VALUE=DATE:"))
+
+            // Surviving Codable round-trip (e.g. offline queue / JSON cache) must also keep timed status.
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let roundTripped = try decoder.decode(PIMTask.self, from: encoder.encode(saved))
+            #expect(roundTripped.dueIsDateOnly == false)
+            #expect(roundTripped.isDueDateOnly == false)
+        }
+    }
 }

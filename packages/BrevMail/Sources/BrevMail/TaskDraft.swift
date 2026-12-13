@@ -41,6 +41,10 @@ public struct TaskDraft: Sendable, Hashable {
     var completedAt: Date?
     var originalDue: Date?
     var dueIsDateOnly = false
+    /// True once the user explicitly selected a date/time in the editor picker,
+    /// ensuring timed conversions survive even when the chosen local instant
+    /// equals the original UTC midnight instant (e.g. 01:00 CET or Dec 11 16:00 PST).
+    public private(set) var didExplicitlySetTimedDue = false
     /// The collection the edited task belongs to, for move detection.
     var originalCollectionID: PIMCollection.ID?
 
@@ -69,9 +73,18 @@ public struct TaskDraft: Sendable, Hashable {
     }
 
     /// Whether the draft's due date stays a floating calendar date:
-    /// true only when the original task had a date-only due and `due` was not changed.
+    /// true only when the original task had a date-only due, the user did not
+    /// explicitly pick a concrete date/time, and `due` was not changed.
     var resolvedDueIsDateOnly: Bool {
-        due != nil && due == originalDue && dueIsDateOnly
+        !didExplicitlySetTimedDue && due != nil && due == originalDue && dueIsDateOnly
+    }
+
+    /// Updates `due` from an explicit date+time picker edit, marking the draft
+    /// timed even if the selected local date+time lands on the same UTC instant
+    /// as the original floating midnight-UTC value.
+    public mutating func setDueFromPicker(_ pickedDate: Date) {
+        due = pickedDate
+        didExplicitlySetTimedDue = true
     }
 
     /// Returns the local `Date` a date+time picker should display for `task` (or `defaultDate`
@@ -107,10 +120,11 @@ public struct TaskDraft: Sendable, Hashable {
             due = nil
             return
         }
-        if pickerDate == initialPickerDate, dueIsDateOnly, let originalDue {
+        if !didExplicitlySetTimedDue, pickerDate == initialPickerDate, dueIsDateOnly, let originalDue {
             due = originalDue
         } else {
             due = pickerDate
+            didExplicitlySetTimedDue = true
         }
     }
 
@@ -126,7 +140,7 @@ public struct TaskDraft: Sendable, Hashable {
         sourceID: PIMSource.ID,
         collectionID: PIMCollection.ID
     ) -> PIMTask {
-        PIMTask(
+        var result = PIMTask(
             id: providerItemKey.map {
                 PIMTask.makeID(
                     collectionID: collectionID,
@@ -152,5 +166,9 @@ public struct TaskDraft: Sendable, Hashable {
             rawPayload: rawPayload,
             providerUpdatedAt: providerUpdatedAt
         )
+        if didExplicitlySetTimedDue || resolvedDueIsDateOnly {
+            result.dueIsDateOnly = resolvedDueIsDateOnly
+        }
+        return result
     }
 }

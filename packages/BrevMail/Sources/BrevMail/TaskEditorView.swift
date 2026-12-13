@@ -141,7 +141,7 @@ public struct TaskEditorView: View {
                             displayedComponents: [.date, .hourAndMinute]
                         )
                         .onChange(of: selectedDueDate) { _, newValue in
-                            draft.due = newValue
+                            draft.setDueFromPicker(newValue)
                         }
                     }
                 }
@@ -289,7 +289,7 @@ public struct TaskEditorView: View {
                             displayedComponents: [.date, .hourAndMinute]
                         )
                         .onChange(of: selectedDueDate) { _, newValue in
-                            draft.due = newValue
+                            draft.setDueFromPicker(newValue)
                         }
                     }
                 }

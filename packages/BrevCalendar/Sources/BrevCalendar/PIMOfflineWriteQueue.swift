@@ -251,6 +251,10 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     /// Set to `true` when the user explicitly retries a 412 conflict so replay
     /// re-resolves the freshest cached ETag precondition before sending.
     public var resolveLatestPrecondition: Bool
+    /// Set to `true` for offline task edits/cross-list moves that did not modify
+    /// the task's deadline, so replay preserves any canonical due change returned
+    /// by an earlier queued operation (such as a Google move omitting `due`).
+    public var preservesUnchangedDueOnReplay: Bool
 
     public init(
         id: UUID = UUID(),
@@ -262,7 +266,8 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         createdAt: Date = Date(),
         attemptCount: Int = 0,
         lastError: String? = nil,
-        resolveLatestPrecondition: Bool = false
+        resolveLatestPrecondition: Bool = false,
+        preservesUnchangedDueOnReplay: Bool = false
     ) {
         self.id = id
         self.sourceID = sourceID
@@ -275,6 +280,41 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         self.attemptCount = attemptCount
         self.lastError = lastError
         self.resolveLatestPrecondition = resolveLatestPrecondition
+        self.preservesUnchangedDueOnReplay = preservesUnchangedDueOnReplay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case sourceID
+        case kind
+        case payload
+        case localItemID
+        case originLocalItemID
+        case itemTitle
+        case createdAt
+        case attemptCount
+        case lastError
+        case resolveLatestPrecondition
+        case preservesUnchangedDueOnReplay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        sourceID = try container.decode(PIMSource.ID.self, forKey: .sourceID)
+        kind = try container.decode(PIMSourceKind.self, forKey: .kind)
+        payload = try container.decode(Payload.self, forKey: .payload)
+        localItemID = try container.decode(String.self, forKey: .localItemID)
+        originLocalItemID = try container.decodeIfPresent(String.self, forKey: .originLocalItemID)
+        itemTitle = try container.decode(String.self, forKey: .itemTitle)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        attemptCount = try container.decode(Int.self, forKey: .attemptCount)
+        lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
+        resolveLatestPrecondition = try container.decodeIfPresent(Bool.self, forKey: .resolveLatestPrecondition) ?? false
+        preservesUnchangedDueOnReplay = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .preservesUnchangedDueOnReplay
+        ) ?? false
     }
 
     func applyingChainedIdentity(
@@ -291,7 +331,8 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
             createdAt: createdAt,
             attemptCount: attemptCount,
             lastError: lastError,
-            resolveLatestPrecondition: resolveLatestPrecondition
+            resolveLatestPrecondition: resolveLatestPrecondition,
+            preservesUnchangedDueOnReplay: preservesUnchangedDueOnReplay
         )
     }
 
