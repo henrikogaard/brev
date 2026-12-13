@@ -707,7 +707,31 @@ public final class MailboxAgentRunner {
                 readUntrustedContentInSession = true
                 let includeCompleted = args["include_completed"] as? Bool ?? false
                 let tasks = try await toolRuntime.listTasks(includeCompleted: includeCompleted, scope: scope)
-                let text = tasks.map { "\($0.title) [\($0.listName ?? "")]" }.joined(separator: "\n")
+                let iso = ISO8601DateFormatter()
+                var utc = Calendar(identifier: .gregorian)
+                utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+                let text = tasks.map { task in
+                    var parts = [task.title]
+                    if let listName = task.listName, !listName.isEmpty {
+                        parts.append("[\(listName)]")
+                    }
+                    parts.append("status=\(task.status.rawValue)")
+                    if let due = task.due {
+                        if task.dueIsDateOnly {
+                            let c = utc.dateComponents([.year, .month, .day], from: due)
+                            let formattedDay = String(
+                                format: "%04d-%02d-%02d",
+                                c.year ?? 0,
+                                c.month ?? 0,
+                                c.day ?? 0
+                            )
+                            parts.append("due_date=\(formattedDay) (date-only)")
+                        } else {
+                            parts.append("due=\(iso.string(from: due))")
+                        }
+                    }
+                    return parts.joined(separator: " ")
+                }.joined(separator: "\n")
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,
                     name: call.name,

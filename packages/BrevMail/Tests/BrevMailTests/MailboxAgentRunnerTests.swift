@@ -1135,6 +1135,92 @@ struct MailboxAgentRunnerTests {
         #expect(toolErrors.count == 3)
         #expect(toolErrors.allSatisfy { $0.isError })
     }
+
+    @Test("built-in list_tasks forwards status and distinguishes floating date-only due dates from timed deadlines")
+    @MainActor
+    func builtInListTasksIncludesStatusAndDateOnlyDeadlines() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        let floatingTask = PIMTask(
+            id: "t-float",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-float",
+            title: "File VAT return",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true,
+            status: .needsAction
+        )
+        let timedTask = PIMTask(
+            id: "t-timed",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-timed",
+            title: "Deploy release",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: false,
+            status: .inProcess
+        )
+        let completedTask = PIMTask(
+            id: "t-done",
+            sourceID: "s1",
+            collectionID: "c2",
+            providerItemKey: "t-done",
+            title: "Call bank",
+            due: nil,
+            dueIsDateOnly: false,
+            status: .completed
+        )
+
+        let calendarSnapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: [floatingTask, timedTask, completedTask],
+            calendarNamesByCollectionID: [:],
+            taskListNamesByCollectionID: ["c1": "Work", "c2": "Personal"],
+            userEmails: ["me@brev.example"]
+        )
+        let (_, _, memoryStore) = makeFixture()
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { calendarSnapshot },
+            memoryStore: memoryStore
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-tasks",
+                    name: "list_tasks",
+                    argumentsJSON: #"{"include_completed":true}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Listed tasks."),
+                .completed(usage: nil),
+            ],
+        ])
+
+        let outcome = try await runner.runTurn(
+            userText: "Show my tasks and due dates",
+            history: [],
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: ai
+        )
+        let toolContent = try #require(outcome.updatedHistory.compactMap { msg -> String? in
+            if case .toolResult(let result) = msg, result.name == "list_tasks" {
+                return result.content
+            }
+            return nil
+        }.first)
+
+        #expect(toolContent.contains("File VAT return [Work] status=needsAction due_date=2026-12-12 (date-only)"))
+        #expect(toolContent.contains("Deploy release [Work] status=inProcess due=2026-12-12T00:00:00Z"))
+        #expect(toolContent.contains("Call bank [Personal] status=completed"))
+        #expect(!toolContent.contains("Call bank [Personal] status=completed due"))
+    }
 }
 
 private final class SlowDraftSaveBackend: MailBackend, @unchecked Sendable {
