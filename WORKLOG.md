@@ -10786,3 +10786,24 @@ buttons, and package-aware localization.
 
 - Reproduced both failures from 3866e62a with native SwiftPM. It copies the string catalog without compiling plural tables, so the Assistant summary and shared Archive action displayed the plural key for a single message. Added count-aware English defaults and included both keys in the English and Norwegian catalog checks. The original runtime assertions remain enabled.
 - Xcode 27.2 passed 111 focused tests with native SwiftPM and 115 with compiled catalogs, including the Assistant and approval sheet snapshots. Strict lint, formatting and diff checks passed. Checked the compiled English and Norwegian labels for zero, one and multiple messages. The existing Unreleased entry covers singular labels. No new UI layout, privacy or delivery behavior. Hosted macOS 15 verification remains with CI.
+
+## 2026-12-13 — Agent — PRs #438–#445 Codex Round 2 review fixes & main rebase
+
+- Goal: Rebase the strictly linear 8-PR Mailbox Agent Harness & ACP stack (`#438`–`#445`) onto `origin/main` (`3cafc7e0`) and address all 14 P2 findings from Codex Round 2 (`#441` had 0 findings), aligning Settings snapshots with `main`'s typography polish.
+- Changes by PR:
+  - `#438`: Enforce `0...120` `buffer_minutes` bounds in `MailboxToolRuntime`, clamp/widen arithmetic in `CalendarConflictAnalyzer`, and reject non-integer/boolean JSON values in `LocalMCPServer`.
+  - `#439`: Post `.pimEventsCacheDidChange` / `.pimTasksCacheDidChange` on PIM writes/visibility changes and observe them in `BrevMailRootView` briefing keys; add generation-checked invalidation in `ProactiveDailyBriefGenerator` with immediate clear on opt-in/provider/proactive changes.
+  - `#440`: Add `MailboxAgentRunner.boundedRequestMessages(from:budget:)` wired to `aiBackend.contextBudget` preserving the latest prompt; avoid defaulting `sender_email` to `selectedSenderEmail` when `sender_domain` is explicitly provided.
+  - `#441`: Re-record `AgentAccessSection` (height `1520` -> `1680`) and `AgentMemorySettingsGroup` snapshots against `main` Settings typography.
+  - `#442`: Add bounded non-blocking `SessionStdinWriter` and lifetime-safe `BridgeSocketConnection` draining in-flight writers before `close(fd)` in `apps/macOS/BrevAgentBridge/main.swift`.
+  - `#443`: Validate and spawn replacement ACP harness before tearing down existing active routes in `AppSession`; assign attached local loopback servers across account assignments before backend reload; re-record `LocalCLIAgentsSettingsGroup` snapshots.
+  - `#444`: Preserve cross-account reminder identity via `FollowUpSettings.add`, post `.brevFollowUpDidChange`, and wire follow-up notification scheduling into `BrevMailRootView`; accept explicit `false` boolean filters in `MailboxAutomationProposals.buildSmartMailboxProposal`.
+  - `#445`: Push active chat folder/sender scope into `LocalAttachmentTextIndexing.searchIndexedAttachments` / SQLite `WHERE` predicates before `LIMIT` (and enforce scope on direct `messageID` lookups); add `MailBackend.cachedFolders()` (implemented offline in `GmailAPIBackend` and `IMAPSMTPBackend`) for disconnected hybrid semantic search while preserving fail-closed Trash/Spam exclusion; re-record `#445` `AgentAccessSection` snapshots.
+- Verification run on macOS 27.2.1:
+  - Strict linear ancestry (`origin/main` `3cafc7e0` -> `#438`..`#445`), zero merge commits, `git diff --check origin/main..HEAD`.
+  - `scripts/lint.sh` (`swiftformat --lint`, `swiftlint --strict`, `scripts/test-swiftlint-coverage.sh`), `scripts/privacy-audit.sh`, `scripts/test-developer-id-release-config.sh`.
+  - `swiftc -swift-version 6 -warnings-as-errors` on `BrevAgentBridge` and `BrevMCPHelper`; live Unix-socket backpressure/reconnect check on `BrevAgentBridge`.
+  - Targeted tests across `BrevCalendar` (7), `BrevAI` (22), `BrevSyncEngine` (4), `BrevGmail` (2), `BrevSettings` (5 snapshot suites), `BrevMail` (143 tests across 10 suites including `TodayPageSnapshotTests`, `AssistantDestinationSnapshotTests`, `AttachmentQAAndHybridSearchTests`, `MailSearchProgressTests`, `SmartMailboxWorkflowsTests`, `MailboxAgentRunnerTests`, `MailboxToolRuntimeTests`, `AppSessionACPRoutingTests`, `LocalMCPServerTests`).
+  - `tuist generate --no-open` + unsigned `xcodebuild build -scheme BrevMacOS CODE_SIGNING_ALLOWED=NO`.
+- Skipped verification: iOS Simulator build/tests and macOS 26 CI snapshot host verification are deferred to GitHub Actions CI across all 8 PRs. No live provider accounts were mutated.
+- Handoff: Push all 8 branches atomically, resolve all 14 Round-2 Codex review threads, re-trigger `@codex review` on `#438`–`#445`, and monitor CI + reviews until all 8 PRs are green and clean.
