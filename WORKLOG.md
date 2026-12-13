@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix CI Swift cooperative-pool socket test deadlocks on PRs #442 and #443
+
+- Goal: Eliminate the 45-minute `test (BrevMail)` timeout observed on PR `#443` (`job 151068227946`) and the identical hazard in `BrevAI` socket tests on PR `#442` without touching already-clean PRs `#438`–`#441`.
+- Root Cause: Parallel test helpers in `AppSessionACPRoutingTests.swift` (`FakeACPBridgePeer`, up to 4 concurrent instances) and `ACPClientAndBridgeTests.swift` (3 tests) ran blocking POSIX `read(2)` loops inside `Task.detached`, starving all 3 threads of the `macos-15` GitHub Actions runner's Swift concurrency cooperative pool.
+- Changed:
+  - PR `#442` (`feat/acp-sandbox-bridge`):
+    - `ACPClientAndBridgeTests.swift`: introduced `TestPeerSocket` to run all three blocking POSIX socket responder loops on GCD (`DispatchQueue.global(qos: .userInitiated)`), serialized `shutdown(SHUT_RDWR)` before `close(fd)` on reader exit, and replaced `actor InferenceFrameRecorder` with lock-protected synchronous recording so the GCD reader never hops onto the cooperative pool.
+  - PR `#443` (`feat/acp-cli-discovery-and-login`):
+    - `AppSessionACPRoutingTests.swift`: moved `FakeACPBridgePeer.readLoop()` off `Task.detached` onto GCD, serialized `shutdown(SHUT_RDWR)` before `close(fd)` in `readLoop()`'s `defer`, and awaited `host.stop()` before test return.
+  - PR `#444` & `#445`: clean linear cascade rebase onto `#443`, leaving `#438`–`#441` completely untouched.
+- Verification:
+  - Ran `swiftformat --lint` on both test files (0 changes), `swift test --package-path packages/BrevAI --filter "ACPClientAndBridgeTests"` (16/16 pass), `swift test --package-path packages/BrevMail --filter "AppSessionACPRoutingTests|LocalMCPServerTests"` (15/15 pass, plus 3x consecutive stress runs of `AppSessionACPRoutingTests` at ~0.06s each), `scripts/lint.sh`, `scripts/privacy-audit.sh`, `git diff --check origin/main..HEAD`, and linear ancestry check across `#438`–`#445`.
+- Next: Push `#442`–`#445` atomically (leaving `#438`–`#441` untouched), link updated PRs, and monitor all 8 PRs (`#438`–`#445`) until every CI job is green.
+
 ## 2026-12-13 — Agent — Address all 4 Round-6 Codex P2 review findings across PRs #439, #440, #444, and #445
 
 - Goal: Resolve all 4 remaining Round-6 `chatgpt-codex-connector` P2 findings (while `#438`, `#441`, `#442`, and `#443` already passed Codex cleanly), cascade-rebase `#439`–`#445` linearly above untouched `#438` (`d529dec0`), verify locally, push `#439`–`#445` atomically, resolve all 4 threads, and request fresh `@codex review`.
