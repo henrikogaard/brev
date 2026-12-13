@@ -10103,11 +10103,6 @@ buttons, and package-aware localization.
 - Xcode 27.2, macOS 27.2.1 and iOS 27.2. Built both apps, passed 252 focused Mac mail, 70 Settings and 75 iOS tests, SwiftLint, SwiftFormat, both catalog compilations, duplicate-key checks, iOS snapshot metadata and diff checks. Seven phone Settings comparisons also passed on the isolated fc436bc8 change. Checked the actual Mac search results, Rules, Snoozed, All Attachments and Subscriptions, and navigated from phone Settings search to the font controls.
 - Four unrelated phone differences from the wider first-layer run matched the earlier 1d8f42b1 render (Favorites editor, detached reader, two conversation sizes). Kept those references. The two changed Settings references passed. The iOS 27.0 runtime and physical Duo were unavailable. Used demo accounts and generated files only. No live delivery, spoken VoiceOver, full custom theme matrix or change to system accessibility settings.
 
-## 2026-12-13 — Agent — PR #449 plural fallback
-
-- Reproduced both failures from 3866e62a with native SwiftPM. It copies the string catalog without compiling plural tables, so the Assistant summary and shared Archive action displayed the plural key for a single message. Added count-aware English defaults and included both keys in the English and Norwegian catalog checks. The original runtime assertions remain enabled.
-- Xcode 27.2 passed 111 focused tests with native SwiftPM and 115 with compiled catalogs, including the Assistant and approval sheet snapshots. Strict lint, formatting and diff checks passed. Checked the compiled English and Norwegian labels for zero, one and multiple messages. The existing Unreleased entry covers singular labels. No new UI layout, privacy or delivery behavior. Hosted macOS 15 verification remains with CI.
-
 ## 2026-12-13 — Agent — iPhone Duo unfolding and Mailboxes
 
 - At d64b6e12 the Release mailbox launch test passed, then the new unfold test hit the 1 MiB stack guard in MessageDetailView.readerObservedContent. Separated reader construction into existing render stages. Preserve the visible Mailboxes route on fold and reopen while respecting active editors.
@@ -10120,3 +10115,13 @@ buttons, and package-aware localization.
 - Reproduced the stale Mailboxes route on b46bd152 with a temporary hosted iPad resize check. After opening a message at regular width, shrinking showed folders despite retaining the selection. The transition now checks whether the outgoing workspace actually used the hinge layout.
 - The new regression failed on both the destination and the compact reader header before the fix. All 23 transition and hinge tests passed on macOS and iOS 27.2. Inspected the corrected iPad Pro simulator render at 390 pt after reading at 1,100 pt. In the rebuilt Duo demo, folded from Mailboxes with a conversation open alongside it, then reopened to the same folders and conversation. Both simulators are shut down.
 - Strict lint, format, snapshot metadata and diff checks passed. The existing Unreleased entry covers the fold behavior. No visual styling, storage or privacy changes. The Release stack gate runs in CI. Physical Duo verification remains pending.
+
+## 2026-12-13 — Agent — PR #450 integration with main
+
+- Moved the Duo changelog notes beside the previous phone changes and grouped the Duo worklog entries to avoid competing inserts after #438–#445. No app code, snapshots or release procedures changed in this follow-up.
+- Checked the combined tree against b4f82de7. Both branches’ entries are intact, the Swift and test changes are preserved and the whitespace check passed. Started the Release launch, unfold and navigation tests on the combined packages. CI also covers the Release stack check. Physical Duo verification still needs a device build.
+
+## 2026-12-13 — Agent — PR #449 plural fallback
+
+- Reproduced both failures from 3866e62a with native SwiftPM. It copies the string catalog without compiling plural tables, so the Assistant summary and shared Archive action displayed the plural key for a single message. Added count-aware English defaults and included both keys in the English and Norwegian catalog checks. The original runtime assertions remain enabled.
+- Xcode 27.2 passed 111 focused tests with native SwiftPM and 115 with compiled catalogs, including the Assistant and approval sheet snapshots. Strict lint, formatting and diff checks passed. Checked the compiled English and Norwegian labels for zero, one and multiple messages. The existing Unreleased entry covers singular labels. No new UI layout, privacy or delivery behavior. Hosted macOS 15 verification remains with CI.
