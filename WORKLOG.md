@@ -1,5 +1,21 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-24 cross-list replay lookup, effective PIMTask equality/hashing, and structured JSON built-in list_tasks on PRs #439 and #440 (Astra 6.3 v24)
+
+- Goal: Fix all 3 remaining Round-24 findings (`#439` cross-list offline replay failing to resolve the canonical destination record in `storedRecord` when chained operations only update `providerItemKey`/`providerVersion`, `#439` `PIMTask` equality/hashing comparing stored `dueIsDateOnly` instead of effective `isDueDateOnly`, and `#440` built-in `list_tasks` interpolating raw newline-containing titles/list names into newline-delimited lines), cascade-rebase `#441`–`#445`, verify all gates/suites, push atomically, and launch Round-25 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `PIMTaskWriteService.swift` & `PIMOfflineWriteQueue.swift`: updated `storedRecord(matching:in:)` to resolve by propagated `providerItemKey` (`PIMTask.makeID(collectionID:providerItemKey:)` or matching `providerItemKey`) before falling back to `id` and `uid`, synced canonical `uid` alongside `preservesUnchangedDueOnReplay` due fields in replay `.updateTask`/`.moveTask`, and allowed chained `originLocalItemID == completed.localItemID` propagation across sequential cross-list moves; extended `PIMOfflineWriteQueueTests.googleOfflineTaskCreateAndCrossListMoveDeletesServerOrigin` and added `googleOfflineCrossListMoveCanonicalClearSurvivesRestartBeforeRenameReplay` asserting `"due": null` on the chained PATCH body both in-pass and across restarts.
+    - `PIMTask.swift`: updated `==` and `hash(into:)` to compare and hash effective `isDueDateOnly` rather than raw stored `dueIsDateOnly`; regression in `PIMTaskWriteTests.taskEqualityAndHashReflectEffectiveDueDateOnlySemantics` (VTODO + Google legacy payloads, explicit same-instant timed copies, and `Codable` round-trips).
+    - `MailboxToolRuntime.swift`: redacted `listName` via `redactSignInCodes` alongside `title` and `notes` in `listTasks`.
+  - PR `#440` (`feat/streaming-agentic-harness`):
+    - `MailboxAgentRunner.swift`: switched built-in `list_tasks` output from newline-interpolated text to single-line structured JSON (`{"tasks":[...]}` with `task_id`, `title`, `status`, optional `list_name`/`notes`, `due`, `due_is_date_only`, and `due_date` matching MCP `handleListTasks`) wrapped in `wrapUntrusted`; updated `MailboxAgentRunnerTests.builtInListTasksIncludesStatusAndDateOnlyDeadlines` to cover embedded ICS newlines, forged row injection text, and empty task lists.
+  - PR `#441`–`#445`: clean linear cascade rebase (zero conflicts, 0 merges).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (334/334 in 31 suites), and 14-suite `BrevMail` sweep (164/164 including `AssistantDestinationSnapshotTests` + `TodayPageSnapshotTests` 9/9 on macOS 27.2.1).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified passing in Round-24 reviewer environment).
+- Next: Push updated branches `#439`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-25 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-23 offline replay due preservation, explicit picker timed edits, and built-in list_tasks output on PRs #439 and #440 (Astra 6.3 v23)
 
 - Goal: Fix all 3 remaining Round-23 findings (`#439` offline title-only rename restoring a deadline cleared by an earlier queued Google move, `#439` explicit picker edits landing on the original UTC midnight instant losing the selected time via `due == originalDue` and legacy `rawPayload` inference, and `#440` built-in `list_tasks` omitting status and deadlines), cascade-rebase `#441`–`#445`, verify all gates/suites, push atomically, and launch Round-24 review (`gpt-6.3-astra`).
