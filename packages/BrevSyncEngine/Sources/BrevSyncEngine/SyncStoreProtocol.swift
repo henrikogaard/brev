@@ -206,6 +206,18 @@ protocol SyncStoreProtocol: Sendable {
         limit: Int
     ) async -> [LocalIndexedAttachmentText]
 
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs` and `excludedMessageIDs`,
+    /// optionally constraining matches to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
+
     // MARK: Search
 
     func searchHeaders(
@@ -864,6 +876,26 @@ actor InMemorySyncStore: SyncStoreProtocol {
         allowedMessageIDs: Set<MessageHeader.ID>?,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let terms = Self.searchTerms(for: trimmed)
         guard !terms.isEmpty, limit > 0 else { return [] }
@@ -872,6 +904,7 @@ actor InMemorySyncStore: SyncStoreProtocol {
         var matches: [LocalIndexedAttachmentText] = []
         for (key, rows) in attachmentTexts where key.hasPrefix(prefix) {
             let messageID = String(key.dropFirst(prefix.count))
+            if excludedMessageIDs.contains(messageID) { continue }
             if let allowedMessageIDs, !allowedMessageIDs.contains(messageID) { continue }
             for row in rows where !excludedFolderIDs.contains(row.folderID) {
                 if let allowedFolderID, row.folderID != allowedFolderID { continue }

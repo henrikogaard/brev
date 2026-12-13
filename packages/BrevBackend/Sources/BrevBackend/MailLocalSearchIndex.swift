@@ -190,6 +190,18 @@ public protocol MailLocalSearchIndex: Sendable {
         allowedMessageIDs: Set<MessageHeader.ID>?,
         limit: Int
     ) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs` and `excludedMessageIDs`,
+    /// optionally restricting results to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
 }
 
 public extension MailLocalSearchIndex {
@@ -328,5 +340,61 @@ public extension MailLocalSearchIndex {
             rows.filter { !excludedFolderIDs.contains($0.folderID) && (allowedFolderID == nil || $0.folderID == allowedFolderID) }
                 .prefix(boundedLimit)
         )
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        let boundedLimit = min(max(1, limit), 25)
+        if excludedMessageIDs.isEmpty {
+            return await searchIndexedAttachments(
+                accountID: accountID,
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                allowedFolderID: allowedFolderID,
+                allowedMessageIDs: allowedMessageIDs,
+                limit: boundedLimit
+            )
+        }
+        if let allowedMessageIDs {
+            let eligible = allowedMessageIDs.subtracting(excludedMessageIDs)
+            guard !eligible.isEmpty else { return [] }
+            return await searchIndexedAttachments(
+                accountID: accountID,
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                allowedFolderID: allowedFolderID,
+                allowedMessageIDs: eligible,
+                limit: boundedLimit
+            )
+        }
+        let indexedIDs = await indexedAttachmentMessageIDs(accountID: accountID)
+        if !indexedIDs.isEmpty {
+            let eligible = indexedIDs.subtracting(excludedMessageIDs)
+            guard !eligible.isEmpty else { return [] }
+            return await searchIndexedAttachments(
+                accountID: accountID,
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                allowedFolderID: allowedFolderID,
+                allowedMessageIDs: eligible,
+                limit: boundedLimit
+            )
+        }
+        let rows = await searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: nil,
+            limit: max(boundedLimit, 25)
+        )
+        return Array(rows.filter { !excludedMessageIDs.contains($0.messageID) }.prefix(boundedLimit))
     }
 }

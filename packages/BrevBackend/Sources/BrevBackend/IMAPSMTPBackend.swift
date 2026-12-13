@@ -6757,6 +6757,24 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
         allowedMessageIDs: Set<MessageHeader.ID>?,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
         guard isAttachmentTextReadingEnabled else {
             return []
         }
@@ -6764,6 +6782,7 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
             accountID: account.id,
             query: query,
             excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedMessageIDs,
             allowedFolderID: allowedFolderID,
             allowedMessageIDs: allowedMessageIDs,
             limit: limit

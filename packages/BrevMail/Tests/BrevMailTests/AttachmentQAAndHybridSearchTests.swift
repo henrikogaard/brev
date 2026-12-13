@@ -2645,6 +2645,78 @@ struct AttachmentQAAndHybridSearchTests {
         #expect(outcome.citations.map(\.id) == ["msg-contract"])
         #expect(outcome.citations.first?.subject.contains("Renewal-2026.pdf") == true)
     }
+
+    @Test("readAttachmentText excludes trashed messages with stale INBOX index rows before applying limit")
+    func readAttachmentTextExcludesStaleIndexedTrashedMessagesBeforeLimit() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let account = BrevAccount(id: "acct-gmail-stale", displayName: "Henrik", emailAddress: "henrik@example.org")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+
+        var trashedHeaders: [MessageHeader] = []
+        var indexed: [LocalIndexedAttachmentText] = []
+        for i in 1 ... 5 {
+            trashedHeaders.append(MessageHeader(
+                id: "trashed-\(i)",
+                threadID: "thr-t-\(i)",
+                folderID: "TRASH",
+                from: Correspondent(name: "Vendor", email: "billing@vendor.example"),
+                subject: "Old Invoice \(i)",
+                snippet: "Old trashed invoice",
+                date: now.addingTimeInterval(Double(-i * 60)),
+                isRead: true,
+                hasAttachments: true
+            ))
+            // Attachment index row still carries original "INBOX" folder_id after Gmail move to TRASH.
+            indexed.append(LocalIndexedAttachmentText(
+                messageID: "trashed-\(i)",
+                folderID: "INBOX",
+                attachmentID: "att-t-\(i)",
+                filename: "A\(i)-Receipt.pdf",
+                text: "Receipt total 100 EUR"
+            ))
+        }
+        let validInboxHeader = MessageHeader(
+            id: "valid-inbox-6",
+            threadID: "thr-v-6",
+            folderID: "INBOX",
+            from: Correspondent(name: "Vendor", email: "billing@vendor.example"),
+            subject: "Current Receipt",
+            snippet: "Active receipt",
+            date: now,
+            isRead: false,
+            hasAttachments: true
+        )
+        indexed.append(LocalIndexedAttachmentText(
+            messageID: "valid-inbox-6",
+            folderID: "INBOX",
+            attachmentID: "att-valid-6",
+            filename: "Z-Active-Receipt.pdf",
+            text: "Receipt total 250 EUR"
+        ))
+
+        let backend = DisconnectedCachedFoldersBackend(
+            account: account,
+            cachedFolderList: [inbox, trash],
+            headersByFolder: ["INBOX": [validInboxHeader], "TRASH": trashedHeaders],
+            indexedAttachments: indexed
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+
+        // With default limit 5, the 5 alphabetically earlier trashed rows MUST be excluded before limiting
+        // so the 6th eligible Inbox attachment is still returned.
+        let excerpts = try await runtime.readAttachmentText(
+            accountID: account.id,
+            messageID: nil,
+            query: "Receipt",
+            limit: 5,
+            scope: .builtInAssistant()
+        )
+        #expect(excerpts.map(\.messageID) == ["valid-inbox-6"])
+        #expect(excerpts.map(\.filename) == ["Z-Active-Receipt.pdf"])
+        #expect(excerpts.first?.excerpt.contains("250 EUR") == true)
+    }
 }
 
 private final class DisconnectedCachedFoldersBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {

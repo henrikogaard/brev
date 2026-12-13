@@ -10822,3 +10822,18 @@ buttons, and package-aware localization.
   - `#445`: Switch `MailboxToolRuntime.cachedHeaderSummaries` and cache-only read helpers to `backend.cachedFolders()` so disconnected Gmail/IMAP Attachment Q&A resolves parent citations while preserving Trash/Spam exclusion.
 - Verification run on macOS 27.2.1: Full stack lint (`scripts/lint.sh`), privacy audit (`scripts/privacy-audit.sh`), linear ancestry + zero-merge check, Swift 6 helper typecheck, unsigned `BrevMacOS` `xcodebuild`, and targeted package test suites across `BrevAI`, `BrevCalendar`, `BrevSyncEngine`, `BrevGmail`, `BrevSettings` (including visually inspected snapshots), and `BrevMail`.
 - Skipped verification: iOS Simulator tests and macOS 26 CI snapshot host verification run in GitHub Actions CI.
+
+## 2026-12-13 — Agent — PRs #438–#445 Codex Round 4 review fixes and Swift 6.1 CI build fix
+
+- Goal: Fix the `BrevMailRootView` Swift 6.1 expression type-check timeout observed on `macos-15` CI (`#439`–`#441`) and resolve all 9 Round-4 Codex P2 findings across `#438`–`#445` (`#441` passed Round 4 with 0 findings; 0 P0/P1 findings across the stack).
+- Changes by PR:
+  - `#438`: Throw `AgentMemoryWriteError.capacityFull(maxEntries:)` without mutating or persisting when capacity enforcement would immediately evict the inserted/updated entry (e.g., 200 active pinned entries + new unpinned entry).
+  - `#439`: Split `BrevMailRootView.mailRootObservedContent` into shorter modifier chains for Swift 6.1 (`macos-15` CI `build (BrevIOS)` verified green); add cache-only `CachedMessageBodyProviding.cachedAttachmentData` across IMAP, Gmail, Microsoft Graph, and MockBackend and scan cached `text/calendar`/`.ics` attachments in `ProactiveAssistantEngine.extractCachedIncomingInvite` without network access.
+  - `#440`: Preserve deterministic `MailboxChatController` action routing (`sendAction`) for `markRead`, `markUnread`, `flag`, `unflag`, and arbitrary-folder moves unsupported by `MailboxAgentRunner`; reserve thread-prefetch byte budget for `selectedMessageID` first in `MailboxAgentRunner` so long earlier messages cannot crowd out the selected message on non-tool backends.
+  - `#441`: Clean rebase onto `#440` (0 Round-4 findings).
+  - `#442`: Track fresh ACP sessions in `ACPAgentBackend` and replay prior conversation history from `request.messages` into newly created/replacement sessions while staying incremental on session reuse; expose `ACPBridgeHost.activeBridgeConnectionGeneration`.
+  - `#443`: Bind `AppSession`'s reusable ACP backend check to `activeACPBridgeConnectionGeneration` so a replacement bridge connection before the first chat turn spawns a fresh backend instead of reusing a stale transport.
+  - `#444`: Move Compose cached Sent voice-matching samples out of trusted `.system` messages into `.user` messages so `AISafetyPolicy.boundMessages` applies untrusted-mail delimiters; allow Gmail's `.allMail` folder as receipt-filing fallback in `InvoiceRadar.proposeReceiptFiling`.
+  - `#445`: Push `excludedMessageIDs` through `LocalAttachmentTextIndexing` / `MailLocalSearchIndex` / `SQLiteSyncStore.searchIndexedAttachments` before `LIMIT` (using SQL `NOT IN` up to 400 IDs and streamed cursor filtering above 400) so moved-to-Trash/Spam rows with stale `folder_id` cannot starve valid attachment matches.
+- Verification run on macOS 27.2.1: `scripts/lint.sh`, `scripts/privacy-audit.sh`, linear ancestry + zero-merge check, and targeted regression suites across `BrevSyncEngine`, `BrevGmail`, `BrevBackend`, `BrevAI`, and `BrevMail`.
+- Skipped verification: Full iOS Simulator test execution and macOS 26 CI snapshot host verification run in GitHub Actions CI across all 8 PRs.

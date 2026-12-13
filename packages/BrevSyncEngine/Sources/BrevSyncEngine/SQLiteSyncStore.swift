@@ -2004,23 +2004,67 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         allowedMessageIDs: Set<MessageHeader.ID>?,
         limit: Int
     ) -> [LocalIndexedAttachmentText] {
+        searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) -> [LocalIndexedAttachmentText] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let ftsQueries = Self.ftsQueries(for: trimmed)
         let boundedLimit = min(max(1, limit), 25)
         guard !ftsQueries.isEmpty else { return [] }
-        if let allowedMessageIDs, allowedMessageIDs.isEmpty { return [] }
 
-        let sortedExcluded = excludedFolderIDs.sorted()
+        let effectiveAllowedMessageIDs: Set<MessageHeader.ID>?
+        if let allowedMessageIDs {
+            let filtered = allowedMessageIDs.subtracting(excludedMessageIDs)
+            guard !filtered.isEmpty else { return [] }
+            effectiveAllowedMessageIDs = filtered
+        } else {
+            effectiveAllowedMessageIDs = nil
+        }
+
+        let sortedExcludedFolders = excludedFolderIDs.sorted()
         let folderClause = allowedFolderID == nil ? "" : " AND folder_id = ?"
-        let exclusionClause = if sortedExcluded.isEmpty {
+        let exclusionClause = if sortedExcludedFolders.isEmpty {
             ""
         } else {
-            " AND folder_id NOT IN (\(Array(repeating: "?", count: sortedExcluded.count).joined(separator: ", ")))"
+            " AND folder_id NOT IN (\(Array(repeating: "?", count: sortedExcludedFolders.count).joined(separator: ", ")))"
+        }
+
+        // Apply SQL `message_id NOT IN (...)` directly when small enough to stay safely under
+        // SQLite's bind-parameter limit; for larger Trash/Spam sets, stream without SQL LIMIT
+        // and skip excluded message IDs in the cursor loop so excluded rows never exhaust `limit`.
+        let inlineExcludedMessageIDs: [MessageHeader.ID] =
+            effectiveAllowedMessageIDs == nil && excludedMessageIDs.count <= 400
+                ? excludedMessageIDs.sorted()
+                : []
+        let useSQLLimit = effectiveAllowedMessageIDs != nil
+            || excludedMessageIDs.isEmpty
+            || !inlineExcludedMessageIDs.isEmpty
+        let excludedMessageClause = if inlineExcludedMessageIDs.isEmpty {
+            ""
+        } else {
+            " AND message_id NOT IN (\(Array(repeating: "?", count: inlineExcludedMessageIDs.count).joined(separator: ", ")))"
         }
 
         let messageChunks: [[MessageHeader.ID]?]
-        if let allowedMessageIDs {
-            let sortedIDs = allowedMessageIDs.sorted()
+        if let effectiveAllowedMessageIDs {
+            let sortedIDs = effectiveAllowedMessageIDs.sorted()
             let chunkSize = 400
             var chunks: [[MessageHeader.ID]?] = []
             var start = 0
@@ -2043,15 +2087,15 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 } else {
                     ""
                 }
+                let limitClause = useSQLLimit ? "\n                        LIMIT ?" : ""
                 for ftsQuery in ftsQueries {
                     var stmt: OpaquePointer?
                     let sql = """
                         SELECT message_id, folder_id, attachment_id, name, content
                         FROM attachment_search
                         WHERE attachment_search MATCH ?
-                          AND account_id = ?\(folderClause)\(exclusionClause)\(messageClause)
-                        ORDER BY name COLLATE NOCASE, message_id, attachment_id
-                        LIMIT ?;
+                          AND account_id = ?\(folderClause)\(exclusionClause)\(excludedMessageClause)\(messageClause)
+                        ORDER BY name COLLATE NOCASE, message_id, attachment_id\(limitClause);
                     """
                     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
                     defer { sqlite3_finalize(stmt) }
@@ -2064,8 +2108,12 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                         sqlite3_bind_text(stmt, bindIndex, allowedFolderID, -1, Self.transient)
                         bindIndex += 1
                     }
-                    for folderID in sortedExcluded {
+                    for folderID in sortedExcludedFolders {
                         sqlite3_bind_text(stmt, bindIndex, folderID, -1, Self.transient)
+                        bindIndex += 1
+                    }
+                    for excludedMessageID in inlineExcludedMessageIDs {
+                        sqlite3_bind_text(stmt, bindIndex, excludedMessageID, -1, Self.transient)
                         bindIndex += 1
                     }
                     if let chunk {
@@ -2074,7 +2122,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                             bindIndex += 1
                         }
                     }
-                    sqlite3_bind_int64(stmt, bindIndex, Int64(boundedLimit))
+                    if useSQLLimit {
+                        sqlite3_bind_int64(stmt, bindIndex, Int64(boundedLimit))
+                    }
                     while sqlite3_step(stmt) == SQLITE_ROW {
                         guard let msgPtr = sqlite3_column_text(stmt, 0),
                               let folderPtr = sqlite3_column_text(stmt, 1),
@@ -2084,6 +2134,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                         else { continue }
                         let folderID = String(cString: folderPtr)
                         let messageID = String(cString: msgPtr)
+                        if excludedMessageIDs.contains(messageID) { continue }
                         let attachmentID = String(cString: attPtr)
                         let dedupeKey = "\(messageID)|\(attachmentID)"
                         guard seenKeys.insert(dedupeKey).inserted else { continue }

@@ -924,6 +924,7 @@ public final class MailboxToolRuntime {
             rawRows = await attachmentIndex.searchIndexedAttachments(
                 query: searchQuery,
                 excludedFolderIDs: excludedFolderIDs,
+                excludedMessageIDs: excludedIDs,
                 allowedFolderID: nil,
                 allowedMessageIDs: eligibleScopedIDs,
                 limit: boundedLimit

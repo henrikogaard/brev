@@ -216,4 +216,63 @@ struct AttachmentTextReadTests {
         #expect(byFolder.map(\.messageID) == ["scoped-folder-msg"])
         #expect(byFolder.map(\.filename) == ["Z-Folder-Contract.pdf"])
     }
+
+    @Test(
+        "searchIndexedAttachments excludes moved-to-Trash message IDs before applying LIMIT (both small and >400 exclusion sets)"
+    )
+    func searchExcludesMovedToTrashMessageIDsBeforeLimit() throws {
+        let url = Self.databaseURL()
+        defer { Self.removeDatabase(at: url) }
+
+        let store = try SQLiteSyncStore(databaseURL: url)
+        // Five alphabetically earlier attachments still indexed under "INBOX" (matching Gmail move semantics).
+        for i in 1 ... 5 {
+            try store.indexAttachmentText(
+                accountID: "acc-gmail",
+                messageID: "trashed-msg-\(i)",
+                folderID: "INBOX",
+                attachmentID: "att-t-\(i)",
+                name: "A\(i)-Invoice.pdf",
+                text: "Quarterly invoice renewal terms"
+            )
+        }
+        try store.indexAttachmentText(
+            accountID: "acc-gmail",
+            messageID: "valid-inbox-msg",
+            folderID: "INBOX",
+            attachmentID: "att-valid",
+            name: "Z-Valid-Invoice.pdf",
+            text: "Quarterly invoice renewal terms"
+        )
+
+        let smallExcluded = Set((1 ... 5).map { "trashed-msg-\($0)" })
+        let smallHits = store.searchIndexedAttachments(
+            accountID: "acc-gmail",
+            query: "Invoice",
+            excludedFolderIDs: ["TRASH", "SPAM"],
+            excludedMessageIDs: smallExcluded,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: 5
+        )
+        #expect(smallHits.map(\.messageID) == ["valid-inbox-msg"])
+        #expect(smallHits.map(\.filename) == ["Z-Valid-Invoice.pdf"])
+
+        // Also verify >400 excluded message IDs (streamed cursor path avoiding SQLite bind-parameter limits).
+        var hugeExcluded = smallExcluded
+        for i in 0 ..< 450 {
+            hugeExcluded.insert("bulk-trash-\(i)")
+        }
+        let hugeHits = store.searchIndexedAttachments(
+            accountID: "acc-gmail",
+            query: "Invoice",
+            excludedFolderIDs: ["TRASH", "SPAM"],
+            excludedMessageIDs: hugeExcluded,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: 5
+        )
+        #expect(hugeHits.map(\.messageID) == ["valid-inbox-msg"])
+        #expect(hugeHits.map(\.filename) == ["Z-Valid-Invoice.pdf"])
+    }
 }

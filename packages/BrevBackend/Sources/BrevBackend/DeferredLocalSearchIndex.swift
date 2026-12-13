@@ -237,6 +237,27 @@ public final class DeferredLocalSearchIndex: MailLocalSearchIndex, @unchecked Se
             accountID: accountID,
             query: query,
             excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        ) ?? []
+    }
+
+    public func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await index?.searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedMessageIDs,
             allowedFolderID: allowedFolderID,
             allowedMessageIDs: allowedMessageIDs,
             limit: limit

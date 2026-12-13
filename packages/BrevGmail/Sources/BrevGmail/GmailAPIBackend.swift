@@ -4963,6 +4963,26 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
         allowedMessageIDs: Set<MessageHeader.ID>?,
         limit: Int
     ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`
+    /// and `excludedMessageIDs`, optionally constrained to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
         guard isAttachmentTextReadingEnabled else {
             return []
         }
@@ -4970,6 +4990,7 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
             accountID: account.id,
             query: query,
             excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedMessageIDs,
             allowedFolderID: allowedFolderID,
             allowedMessageIDs: allowedMessageIDs,
             limit: limit
