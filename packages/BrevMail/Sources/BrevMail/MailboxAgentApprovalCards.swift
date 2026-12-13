@@ -444,15 +444,17 @@ struct MailboxAgentRuleReviewCard: View {
     @Environment(\.brevTheme) private var theme
 
     let proposal: MailboxRuleProposal
-    let providerLabel: String
+    let providerLabel: String?
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+            if let providerLabel {
+                Text(verbatim: providerLabel)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
 
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: "line.3.horizontal.decrease.circle")
@@ -540,15 +542,17 @@ struct MailboxAgentSmartMailboxReviewCard: View {
     @Environment(\.brevTheme) private var theme
 
     let proposal: MailboxSmartMailboxProposal
-    let providerLabel: String
+    let providerLabel: String?
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+            if let providerLabel {
+                Text(verbatim: providerLabel)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
 
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: "tray.full")
@@ -590,7 +594,7 @@ struct MailboxAgentCommitmentRemindersCard: View {
     @Environment(\.brevTheme) private var theme
 
     let commitments: [ExtractedCommitment]
-    let providerLabel: String
+    let providerLabel: String?
     let onRemind: (ExtractedCommitment) -> Void
     let onDismiss: () -> Void
 
@@ -639,16 +643,18 @@ struct MailboxAgentReceiptFilingReviewCard: View {
     @Environment(\.brevTheme) private var theme
 
     let proposal: ReceiptFilingProposal
-    let providerLabel: String
+    let providerLabel: String?
     let isExecuting: Bool
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+            if let providerLabel {
+                Text(verbatim: providerLabel)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
 
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: "doc.text.magnifyingglass")

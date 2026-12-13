@@ -471,7 +471,11 @@ struct AssistantDestinationView: View {
                  .cleanupReview(_, let label),
                  .memoryReview(_, let label),
                  .memorySaved(_, _, let label),
-                 .draftReview(_, let label):
+                 .draftReview(_, let label),
+                 .ruleReview(_, let label),
+                 .smartMailboxReview(_, let label),
+                 .commitmentReminders(_, let label),
+                 .receiptFilingReview(_, _, let label):
                 if previous != label { changes[index] = label }
                 previous = label
             }
@@ -555,10 +559,10 @@ struct AssistantDestinationView: View {
                     controller.cancelDraftProposal(id: proposal.id)
                 }
             )
-        case .ruleReview(let proposal, let providerLabel):
+        case .ruleReview(let proposal, _):
             MailboxAgentRuleReviewCard(
                 proposal: proposal,
-                providerLabel: providerLabel,
+                providerLabel: nil,
                 onConfirm: {
                     controller.confirmRuleProposal(proposal)
                 },
@@ -566,10 +570,10 @@ struct AssistantDestinationView: View {
                     controller.cancelRuleProposal(id: proposal.id)
                 }
             )
-        case .smartMailboxReview(let proposal, let providerLabel):
+        case .smartMailboxReview(let proposal, _):
             MailboxAgentSmartMailboxReviewCard(
                 proposal: proposal,
-                providerLabel: providerLabel,
+                providerLabel: nil,
                 onConfirm: {
                     controller.confirmSmartMailboxProposal(proposal)
                 },
@@ -577,10 +581,10 @@ struct AssistantDestinationView: View {
                     controller.cancelSmartMailboxProposal(id: proposal.id)
                 }
             )
-        case .commitmentReminders(let items, let providerLabel):
+        case .commitmentReminders(let items, _):
             MailboxAgentCommitmentRemindersCard(
                 commitments: items,
-                providerLabel: providerLabel,
+                providerLabel: nil,
                 onRemind: { item in
                     controller.saveCommitmentReminder(item)
                 },
@@ -588,10 +592,10 @@ struct AssistantDestinationView: View {
                     controller.dismissCommitmentReminders()
                 }
             )
-        case .receiptFilingReview(let proposal, let accountID, let providerLabel):
+        case .receiptFilingReview(let proposal, let accountID, _):
             MailboxAgentReceiptFilingReviewCard(
                 proposal: proposal,
-                providerLabel: providerLabel,
+                providerLabel: nil,
                 isExecuting: controller.isSending,
                 onConfirm: {
                     Task { await controller.confirmReceiptFiling(proposal, accountID: accountID) }
