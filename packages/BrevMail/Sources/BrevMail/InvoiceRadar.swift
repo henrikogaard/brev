@@ -115,7 +115,8 @@ public enum InvoiceRadar {
         }
     }
 
-    /// Suggests a reversible receipt-filing target folder (preferring Receipts/Kvitteringer/Finance, falling back to Archive).
+    /// Suggests a reversible receipt-filing target folder (preferring Receipts/Kvitteringer/Finance, falling back to Archive or
+    /// Gmail All Mail).
     public static func proposeReceiptFiling(
         items: [InvoiceRadarItem],
         folders: [Folder]
@@ -128,6 +129,7 @@ public enum InvoiceRadar {
             let lower = folder.name.lowercased()
             return preferredNames.contains(where: { lower.contains($0) })
         } ?? eligible.first { $0.role == .archive }
+            ?? eligible.first { $0.role == .allMail }
         guard let target else { return nil }
         let unfiled = receipts.filter { $0.header.folderID != target.id }
         guard !unfiled.isEmpty else { return nil }
