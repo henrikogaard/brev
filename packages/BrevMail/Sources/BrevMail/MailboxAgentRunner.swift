@@ -710,32 +710,47 @@ public final class MailboxAgentRunner {
                 let iso = ISO8601DateFormatter()
                 var utc = Calendar(identifier: .gregorian)
                 utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
-                let text = tasks.map { task in
-                    var parts = [task.title]
+                let rows: [[String: Any]] = tasks.map { task in
+                    var dict: [String: Any] = [
+                        "task_id": task.id,
+                        "title": task.title,
+                        "status": task.status.rawValue,
+                    ]
                     if let listName = task.listName, !listName.isEmpty {
-                        parts.append("[\(listName)]")
+                        dict["list_name"] = listName
                     }
-                    parts.append("status=\(task.status.rawValue)")
+                    if let notes = task.notes, !notes.isEmpty {
+                        dict["notes"] = notes
+                    }
                     if let due = task.due {
+                        dict["due"] = iso.string(from: due)
+                        dict["due_is_date_only"] = task.dueIsDateOnly
                         if task.dueIsDateOnly {
                             let c = utc.dateComponents([.year, .month, .day], from: due)
-                            let formattedDay = String(
+                            dict["due_date"] = String(
                                 format: "%04d-%02d-%02d",
                                 c.year ?? 0,
                                 c.month ?? 0,
                                 c.day ?? 0
                             )
-                            parts.append("due_date=\(formattedDay) (date-only)")
-                        } else {
-                            parts.append("due=\(iso.string(from: due))")
                         }
                     }
-                    return parts.joined(separator: " ")
-                }.joined(separator: "\n")
+                    return dict
+                }
+                let jsonText: String
+                if let data = try? JSONSerialization.data(
+                    withJSONObject: ["tasks": rows],
+                    options: [.sortedKeys, .withoutEscapingSlashes]
+                ),
+                    let encoded = String(data: data, encoding: .utf8) {
+                    jsonText = encoded
+                } else {
+                    jsonText = #"{"tasks":[]}"#
+                }
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,
                     name: call.name,
-                    content: Self.wrapUntrusted(text.isEmpty ? "No cached tasks." : text)
+                    content: Self.wrapUntrusted(jsonText)
                 ))
 
             case "read_user_memory":
