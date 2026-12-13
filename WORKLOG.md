@@ -1,5 +1,19 @@
 # Worklog
 
+## 2026-12-13 — Agent — Rebase PRs #438–#445 onto origin/main (d64b6e12) and align Assistant attribution & snapshots
+
+- Goal: Resolve `#438`'s conflict with `origin/main` (`d64b6e12`, after PRs `#448` and `#449` merged), cascade-rebase the full 8-PR stack cleanly onto `d64b6e12`, and preserve `#448`/`#449` UX improvements (full-list approval sheets, narrow inspector overlay, single provider-transition attribution in Assistant).
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`): rebased onto `d64b6e12` preserving `CHANGELOG.md` entries and `#448`/`#449` `LocalMCPServer` full-list approval preview changes.
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`): re-recorded `assistantWithProactiveRadar` light/dark snapshots to match `#449`'s Assistant hero without the duplicate provider pill.
+  - PR `#440` (`feat/streaming-agentic-harness`): preserved `#448`'s `MailContextColumn` overlay wiring alongside `toolRuntime`/`memoryStore`/`undoQueue`/`aiRouteRevision`; updated `AssistantDestinationView.providerChanges` for all `#440` `MailboxChatTurnKind` cases; made `providerLabel` optional (`String?`) on `MailboxAgentApprovalCards` and passed `nil` from `AssistantDestinationView` to avoid duplicate provider labels; re-recorded `assistantAgentApprovalCards` light/dark snapshots.
+  - PR `#441`–`#443`: clean linear cascade rebase onto `#440`.
+  - PR `#444` (`feat/smart-mailbox-workflows`): preserved `showsOverlay` alongside `onScheduleFollowUpReminder` in `MailContextColumn`/`BrevMailRootView`; handled `.ruleReview`, `.smartMailboxReview`, `.commitmentReminders`, and `.receiptFilingReview` in `AssistantDestinationView.providerChanges` and made their `providerLabel` optional so `AssistantDestinationView` avoids duplicate card headers.
+  - PR `#445` (`feat/attachment-qa-and-semantic-search`): clean linear cascade rebase onto `#444` (merged `WORKLOG.md` entries).
+- Verification:
+  - Ran `BrevMail` 16-suite sweep (209/209 passed including `AssistantDestinationSnapshotTests`, `TodayPageSnapshotTests`, `MCPApprovalSheetSnapshotTests`, `MailContextColumn`, `LocalMCPServerTests`, `MailboxAgentRunnerTests`, `MailboxToolRuntimeTests`, `AppSessionACPRoutingTests`, `SmartMailboxWorkflowsTests`, `AttachmentQA`), `BrevSettings` AI/Agent + snapshot suites, `BrevAI` `ACPClientAndBridgeTests`, `scripts/lint.sh`, `scripts/privacy-audit.sh`, `git diff --check origin/main..HEAD`, and strict 0-merge linear ancestry check across `#438`–`#445`.
+- Next: Push all 8 branches (`#438`–`#445`) atomically, link PRs, and monitor T3 Code watch updates until CI is green across all 8 PRs.
+
 ## 2026-12-13 — Agent — Fix CI Swift cooperative-pool socket test deadlocks on PRs #442 and #443
 
 - Goal: Eliminate the 45-minute `test (BrevMail)` timeout observed on PR `#443` (`job 151068227946`) and the identical hazard in `BrevAI` socket tests on PR `#442` without touching already-clean PRs `#438`–`#441`.
