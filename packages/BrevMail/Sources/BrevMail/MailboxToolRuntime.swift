@@ -99,8 +99,15 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
         var taskListNames: [PIMCollection.ID: String] = [:]
 
         for source in sources {
+            var hiddenCollectionIDs = Set<PIMCollection.ID>()
             if let collections = try? await collectionService?.collections(for: source.id) {
                 for collection in collections {
+                    // Match Calendar and Tasks browsing: hidden collections retain stale
+                    // cached items by design and must never reappear in assistant surfaces.
+                    if !collection.isVisible {
+                        hiddenCollectionIDs.insert(collection.id)
+                        continue
+                    }
                     switch collection.kind {
                     case .calendar:
                         calendarNames[collection.id] = collection.displayName
@@ -112,10 +119,10 @@ public struct MailboxToolCalendarSnapshot: Equatable, Sendable {
                 }
             }
             if source.kind == .calendar, let events = try? await eventSyncService?.events(for: source.id) {
-                allEvents.append(contentsOf: events)
+                allEvents.append(contentsOf: events.filter { !hiddenCollectionIDs.contains($0.collectionID) })
             }
             if source.kind == .tasks, let tasks = try? await taskSyncService?.tasks(for: source.id) {
-                allTasks.append(contentsOf: tasks)
+                allTasks.append(contentsOf: tasks.filter { !hiddenCollectionIDs.contains($0.collectionID) })
             }
         }
         return MailboxToolCalendarSnapshot(
@@ -464,6 +471,22 @@ public struct MailboxToolConflictSummary: Identifiable, Equatable, Sendable {
     public let isCrossCalendar: Bool
 }
 
+/// Result of conflict inspection over a bounded interval, including recurrence-coverage completeness.
+public struct MailboxToolConflictAnalysisReport: Equatable, Sendable {
+    /// Detected overlaps and duplicate bookings inside the inspected interval.
+    public let conflicts: [MailboxToolConflictSummary]
+    /// Number of busy recurring calendar series whose occurrences could not be fully projected.
+    public let incompleteRecurrenceSeriesCount: Int
+    /// `true` when every busy recurring series affecting the interval was fully projected.
+    public var isComplete: Bool { incompleteRecurrenceSeriesCount == 0 }
+
+    /// Creates a conflict analysis report.
+    public init(conflicts: [MailboxToolConflictSummary], incompleteRecurrenceSeriesCount: Int) {
+        self.conflicts = conflicts
+        self.incompleteRecurrenceSeriesCount = incompleteRecurrenceSeriesCount
+    }
+}
+
 /// Redacted summary of one cached task returned by `listTasks`.
 public struct MailboxToolTaskSummary: Identifiable, Equatable, Sendable {
     public let id: String
@@ -499,18 +522,21 @@ public final class MailboxToolRuntime {
     private let calendarProvider: @Sendable () async -> MailboxToolCalendarSnapshot
     private let memoryStore: AgentMemoryStore
     private let now: @Sendable () -> Date
+    private let timeZone: @Sendable () -> TimeZone
 
     /// Creates a shared mailbox, calendar, task, cleanup, and memory tool runtime.
     public init(
         backendsProvider: @escaping @MainActor () -> [any MailBackend],
         calendarProvider: @escaping @Sendable () async -> MailboxToolCalendarSnapshot = { .empty },
         memoryStore: AgentMemoryStore = .shared,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        timeZone: @escaping @Sendable () -> TimeZone = { .current }
     ) {
         self.backendsProvider = backendsProvider
         self.calendarProvider = calendarProvider
         self.memoryStore = memoryStore
         self.now = now
+        self.timeZone = timeZone
     }
 
     // MARK: - Mail Read Tools
@@ -1224,6 +1250,85 @@ public final class MailboxToolRuntime {
 
     // MARK: - Calendar & Tasks Read Tools
 
+    /// Maps a half-open timed interval in `timeZone` onto the half-open floating UTC date interval
+    /// matching the same local Gregorian calendar dates (matching `ProactiveAssistantEngine`).
+    public nonisolated static func floatingAllDayUTCInterval(
+        for interval: DateInterval,
+        in timeZone: TimeZone
+    ) -> DateInterval {
+        var localGregorian = Calendar(identifier: .gregorian)
+        localGregorian.timeZone = timeZone
+        var utcGregorian = Calendar(identifier: .gregorian)
+        utcGregorian.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+
+        let firstDayComponents = localGregorian.dateComponents([.year, .month, .day], from: interval.start)
+        let lastIncludedInstant = interval.end > interval.start
+            ? max(interval.start, interval.end.addingTimeInterval(-0.001))
+            : interval.start
+        let lastDayComponents = localGregorian.dateComponents([.year, .month, .day], from: lastIncludedInstant)
+
+        let utcStart = utcGregorian.date(from: firstDayComponents) ?? interval.start
+        let utcLastDayStart = utcGregorian.date(from: lastDayComponents) ?? utcStart
+        let utcEnd = utcGregorian.date(byAdding: .day, value: 1, to: utcLastDayStart)
+            ?? utcLastDayStart.addingTimeInterval(86400)
+        return DateInterval(start: utcStart, end: max(utcStart, utcEnd))
+    }
+
+    /// Projects non-cancelled timed occurrences against `interval` and non-cancelled floating
+    /// all-day occurrences against the local-date-aligned UTC interval in `timeZone`.
+    /// Cancelled recurrence exceptions remain in the input so `PIMOccurrenceProjector` suppresses
+    /// overridden slots before cancelled standalone/master occurrences are dropped.
+    public nonisolated static func projectActiveOccurrences(
+        from events: [PIMEvent],
+        in interval: DateInterval,
+        timeZone: TimeZone
+    ) -> [PIMEventOccurrence] {
+        var localGregorian = Calendar(identifier: .gregorian)
+        localGregorian.timeZone = timeZone
+        var utcGregorian = Calendar(identifier: .gregorian)
+        utcGregorian.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+
+        let floatingInterval = floatingAllDayUTCInterval(for: interval, in: timeZone)
+        let timedOccurrences = PIMOccurrenceProjector.project(events, in: interval)
+            .occurrences
+            .filter { !$0.event.isAllDay && $0.event.status != .cancelled }
+        let allDayOccurrences = PIMOccurrenceProjector.project(events, in: floatingInterval)
+            .occurrences
+            .filter { occurrence in
+                guard occurrence.event.isAllDay, occurrence.event.status != .cancelled else {
+                    return false
+                }
+                guard let start = occurrence.start else { return true }
+                let effectiveEnd: Date
+                if let end = occurrence.end, end > start {
+                    effectiveEnd = end
+                } else {
+                    effectiveEnd = utcGregorian.date(byAdding: .day, value: 1, to: start)
+                        ?? start.addingTimeInterval(86400)
+                }
+                return start < floatingInterval.end && effectiveEnd > floatingInterval.start
+            }
+
+        func sortDate(for occurrence: PIMEventOccurrence) -> Date {
+            guard let start = occurrence.start else { return .distantFuture }
+            if occurrence.event.isAllDay {
+                let dayComponents = utcGregorian.dateComponents([.year, .month, .day], from: start)
+                return localGregorian.date(from: dayComponents) ?? start
+            }
+            return start
+        }
+
+        return (allDayOccurrences + timedOccurrences).sorted { lhs, rhs in
+            let leftDate = sortDate(for: lhs)
+            let rightDate = sortDate(for: rhs)
+            if leftDate != rightDate { return leftDate < rightDate }
+            if lhs.event.isAllDay != rhs.event.isAllDay {
+                return lhs.event.isAllDay && !rhs.event.isAllDay
+            }
+            return lhs.id < rhs.id
+        }
+    }
+
     /// Lists projected cached calendar events inside `[start, end)` (capped at 90 days, zero network).
     public func listCalendarEvents(
         start: Date,
@@ -1240,22 +1345,24 @@ public final class MailboxToolRuntime {
             }
             return true
         }
-        // Keep cancelled recurrence exceptions in the projection input so `PIMOccurrenceProjector`
-        // suppresses their overridden slots, then drop cancelled standalone/master occurrences.
-        let projection = PIMOccurrenceProjector.project(scopedEvents, in: interval)
-        return projection.occurrences
-            .filter { $0.event.status != .cancelled }
-            .map { occurrence in
-                Self.makeCalendarSummary(from: occurrence, names: snapshot.calendarNamesByCollectionID)
-            }
+        let activeOccurrences = Self.projectActiveOccurrences(
+            from: scopedEvents,
+            in: interval,
+            timeZone: timeZone()
+        )
+        return activeOccurrences.map { occurrence in
+            Self.makeCalendarSummary(from: occurrence, names: snapshot.calendarNamesByCollectionID)
+        }
     }
 
-    /// Finds overlapping meetings and duplicate bookings across cached calendars inside `[start, end)`.
-    public func findSchedulingConflicts(
+    /// Finds overlapping meetings and duplicate bookings inside `[start, end)` together with
+    /// recurrence-coverage completeness so callers never report false certainty when busy
+    /// recurring series cannot be projected.
+    public func analyzeSchedulingConflicts(
         start: Date,
         end: Date,
         scope: MailboxToolCallerScope
-    ) async throws -> [MailboxToolConflictSummary] {
+    ) async throws -> MailboxToolConflictAnalysisReport {
         try requireCalendarReadPermission(scope)
         let interval = try validatedCalendarInterval(start: start, end: end)
         let snapshot = await calendarProvider()
@@ -1264,7 +1371,7 @@ public final class MailboxToolRuntime {
             in: interval,
             userEmails: snapshot.userEmails
         )
-        return report.allConflicts.map { conflict in
+        let conflicts = report.allConflicts.map { conflict in
             let primary = Self.makeCalendarSummary(from: conflict.primary, names: snapshot.calendarNamesByCollectionID)
             let secondary = Self.makeCalendarSummary(from: conflict.secondary, names: snapshot.calendarNamesByCollectionID)
             let sortedIDs = [primary.id, secondary.id].sorted()
@@ -1278,6 +1385,41 @@ public final class MailboxToolRuntime {
                 isCrossCalendar: conflict.isCrossCalendar
             )
         }
+        let normalizedUsers = Set(
+            snapshot.userEmails
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        let blockingIncompleteCount = report.incompleteSeries.filter { series in
+            let event = series.event
+            guard !event.isAllDay, event.status != .cancelled else { return false }
+            if let eventStart = event.start, eventStart >= interval.end {
+                return false
+            }
+            if !normalizedUsers.isEmpty {
+                let declinedByUser = event.attendees.contains { attendee in
+                    attendee.rsvp == .declined
+                        && normalizedUsers.contains(
+                            attendee.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        )
+                }
+                if declinedByUser { return false }
+            }
+            return true
+        }.count
+        return MailboxToolConflictAnalysisReport(
+            conflicts: conflicts,
+            incompleteRecurrenceSeriesCount: blockingIncompleteCount
+        )
+    }
+
+    /// Finds overlapping meetings and duplicate bookings across cached calendars inside `[start, end)`.
+    public func findSchedulingConflicts(
+        start: Date,
+        end: Date,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MailboxToolConflictSummary] {
+        try await analyzeSchedulingConflicts(start: start, end: end, scope: scope).conflicts
     }
 
     /// Suggests open meeting slots inside `[start, end)` together with recurrence-coverage completeness.

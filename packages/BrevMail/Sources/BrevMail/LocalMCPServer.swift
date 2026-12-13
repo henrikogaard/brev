@@ -475,7 +475,8 @@ public final class LocalMCPBroker {
         approvalTimeoutSeconds: TimeInterval = 60,
         calendarProvider: @escaping @Sendable () async -> MailboxToolCalendarSnapshot = { .empty },
         memoryStore: AgentMemoryStore = .shared,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        timeZone: @escaping @Sendable () -> TimeZone = { .current }
     ) {
         self.backendsProvider = backendsProvider
         self.settingsProvider = settingsProvider
@@ -487,7 +488,8 @@ public final class LocalMCPBroker {
             backendsProvider: backendsProvider,
             calendarProvider: calendarProvider,
             memoryStore: memoryStore,
-            now: now
+            now: now,
+            timeZone: timeZone
         )
     }
 
@@ -1048,13 +1050,13 @@ public final class LocalMCPBroker {
             return errorResponse(id: id, code: -32602, message: "Missing valid ISO-8601 'start' and 'end' arguments.")
         }
         do {
-            let conflicts = try await toolRuntime.findSchedulingConflicts(
+            let report = try await toolRuntime.analyzeSchedulingConflicts(
                 start: start,
                 end: end,
                 scope: .externalAgent(settings: settings)
             )
             let formatter = ISO8601DateFormatter()
-            let rows: [[String: Any]] = conflicts.map { conflict in
+            let rows: [[String: Any]] = report.conflicts.map { conflict in
                 [
                     "id": conflict.id,
                     "kind": conflict.kind.rawValue,
@@ -1065,14 +1067,23 @@ public final class LocalMCPBroker {
                     "secondary": Self.serializedCalendarEvent(conflict.secondary, formatter: formatter)
                 ]
             }
+            var payload: [String: Any] = [
+                "conflicts": rows,
+                "coverage_complete": report.isComplete,
+                "incomplete_recurrence_series_count": report.incompleteRecurrenceSeriesCount
+            ]
+            if !report.isComplete {
+                payload["warning"] =
+                    "Conflict detection may be incomplete because \(report.incompleteRecurrenceSeriesCount) recurring calendar series could not be fully projected in this window."
+            }
             recordAudit(
                 client: client,
                 toolName: "find_scheduling_conflicts",
                 accountID: "calendar",
-                parameterSummary: "conflicts=\(rows.count)",
+                parameterSummary: "conflicts=\(rows.count) complete=\(report.isComplete)",
                 outcome: .allowed
             )
-            return toolSuccessResponse(id: id, payload: ["conflicts": rows])
+            return toolSuccessResponse(id: id, payload: payload)
         } catch let error as MailboxToolError {
             return errorResponse(id: id, code: -32602, message: error.localizedDescription)
         } catch {
@@ -1274,10 +1285,27 @@ public final class LocalMCPBroker {
             "attendees": event.attendees
         ]
         if let calendarName = event.calendarName { dict["calendar_name"] = calendarName }
-        if let start = event.start { dict["start"] = formatter.string(from: start) }
-        if let end = event.end { dict["end"] = formatter.string(from: end) }
+        if let start = event.start {
+            dict["start"] = formatter.string(from: start)
+            if event.isAllDay {
+                dict["start_date"] = Self.utcDateOnlyString(start)
+            }
+        }
+        if let end = event.end {
+            dict["end"] = formatter.string(from: end)
+            if event.isAllDay {
+                dict["end_date"] = Self.utcDateOnlyString(end)
+            }
+        }
         if let location = event.location { dict["location"] = location }
         return dict
+    }
+
+    private static func utcDateOnlyString(_ date: Date) -> String {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let components = utc.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 
     private static func parseISO8601Date(_ raw: String?) -> Date? {

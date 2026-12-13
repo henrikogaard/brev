@@ -1533,6 +1533,395 @@ struct MailboxToolRuntimeTests {
         let mcpStarts = rows.compactMap { $0["start"] as? String }
         #expect(mcpStarts == [iso.string(from: day1Start), iso.string(from: day3Start)])
     }
+
+    @Test("MailboxToolCalendarSnapshot.loadCached excludes hidden calendars and hidden task lists")
+    func loadCachedExcludesHiddenCalendarsAndTaskLists() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-hidden-pim-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let localData = FilePIMSourceLocalDataStore(rootURL: tempDir)
+        let sourceStore = JSONPIMSourceStore(fileURL: tempDir.appendingPathComponent("sources.json"))
+        let collectionStore = JSONPIMCollectionStore(localDataStore: localData)
+        let eventStore = JSONPIMEventStore(localDataStore: localData)
+        let taskStore = JSONPIMTaskStore(localDataStore: localData)
+        let cursorStore = JSONPIMSyncCursorStore(localDataStore: localData)
+        let creds = NoopPIMCredentialStore()
+
+        let calSource = PIMSource(
+            id: "src-cal",
+            kind: .calendar,
+            provider: .calDAV,
+            displayName: "Work Calendar",
+            status: .ready
+        )
+        let taskSource = PIMSource(
+            id: "src-tasks",
+            kind: .tasks,
+            provider: .calDAV,
+            displayName: "Work Tasks",
+            status: .ready
+        )
+        try await sourceStore.save(calSource)
+        try await sourceStore.save(taskSource)
+
+        let visibleCal = PIMCollection(
+            id: "src-cal|visible",
+            sourceID: calSource.id,
+            kind: .calendar,
+            displayName: "Primary",
+            providerKey: "visible",
+            isVisible: true
+        )
+        let hiddenCal = PIMCollection(
+            id: "src-cal|hidden",
+            sourceID: calSource.id,
+            kind: .calendar,
+            displayName: "Secret Archive Calendar",
+            providerKey: "hidden",
+            isVisible: false
+        )
+        try await collectionStore.saveCollections([visibleCal, hiddenCal], for: calSource.id)
+
+        let visibleTasks = PIMCollection(
+            id: "src-tasks|visible",
+            sourceID: taskSource.id,
+            kind: .tasks,
+            displayName: "Active List",
+            providerKey: "visible",
+            isVisible: true
+        )
+        let hiddenTasks = PIMCollection(
+            id: "src-tasks|hidden",
+            sourceID: taskSource.id,
+            kind: .tasks,
+            displayName: "Hidden List",
+            providerKey: "hidden",
+            isVisible: false
+        )
+        try await collectionStore.saveCollections([visibleTasks, hiddenTasks], for: taskSource.id)
+
+        let start = baseDate.addingTimeInterval(3600)
+        let end = start.addingTimeInterval(3600)
+        try await eventStore.saveEvents([
+            PIMEvent(
+                id: "\(visibleCal.id)|e1",
+                sourceID: calSource.id,
+                collectionID: visibleCal.id,
+                providerItemKey: "e1",
+                summary: "Visible Event",
+                start: start,
+                end: end,
+                status: .confirmed
+            ),
+        ], for: calSource.id, collectionID: visibleCal.id)
+        try await eventStore.saveEvents([
+            PIMEvent(
+                id: "\(hiddenCal.id)|e2",
+                sourceID: calSource.id,
+                collectionID: hiddenCal.id,
+                providerItemKey: "e2",
+                summary: "Hidden Stale Event",
+                start: start,
+                end: end,
+                status: .confirmed
+            ),
+        ], for: calSource.id, collectionID: hiddenCal.id)
+
+        try await taskStore.saveTasks([
+            PIMTask(
+                id: "\(visibleTasks.id)|t1",
+                sourceID: taskSource.id,
+                collectionID: visibleTasks.id,
+                providerItemKey: "t1",
+                title: "Visible Task",
+                status: .needsAction
+            ),
+        ], for: taskSource.id, collectionID: visibleTasks.id)
+        try await taskStore.saveTasks([
+            PIMTask(
+                id: "\(hiddenTasks.id)|t2",
+                sourceID: taskSource.id,
+                collectionID: hiddenTasks.id,
+                providerItemKey: "t2",
+                title: "Hidden Stale Task",
+                status: .needsAction
+            ),
+        ], for: taskSource.id, collectionID: hiddenTasks.id)
+
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: creds,
+            localData: localData
+        )
+        let collectionService = PIMCollectionService(
+            coordinator: coordinator,
+            store: collectionStore,
+            credentials: creds
+        )
+        let eventSyncService = PIMEventSyncService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            eventStore: eventStore,
+            cursorStore: cursorStore,
+            credentials: creds
+        )
+        let taskSyncService = PIMTaskSyncService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            cursorStore: cursorStore,
+            credentials: creds
+        )
+
+        let snapshot = await MailboxToolCalendarSnapshot.loadCached(
+            coordinator: coordinator,
+            collectionService: collectionService,
+            eventSyncService: eventSyncService,
+            taskSyncService: taskSyncService,
+            userEmails: ["henrik@ogard.no"]
+        )
+        #expect(snapshot.events.compactMap(\.summary) == ["Visible Event"])
+        #expect(snapshot.tasks.compactMap(\.title) == ["Visible Task"])
+        #expect(snapshot.calendarNamesByCollectionID[visibleCal.id] == "Primary")
+        #expect(snapshot.calendarNamesByCollectionID[hiddenCal.id] == nil)
+        #expect(snapshot.taskListNamesByCollectionID[visibleTasks.id] == "Active List")
+        #expect(snapshot.taskListNamesByCollectionID[hiddenTasks.id] == nil)
+    }
+
+    @Test("analyzeSchedulingConflicts and MCP find_scheduling_conflicts propagate incomplete recurrence coverage")
+    func schedulingConflictsPropagateIncompleteRecurrenceCoverage() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 8)))
+        let end = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 20)))
+
+        let unprojectedBusySeries = PIMEvent(
+            id: "work|weekly-unprojected",
+            sourceID: "src-cal",
+            collectionID: "work",
+            providerItemKey: "weekly-unprojected",
+            summary: "Weekly Staff Meeting",
+            start: start.addingTimeInterval(-7 * 86400 + 3600),
+            end: start.addingTimeInterval(-7 * 86400 + 7200),
+            isAllDay: false,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+        let cancelledUnprojectedSeries = PIMEvent(
+            id: "work|cancelled-unprojected",
+            sourceID: "src-cal",
+            collectionID: "work",
+            providerItemKey: "cancelled-unprojected",
+            summary: "Cancelled Series",
+            start: start.addingTimeInterval(-7 * 86400 + 3600),
+            end: start.addingTimeInterval(-7 * 86400 + 7200),
+            isAllDay: false,
+            status: .cancelled,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=WEEKLY")
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [unprojectedBusySeries, cancelledUnprojectedSeries],
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+
+        let report = try await runtime.analyzeSchedulingConflicts(
+            start: start,
+            end: end,
+            scope: .builtInAssistant()
+        )
+        #expect(report.conflicts.isEmpty)
+        #expect(report.isComplete == false)
+        #expect(report.incompleteRecurrenceSeriesCount == 1)
+
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let iso = ISO8601DateFormatter()
+        let req: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": [
+                "name": "find_scheduling_conflicts",
+                "arguments": [
+                    "start": iso.string(from: start),
+                    "end": iso.string(from: end),
+                ]
+            ]
+        ]
+        let data = try #require(
+            try await broker.handleJSONRPCData(
+                JSONSerialization.data(withJSONObject: req),
+                client: MCPClientContext(processName: "external-mcp-conflict-coverage", pid: 82)
+            )
+        )
+        let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let contentText = try #require(
+            ((obj["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(contentText.utf8)) as? [String: Any])
+        #expect((payload["conflicts"] as? [[String: Any]])?.isEmpty == true)
+        #expect(payload["coverage_complete"] as? Bool == false)
+        #expect(payload["incomplete_recurrence_series_count"] as? Int == 1)
+        #expect((payload["warning"] as? String)?.contains("incomplete") == true)
+    }
+
+    @Test("list_calendar_events projects floating all-day events against local calendar dates in Los Angeles and Tokyo")
+    func listCalendarEventsProjectsFloatingAllDayDatesOutsideUTC() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec13UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 13)))
+        let dec14UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14)))
+        let dec15UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15)))
+        let dec16UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 16)))
+
+        let allDayEvents = [
+            PIMEvent(
+                id: "work|allday-dec13",
+                sourceID: "src-cal",
+                collectionID: "work",
+                providerItemKey: "allday-dec13",
+                summary: "Dec 13 Retreat",
+                start: dec13UTC,
+                end: dec14UTC,
+                isAllDay: true,
+                status: .confirmed
+            ),
+            PIMEvent(
+                id: "work|allday-dec14",
+                sourceID: "src-cal",
+                collectionID: "work",
+                providerItemKey: "allday-dec14",
+                summary: "Dec 14 Board Offsite",
+                start: dec14UTC,
+                end: dec15UTC,
+                isAllDay: true,
+                status: .confirmed
+            ),
+            PIMEvent(
+                id: "work|allday-dec15",
+                sourceID: "src-cal",
+                collectionID: "work",
+                providerItemKey: "allday-dec15",
+                summary: "Dec 15 Travel Day",
+                start: dec15UTC,
+                end: dec16UTC,
+                isAllDay: true,
+                status: .confirmed
+            ),
+        ]
+
+        for tzID in ["America/Los_Angeles", "Asia/Tokyo"] {
+            let tz = try #require(TimeZone(identifier: tzID))
+            var localCal = Calendar(identifier: .gregorian)
+            localCal.timeZone = tz
+            let localDec14Start = try #require(localCal.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+            let localDec15Start = try #require(localCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+            let timedMeetingStart = localDec14Start.addingTimeInterval(8 * 3600)
+            let timedMeeting = PIMEvent(
+                id: "work|timed-\(tzID)",
+                sourceID: "src-cal",
+                collectionID: "work",
+                providerItemKey: "timed-\(tzID)",
+                summary: "Morning Standup",
+                start: timedMeetingStart,
+                end: timedMeetingStart.addingTimeInterval(3600),
+                isAllDay: false,
+                status: .confirmed
+            )
+
+            let snapshot = MailboxToolCalendarSnapshot(
+                events: allDayEvents + [timedMeeting],
+                tasks: [],
+                calendarNamesByCollectionID: ["work": "Work"],
+                userEmails: ["henrik@ogard.no"]
+            )
+            let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+            let runtime = MailboxToolRuntime(
+                backendsProvider: { [] },
+                calendarProvider: { snapshot },
+                memoryStore: memoryStore,
+                timeZone: { tz }
+            )
+
+            let runtimeListed = try await runtime.listCalendarEvents(
+                start: localDec14Start,
+                end: localDec15Start,
+                scope: .builtInAssistant()
+            )
+            #expect(runtimeListed.map(\.title) == ["Dec 14 Board Offsite", "Morning Standup"])
+
+            let settings = AgentAccessSettings(
+                isEnabled: true,
+                enabledAccountIDs: [],
+                allowCalendarAndTasksRead: true,
+                allowAgentMemoryRead: false
+            )
+            let broker = LocalMCPBroker(
+                backendsProvider: { [] },
+                settingsProvider: { settings },
+                auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+                calendarProvider: { snapshot },
+                memoryStore: memoryStore,
+                timeZone: { tz }
+            )
+            let iso = ISO8601DateFormatter()
+            let req: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": "allday-\(tzID)",
+                "method": "tools/call",
+                "params": [
+                    "name": "list_calendar_events",
+                    "arguments": [
+                        "start": iso.string(from: localDec14Start),
+                        "end": iso.string(from: localDec15Start),
+                    ]
+                ]
+            ]
+            let data = try #require(
+                try await broker.handleJSONRPCData(
+                    JSONSerialization.data(withJSONObject: req),
+                    client: MCPClientContext(processName: "external-mcp-allday-\(tzID)", pid: 83)
+                )
+            )
+            let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let contentText = try #require(
+                ((obj["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+            )
+            let payload = try #require(try JSONSerialization.jsonObject(with: Data(contentText.utf8)) as? [String: Any])
+            let rows = try #require(payload["events"] as? [[String: Any]])
+            #expect(rows.compactMap { $0["title"] as? String } == ["Dec 14 Board Offsite", "Morning Standup"])
+            #expect(rows.first?["is_all_day"] as? Bool == true)
+            #expect(rows.first?["start_date"] as? String == "2026-12-14")
+            #expect(rows.first?["end_date"] as? String == "2026-12-15")
+        }
+    }
+}
+
+private actor NoopPIMCredentialStore: CalDAVCredentialStore {
+    func credential(for _: String) async throws -> CalDAVCredential? { nil }
+    func setCredential(_: CalDAVCredential, for _: String) async throws {}
+    func deleteCredential(for _: String) async throws {}
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {
