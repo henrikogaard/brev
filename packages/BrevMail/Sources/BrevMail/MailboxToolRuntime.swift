@@ -1261,11 +1261,14 @@ public final class MailboxToolRuntime {
             userEmails: snapshot.userEmails
         )
         return report.allConflicts.map { conflict in
-            MailboxToolConflictSummary(
-                id: conflict.id,
+            let primary = Self.makeCalendarSummary(from: conflict.primary, names: snapshot.calendarNamesByCollectionID)
+            let secondary = Self.makeCalendarSummary(from: conflict.secondary, names: snapshot.calendarNamesByCollectionID)
+            let sortedIDs = [primary.id, secondary.id].sorted()
+            return MailboxToolConflictSummary(
+                id: "\(conflict.kind.rawValue)|\(sortedIDs[0])|\(sortedIDs[1])",
                 kind: conflict.kind,
-                primary: Self.makeCalendarSummary(from: conflict.primary, names: snapshot.calendarNamesByCollectionID),
-                secondary: Self.makeCalendarSummary(from: conflict.secondary, names: snapshot.calendarNamesByCollectionID),
+                primary: primary,
+                secondary: secondary,
                 overlapStart: conflict.overlapInterval.start,
                 overlapEnd: conflict.overlapInterval.end,
                 isCrossCalendar: conflict.isCrossCalendar
@@ -1331,7 +1334,7 @@ public final class MailboxToolRuntime {
         return snapshot.tasks
             .filter { task in
                 if includeCompleted { return true }
-                return task.status == .needsAction || task.status == .inProcess
+                return !task.isCompleted
             }
             .sorted { lhs, rhs in
                 let left = lhs.due ?? .distantFuture
@@ -1340,15 +1343,26 @@ public final class MailboxToolRuntime {
                 return lhs.id < rhs.id
             }
             .map { task in
-                MailboxToolTaskSummary(
-                    id: Self.safeTaskIdentifier(task.id),
+                let effectiveStatus: PIMTaskStatus = (task.completedAt != nil && task.status != .cancelled)
+                    ? .completed
+                    : task.status
+                return MailboxToolTaskSummary(
+                    id: Self.safePIMRecordIdentifier(
+                        id: task.id,
+                        sourceID: task.sourceID,
+                        collectionID: task.collectionID,
+                        providerItemKey: task.providerItemKey
+                    ),
                     sourceID: task.sourceID,
-                    collectionID: Self.safeTaskIdentifier(task.collectionID),
+                    collectionID: Self.safeCollectionIdentifier(
+                        collectionID: task.collectionID,
+                        sourceID: task.sourceID
+                    ),
                     listName: snapshot.taskListNamesByCollectionID[task.collectionID].map { Self.redactSignInCodes($0) },
                     title: Self.redactSignInCodes(task.title ?? ""),
                     notes: task.notes.map { Self.redactSignInCodes($0) },
                     due: task.due,
-                    status: task.status
+                    status: effectiveStatus
                 )
             }
     }
@@ -1462,55 +1476,227 @@ public final class MailboxToolRuntime {
         }
     }
 
-    /// Preserves distinct task and collection identifiers (including CalDAV UUID resource URLs)
-    /// while stripping URL userinfo, query strings, and fragments and appending a deterministic
-    /// SHA-256 tag whenever any component was stripped or a malformed URL contained credentials/queries.
+    /// Preserves distinct task, event, and collection identifiers (including clean CalDAV URLs)
+    /// while failing closed on malformed DAV hrefs, stripping URL userinfo/query/fragment
+    /// components (including non-UTF-8 percent escapes and pipe-split tails), and appending
+    /// a deterministic SHA-256 tag whenever any component was modified.
     public nonisolated static func safeTaskIdentifier(_ rawID: String) -> String {
-        let parts = rawID.split(separator: "|", omittingEmptySubsequences: false)
-        var modified = false
-        let sanitizedParts = parts.map { segment -> String in
-            let text = String(segment)
-            let lowered = text.lowercased()
-            guard lowered.hasPrefix("http://") || lowered.hasPrefix("https://") else {
-                return text
-            }
-            if var components = URLComponents(string: text) {
-                if components.percentEncodedUser != nil
-                    || components.percentEncodedPassword != nil
-                    || components.percentEncodedQuery != nil
-                    || components.percentEncodedFragment != nil
-                    || components.user != nil
-                    || components.password != nil
-                    || components.query != nil
-                    || components.fragment != nil {
-                    components.percentEncodedUser = nil
-                    components.percentEncodedPassword = nil
-                    components.percentEncodedQuery = nil
-                    components.percentEncodedFragment = nil
-                    modified = true
-                    if let cleaned = components.string,
-                       !cleaned.contains("?"),
-                       !cleaned.contains("#") {
-                        return cleaned
-                    }
-                    return "[sanitized-url]"
-                }
-                if text.contains("?") || text.contains("#") {
-                    modified = true
-                    return "[sanitized-url]"
-                }
-                return text
-            }
-            if text.contains("@") || text.contains("?") || text.contains("#") {
-                modified = true
-                return "[sanitized-url]"
-            }
-            return text
-        }
-        guard modified else { return rawID }
+        let parts = safeTaskIdentifierParts(rawID)
+        guard parts.modified else { return rawID }
+        return "\(parts.value)#id-\(sha256IdentifierTag(rawID))"
+    }
+
+    private nonisolated static func sha256IdentifierTag(_ rawID: String) -> String {
         let digest = SHA256.hash(data: Data(rawID.utf8))
-        let tag = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-        return "\(sanitizedParts.joined(separator: "|"))#id-\(tag)"
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated static func hasURLSchemePrefix(_ text: String) -> Bool {
+        text.range(
+            of: #"^(?:[A-Za-z][A-Za-z0-9+.-]*://|(?:https?|caldavs?|davs?|webcals?|ftps?):)"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
+    private nonisolated static func authorityContainsAt(_ urlString: String) -> Bool {
+        let remainder: Substring
+        if let range = urlString.range(of: "://") {
+            remainder = urlString[range.upperBound...]
+        } else if urlString.hasPrefix("//") {
+            remainder = urlString.dropFirst(2)
+        } else {
+            return false
+        }
+        let authorityEnd = remainder.firstIndex { $0 == "/" || $0 == "?" || $0 == "#" } ?? remainder.endIndex
+        return remainder[..<authorityEnd].contains("@")
+    }
+
+    private nonisolated static func sanitizeIdentifierComponent(
+        _ text: String
+    ) -> (value: String, modified: Bool, truncatesTail: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != text,
+           hasURLSchemePrefix(trimmed)
+           || trimmed.hasPrefix("//")
+           || text.contains("?")
+           || text.contains("#")
+           || text.contains("@") {
+            return ("[sanitized-url]", true, true)
+        }
+        let isURLReference = hasURLSchemePrefix(text) || text.hasPrefix("//")
+        if isURLReference {
+            // Unencoded `|` and `\` are never valid in clean RFC 3986 DAV URLs and can hide split query/userinfo data.
+            guard !text.contains("|"),
+                  !text.contains("\\"),
+                  var components = URLComponents(string: text)
+            else {
+                return ("[sanitized-url]", true, true)
+            }
+            let hasQueryOrFragment = components.percentEncodedQuery != nil
+                || components.percentEncodedFragment != nil
+                || components.query != nil
+                || components.fragment != nil
+                || text.contains("?")
+                || text.contains("#")
+            let hasUserInfo = components.percentEncodedUser != nil
+                || components.percentEncodedPassword != nil
+                || components.user != nil
+                || components.password != nil
+                || authorityContainsAt(text)
+            if hasQueryOrFragment || hasUserInfo {
+                components.percentEncodedUser = nil
+                components.percentEncodedPassword = nil
+                components.percentEncodedQuery = nil
+                components.percentEncodedFragment = nil
+                if let cleaned = components.string,
+                   !cleaned.contains("?"),
+                   !cleaned.contains("#"),
+                   !cleaned.contains("|"),
+                   !authorityContainsAt(cleaned) {
+                    return (cleaned, true, hasQueryOrFragment)
+                }
+                return ("[sanitized-url]", true, true)
+            }
+            return (text, false, false)
+        }
+        if text.contains("?")
+            || text.contains("#")
+            || text.contains("://")
+            || text.contains("|")
+            || (text.contains("@") && text.contains(":"))
+            || (text.contains("\\") && (text.contains("@") || text.contains(":"))) {
+            return ("[sanitized-url]", true, true)
+        }
+        return (text, false, false)
+    }
+
+    private nonisolated static func safeTaskIdentifierParts(_ rawID: String) -> (value: String, modified: Bool) {
+        let parts = rawID.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        for index in parts.indices {
+            let segment = parts[index]
+            let isURLRef = hasURLSchemePrefix(segment) || segment.hasPrefix("//")
+            if !isURLRef,
+               !segment.hasPrefix("/"),
+               segment.contains("@"),
+               segment.contains("/") || segment.contains(":") {
+                return ("[sanitized-url]", true)
+            }
+            if isURLRef,
+               let components = URLComponents(string: segment),
+               components.path.isEmpty,
+               index + 1 < parts.count {
+                let next = parts[index + 1]
+                if !(hasURLSchemePrefix(next) || next.hasPrefix("//")), next.contains("@") {
+                    return ("[sanitized-url]", true)
+                }
+            }
+        }
+
+        var modified = false
+        var sanitizedParts: [String] = []
+        for text in parts {
+            let result = sanitizeIdentifierComponent(text)
+            sanitizedParts.append(result.value)
+            if result.modified {
+                modified = true
+            }
+            if result.truncatesTail {
+                break
+            }
+        }
+        guard modified else { return (rawID, false) }
+        return (sanitizedParts.joined(separator: "|"), true)
+    }
+
+    private nonisolated static func safeCollectionParts(
+        collectionID: String,
+        sourceID: String
+    ) -> (value: String, modified: Bool) {
+        if !sourceID.isEmpty, collectionID.hasPrefix("\(sourceID)|") {
+            let providerKey = String(collectionID.dropFirst(sourceID.count + 1))
+            let safeSource = sanitizeIdentifierComponent(sourceID)
+            let safeKey = sanitizeIdentifierComponent(providerKey)
+            if !safeSource.modified, !safeKey.modified {
+                return (collectionID, false)
+            }
+            return ("\(safeSource.value)|\(safeKey.value)", true)
+        }
+        return safeTaskIdentifierParts(collectionID)
+    }
+
+    private nonisolated static func safeCollectionIdentifier(
+        collectionID: String,
+        sourceID: String
+    ) -> String {
+        let parts = safeCollectionParts(collectionID: collectionID, sourceID: sourceID)
+        guard parts.modified else { return collectionID }
+        return "\(parts.value)#id-\(sha256IdentifierTag(collectionID))"
+    }
+
+    private nonisolated static func safePIMRecordIdentifierParts(
+        id: String,
+        sourceID: String,
+        collectionID: String,
+        providerItemKey: String
+    ) -> (value: String, modified: Bool) {
+        if id == "\(collectionID)|\(providerItemKey)" {
+            let safeCollection = safeCollectionParts(collectionID: collectionID, sourceID: sourceID)
+            let safeItem = sanitizeIdentifierComponent(providerItemKey)
+            if !safeCollection.modified, !safeItem.modified {
+                return (id, false)
+            }
+            return ("\(safeCollection.value)|\(safeItem.value)", true)
+        }
+        if !providerItemKey.isEmpty, id.hasSuffix("|\(providerItemKey)") {
+            let prefix = String(id.dropLast(providerItemKey.count + 1))
+            let safePrefix = safeTaskIdentifierParts(prefix)
+            let safeItem = sanitizeIdentifierComponent(providerItemKey)
+            if !safePrefix.modified, !safeItem.modified {
+                return (id, false)
+            }
+            return ("\(safePrefix.value)|\(safeItem.value)", true)
+        }
+        return safeTaskIdentifierParts(id)
+    }
+
+    private nonisolated static func safePIMRecordIdentifier(
+        id: String,
+        sourceID: String,
+        collectionID: String,
+        providerItemKey: String
+    ) -> String {
+        let parts = safePIMRecordIdentifierParts(
+            id: id,
+            sourceID: sourceID,
+            collectionID: collectionID,
+            providerItemKey: providerItemKey
+        )
+        guard parts.modified else { return id }
+        return "\(parts.value)#id-\(sha256IdentifierTag(id))"
+    }
+
+    private nonisolated static func safeOccurrenceIdentifier(
+        occurrence: PIMEventOccurrence,
+        safeEventParts: (value: String, modified: Bool),
+        safeEventID: String
+    ) -> String {
+        let event = occurrence.event
+        if occurrence.id == event.id {
+            return safeEventID
+        }
+        if occurrence.id.hasPrefix("\(event.id)|occ|") {
+            let suffix = String(occurrence.id.dropFirst(event.id.count))
+            let isCleanSuffix = !suffix.contains("?")
+                && !suffix.contains("#")
+                && !suffix.contains("@")
+                && !suffix.contains("://")
+                && !suffix.contains("//")
+            if isCleanSuffix {
+                guard safeEventParts.modified else { return occurrence.id }
+                return "\(safeEventParts.value)\(suffix)#id-\(sha256IdentifierTag(occurrence.id))"
+            }
+        }
+        return safeTaskIdentifier(occurrence.id)
     }
 
     /// Extracts plain text from a `MessageBody`, stripping scripts/styles/HTML markup and capping UTF-8 bytes.
@@ -1846,12 +2032,29 @@ public final class MailboxToolRuntime {
         names: [PIMCollection.ID: String]
     ) -> MailboxToolCalendarEventSummary {
         let event = occurrence.event
-        return MailboxToolCalendarEventSummary(
-            id: occurrence.id,
-            eventID: event.id,
+        let safeEventParts = safePIMRecordIdentifierParts(
+            id: event.id,
             sourceID: event.sourceID,
             collectionID: event.collectionID,
-            calendarName: names[event.collectionID],
+            providerItemKey: event.providerItemKey
+        )
+        let safeEventID = safeEventParts.modified
+            ? "\(safeEventParts.value)#id-\(sha256IdentifierTag(event.id))"
+            : event.id
+        let safeOccurrenceID = safeOccurrenceIdentifier(
+            occurrence: occurrence,
+            safeEventParts: safeEventParts,
+            safeEventID: safeEventID
+        )
+        return MailboxToolCalendarEventSummary(
+            id: safeOccurrenceID,
+            eventID: safeEventID,
+            sourceID: event.sourceID,
+            collectionID: safeCollectionIdentifier(
+                collectionID: event.collectionID,
+                sourceID: event.sourceID
+            ),
+            calendarName: names[event.collectionID].map { redactSignInCodes($0) },
             title: redactSignInCodes(event.summary ?? ""),
             start: occurrence.start,
             end: occurrence.end,

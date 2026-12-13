@@ -966,6 +966,454 @@ struct MailboxToolRuntimeTests {
         #expect(mcpIDs.contains(cleanAtPathID))
         #expect(Set(mcpIDs) == Set(runtimeIDs))
     }
+
+    @Test("safeTaskIdentifier and list_tasks fail closed on malformed DAV hrefs, pipe-split queries, and non-HTTP schemes")
+    func malformedDAVHrefsFailClosedAcrossSanitizerRuntimeAndMCP() async throws {
+        let collectionID = "dav-1|https://dav.example.com/tasks/"
+        let cleanGoogleID = "google-1|henrik@ogard.no|task-1"
+        let cleanAtPathID = "\(collectionID)|https://dav.example.com/calendars/henrik@ogard.no/tasks/uid-1@brev.ics"
+
+        let adversarialKeys: [(title: String, key: String, forbidden: [String])] = [
+            ("Protocol-relative malformed", "//[bad/t?marker", ["marker", "[bad"]),
+            ("Pipe inside malformed query", "https://[bad/t?x=a|marker", ["marker", "x=a", "[bad"]),
+            ("Pipe inside valid-prefix query", "https://dav.example.com/t?x=a|pipedquery", ["pipedquery", "x=a"]),
+            ("Pipe inside fragment", "https://dav.example.com/t#a|pipedfrag", ["pipedfrag", "#a"]),
+            ("Relative query with pipe", "/calendars/tasks/t.ics?x=a|relmarker", ["relmarker", "x=a"]),
+            ("Pipe inside malformed userinfo", "https://user:p|secretpw@dav.example.com/t", ["user:p", "secretpw"]),
+            ("Pipe inside numeric userinfo", "https://user:1234|numsecret@dav.example.com/t", ["user:1234", "numsecret"]),
+            (
+                "Webcal credentials and query",
+                "webcal://alice:webcalpw@dav.example.com/tasks/1.ics?token=webcaltok",
+                ["webcalpw", "webcaltok"]
+            ),
+            (
+                "Protocol-relative credentials and query",
+                "//alice:protorelpw@dav.example.com/tasks/1.ics?token=protoreltok",
+                ["protorelpw", "protoreltok"]
+            ),
+            ("Schemeless credentials in href", "alice:barepw@dav.example.com/tasks/1.ics", ["alice:barepw", "barepw"]),
+        ]
+
+        // 1. Direct flat sanitizer probes (both bare href and composite collectionID|href).
+        #expect(MailboxToolRuntime.safeTaskIdentifier(cleanGoogleID) == cleanGoogleID)
+        #expect(MailboxToolRuntime.safeTaskIdentifier(cleanAtPathID) == cleanAtPathID)
+        var directOutputs: [String] = []
+        for entry in adversarialKeys {
+            let bareSafe = MailboxToolRuntime.safeTaskIdentifier(entry.key)
+            let compositeSafe = MailboxToolRuntime.safeTaskIdentifier("\(collectionID)|\(entry.key)")
+            directOutputs.append(compositeSafe)
+            for token in entry.forbidden {
+                #expect(!bareSafe.contains(token), "Bare sanitizer leaked '\(token)' for \(entry.title): \(bareSafe)")
+                #expect(
+                    !compositeSafe.contains(token),
+                    "Composite sanitizer leaked '\(token)' for \(entry.title): \(compositeSafe)"
+                )
+            }
+        }
+        #expect(Set(directOutputs).count == adversarialKeys.count)
+
+        // 2. Full runtime + external MCP `list_tasks` path with PIMTask records.
+        var tasks: [PIMTask] = [
+            PIMTask(
+                id: cleanGoogleID,
+                sourceID: "google-1",
+                collectionID: "google-1|henrik@ogard.no",
+                providerItemKey: "task-1",
+                title: "Clean Google email collection task",
+                status: .needsAction
+            ),
+            PIMTask(
+                id: cleanAtPathID,
+                sourceID: "dav-1",
+                collectionID: collectionID,
+                providerItemKey: "https://dav.example.com/calendars/henrik@ogard.no/tasks/uid-1@brev.ics",
+                title: "Clean CalDAV @-path task",
+                status: .needsAction
+            ),
+        ]
+        for entry in adversarialKeys {
+            tasks.append(
+                PIMTask(
+                    id: PIMTask.makeID(collectionID: collectionID, providerItemKey: entry.key),
+                    sourceID: "dav-1",
+                    collectionID: collectionID,
+                    providerItemKey: entry.key,
+                    title: entry.title,
+                    status: .needsAction
+                )
+            )
+        }
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: tasks,
+            calendarNamesByCollectionID: [:],
+            taskListNamesByCollectionID: [collectionID: "DAV Tasks"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+
+        let summaries = try await runtime.listTasks(scope: .builtInAssistant())
+        #expect(summaries.count == tasks.count)
+        let runtimeIDs = summaries.map(\.id)
+        #expect(Set(runtimeIDs).count == tasks.count)
+        #expect(runtimeIDs.contains(cleanGoogleID))
+        #expect(runtimeIDs.contains(cleanAtPathID))
+        let allForbidden = adversarialKeys.flatMap(\.forbidden)
+        for summary in summaries {
+            for token in allForbidden {
+                #expect(!summary.id.contains(token), "Runtime task ID leaked '\(token)': \(summary.id)")
+                #expect(!summary.collectionID.contains(token))
+            }
+        }
+
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let request: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": ["name": "list_tasks", "arguments": [:]]
+        ]
+        let responseData = try #require(
+            try await broker.handleJSONRPCData(
+                JSONSerialization.data(withJSONObject: request),
+                client: MCPClientContext(processName: "external-mcp-test", pid: 78)
+            )
+        )
+        let responseText = try #require(String(data: responseData, encoding: .utf8))
+        for token in allForbidden {
+            #expect(!responseText.contains(token), "External MCP list_tasks leaked '\(token)'")
+        }
+    }
+
+    @Test("list_calendar_events and find_scheduling_conflicts sanitize CalDAV URLs across runtime and external MCP")
+    func calendarEventsAndConflictsSanitizeCalDAVIdentifiersAcrossRuntimeAndMCP() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 8)))
+        let end = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 20)))
+        let meetingStart = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10)))
+        let meetingEnd = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 11)))
+
+        let cleanCollectionID = "dav-1|https://dav.example.com/calendars/henrik@ogard.no/work/"
+        let cleanEventKey = "https://dav.example.com/calendars/henrik@ogard.no/work/evt-clean@brev.ics"
+        let cleanEventID = PIMEvent.makeID(collectionID: cleanCollectionID, providerItemKey: cleanEventKey)
+
+        let secretCollectionID = "dav-2|https://alice:calpass@caldav.example.com/cal/?caltok=topcal"
+        let secretEventKey = "https://alice:calpass@caldav.example.com/cal/e1.ics?evtok=evsecret#evfrag"
+        let secretEventID = PIMEvent.makeID(collectionID: secretCollectionID, providerItemKey: secretEventKey)
+
+        let malformedPipeKey = "https://[bad/e?x=a|calpipemarker"
+        let malformedPipeEventID = PIMEvent.makeID(collectionID: cleanCollectionID, providerItemKey: malformedPipeKey)
+
+        let protoRelKey = "//[bad/e?calprotomarker"
+        let protoRelEventID = PIMEvent.makeID(collectionID: cleanCollectionID, providerItemKey: protoRelKey)
+
+        let recurringKey = "https://bob%FF:recpass%FE@caldav.example.com/cal/daily.ics?rec=%FFrecsecret#recfrag"
+        let recurringEventID = PIMEvent.makeID(collectionID: secretCollectionID, providerItemKey: recurringKey)
+
+        let events: [PIMEvent] = [
+            PIMEvent(
+                id: cleanEventID,
+                sourceID: "dav-1",
+                collectionID: cleanCollectionID,
+                providerItemKey: cleanEventKey,
+                uid: "clean-1",
+                summary: "Architecture Sync",
+                start: meetingStart,
+                end: meetingEnd,
+                status: .confirmed
+            ),
+            PIMEvent(
+                id: secretEventID,
+                sourceID: "dav-2",
+                collectionID: secretCollectionID,
+                providerItemKey: secretEventKey,
+                uid: "secret-1",
+                summary: "Design Review",
+                start: meetingStart.addingTimeInterval(15 * 60),
+                end: meetingEnd.addingTimeInterval(15 * 60),
+                status: .confirmed
+            ),
+            PIMEvent(
+                id: malformedPipeEventID,
+                sourceID: "dav-1",
+                collectionID: cleanCollectionID,
+                providerItemKey: malformedPipeKey,
+                uid: "malformed-pipe-1",
+                summary: "Budget Check",
+                start: meetingStart.addingTimeInterval(3 * 3600),
+                end: meetingEnd.addingTimeInterval(3 * 3600),
+                status: .confirmed
+            ),
+            PIMEvent(
+                id: protoRelEventID,
+                sourceID: "dav-1",
+                collectionID: cleanCollectionID,
+                providerItemKey: protoRelKey,
+                uid: "malformed-proto-1",
+                summary: "Hiring Sync",
+                start: meetingStart.addingTimeInterval(3 * 3600),
+                end: meetingEnd.addingTimeInterval(3 * 3600),
+                status: .confirmed
+            ),
+            PIMEvent(
+                id: recurringEventID,
+                sourceID: "dav-2",
+                collectionID: secretCollectionID,
+                providerItemKey: recurringKey,
+                uid: "recurring-1",
+                summary: "Daily Standup",
+                start: meetingStart.addingTimeInterval(5 * 3600),
+                end: meetingStart.addingTimeInterval(5 * 3600 + 1800),
+                status: .confirmed,
+                recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=DAILY;COUNT=2"),
+                recurrenceDescriptor: PIMRecurrenceDescriptor(
+                    rrules: ["FREQ=DAILY;COUNT=2"],
+                    startBasis: .utc
+                )
+            ),
+        ]
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: events,
+            tasks: [],
+            calendarNamesByCollectionID: [
+                cleanCollectionID: "Work",
+                secretCollectionID: "Your verification code is 449102",
+            ],
+            taskListNamesByCollectionID: [:],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+
+        let forbiddenLeaks = [
+            "alice:calpass",
+            "caltok=topcal",
+            "topcal",
+            "evtok=evsecret",
+            "evsecret",
+            "#evfrag",
+            "calpipemarker",
+            "calprotomarker",
+            "bob%FF",
+            "recpass%FE",
+            "recsecret",
+            "#recfrag",
+            "449102",
+        ]
+
+        // 1. Direct runtime `listCalendarEvents` & `findSchedulingConflicts`.
+        let listedEvents = try await runtime.listCalendarEvents(start: start, end: end, scope: .builtInAssistant())
+        #expect(listedEvents.count == 6) // 4 single + 2 recurring occurrences
+        #expect(Set(listedEvents.map(\.id)).count == 6)
+        let cleanSummary = try #require(listedEvents.first { $0.title == "Architecture Sync" })
+        #expect(cleanSummary.id == cleanEventID)
+        #expect(cleanSummary.eventID == cleanEventID)
+        #expect(cleanSummary.collectionID == cleanCollectionID)
+
+        for item in listedEvents {
+            for leaked in forbiddenLeaks {
+                #expect(!item.id.contains(leaked), "Event occurrence id leaked '\(leaked)': \(item.id)")
+                #expect(!item.eventID.contains(leaked), "Event id leaked '\(leaked)': \(item.eventID)")
+                #expect(!item.collectionID.contains(leaked), "Event collectionID leaked '\(leaked)': \(item.collectionID)")
+                #expect(!(item.calendarName ?? "").contains(leaked), "calendarName leaked '\(leaked)'")
+            }
+        }
+
+        let conflicts = try await runtime.findSchedulingConflicts(start: start, end: end, scope: .builtInAssistant())
+        #expect(conflicts.count >= 2)
+        #expect(Set(conflicts.map(\.id)).count == conflicts.count)
+        for conflict in conflicts {
+            for leaked in forbiddenLeaks {
+                #expect(!conflict.id.contains(leaked), "Conflict id leaked '\(leaked)': \(conflict.id)")
+                #expect(!conflict.primary.id.contains(leaked))
+                #expect(!conflict.primary.eventID.contains(leaked))
+                #expect(!conflict.primary.collectionID.contains(leaked))
+                #expect(!conflict.secondary.id.contains(leaked))
+                #expect(!conflict.secondary.eventID.contains(leaked))
+                #expect(!conflict.secondary.collectionID.contains(leaked))
+            }
+        }
+
+        // 2. External MCP `list_calendar_events` & `find_scheduling_conflicts`.
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let iso = ISO8601DateFormatter()
+        let client = MCPClientContext(processName: "external-mcp-calendar-test", pid: 79)
+
+        for toolName in ["list_calendar_events", "find_scheduling_conflicts"] {
+            let req: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": toolName,
+                "method": "tools/call",
+                "params": [
+                    "name": toolName,
+                    "arguments": [
+                        "start": iso.string(from: start),
+                        "end": iso.string(from: end),
+                    ]
+                ]
+            ]
+            let data = try #require(
+                try await broker.handleJSONRPCData(JSONSerialization.data(withJSONObject: req), client: client)
+            )
+            let rawText = try #require(String(data: data, encoding: .utf8))
+            for leaked in forbiddenLeaks {
+                #expect(!rawText.contains(leaked), "External MCP \(toolName) leaked '\(leaked)'")
+            }
+        }
+    }
+
+    @Test("default list_tasks excludes completed VTODOs carrying COMPLETED without STATUS across runtime and MCP")
+    func listTasksExcludesCompletedVTODOsWithoutStatusAcrossRuntimeAndMCP() async throws {
+        let vtodoICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:completed-no-status
+        SUMMARY:Completed without STATUS
+        COMPLETED:20261212T100000Z
+        END:VTODO
+        END:VCALENDAR
+        """
+        let parsed = try #require(ICSParser.parseTasks(from: vtodoICS).first)
+        let completedWithoutStatus = PIMTask(
+            id: "c1|completed-no-status",
+            sourceID: "dav-1",
+            collectionID: "c1",
+            providerItemKey: "completed-no-status",
+            uid: parsed.uid,
+            title: parsed.summary,
+            completedAt: parsed.completed,
+            status: PIMTaskStatus(rawValue: parsed.status),
+            rawPayload: vtodoICS
+        )
+        #expect(completedWithoutStatus.status == .needsAction)
+        #expect(completedWithoutStatus.isCompleted == true)
+
+        let openTask = PIMTask(
+            id: "c1|open-task",
+            sourceID: "dav-1",
+            collectionID: "c1",
+            providerItemKey: "open-task",
+            title: "Still open",
+            status: .needsAction
+        )
+        let cancelledTask = PIMTask(
+            id: "c1|cancelled-task",
+            sourceID: "dav-1",
+            collectionID: "c1",
+            providerItemKey: "cancelled-task",
+            title: "Cancelled",
+            status: .cancelled
+        )
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: [completedWithoutStatus, openTask, cancelledTask],
+            calendarNamesByCollectionID: [:],
+            taskListNamesByCollectionID: ["c1": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+
+        let defaultRuntime = try await runtime.listTasks(includeCompleted: false, scope: .builtInAssistant())
+        #expect(defaultRuntime.map(\.id) == ["c1|open-task"])
+
+        let allRuntime = try await runtime.listTasks(includeCompleted: true, scope: .builtInAssistant())
+        #expect(allRuntime.count == 3)
+        let completedSummary = try #require(allRuntime.first { $0.id == "c1|completed-no-status" })
+        #expect(completedSummary.status == .completed)
+
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let client = MCPClientContext(processName: "external-mcp-task-test", pid: 80)
+
+        let defaultReq: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": ["name": "list_tasks", "arguments": [:]]
+        ]
+        let defaultData = try #require(
+            try await broker.handleJSONRPCData(JSONSerialization.data(withJSONObject: defaultReq), client: client)
+        )
+        let defaultObj = try #require(try JSONSerialization.jsonObject(with: defaultData) as? [String: Any])
+        let defaultText = try #require(
+            ((defaultObj["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let defaultPayload = try #require(try JSONSerialization.jsonObject(with: Data(defaultText.utf8)) as? [String: Any])
+        let defaultRows = try #require(defaultPayload["tasks"] as? [[String: Any]])
+        #expect(defaultRows.compactMap { $0["task_id"] as? String } == ["c1|open-task"])
+
+        let allReq: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": ["name": "list_tasks", "arguments": ["include_completed": true]]
+        ]
+        let allData = try #require(
+            try await broker.handleJSONRPCData(JSONSerialization.data(withJSONObject: allReq), client: client)
+        )
+        let allObj = try #require(try JSONSerialization.jsonObject(with: allData) as? [String: Any])
+        let allText = try #require(
+            ((allObj["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let allPayload = try #require(try JSONSerialization.jsonObject(with: Data(allText.utf8)) as? [String: Any])
+        let allRows = try #require(allPayload["tasks"] as? [[String: Any]])
+        let completedRow = try #require(allRows.first { $0["task_id"] as? String == "c1|completed-no-status" })
+        #expect(completedRow["status"] as? String == "completed")
+    }
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {
