@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261212</title><pubDate>Sat, 12 Dec 2026 11:23:40 GMT</pubDate><sparkle:version>2026121211</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261212</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at bf164b5bce231806c50af971935ac96388cdf735.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261213</title><pubDate>Sun, 13 Dec 2026 00:24:48 GMT</pubDate><sparkle:version>2026121300</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 9b6753c7c5cb0d6b68a485f2e3d2efcb1963c9fe.
+
+- Merge pull request #435 from henrikogaard/fix/inbox-disclosure-and-delete (9b6753c7)
+- test(mail): wait for the rejected folder refresh before retrying (0c1e1322)
+- test(reader): drive host layout before checking replacement documents (11ba55eb)
+- test(mail): verify persistent thread disclosure before and after hover (173352f0)
+- test(mail): refresh macOS 26 thread rows and record only snapshot cases (9a68c64a)
+- fix(mail): keep confirmed deletes and streamline inbox disclosure and reading (cd4384a3)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42022270" type="application/octet-stream" sparkle:edSignature="60i/rhT6MfoT5EZ/QJ2Wnj/RdzUuzgU6J1tgotHHT8D9DbZKuaF9ado9Pp/ypd0wcv8IlNbrrtGbZjV8ebOgDg==" /></item><item><title>0.3.0-nightly.20261212</title><pubDate>Sat, 12 Dec 2026 11:23:40 GMT</pubDate><sparkle:version>2026121211</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261212</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at bf164b5bce231806c50af971935ac96388cdf735.
 
 - Merge pull request #434 from henrikogaard/fix/reader-compose-continuity (bf164b5b)
 - fix(reader): publish short plain-text Find counts on first render (ced59752)
@@ -23,7 +30,7 @@
 - fix(mail): open Today conversations once after sheet dismissal (041d217e)
 - fix(mail): stabilize mailbox navigation, reading and attachment handling (e6168974)
 - perf(mail): streamline search, compose and mailbox navigation (c6cd894f)
-- feat(mail): simplify the macOS inbox and improve message readability (468cedd9)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261212.dmg" length="42018241" type="application/octet-stream" sparkle:edSignature="4sDD3vN2kTwb8p1yi7u0fDJhFRZ3sVqtneRMv2MZ9GCse2uyNIJlhDy+RE4GVKeWHHrxQD+nMQpaOxMVFihqCw==" /></item><item><title>0.3.0-nightly.20261211</title><pubDate>Fri, 11 Dec 2026 16:57:49 GMT</pubDate><sparkle:version>2026121116</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261211</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at e29968fa860bca485ccf53ab51a433fd95ba9702.
+- feat(mail): simplify the macOS inbox and improve message readability (468cedd9)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261212.dmg" length="42018241" type="application/octet-stream" sparkle:edSignature="4sDD3vN2kTwb8p1yi7u0fDJhFRZ3sVqtneRMv2MZ9GCse2uyNIJlhDy+RE4GVKeWHHrxQD+nMQpaOxMVFihqCw==" /></item><item><title>0.3.0-nightly.20261211</title><pubDate>Fri, 11 Dec 2026 16:57:49 GMT</pubDate><sparkle:version>2026121116</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261211</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at e29968fa860bca485ccf53ab51a433fd95ba9702.
 
 - Fix mail reader, scrolling, and background sync performance (#430) (e29968fa)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261211.dmg" length="41308843" type="application/octet-stream" sparkle:edSignature="OD1hdb0TYgT3TCP6SVDvqDrsOTV9Mu99/zQQNQLPz0IC2MrGcyEfKmKjthaBklelAIya+S+EILxJb1S5YqqOAQ==" /></item><item><title>0.3.0-nightly.20261207</title><pubDate>Mon, 07 Dec 2026 14:15:08 GMT</pubDate><sparkle:version>2026120713</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261207</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 42c4079e89c7123165944ffa2179583b7d5a0650.
 
@@ -75,42 +82,4 @@
 - perf(mail,sync): eliminate navigation, reader, WebView, and SQLite hot-path bottlenecks (#382) (eda59c9b)
 - perf(ui): eliminate cross-platform scroll, hover, and list-rendering hot paths (#381) (86b3dda1)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261127.dmg" length="34929704" type="application/octet-stream" sparkle:edSignature="M7UOhiTGiNq41TTaSk6+8H/ViyAfUzYIzgiwGpz3UkVK6mu1+7QGDQjCsl8yriQ0+nCS0xBmY7lHiHCyLmo1BA==" /></item><item><title>0.3.0-nightly.20261126</title><pubDate>Fri, 27 Nov 2026 00:09:59 GMT</pubDate><sparkle:version>2026112623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261126</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at d66902bfc3c60b150390cd6e514ead69518f882e.
 
-- chore(release): cut 0.3.0 (#380) (d66902bf)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261126.dmg" length="34330914" type="application/octet-stream" sparkle:edSignature="b13sQF2Hh8rkODGGrL3Dxa5B60d32zqKG6jZdzs10C8PvNmEC2W0KOvNlo8b2o7gyS06Xm16aq+KXu1THfzeCQ==" /></item><item><title>0.2.8-nightly.20261126</title><pubDate>Thu, 26 Nov 2026 18:51:48 GMT</pubDate><sparkle:version>2026112618</sparkle:version><sparkle:shortVersionString>0.2.8-nightly.20261126</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at d535a6032d87c15c6fdde8958523a70934a1a7b2.
-
-- fix(macos): set SKIP_INSTALL on BrevMCPHelper for release archives (#379) (d535a603)
-- feat(ios): add iPhone Duo adaptive layout and iOS 26 HIG polish (#378) (caa90569)
-- feat(ui): polish macOS sidebar hierarchy, section header tone, and row indentation (#377) (960868d1)
-- fix(ui): resolve Liquid Glass quick-reply veil and dark inline pill contrast (#376) (b7409ade)
-- feat(compose): adopt native macOS 26 and iOS 26 Liquid Glass composer chrome (#375) (ad7acf52)
-- feat(ui): declutter macOS 26 sidebar for native floating Liquid Glass (#374) (761ce15d)
-- feat(ui): add Liquid Glass primitives, floating quick reply, command palette, and undo toasts (#373) (2e179908)
-- feat(ui): polish macOS reader dock, typography, dark compose, and settings (#372) (d5d366e9)
-- feat(ui): fix Assistant crash (#369) and polish macOS palette, hero, and Subscriptions (#370) (8bc2e443)
-- feat(ios): polish inbox glass fade, reader header alignment, compose bar, and 1-tap settings (#371) (37926616)
-- fix(compose): adapt iOS rich body text and macOS table headers to Dark Mode (#367) (d19636c7)
-- fix(ui): wire iOS Settings menu, fix landscape/AXL clipping, and localize nb AX hints (#366) (bde43548)
-- chore(settings): refresh remaining AIWriterSectionMacSnapshotTests baselines (#368) (2d6b86bd)
-- fix(sync): eliminate O(N^2) FTS5 scans and pin attachment index on SQLite 3.54 (#365) (ec438984)
-- chore(settings): refresh AIWriterSection provider-setup snapshot baseline (#364) (40ca565d)
-- feat(jmap): add native JMAP mail backend and account setup (#357) (dc28efdf)
-- feat(ai): add user-initiated downloaded local model catalog, verifier, and backend (#304) (#354) (208b7580)
-- feat(signin): support generic IMAP sign-in code verification (#348) (d62c853c)
-- feat(notifications): add opt-in self-hosted push relay and JMAP WebPush hooks (#351) (1a57803f)
-- feat(crypto): implement RFC 8551 CMS outbound S/MIME signing and encryption on iOS (#349) (55081a37)
-- feat(onboarding): add opt-in privacy and convenience choices walkthrough (#356) (6ca94d6d)
-- feat(compose): rich HTML compose v2 (inline images, paste sanitizer, tables, code blocks) (#355) (fbbb0170)
-- feat(search): add opt-in background recent-mail and attachment indexing (#353) (5914149f)
-- feat(ai): add opt-in proactive on-device summaries and priority triage (#352) (67b915a5)
-- feat(compose): preserve nested and styled quoted HTML when reopening drafts (#278) (#350) (d675ece5)
-- feat(privacy): add opt-in trusted-sender remote image tier (#8) (#346) (ac2c7fd2)
-- feat(mcp): add approval-gated create_draft tool (#6) (#347) (9492a7ce)
-- docs(design): replace 95 ADRs with 10 living subsystem design documents (#345) (f8b6a237)
-- feat(mcp): add local MCP server and macOS Agent access settings (#305) (#343) (23b0fe55)
-- feat(ai): add on-device Apple Intelligence backend and AI settings (#304) (#342) (730b0fa2)
-- feat(search): search across visible accounts by default (#296) (#344) (0ac785c4)
-- feat(search): find PDFs using downloaded attachment metadata (#332) (d52e6164)
-- feat(search): resolve folder phrases within each mailbox (#331) (54dc00f2)
-- feat(ios): add lock-screen-safe sign-in code and link notifications (#239) (#341) (1e19348d)
-- feat(search): recognize names and Norwegian phrases in query chips (#330) (71acab37)
-- feat(mail): explain suspicious sender domains in the reader (#329) (23dd76e8)
-- feat(macos): search commands and mail destinations with a palette (#328) (be0e8fe0)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261126.dmg" length="34330993" type="application/octet-stream" sparkle:edSignature="nO7jsG4K4nZoOWvKID3uCK1LjTbXX+VSd3P2+3rMEssQ7pLd8YsKqoKHyERsE1Sa8Nq3vxPwjHx4qRCR0aLlCQ==" /></item></channel></rss>
+- chore(release): cut 0.3.0 (#380) (d66902bf)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261126.dmg" length="34330914" type="application/octet-stream" sparkle:edSignature="b13sQF2Hh8rkODGGrL3Dxa5B60d32zqKG6jZdzs10C8PvNmEC2W0KOvNlo8b2o7gyS06Xm16aq+KXu1THfzeCQ==" /></item></channel></rss>
