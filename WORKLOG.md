@@ -1,5 +1,21 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-26 shared MCP/runtime task ID sanitization and B->C deferred-rename propagation on PRs #438, #439, and #440 (Astra 6.3 v26)
+
+- Goal: Fix both remaining Round-26 High findings (`#438` external MCP `list_tasks` serializing unsanitized CalDAV identifiers instead of sanitizing at the shared `MailboxToolRuntime` boundary, and `#439` deferred renames in B being lost when a queued offline B→C move replays with stale cached title), deduplicate `safeTaskIdentifier` on `#440`, cascade-rebase `#441`–`#445`, verify all gates/suites, push atomically, and launch Round-27 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`):
+    - `MailboxToolRuntime.swift`: added `public nonisolated static func safeTaskIdentifier(_:)` (preserving clean CalDAV UUID URLs while stripping URL `user`/`password`/`query`/`fragment`, failing closed on malformed credential/query URLs, and appending a deterministic SHA-256 `#id-<16hex>` tag when modified) and wired it into `listTasks` for both `id` and `collectionID` alongside `listName` redaction; added direct runtime + external MCP `list_tasks` regression in `MailboxToolRuntimeTests.listTasksSanitizesCalDAVIdentifiersAcrossRuntimeAndMCP`.
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `PIMOfflineWriteQueue.swift` & `PIMTaskWriteService.swift`: replaced `PIMOfflineChainedTaskDue` / `preservesUnchangedDueOnReplay`-only tracking with backwards-compatible `PIMOfflinePreservedTaskField` (`title`, `notes`, `due`, `status`, `completedAt`, `links`) and `PIMOfflineChainedTaskState` propagated across queued dependent operations and `storedRecord`, preserving deferred renames/edits on B→C replay while allowing explicit edits during the move to take precedence; extended Google and CalDAV B→C regressions to assert outgoing C title and final cached C title plus added `googleOfflineCrossListMoveExplicitRenameBeatsEarlierDeferredRename` in `PIMOfflineWriteQueueTests.swift`.
+  - PR `#440` (`feat/streaming-agentic-harness`):
+    - `MailboxAgentRunner.swift`: removed duplicate `safeTaskIdentifier` and unused `import CryptoKit` so built-in `list_tasks` shares `MailboxToolRuntime.listTasks`'s sanitization boundary identically with MCP.
+  - PR `#441`–`#445`: clean linear cascade rebase (0 merges; resolved 1-line import removal on `#442`, zero conflicts on `#443`–`#445`).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (337/337 in 31 suites), and 14-suite `BrevMail` sweep (167/167 including `AssistantDestinationSnapshotTests` + `TodayPageSnapshotTests` 9/9 on macOS 27.2.1).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified passing in Round-26 reviewer environment).
+- Next: Push all 8 updated branches `#438`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-27 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-25 chained UID/deadline persistence, list_tasks field-level redaction, and boundary-preserving JSON compaction on PRs #439 and #440 (Astra 6.3 v25)
 
 - Goal: Fix all 3 remaining Round-25 findings (`#439` deferred rename after A→B losing canonical UID and cleared deadline when offline B→C evicts B from local cache, `#440` built-in `list_tasks` double-redacting serialized JSON and collapsing distinct CalDAV UUID task IDs to `s|[redacted-link]`, and `#440` `compactToolResultContent` slicing task JSON mid-field and dropping the closing `<<<END_UNTRUSTED_EMAIL_CONTENT>>>` marker), cascade-rebase `#441`–`#445`, verify all gates/suites, push atomically, and launch Round-26 review (`gpt-6.3-astra`).
