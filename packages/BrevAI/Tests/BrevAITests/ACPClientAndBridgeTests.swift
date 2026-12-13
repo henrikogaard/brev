@@ -867,6 +867,185 @@ struct ACPClientAndBridgeTests {
         #expect(transport.counts().prompts == 1)
         await client.close()
     }
+
+    @Test("ACPClient immediately rejects prompts and outbound RPCs after transport closes instead of hanging")
+    func clientRejectsPromptsAndRequestsAfterTransportClosed() async throws {
+        let transport = ClosableNoOpSendTransport()
+        let client = ACPClient(transport: transport)
+        _ = try await client.initialize()
+        let sessionID = try await client.newSession(
+            cwd: "/tmp/scratch",
+            brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+        )
+        #expect(await client.isConnected == true)
+
+        // Simulate child process exit while bridge socket remains writable (sendLine succeeds, incoming stream ends).
+        transport.finishIncomingStream()
+        for _ in 0 ..< 40 where await client.isConnected {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await client.isConnected == false)
+
+        // Subsequent prompt MUST throw ACPError.transportClosed immediately rather than hanging.
+        do {
+            for try await _ in await client.prompt(sessionID: sessionID, text: "After exit") {}
+            Issue.record("Expected ACPError.transportClosed for prompt after transport close")
+        } catch let error as ACPError {
+            #expect(error == .transportClosed)
+        }
+
+        // Subsequent non-prompt RPC must also fail closed immediately.
+        await #expect(throws: ACPError.transportClosed) {
+            _ = try await client.newSession(
+                cwd: "/tmp/scratch",
+                brevMCPServer: ACPMCPServerSpec.brevMCP(helperPath: "/bin/brev-mcp", socketPath: "/tmp/m.sock")
+            )
+        }
+    }
+
+    #if os(macOS)
+    @Test("ACPBridgeHost gives local model inference a dedicated response deadline without disconnecting unrelated sessions")
+    func bridgeHostLocalInferenceUsesSeparateResponseDeadline() async throws {
+        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpinf-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: shortDir) }
+        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
+
+        // Short 150ms control timeout, longer 1.2s local inference timeout.
+        let host = ACPBridgeHost(
+            socketURL: socketURL,
+            controlTimeoutNanoseconds: 150_000_000,
+            localInferenceTimeoutNanoseconds: 1_200_000_000
+        )
+        try await host.start()
+        defer { Task { await host.stop() } }
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketURL.path.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.initializeMemory(as: UInt8.self, repeating: 0)
+            for (index, byte) in pathBytes.enumerated() {
+                raw[index] = byte
+            }
+        }
+        let connected = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        #expect(connected == 0)
+        for _ in 0 ..< 40 where await !host.isBridgeConnected {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await host.isBridgeConnected == true)
+
+        // Background responder: replies to first run_local_model after 350ms (> 150ms control timeout, < 1.2s inference timeout),
+        // and intentionally ignores the second run_local_model to trigger an inference-only timeout.
+        let responder = Task.detached {
+            var buffer = Data()
+            var temp = [UInt8](repeating: 0, count: 4096)
+            var inferenceCount = 0
+            while true {
+                let n = read(fd, &temp, temp.count)
+                if n <= 0 { break }
+                buffer.append(temp, count: n)
+                while let nl = buffer.firstIndex(of: 0x0A) {
+                    let line = buffer.prefix(upTo: nl)
+                    buffer.removeSubrange(...nl)
+                    guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                          let id = obj["id"] as? Int,
+                          let method = obj["method"] as? String
+                    else { continue }
+                    if method == "bridge/run_local_model" {
+                        inferenceCount += 1
+                        if inferenceCount == 1 {
+                            try? await Task.sleep(for: .milliseconds(350))
+                            let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"output\":\"slow-local-reply\"}}\n"
+                            _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
+                                write(fd, ptr.baseAddress, reply.utf8.count)
+                            }
+                        }
+                        // Second inference call intentionally stalls past localInferenceTimeoutNanoseconds.
+                    } else if method == "bridge/detect_agents" {
+                        let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"agents\":[]}}\n"
+                        _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
+                            write(fd, ptr.baseAddress, reply.utf8.count)
+                        }
+                    }
+                }
+            }
+        }
+        defer { responder.cancel() }
+
+        // 1. Slow local inference (350ms > 150ms control timeout) MUST succeed!
+        let output = try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Hi", maxTokens: 32)
+        #expect(output == "slow-local-reply")
+        #expect(await host.isBridgeConnected == true)
+
+        // 2. Timed-out local inference MUST fail with -32008 WITHOUT disconnecting the bridge!
+        do {
+            _ = try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Slow", maxTokens: 32)
+            Issue.record("Expected inference timeout error")
+        } catch let error as ACPError {
+            guard case .remoteError(code: -32008, _) = error else {
+                Issue.record("Unexpected ACPError: \(error)")
+                return
+            }
+        }
+        #expect(await host.isBridgeConnected == true)
+        let agentsAfterTimeout = try await host.detectAgents()
+        #expect(agentsAfterTimeout.isEmpty)
+        await host.stop()
+    }
+    #endif
+}
+
+private final class ClosableNoOpSendTransport: ACPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncStream<Data>.Continuation?
+    private let stream: AsyncStream<Data>
+
+    init() {
+        var captured: AsyncStream<Data>.Continuation?
+        stream = AsyncStream<Data> { continuation in
+            captured = continuation
+        }
+        continuation = captured
+    }
+
+    func finishIncomingStream() {
+        lock.withLock {
+            continuation?.finish()
+            continuation = nil
+        }
+    }
+
+    func sendLine(_ data: Data) async throws {
+        // Simulates a live bridge socket that still accepts frames even after the child exited.
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = obj["id"] as? Int,
+              let method = obj["method"] as? String
+        else { return }
+        let reply: [String: Any]? = switch method {
+        case "initialize":
+            ["jsonrpc": "2.0", "id": id, "result": ["protocolVersion": 1]]
+        case "session/new":
+            ["jsonrpc": "2.0", "id": id, "result": ["sessionId": "sess-1"]]
+        default:
+            nil
+        }
+        if let reply, let encoded = try? JSONSerialization.data(withJSONObject: reply) {
+            _ = lock.withLock { continuation?.yield(encoded) }
+        }
+    }
+
+    func incomingLines() -> AsyncStream<Data> { stream }
+
+    func close() async {
+        finishIncomingStream()
+    }
 }
 
 private final class GatedSessionInitTransport: ACPTransport, @unchecked Sendable {

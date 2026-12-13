@@ -209,6 +209,9 @@ public actor ACPClient {
 
     private func acquirePromptTurn() async throws -> UUID {
         try Task.checkCancellation()
+        guard !isTransportClosed else {
+            throw ACPError.transportClosed
+        }
         if !isPromptInFlight {
             isPromptInFlight = true
             let token = UUID()
@@ -217,13 +220,20 @@ public actor ACPClient {
         }
         let waiterID = UUID()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard !isTransportClosed else {
+                    continuation.resume(throwing: ACPError.transportClosed)
+                    return
+                }
                 promptWaiters.append((id: waiterID, continuation: continuation))
             }
         } onCancel: {
             Task {
                 await self.cancelPromptWaiter(id: waiterID)
             }
+        }
+        guard !isTransportClosed else {
+            throw ACPError.transportClosed
         }
         let token = UUID()
         activePromptToken = token
@@ -254,10 +264,16 @@ public actor ACPClient {
         text: String,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws {
+        guard !isTransportClosed else {
+            throw ACPError.transportClosed
+        }
         ensureReaderStarted()
         let token = try await acquirePromptTurn()
         defer { releasePromptTurn(token: token) }
 
+        guard !isTransportClosed else {
+            throw ACPError.transportClosed
+        }
         guard let targetSessionID = sessionID ?? activeSessionID else {
             throw ACPError.sessionNotInitialized
         }
@@ -316,6 +332,9 @@ public actor ACPClient {
     }
 
     private func sendPromptRequest(id: Int, params: [String: Any]) async throws -> [String: Any] {
+        guard !isTransportClosed else {
+            throw ACPError.transportClosed
+        }
         let frame: [String: Any] = [
             "jsonrpc": "2.0",
             "id": id,
@@ -324,7 +343,11 @@ public actor ACPClient {
         ]
         let data = try JSONSerialization.data(withJSONObject: frame)
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
+                guard !isTransportClosed else {
+                    continuation.resume(throwing: ACPError.transportClosed)
+                    return
+                }
                 pendingResponses[id] = continuation
                 Task {
                     do {
@@ -384,7 +407,7 @@ public actor ACPClient {
     }
 
     private func sendCancelNotification(sessionID: String?) async {
-        guard let targetSessionID = sessionID ?? activeSessionID else { return }
+        guard !isTransportClosed, let targetSessionID = sessionID ?? activeSessionID else { return }
         let payload: [String: Any] = [
             "jsonrpc": "2.0",
             "method": "session/cancel",
@@ -396,7 +419,7 @@ public actor ACPClient {
     }
 
     private func ensureReaderStarted() {
-        guard readerTask == nil else { return }
+        guard !isTransportClosed, readerTask == nil else { return }
         let stream = transport.incomingLines()
         readerTask = Task { [weak self] in
             for await line in stream {
@@ -408,6 +431,9 @@ public actor ACPClient {
     }
 
     private func sendRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
+        guard !isTransportClosed else {
+            throw ACPError.transportClosed
+        }
         let id = nextRequestID
         nextRequestID += 1
         let frame: [String: Any] = [
@@ -418,7 +444,11 @@ public actor ACPClient {
         ]
         let data = try JSONSerialization.data(withJSONObject: frame)
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
+                guard !isTransportClosed else {
+                    continuation.resume(throwing: ACPError.transportClosed)
+                    return
+                }
                 pendingResponses[id] = continuation
                 Task {
                     do {
@@ -564,7 +594,7 @@ public actor ACPClient {
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             let title = (update["title"] as? String)
                 ?? (update["kind"] as? String)
-                ?? "Running tool…"
+                ?? String(localized: "Running tool…", bundle: .module)
             continuation.yield(.toolCallProgress(id: id, summary: title))
         default:
             break

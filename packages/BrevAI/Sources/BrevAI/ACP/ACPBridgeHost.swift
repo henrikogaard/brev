@@ -23,6 +23,7 @@ import Foundation
 public actor ACPBridgeHost {
     public let socketURL: URL
     public let controlTimeoutNanoseconds: UInt64
+    public let localInferenceTimeoutNanoseconds: UInt64
 
     private var listenFD: Int32 = -1
     private var acceptQueue: DispatchQueue?
@@ -42,10 +43,12 @@ public actor ACPBridgeHost {
     /// Creates a bridge host binding `socketURL` (defaults to the bundle-isolated App Group socket).
     public init(
         socketURL: URL = ACPBridgeSocketConfiguration.defaultSocketURL(),
-        controlTimeoutNanoseconds: UInt64 = 15_000_000_000
+        controlTimeoutNanoseconds: UInt64 = 15_000_000_000,
+        localInferenceTimeoutNanoseconds: UInt64 = 300_000_000_000
     ) {
         self.socketURL = socketURL
         self.controlTimeoutNanoseconds = controlTimeoutNanoseconds
+        self.localInferenceTimeoutNanoseconds = localInferenceTimeoutNanoseconds
     }
 
     /// Starts binding and listening on the `0600` `AF_UNIX` bridge socket.
@@ -194,7 +197,9 @@ public actor ACPBridgeHost {
                 "modelPath": modelPath,
                 "prompt": prompt,
                 "maxTokens": maxTokens,
-            ]
+            ],
+            responseTimeoutNanoseconds: localInferenceTimeoutNanoseconds,
+            disconnectOnResponseTimeout: false
         )
         guard let result = response["result"] as? [String: Any],
               let output = result["output"] as? String
@@ -331,7 +336,12 @@ public actor ACPBridgeHost {
         }
     }
 
-    private func sendControlRequest(method: String, params: [String: Any]) async throws -> [String: Any] {
+    private func sendControlRequest(
+        method: String,
+        params: [String: Any],
+        responseTimeoutNanoseconds: UInt64? = nil,
+        disconnectOnResponseTimeout: Bool = true
+    ) async throws -> [String: Any] {
         try Task.checkCancellation()
         guard let connection = activeConnection else {
             throw ACPError.bridgeNotConnected
@@ -348,8 +358,9 @@ public actor ACPBridgeHost {
         var encoded = try JSONSerialization.data(withJSONObject: frame)
         encoded.append(0x0A)
         let payload = encoded
-        let timeoutNanos = controlTimeoutNanoseconds
-        let writeTimeoutMs = Self.pollTimeoutMilliseconds(from: timeoutNanos)
+        let timeoutNanos = responseTimeoutNanoseconds ?? controlTimeoutNanoseconds
+        // Keep socket writes tightly bounded by the fast control timeout even for long-running inference calls.
+        let writeTimeoutMs = Self.pollTimeoutMilliseconds(from: controlTimeoutNanoseconds)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -364,7 +375,7 @@ public actor ACPBridgeHost {
                                 code: -32008,
                                 message: "Bridge control request '\(method)' timed out"
                             ),
-                            disconnectIfStalled: true,
+                            disconnectIfStalled: disconnectOnResponseTimeout,
                             expectedGeneration: generation
                         )
                     }
