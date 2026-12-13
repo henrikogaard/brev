@@ -1970,6 +1970,186 @@ struct MailboxAgentRunnerTests {
         #expect(searchCitation.sourceID != sourceA)
         #expect(senderCitation.sourceID != sourceA)
     }
+
+    @Test("bounded on-device history trims oldest turns and preserves the latest prompt inside Apple Intelligence 8KB budget")
+    @MainActor
+    func onDeviceHistoryBoundingPreservesLatestPrompt() async throws {
+        let account = BrevAccount(id: "acct-ondevice", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let backend = MockBackend(account: account, folders: [inbox], messagesByFolder: ["INBOX": []])
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+
+        let hugePrior1 = String(repeating: "A", count: 3900)
+        let hugePrior2 = String(repeating: "B", count: 3900)
+        let history: [AIAgentMessage] = [
+            .user(hugePrior1),
+            .assistant(text: "Reply 1", toolCalls: []),
+            .user(hugePrior2),
+            .assistant(text: "Reply 2", toolCalls: []),
+        ]
+        let latestQuestion = "What is the status of the Fellesly build?"
+        let onDeviceAI = BudgetedStreamingOnlyAIBackend(budget: .onDevice, chunks: ["Fellesly build is ready."])
+
+        let outcome = try await runner.runTurn(
+            userText: latestQuestion,
+            history: history,
+            activeContext: MailboxAgentActiveContext(accountID: account.id),
+            aiBackend: onDeviceAI
+        )
+        #expect(outcome.assistantText == "Fellesly build is ready.")
+
+        let request = try #require(await onDeviceAI.recordedRequests.first)
+        let chatMessages: [AIMessage] = request.messages.compactMap { msg in
+            switch msg {
+            case .system: nil
+            case .user(let text): AIMessage(role: .user, content: text)
+            case .assistant(let text, _): text.isEmpty ? nil : AIMessage(role: .assistant, content: text)
+            case .toolResult(let result): AIMessage(role: .user, content: "Tool \(result.name):\n\(result.content)")
+            }
+        }
+        // Verify that passing the emitted messages through AISafetyPolicy.validatedMessages with .onDevice
+        // keeps the latest user question completely intact (never omitted by oldest-first byte exhaustion).
+        let validated = try AISafetyPolicy.validatedMessages(chatMessages, budget: .onDevice)
+        #expect(validated.messages.last?.role == .user)
+        #expect(validated.messages.last?.content.contains(latestQuestion) == true)
+        #expect(!validated.messages.contains(where: { $0.content.contains(hugePrior1) }))
+    }
+
+    @Test("explicit sender_domain queries and cleanup plans do not fall back to activeContext.selectedSenderEmail")
+    @MainActor
+    func explicitSenderDomainDoesNotDefaultSelectedSenderEmail() async throws {
+        let account = BrevAccount(id: "acct-domain-clean", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let spam = Folder(id: "Junk", name: "Spam", role: .spam)
+        let now = Date()
+        let selectedOther = MessageHeader(
+            id: "msg-alice",
+            threadID: "t-alice",
+            folderID: "INBOX",
+            from: Correspondent(name: "Alice", email: "alice@trusted.example"),
+            subject: "Project update",
+            snippet: "Looks good",
+            date: now,
+            isRead: true
+        )
+        let spam1 = MessageHeader(
+            id: "msg-spam-1",
+            threadID: "t-s1",
+            folderID: "INBOX",
+            from: Correspondent(name: "Deals", email: "deals@spamcorp.example"),
+            subject: "Sale 1",
+            snippet: "Buy now",
+            date: now.addingTimeInterval(-60),
+            isRead: false
+        )
+        let spam2 = MessageHeader(
+            id: "msg-spam-2",
+            threadID: "t-s2",
+            folderID: "INBOX",
+            from: Correspondent(name: "Offers", email: "offers@spamcorp.example"),
+            subject: "Sale 2",
+            snippet: "Buy now too",
+            date: now.addingTimeInterval(-120),
+            isRead: false
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox, spam],
+            messagesByFolder: ["INBOX": [selectedOther, spam1, spam2], "Junk": []]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-find-domain",
+                    name: "find_sender_messages",
+                    argumentsJSON: #"{"sender_domain":"spamcorp.example"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-clean-domain",
+                    name: "mark_spam_and_clean",
+                    argumentsJSON: #"{"sender_domain":"spamcorp.example"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+
+        // Selected message is from alice@trusted.example, while user asks for domain-wide cleanup of spamcorp.example.
+        let activeContext = MailboxAgentActiveContext(
+            accountID: account.id,
+            selectedMessageID: selectedOther.id,
+            selectedSenderEmail: selectedOther.from.email
+        )
+        let outcome = try await runner.runTurn(
+            userText: "Clean all spam from spamcorp.example",
+            history: [],
+            activeContext: activeContext,
+            aiBackend: ai
+        )
+        let requests = await ai.recordedRequests
+        #expect(requests.count == 2)
+        let findResult = requests[1].messages.compactMap { msg -> String? in
+            if case .toolResult(let result) = msg, result.name == "find_sender_messages" { return result.content }
+            return nil
+        }.first
+        #expect(findResult?.contains("Found 2 cached messages") == true)
+
+        let plan = try #require(outcome.pendingCleanupPlan)
+        #expect(plan.senderEmail == nil)
+        #expect(plan.senderDomain == "spamcorp.example")
+        #expect(plan.messageCount == 2)
+        #expect(Set(plan.messageIDs) == ["msg-spam-1", "msg-spam-2"])
+    }
+}
+
+private actor BudgetedStreamingOnlyAIBackend: AIBackend {
+    nonisolated let identifier = "budgeted-on-device"
+    nonisolated let displayName = "Apple Intelligence"
+    nonisolated let transparencyLabel = "On this Mac"
+    nonisolated let isOnDeviceZeroNetwork = true
+    nonisolated let capabilities: AICapabilities = [.streaming]
+    nonisolated let contextBudget: AIBackendContextBudget?
+
+    private let chunks: [String]
+    private(set) var recordedRequests: [AIAgentTurnRequest] = []
+
+    init(budget: AIBackendContextBudget, chunks: [String]) {
+        contextBudget = budget
+        self.chunks = chunks
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        AIResponse(text: chunks.joined())
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
+
+    nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                await self.record(request)
+                for chunk in self.chunks {
+                    continuation.yield(.textDelta(chunk))
+                }
+                continuation.yield(.completed(usage: nil))
+                continuation.finish()
+            }
+        }
+    }
+
+    private func record(_ request: AIAgentTurnRequest) {
+        recordedRequests.append(request)
+    }
 }
 
 private final class SlowDraftSaveBackend: MailBackend, @unchecked Sendable {

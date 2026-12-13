@@ -343,8 +343,12 @@ public final class MailboxAgentRunner {
 
             var roundText = ""
             var rawRequestedCalls: [AIToolCall] = []
+            let requestMessages = Self.boundedRequestMessages(
+                from: workingMessages,
+                budget: aiBackend.contextBudget
+            )
             let turnRequest = AIAgentTurnRequest(
-                messages: workingMessages,
+                messages: requestMessages,
                 tools: tools,
                 maxOutputTokens: 2048
             )
@@ -626,10 +630,13 @@ public final class MailboxAgentRunner {
                     requested: args["folder_id"] as? String,
                     activeContext: activeContext
                 )
-                let requestedEmail = (args["sender_email"] as? String) ?? activeContext.selectedSenderEmail
+                let explicitEmail = Self.nonEmptyTrimmed(args["sender_email"] as? String)
+                let explicitDomain = Self.nonEmptyTrimmed(args["sender_domain"] as? String)
+                let requestedEmail = explicitEmail
+                    ?? (explicitDomain == nil ? activeContext.selectedSenderEmail : nil)
                 let email = try Self.enforcedSenderEmail(requested: requestedEmail, activeContext: activeContext)
                 let domain = try Self.enforcedSenderDomain(
-                    requested: args["sender_domain"] as? String,
+                    requested: explicitDomain,
                     activeContext: activeContext
                 )
                 let olderThanDays = try Self.parseOptionalOlderThanDays(args["older_than_days"])
@@ -807,10 +814,13 @@ public final class MailboxAgentRunner {
                     requested: args["folder_id"] as? String,
                     activeContext: activeContext
                 )
-                let requestedEmail = (args["sender_email"] as? String) ?? activeContext.selectedSenderEmail
+                let explicitEmail = Self.nonEmptyTrimmed(args["sender_email"] as? String)
+                let explicitDomain = Self.nonEmptyTrimmed(args["sender_domain"] as? String)
+                let requestedEmail = explicitEmail
+                    ?? (explicitDomain == nil ? activeContext.selectedSenderEmail : nil)
                 let email = try Self.enforcedSenderEmail(requested: requestedEmail, activeContext: activeContext)
                 let domain = try Self.enforcedSenderDomain(
-                    requested: args["sender_domain"] as? String,
+                    requested: explicitDomain,
                     activeContext: activeContext
                 )
                 let mode: MailboxToolCleanupMode
@@ -1300,6 +1310,106 @@ public final class MailboxAgentRunner {
 
     /// Compacts conversation history while preserving `(assistant toolCalls, toolResults...)` as
     /// indivisible units and using UTF-8 byte-aware truncation on earlier tool outputs.
+    private static func nonEmptyTrimmed(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty
+        else { return nil }
+        return trimmed
+    }
+
+    /// Bounds non-system conversation turns to fit a backend's finite `AIBackendContextBudget`
+    /// while always reserving room for the latest message (never letting older history consume
+    /// the budget and push the user's current question past `AISafetyPolicy.validatedMessages`).
+    static func boundedRequestMessages(
+        from messages: [AIAgentMessage],
+        budget: AIBackendContextBudget?
+    ) -> [AIAgentMessage] {
+        guard let budget else { return messages }
+        var systemMessages: [AIAgentMessage] = []
+        var conversation: [AIAgentMessage] = []
+        for message in messages {
+            if case .system = message {
+                systemMessages.append(message)
+            } else {
+                conversation.append(message)
+            }
+        }
+        guard let latest = conversation.last else { return messages }
+
+        let preservedLatest = boundedLatestMessage(latest, maxSerializedBytes: budget.maxTotalContextBytes)
+        let latestBytes = serializedBudgetBytes(for: preservedLatest)
+        var remainingBytes = max(0, budget.maxTotalContextBytes - latestBytes)
+        var remainingCount = max(0, budget.maxSourceMessages - 1)
+
+        var keptHistoryReversed: [AIAgentMessage] = []
+        for message in conversation.dropLast().reversed() {
+            guard remainingCount > 0 else { break }
+            let messageBytes = serializedBudgetBytes(for: message)
+            guard messageBytes <= remainingBytes else { break }
+            keptHistoryReversed.append(message)
+            remainingBytes -= messageBytes
+            remainingCount -= 1
+        }
+        var keptHistory = Array(keptHistoryReversed.reversed())
+        // Avoid starting a truncated window with an orphaned assistant reply or tool result.
+        while let first = keptHistory.first {
+            if case .user = first { break }
+            keptHistory.removeFirst()
+        }
+        return systemMessages + keptHistory + [preservedLatest]
+    }
+
+    private static func serializedBudgetBytes(for message: AIAgentMessage) -> Int {
+        switch message {
+        case .system:
+            return 0
+        case .user(let text):
+            return AISafetyPolicy.serializeUntrustedMailContent(text).utf8.count
+        case .assistant(let text, _):
+            return text.utf8.count
+        case .toolResult(let result):
+            return AISafetyPolicy.serializeUntrustedMailContent("Tool \(result.name):\n\(result.content)").utf8.count
+        }
+    }
+
+    private static func boundedLatestMessage(_ message: AIAgentMessage, maxSerializedBytes: Int) -> AIAgentMessage {
+        guard serializedBudgetBytes(for: message) > maxSerializedBytes else { return message }
+        switch message {
+        case .user(let text):
+            let wrapperOverhead = AISafetyPolicy.serializeUntrustedMailContent("").utf8.count
+            let maxContentBytes = max(1, maxSerializedBytes - wrapperOverhead)
+            return .user(truncateUTF8PreservingCharacters(text, maxBytes: maxContentBytes))
+        case .assistant(let text, let toolCalls):
+            return .assistant(text: truncateUTF8PreservingCharacters(text, maxBytes: maxSerializedBytes), toolCalls: toolCalls)
+        case .toolResult(let result):
+            let prefixOverhead = AISafetyPolicy.serializeUntrustedMailContent("Tool \(result.name):\n").utf8.count
+            let maxContentBytes = max(1, maxSerializedBytes - prefixOverhead)
+            return .toolResult(AIToolResult(
+                toolCallID: result.toolCallID,
+                name: result.name,
+                content: truncateUTF8PreservingCharacters(result.content, maxBytes: maxContentBytes),
+                isError: result.isError
+            ))
+        case .system:
+            return message
+        }
+    }
+
+    private static func truncateUTF8PreservingCharacters(_ text: String, maxBytes: Int) -> String {
+        guard text.utf8.count > maxBytes else { return text }
+        let suffix = "..."
+        let limit = max(0, maxBytes - suffix.utf8.count)
+        var used = 0
+        var result = ""
+        for character in text {
+            let size = String(character).utf8.count
+            if used + size > limit { break }
+            result.append(character)
+            used += size
+        }
+        return result.isEmpty ? String(text.prefix(max(1, maxBytes))) : result + suffix
+    }
+
     static func compactHistory(
         _ history: [AIAgentMessage],
         allowPendingToolCallID: String? = nil,
