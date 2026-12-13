@@ -10903,3 +10903,9 @@ buttons, and package-aware localization.
   - `#445`: Push `excludedMessageIDs` through `LocalAttachmentTextIndexing` / `MailLocalSearchIndex` / `SQLiteSyncStore.searchIndexedAttachments` before `LIMIT` (using SQL `NOT IN` up to 400 IDs and streamed cursor filtering above 400) so moved-to-Trash/Spam rows with stale `folder_id` cannot starve valid attachment matches.
 - Verification run on macOS 27.2.1: `scripts/lint.sh`, `scripts/privacy-audit.sh`, linear ancestry + zero-merge check, and targeted regression suites across `BrevSyncEngine`, `BrevGmail`, `BrevBackend`, `BrevAI`, and `BrevMail`.
 - Skipped verification: Full iOS Simulator test execution and macOS 26 CI snapshot host verification run in GitHub Actions CI across all 8 PRs.
+
+## 2026-12-13 — Agent — BrevAI reconnect test failure on PR #450
+
+- The BrevAI job on 396987e7 exited with signal 13. Reproduced that exit on b4f82de7 by writing to the old test socket after the replacement handshake. The test arrived on main independently of the phone changes.
+- Set SO_NOSIGPIPE on both simulated peers, as the shipping bridge already does. Wait for each hello, check complete writes, keep the race during handover, then require EPIPE on the superseded connection while the new peer remains active.
+- On macOS 27.2.1 with Swift 6.4.2, the regression passed 50 repetitions and all 139 BrevAI tests passed. Repository lint, formatting and whitespace checks passed. Hosted runner verification is left to CI. No product, visual, privacy or release behavior changed, so no app build, snapshot or changelog update was needed.

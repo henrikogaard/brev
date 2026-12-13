@@ -780,8 +780,12 @@ struct ACPClientAndBridgeTests {
         try await host.start()
         defer { Task { await host.stop() } }
 
-        func connectClient() -> Int32 {
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        func connectClient(_ fd: Int32) throws {
+            try #require(fd >= 0)
+            // Match the real bridge. Replacing a client can close its socket before the stale write.
+            var noSigPipe: Int32 = 1
+            let configured = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            try #require(configured == 0)
             var addr = sockaddr_un()
             addr.sun_family = sa_family_t(AF_UNIX)
             let pathBytes = Array(socketURL.path.utf8)
@@ -796,37 +800,49 @@ struct ACPClientAndBridgeTests {
                     connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
                 }
             }
-            #expect(result == 0)
-            return fd
+            try #require(result == 0)
         }
 
-        let fd1 = connectClient()
-        try await Task.sleep(for: .milliseconds(40))
+        func writeFrame(_ frame: String, to fd: Int32) throws {
+            try frame.utf8CString.withUnsafeBufferPointer { ptr in
+                let count = write(fd, ptr.baseAddress, frame.utf8.count)
+                guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                try #require(count == frame.utf8.count)
+            }
+        }
+
+        func waitForHello(_ pid: Int32) async throws {
+            for _ in 0 ..< 100 {
+                if await host.connectedBridgeHello?.bridgePID == pid { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(await host.connectedBridgeHello?.bridgePID == pid)
+        }
+
+        let fd1 = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd1) }
+        try connectClient(fd1)
         let hello1 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"1.0\",\"bridgePID\":101,\"protocolVersion\":1}}\n"
-        _ = hello1.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd1, ptr.baseAddress, hello1.utf8.count)
-        }
-        try await Task.sleep(for: .milliseconds(40))
-        #expect(await host.connectedBridgeHello?.bridgePID == 101)
+        try writeFrame(hello1, to: fd1)
+        try await waitForHello(101)
 
-        // Connect generation 2, immediately send a stale frame on fd1 and close fd1.
-        let fd2 = connectClient()
+        let fd2 = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd2) }
+        try connectClient(fd2)
         let staleHello = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"stale\",\"bridgePID\":999,\"protocolVersion\":1}}\n"
-        _ = staleHello.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd1, ptr.baseAddress, staleHello.utf8.count)
-        }
-        close(fd1)
+        // Race the handover. The old peer can still accept bytes until the host replaces it.
+        do {
+            try writeFrame(staleHello, to: fd1)
+        } catch let error as POSIXError where error.code == .EPIPE {}
 
-        try await Task.sleep(for: .milliseconds(50))
         let hello2 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"2.0\",\"bridgePID\":202,\"protocolVersion\":1}}\n"
-        _ = hello2.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd2, ptr.baseAddress, hello2.utf8.count)
-        }
-        try await Task.sleep(for: .milliseconds(50))
+        try writeFrame(hello2, to: fd2)
+        try await waitForHello(202)
 
-        #expect(await host.isBridgeConnected == true)
+        // Once the host accepts the new hello, the old socket must report a broken pipe.
+        #expect(throws: POSIXError(.EPIPE)) { try writeFrame(staleHello, to: fd1) }
+        #expect(await host.isBridgeConnected)
         #expect(await host.connectedBridgeHello?.bridgePID == 202)
-        close(fd2)
         await host.stop()
     }
 
