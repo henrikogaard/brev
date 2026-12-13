@@ -1,5 +1,21 @@
 # Worklog
 
+## 2026-12-13 — Agent — Fix Round-29 cancelled recurrence projection, occurrence-scoped conflict matching, and cancelled event filtering on PRs #438 and #444 (Astra 6.3 v29)
+
+- Goal: Fix all three remaining Round-29 calendar correctness findings (`#438` `MailboxToolRuntime.listCalendarEvents` dropping cancelled recurrence exceptions before `PIMOccurrenceProjector.project`, `#444` `MeetingPrepBriefBuilder` matching conflicts by master `event.id` instead of `occurrence.id`, and `#444` `MailboxToolRuntime.prepareMeetingBriefs` + `ThreadAISummary` retaining cancelled standalone events before applying result limits), cascade-rebase `#439`–`#445`, verify all gates/suites, push atomically, and launch Round-30 review (`gpt-6.3-astra`).
+- Changed:
+  - PR `#438` (`feat/expand-agent-harness`):
+    - `MailboxToolRuntime.swift`: moved `status != .cancelled` filtering in `listCalendarEvents` to run AFTER `PIMOccurrenceProjector.project(...)` so cancelled recurrence exceptions suppress their overridden slots while cancelled standalone/master occurrences are still excluded; added `MailboxToolRuntimeTests.listCalendarEventsHonorsCancelledRecurrenceExceptionsAndExcludesCancelledStandaloneEvents` covering both direct runtime and external MCP `list_calendar_events`.
+  - PR `#444` (`feat/smart-mailbox-workflows`):
+    - `MeetingPrepBriefBuilder.swift`: matched `conflicts` by `occurrence.id` (`$0.primary.id == occurrence.id || $0.secondary.id == occurrence.id`) so a single-day overlap on a recurring series never leaks onto other dates in the series.
+    - `MailboxToolRuntime.swift` (`prepareMeetingBriefs`) & `ThreadAISummary.swift` (`ThreadCalendarSummaryContext.build`): filtered `.filter { $0.event.status != .cancelled }` after projection and before applying the 8-brief / 3-meeting caps.
+    - `SmartMailboxWorkflowsTests.swift`: added `meetingPrepMatchesConflictsByOccurrenceIDNotMasterEventID` and `prepareMeetingBriefsAndThreadSummaryExcludeCancelledEventsBeforeResultLimits`.
+  - PR `#439`–`#445`: clean linear cascade rebase (0 merges; resolved expected test-adjacency context on `#439`, zero conflicts on `#440`–`#445`).
+- Verification:
+  - Ran `scripts/lint.sh` (0/1653 formatting diffs, `swiftlint --strict`, coverage self-test), `scripts/test-developer-id-release-config.sh`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge` and `BrevMCPHelper`, `tuist generate --no-open && git diff --exit-code -- Brev.xcworkspace apps/iOS/BrevIOS.xcodeproj apps/macOS/BrevMacOS.xcodeproj`, `git diff --check 9b6753c7..HEAD`, zero-telemetry grep audit, full `BrevCalendar` suite (338/338 in 31 suites), and 15-suite `BrevMail` sweep (175/175 including `AssistantDestinationSnapshotTests`, `TodayPageSnapshotTests`, and `AssistantDestinationTests` on macOS 27.2.1).
+  - Skipped locally: `scripts/privacy-audit.sh` verbatim (`rg` absent on parent PATH; verified passing in Round-29 reviewer environment).
+- Next: Push all 8 updated branches `#438`–`#445` atomically with `--force-with-lease`, link PRs, and launch Round-30 review (`gpt-6.3-astra`).
+
 ## 2026-12-13 — Agent — Fix Round-28 calendar/conflict ID sanitization, malformed DAV href hardening, and completed VTODO filtering on PRs #438 and #444 (Astra 6.3 v28)
 
 - Goal: Fix all three remaining Round-28 findings on `#438` (calendar event & conflict IDs retaining raw CalDAV URLs in runtime/MCP responses, malformed/pipe-split/protocol-relative DAV hrefs like `//[bad/t?marker` and `https://[bad/t?x=a|marker` leaking query markers, and default `list_tasks` including VTODOs with `COMPLETED` and no `STATUS`) plus the matching sister task-completion check in `#444`'s `MeetingPrepBriefBuilder`, cascade-rebase `#439`–`#445`, verify all gates/suites, push atomically, and launch Round-29 review (`gpt-6.3-astra`).
