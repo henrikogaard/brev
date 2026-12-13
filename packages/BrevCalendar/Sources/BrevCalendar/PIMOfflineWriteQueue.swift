@@ -512,10 +512,8 @@ public struct PIMOfflineChainedTaskState: Sendable, Equatable {
             task.due = due
             task.dueIsDateOnly = isDueDateOnly
         }
-        if preservedFields.contains(.status) {
+        if preservedFields.contains(.status), preservedFields.contains(.completedAt) {
             task.status = status
-        }
-        if preservedFields.contains(.completedAt) {
             task.completedAt = completedAt
         }
         if preservedFields.contains(.links) {

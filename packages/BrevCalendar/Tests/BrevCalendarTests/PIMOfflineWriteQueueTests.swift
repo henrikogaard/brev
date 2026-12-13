@@ -1511,4 +1511,176 @@ struct PIMOfflineWriteQueueTests {
         #expect(listCTasks[0].title == "Buy almond milk")
         #expect(listCTasks[0].due == nil)
     }
+
+    @Test(
+        "explicit status change on offline B->C move after deferred completion keeps completedAt nil and isCompleted false, while pure B->C move preserves completion atomically"
+    )
+    func calDAVDeferredCompletionFollowedByExplicitInProcessBToCMoveDoesNotRestoreCompletedAt() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let source = Self.davSource(id: "caldav-completion-atomic", kind: .tasks)
+        let listA = Self.collection(source: source, key: "https://dav.example.com/tasks/a/")
+        let listB = Self.collection(source: source, key: "https://dav.example.com/tasks/b/")
+        let listC = Self.collection(source: source, key: "https://dav.example.com/tasks/c/")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([listA, listB, listC], for: source.id)
+        let taskStore = InMemoryTaskStore()
+        let creds = InMemoryCredentialStore()
+        try await creds.setCredential(
+            .basic(username: "alice", password: "secret"),
+            for: source.credentialAccount ?? source.id
+        )
+
+        let existing = PIMTask(
+            id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "https://dav.example.com/tasks/a/orig.ics"),
+            sourceID: source.id,
+            collectionID: listA.id,
+            providerItemKey: "https://dav.example.com/tasks/a/orig.ics",
+            providerVersion: "\"a-1\"",
+            uid: "orig-comp@brev",
+            title: "File taxes",
+            status: .needsAction
+        )
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        // 1. Explicit status change to `.inProcess` on B->C after deferred completion in B.
+        let transport1 = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)), // A->B queues
+            .response(201, headers: ["ETag": "\"b-1\""]), // Pass 1 A->B PUT in B
+            .response(204), // Pass 1 A->B DELETE in A
+            .error(URLError(.timedOut)), // Pass 1 deferred completion in B
+            .error(URLError(.notConnectedToInternet)), // Offline explicit `.inProcess` B->C move queues
+            .response(204, headers: ["ETag": "\"b-2\""]), // Pass 2 completion PUT in B
+            .response(201, headers: ["ETag": "\"c-1\""]), // Pass 2 B->C PUT in C
+            .response(204), // Pass 2 B->C DELETE in B
+        ])
+        let queue1 = PIMOfflineWriteQueue(rootURL: root.appendingPathComponent("case1"), now: { Self.fixedNow })
+        let coordinator1 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: creds,
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue1
+        )
+        let service1 = PIMTaskWriteService(
+            coordinator: coordinator1,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: creds,
+            davWriter: PIMDAVTaskWriter(transport: { try await transport1.send($0) }),
+            offlineQueue: queue1,
+            now: { Self.fixedNow }
+        )
+        let replayer1 = PIMOfflineWriteReplayer(
+            queue: queue1,
+            coordinator: coordinator1,
+            taskWriteService: service1
+        )
+
+        var movedB = try await service1.move(existing, to: listB, in: listA, source: source)
+        movedB.status = .completed
+        movedB.completedAt = Self.fixedNow
+        _ = try await service1.update(movedB, in: listB, source: source)
+
+        let pass1 = await replayer1.replayPendingWrites(for: source.id)
+        #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
+
+        var explicitInProcessMove = try #require(
+            try await taskStore.tasks(for: source.id, collectionID: listB.id).first
+        )
+        explicitInProcessMove.status = .inProcess
+        explicitInProcessMove.completedAt = nil
+        _ = try await service1.move(explicitInProcessMove, to: listC, in: listB, source: source)
+
+        let pass2 = await replayer1.replayPendingWrites(for: source.id)
+        #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+
+        let createCICS = try #require(
+            transport1.requests[6].httpBody.flatMap { String(data: $0, encoding: .utf8) }
+        )
+        #expect(createCICS.contains("STATUS:IN-PROCESS"))
+        #expect(!createCICS.contains("COMPLETED:"))
+        #expect(!createCICS.contains("PERCENT-COMPLETE:100"))
+
+        let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(listCTasks.count == 1)
+        #expect(listCTasks[0].status == .inProcess)
+        #expect(listCTasks[0].completedAt == nil)
+        #expect(listCTasks[0].isCompleted == false)
+
+        // 2. Pure B->C move (unchanged status and completedAt) preserves deferred completion atomically.
+        try await taskStore.deleteTasks(for: source.id, collectionID: listC.id)
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        let transport2 = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)),
+            .response(201, headers: ["ETag": "\"b-1\""]),
+            .response(204),
+            .error(URLError(.timedOut)),
+            .error(URLError(.notConnectedToInternet)),
+            .response(204, headers: ["ETag": "\"b-2\""]),
+            .response(201, headers: ["ETag": "\"c-1\""]),
+            .response(204),
+        ])
+        let queue2 = PIMOfflineWriteQueue(rootURL: root.appendingPathComponent("case2"), now: { Self.fixedNow })
+        let coordinator2 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: creds,
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue2
+        )
+        let service2 = PIMTaskWriteService(
+            coordinator: coordinator2,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: creds,
+            davWriter: PIMDAVTaskWriter(transport: { try await transport2.send($0) }),
+            offlineQueue: queue2,
+            now: { Self.fixedNow }
+        )
+        let replayer2 = PIMOfflineWriteReplayer(
+            queue: queue2,
+            coordinator: coordinator2,
+            taskWriteService: service2
+        )
+
+        var movedB2 = try await service2.move(existing, to: listB, in: listA, source: source)
+        movedB2.status = .completed
+        movedB2.completedAt = Self.fixedNow
+        _ = try await service2.update(movedB2, in: listB, source: source)
+
+        _ = await replayer2.replayPendingWrites(for: source.id)
+        let pureMoveToC = try #require(
+            try await taskStore.tasks(for: source.id, collectionID: listB.id).first
+        )
+        _ = try await service2.move(pureMoveToC, to: listC, in: listB, source: source)
+
+        let purePass2 = await replayer2.replayPendingWrites(for: source.id)
+        #expect(purePass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+
+        let pureCICS = try #require(
+            transport2.requests[6].httpBody.flatMap { String(data: $0, encoding: .utf8) }
+        )
+        #expect(pureCICS.contains("STATUS:COMPLETED"))
+        #expect(pureCICS.contains("COMPLETED:"))
+
+        let pureCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(pureCTasks.count == 1)
+        #expect(pureCTasks[0].status == .completed)
+        #expect(pureCTasks[0].completedAt == Self.fixedNow)
+        #expect(pureCTasks[0].isCompleted == true)
+
+        // 3. Defense-in-depth: applying only `.completedAt` or only `.status` never splits completion state.
+        let completedState = PIMOfflineChainedTaskState(task: pureCTasks[0])
+        var splitProbe = existing
+        splitProbe.status = .inProcess
+        splitProbe.completedAt = nil
+        completedState.applying(to: &splitProbe, preservedFields: [.completedAt])
+        #expect(splitProbe.status == .inProcess)
+        #expect(splitProbe.completedAt == nil)
+        #expect(splitProbe.isCompleted == false)
+    }
 }

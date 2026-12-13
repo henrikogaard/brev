@@ -1337,10 +1337,11 @@ public actor PIMTaskWriteService {
         ) {
             fields.insert(.due)
         }
-        if candidate.status == stored.status {
+        // Treat completion status and completion timestamp atomically so an
+        // explicit status change never inherits an earlier deferred completedAt
+        // (or vice versa).
+        if candidate.status == stored.status && candidate.completedAt == stored.completedAt {
             fields.insert(.status)
-        }
-        if candidate.completedAt == stored.completedAt {
             fields.insert(.completedAt)
         }
         if candidate.links == stored.links {
