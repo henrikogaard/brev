@@ -241,3 +241,21 @@ search field now has its own surface and the signature pane drops repeated
 instructions. Reviewed on iOS 27.2 with Xcode 27.2, en / en_US. Both phone
 categories also passed in the integrated mail run. The reference iOS 27.0
 runtime was unavailable.
+
+### Duo Mailboxes and reader (2026-12-13)
+
+Reviewed twelve phone references on iPhone 18 Pro, iOS 27.2, Xcode 27.2,
+en / en_US. The eight sidebar cases show tighter section spacing, theme
+colours, selection, account markers and the separate utility dock. The
+single-account fixture selects the actual mock inbox and includes all three
+utility actions. Checked the native toolbar and dock in the Duo simulator.
+
+The Favorites editor uses the same folder colours. Its en_US title, drag
+handles, Drafts symbol, footer wrapping and opt-in account inboxes already
+differed from the old image before this change. The fixture enables All
+Inboxes and Personal Drafts. Both conversation sizes now show “1 message”,
+the current disclosure control and inset, and no leading rule. The detached
+reader keeps the action bar and shows the current margins and initials.
+Before recolouring Favorites, all four renders matched the earlier
+1d8f42b1 captures byte for byte on this runtime. The full phone suite
+passed without recording. The iOS 27.0 reference runtime was unavailable.

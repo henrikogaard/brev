@@ -652,27 +652,33 @@ public struct FolderSidebar: View {
         let candidates = favoriteCandidates
         let favorites = MailboxFavorites(data: favoritesData).ordered(candidates, visibleOnly: true)
         let activeFavoriteID = activeSelectedFavorite(in: favorites)
-        return List {
-            if !sourceSections.isEmpty {
-                favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
-                if showsSmartViews,
-                   smartViewSettings.showInSidebar,
-                   smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
-                    smartViewsListSection
+        // Give scrolling its own viewport. A safe-area inset still lets folder
+        // labels paint under the dock, especially on a short cover display.
+        return VStack(spacing: 0) {
+            List {
+                if !sourceSections.isEmpty {
+                    favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
+                    if showsSmartViews,
+                       smartViewSettings.showInSidebar,
+                       smartViewSettings.orderedEntries.contains(where: \.isEnabled) {
+                        smartViewsListSection
+                    }
                 }
+                outboxListSection
+                if !FolderSidebarIOSPresentation.usesCompactUtilityDock {
+                    appsListSection
+                }
+                accountListSections(activeFavoriteID: activeFavoriteID)
+                pluginListSection
             }
-            outboxListSection
-            if !FolderSidebarIOSPresentation.usesCompactUtilityDock {
-                appsListSection
-            }
-            accountListSections(activeFavoriteID: activeFavoriteID)
-            pluginListSection
-        }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
-        .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
-        .brevIOSSoftScrollEdge()
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            .listStyle(.sidebar)
+            .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
+            .contentMargins(.horizontal, BrevSpacing.xs, for: .scrollContent)
+            .contentMargins(.top, BrevSpacing.xs, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
+            .brevIOSSoftScrollEdge()
+
             if FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
                 FolderSidebarUtilityDock(
                     onOpenCalendar: onOpenCalendar,
@@ -694,7 +700,7 @@ public struct FolderSidebar: View {
 
     private func listSectionHeader(_ title: String) -> some View {
         Text(verbatim: title)
-            .brevFont(.footnote).fontWeight(.semibold)
+            .brevFont(.subheadline).fontWeight(.semibold)
             .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
@@ -712,9 +718,9 @@ public struct FolderSidebar: View {
                         .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
                         .contentShape(Rectangle())
                 }
-                .brevFont(.footnote)
+                .brevFont(.subheadline)
                 .fontWeight(.medium)
-                .foregroundStyle(theme.textTertiary.color.opacity(0.75))
+                .foregroundStyle(theme.semanticAccent.color)
                 .buttonStyle(.plain)
                 .textCase(nil)
                 .accessibilityLabel(String(localized: "Edit Favorites", bundle: .module))
@@ -849,7 +855,9 @@ public struct FolderSidebar: View {
                         title: favorite.title,
                         subtitle: favorite.subtitle,
                         systemImage: favorite.symbol,
-                        fillsSymbol: false,
+                        iconTint: FolderSidebarIconTint.folderColor(
+                            for: favorite.role, isSelected: activeFavoriteID == favorite.id, in: theme
+                        ),
                         unreadCount: favorite.count,
                         spokenValue: favorite.count > 0 ? favorite.countDescription : nil,
                         isSelected: activeFavoriteID == favorite.id
@@ -920,6 +928,9 @@ public struct FolderSidebar: View {
                             destinationRow(
                                 title: String(localized: "Subscriptions", bundle: .module),
                                 systemImage: "newspaper",
+                                iconTint: FolderSidebarIconTint.smartViewColor(
+                                    for: builtInID, isSelected: navigation.isSubscriptionsSelected, in: theme
+                                ),
                                 isSelected: navigation.isSubscriptionsSelected
                             ) {
                                 activateDestination { navigation.selectSubscriptionsSmartView() }
@@ -928,6 +939,9 @@ public struct FolderSidebar: View {
                             destinationRow(
                                 title: String(localized: "All Attachments", bundle: .module),
                                 systemImage: "paperclip",
+                                iconTint: FolderSidebarIconTint.smartViewColor(
+                                    for: builtInID, isSelected: navigation.isAllAttachmentsSelected, in: theme
+                                ),
                                 isSelected: navigation.isAllAttachmentsSelected
                             ) {
                                 activateDestination { navigation.selectAllAttachmentsSmartView() }
@@ -936,6 +950,9 @@ public struct FolderSidebar: View {
                             destinationRow(
                                 title: smartView.title,
                                 systemImage: smartView.symbolName,
+                                iconTint: FolderSidebarIconTint.smartViewColor(
+                                    for: builtInID, isSelected: smartView.isSelected(in: navigation), in: theme
+                                ),
                                 isSelected: smartView.isSelected(in: navigation)
                             ) {
                                 activateDestination { smartView.select(in: navigation) }
@@ -1079,6 +1096,7 @@ public struct FolderSidebar: View {
         let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
         MailboxDisclosureRow(
             title: section.title,
+            category: accountCategory(for: section),
             isExpanded: isExpanded,
             collapsedCount: section.loadError == nil ? inboxUnread : 0,
             showsWarning: section.loadError != nil,
@@ -1191,11 +1209,13 @@ public struct FolderSidebar: View {
         contextMetrics: FolderContextMenuMetrics
     ) -> some View {
         let folder = row.folder
+        let selected = isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID)
         return destinationRow(
             title: displayName(for: folder, sourceID: sourceID),
             systemImage: systemImage(for: folder.role),
+            iconTint: FolderSidebarIconTint.folderColor(for: folder.role, isSelected: selected, in: theme),
             unreadCount: folder.unreadCount,
-            isSelected: isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID),
+            isSelected: selected,
             depth: row.depth,
             // Leaf rows stay clean without navigation chevrons; only expandable
             // parent folders render a disclosure control.
@@ -1464,7 +1484,7 @@ public struct FolderSidebar: View {
                             Image(systemName: favorite.symbol)
                                 .brevFont(.body, desktopSize: 14)
                                 .foregroundStyle(
-                                    FolderSidebarIconTint.macOSRowColor(
+                                    FolderSidebarIconTint.folderColor(
                                         for: favorite.role,
                                         isSelected: isSelected,
                                         in: theme
@@ -1519,7 +1539,6 @@ public struct FolderSidebar: View {
         }
     }
 
-    #if os(macOS)
     /// The colour an account carries in the sidebar and as the message-list
     /// dot (#405); nil with a single account.
     private func accountCategory(for section: MailSourceSection) -> BrevCategoryColor? {
@@ -1529,6 +1548,7 @@ public struct FolderSidebar: View {
         )
     }
 
+    #if os(macOS)
     /// One card per account above the mailboxes, like Mimestream's account
     /// switcher (#405). A card shows only that account's mailboxes; the
     /// highlighted cards are the accounts whose mailboxes are showing.
@@ -1923,7 +1943,7 @@ public struct FolderSidebar: View {
                 leading: {
                     Image(systemName: smartView.symbolName)
                         .foregroundStyle(
-                            FolderSidebarIconTint.macOSSmartViewColor(
+                            FolderSidebarIconTint.smartViewColor(
                                 for: smartView.id,
                                 isSelected: isSelected,
                                 in: theme
@@ -1986,7 +2006,7 @@ public struct FolderSidebar: View {
                 leading: {
                     Image(systemName: "newspaper")
                         .foregroundStyle(
-                            FolderSidebarIconTint.macOSSmartViewColor(
+                            FolderSidebarIconTint.smartViewColor(
                                 for: Self.subscriptionsSmartViewVisibilityID,
                                 isSelected: isSelected,
                                 in: theme
@@ -2017,7 +2037,7 @@ public struct FolderSidebar: View {
                 leading: {
                     Image(systemName: "paperclip")
                         .foregroundStyle(
-                            FolderSidebarIconTint.macOSSmartViewColor(
+                            FolderSidebarIconTint.smartViewColor(
                                 for: Self.allAttachmentsSmartViewVisibilityID,
                                 isSelected: isSelected,
                                 in: theme
@@ -2947,7 +2967,7 @@ public struct FolderSidebar: View {
     @ViewBuilder
     private func roleIcon(for role: FolderRole, isSelected: Bool) -> some View {
         Image(systemName: systemImage(for: role))
-            .foregroundStyle(FolderSidebarIconTint.macOSRowColor(for: role, isSelected: isSelected, in: theme))
+            .foregroundStyle(FolderSidebarIconTint.folderColor(for: role, isSelected: isSelected, in: theme))
             .brevFont(.body, desktopSize: 16)
             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
     }
@@ -3368,17 +3388,17 @@ private struct MailboxListRow<Accessory: View>: View {
     }
 
     private var label: some View {
-        HStack(spacing: BrevSpacing.sm) {
+        HStack(spacing: BrevSpacing.md) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .symbolVariant(fillsSymbol ? .fill : .none)
-                    .brevFont(.subheadline)
+                    .brevFont(.body)
                     .foregroundStyle(iconTint)
                     .frame(width: iconWidth)
             }
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(verbatim: title)
-                    .brevFont(.subheadline)
+                    .brevFont(.body)
                     .fontWeight(isSelected ? .semibold : .regular)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -3399,7 +3419,7 @@ private struct MailboxListRow<Accessory: View>: View {
             Spacer(minLength: BrevSpacing.xs)
             if !dynamicTypeSize.isAccessibilitySize, unreadCount > 0 {
                 Text(verbatim: "\(unreadCount)")
-                    .brevFont(.footnote)
+                    .brevFont(.subheadline)
                     .fontWeight(isSelected ? .medium : .regular)
                     .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
                         isSelected: isSelected,
@@ -3458,22 +3478,8 @@ private struct FolderSidebarUtilityDock: View {
                 )
             }
         }
-        .padding(BrevSpacing.xxs)
-        .background {
-            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                .fill(theme.bgTertiary.color)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous)
-                .stroke(theme.border.color.opacity(0.45), lineWidth: 0.5)
-        }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.top, BrevSpacing.sm)
-        .padding(.bottom, BrevSpacing.sm)
-        .background {
-            theme.bgSecondary.color
-                .ignoresSafeArea(edges: .bottom)
-        }
+        .padding(.vertical, BrevSpacing.xs)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(theme.separator.color.opacity(0.6))
@@ -3494,7 +3500,7 @@ private struct FolderSidebarUtilityDock: View {
                 } else {
                     VStack(spacing: 2) {
                         Image(systemName: systemImage)
-                            .brevFont(.subheadline)
+                            .brevFont(.body)
                         Text(verbatim: title)
                             .brevFont(.caption)
                             .fontWeight(.medium)
@@ -3503,7 +3509,7 @@ private struct FolderSidebarUtilityDock: View {
                     }
                 }
             }
-            .foregroundStyle(theme.textSecondary.color)
+            .foregroundStyle(theme.semanticAccent.color)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
         }
@@ -3521,6 +3527,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let title: String
+    let category: BrevCategoryColor?
     let isExpanded: Bool
     let collapsedCount: Int
     var showsWarning = false
@@ -3533,6 +3540,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
 
     init(
         title: String,
+        category: BrevCategoryColor? = nil,
         isExpanded: Bool,
         collapsedCount: Int,
         showsWarning: Bool = false,
@@ -3544,6 +3552,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
         @ViewBuilder accessory: () -> Accessory
     ) {
         self.title = title
+        self.category = category
         self.isExpanded = isExpanded
         self.collapsedCount = collapsedCount
         self.showsWarning = showsWarning
@@ -3559,9 +3568,15 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
         HStack(spacing: BrevSpacing.xs) {
             Button(action: action) {
                 HStack(spacing: BrevSpacing.sm) {
+                    if let category {
+                        Circle()
+                            .fill(theme.categoryColor(category).color)
+                            .frame(width: BrevSpacing.sm, height: BrevSpacing.sm)
+                            .accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                         Text(verbatim: title)
-                            .brevFont(.footnote).fontWeight(.semibold)
+                            .brevFont(.subheadline).fontWeight(.semibold)
                             .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
                             // Two lines so a long account name wraps instead of truncating.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)

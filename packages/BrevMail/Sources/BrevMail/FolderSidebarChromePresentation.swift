@@ -70,11 +70,9 @@ enum MailAccentHierarchyPolicy {
         isSelected ? theme.textPrimary.color : theme.textSecondary.color
     }
 
-    /// Calm selection pill fill for iOS/iPadOS sidebar destinations: uses the
-    /// theme's native neutral/tinted `selection` token so active rows lift
-    /// cleanly without overpowering folder typography.
+    /// Use the same highlight on both sides of the mailbox/list transition.
     static func iOSSidebarSelectionFill(in theme: BrevTheme) -> Color {
-        theme.selection.color
+        iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
     }
 
     /// Soft tinted selection fill for iOS/iPadOS message list rows, keeping
@@ -93,8 +91,8 @@ enum MailAccentHierarchyPolicy {
 }
 
 /// Which theme token tints a sidebar status symbol or row icon (#306).
-/// Status symbols retain semantic tints; macOS sidebar row icons stay
-/// monochrome via `macOSRowColor(isSelected:in:)`.
+/// Status symbols retain semantic tints. Both sidebars share the same
+/// category colours for system folders and built-in Smart Views.
 enum FolderSidebarIconTint: Equatable, Sendable {
     case accent
     case info
@@ -110,21 +108,21 @@ enum FolderSidebarIconTint: Equatable, Sendable {
         isSelected ? theme.textPrimary.color : theme.textSecondary.color
     }
 
-    /// macOS sidebar icon colour for a mailbox type (#405): the type's
+    /// Sidebar icon colour for a mailbox type (#405): the type's
     /// category colour in every state, so a mailbox keeps its colour while
     /// selected. Custom folders keep the neutral tint, which leaves the
     /// coloured rows as the ones you navigate by.
-    static func macOSRowColor(for role: FolderRole?, isSelected: Bool, in theme: BrevTheme) -> Color {
+    static func folderColor(for role: FolderRole?, isSelected: Bool, in theme: BrevTheme) -> Color {
         guard let role, let category = MailIdentityColorPolicy.category(for: role) else {
             return macOSRowColor(isSelected: isSelected, in: theme)
         }
         return theme.categoryColor(category).color
     }
 
-    /// macOS sidebar icon colour for a Smart View: built-in views take their
+    /// Sidebar icon colour for a Smart View: built-in views take their
     /// semantic category colour (matching mailbox roles and passing 3:1 across
     /// every theme), while custom saved searches keep the neutral tint.
-    static func macOSSmartViewColor(for smartViewID: String, isSelected: Bool, in theme: BrevTheme) -> Color {
+    static func smartViewColor(for smartViewID: String, isSelected: Bool, in theme: BrevTheme) -> Color {
         guard let category = MailIdentityColorPolicy.smartViewCategory(for: smartViewID) else {
             return macOSRowColor(isSelected: isSelected, in: theme)
         }
@@ -172,16 +170,16 @@ enum FolderSidebarIOSPresentation {
     static let showsInlineFavoritesEditButton = true
     static let selectionCornerRadius: CGFloat = FolderSidebarSelectionPresentation.cornerRadius
     static let selectionHorizontalInset: CGFloat = BrevSpacing.sm
-    static let selectionVerticalInset: CGFloat = 0
+    static let selectionVerticalInset: CGFloat = BrevSpacing.xxs
     /// Outer leading rail shared by Favorites, Smart Views, and per-account
     /// section headers on iOS/iPadOS (Apple Mail two-rail hierarchy, #398).
-    static let sectionHeaderLeadingInset: CGFloat = BrevSpacing.md
+    static let sectionHeaderLeadingInset: CGFloat = BrevSpacing.lg
     /// Inner leading rail for folder/favorite rows indented cleanly beneath
     /// their section header (#398).
-    static let folderRowLeadingInset: CGFloat = BrevSpacing.md + BrevSpacing.sm
+    static let folderRowLeadingInset: CGFloat = sectionHeaderLeadingInset + BrevSpacing.sm
     /// Vertical gap between groups. Row and disclosure sizes come from
     /// the same touch metrics as the rest of the sidebar.
-    static let sectionSpacing: CGFloat = BrevSpacing.lg
+    static let sectionSpacing: CGFloat = BrevSpacing.xs
 
     /// Leaf destinations never show a trailing navigation chevron; disclosure
     /// chevrons appear only on expandable parent folders and collapsible

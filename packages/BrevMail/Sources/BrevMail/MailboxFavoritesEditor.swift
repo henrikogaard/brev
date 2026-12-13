@@ -45,7 +45,9 @@ struct MailboxFavoritesEditor: View {
                                     .accessibilityHidden(true)
                                 Image(systemName: favorite.symbol).frame(width: 22)
                                     .dynamicTypeSize(...DynamicTypeSize.large)
-                                    .foregroundStyle(theme.textSecondary.color)
+                                    .foregroundStyle(FolderSidebarIconTint.folderColor(
+                                        for: favorite.role, isSelected: preferences.isVisible(favorite), in: theme
+                                    ))
                                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                                     Text(verbatim: favorite.title).foregroundStyle(theme.textPrimary.color)
                                     if let subtitle = favorite.subtitle {

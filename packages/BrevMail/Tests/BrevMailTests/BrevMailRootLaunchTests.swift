@@ -45,6 +45,68 @@ final class BrevMailRootLaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testUnfoldAndRefoldFitPhoneMainThreadStack() throws {
+        let restoreStack = try installPhoneStackGuard()
+        defer { restoreStack() }
+        let root = BrevMailRootView(backend: MockBackend(), onChangeTheme: { _ in })
+            .brevTheme(.brevMonoLight)
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        func settle() {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        }
+        host.traitOverrides.horizontalSizeClass = .compact
+        settle()
+        let observation = try XCTUnwrap(hingeObserver(in: host.view, reader: false)?.onChange)
+        for (width, height) in [(951.0, 669.0), (669.0, 951.0)] {
+            host.traitOverrides.horizontalSizeClass = .regular
+            window.frame.size = CGSize(width: width, height: height)
+            settle()
+            // Exercise the same root callback on CI phones without a physical hinge.
+            let hinge = width > height
+                ? CGRect(x: 455.5, y: 0, width: 40, height: height)
+                : CGRect(x: 0, y: 455.5, width: width, height: 40)
+            // A simulator without a hinge publishes its own empty observation
+            // as the window settles. Keep supplying the simulated region until
+            // the actual reader reaches the other half of the display.
+            let size = CGSize(width: width, height: height)
+            let deadline = Date().addingTimeInterval(5)
+            var readerIsAcrossHinge = false
+            repeat {
+                observation(.init(containerSize: size, divisionRect: hinge))
+                settle()
+                if let reader = hingeObserver(in: host.view, reader: true) {
+                    let frame = reader.convert(reader.bounds, to: window)
+                    readerIsAcrossHinge = !frame.isEmpty && (width > height
+                        ? frame.minX >= hinge.midX - 1
+                        : frame.minY >= hinge.midY - 1)
+                }
+            } while !readerIsAcrossHinge && Date() < deadline
+            XCTAssertTrue(readerIsAcrossHinge, "Reader missing across the hinge at \(size)")
+        }
+        host.traitOverrides.horizontalSizeClass = .compact
+        window.frame.size = CGSize(width: 466, height: 678)
+        observation(.empty)
+        settle()
+        XCTAssertNotNil(hingeObserver(in: host.view, reader: false))
+    }
+
+    @MainActor
+    private func hingeObserver(in view: UIView, reader: Bool) -> HingeDivisionRegionObserver.HingeDivisionObserverView? {
+        if let observer = view as? HingeDivisionRegionObserver.HingeDivisionObserverView,
+           observer.syncsSplitViewTiling == reader { return observer }
+        for child in view.subviews {
+            if let observer = hingeObserver(in: child, reader: reader) { return observer }
+        }
+        return nil
+    }
+
+    @MainActor
     private func installPhoneStackGuard() throws -> () -> Void {
         XCTAssertTrue(Thread.isMainThread)
         #if targetEnvironment(simulator)

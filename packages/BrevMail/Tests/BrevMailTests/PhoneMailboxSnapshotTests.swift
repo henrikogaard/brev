@@ -283,14 +283,14 @@ struct PhoneMailboxSnapshotTests {
         let account = BrevAccount(id: "account", displayName: "Personal", emailAddress: "me@example.org")
         let mailbox = Mailbox(id: "personal", email: "me@example.org", displayName: "Personal", isPrimary: true)
         let source = MailSourceID(accountID: account.id, mailboxID: mailbox.id)
-        navigation.selectFolder("INBOX", in: source)
+        navigation.selectFolder("inbox", in: source)
         let host = UIHostingController(rootView: NavigationStack {
             FolderSidebar(navigation: navigation, folders: [], sourceSections: [
                 MailSourceSection(id: source, account: account, mailbox: mailbox,
                                   folders: MockBackend.previewFolders)
-            ])
-            .navigationTitle("Mailboxes")
-            .navigationBarTitleDisplayMode(.large)
+            ], onOpenCalendar: {}, onOpenContacts: {}, onOpenTasks: {})
+                .navigationTitle("Mailboxes")
+                .navigationBarTitleDisplayMode(.large)
         }
         .background(theme.bgSecondary.color)
         .brevTheme(theme)
