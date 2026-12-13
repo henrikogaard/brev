@@ -30,6 +30,9 @@ public struct TaskEditorView: View {
     @State private var draft: TaskDraft
     @State private var includesDueDate: Bool
     @State private var selectedDueDate: Date
+    /// Initial picker value derived from `task` so toggling due off/on without
+    /// changing the picker keeps floating date-only semantics intact.
+    private let initialPickerDueDate: Date
     /// The task being edited; nil on create.
     private let editing: PIMTask?
     private let model: TasksEditingModel
@@ -40,12 +43,14 @@ public struct TaskEditorView: View {
     ///   - model: The authoring model; its targets drive the list picker.
     ///   - task: The cached task to edit; nil creates a new task.
     ///   - defaultTargetID: Pre-selected list for a new task.
+    ///   - calendar: Calendar used to map a floating date-only due onto its local day in the picker.
     ///   - onSaved: Called after a successful save so the caller reloads.
     ///   - onClose: Dismisses the sheet.
     public init(
         model: TasksEditingModel,
         task: PIMTask? = nil,
         defaultTargetID: String? = nil,
+        calendar: Calendar = .current,
         onSaved: @escaping () async -> Void = {},
         onClose: @escaping () -> Void = {}
     ) {
@@ -57,11 +62,11 @@ public struct TaskEditorView: View {
         if task == nil {
             draft.targetID = defaultTargetID ?? model.defaultTarget?.id
         }
+        let pickerDate = TaskDraft.initialPickerDueDate(for: task, calendar: calendar)
+        initialPickerDueDate = pickerDate
         _draft = State(initialValue: draft)
         _includesDueDate = State(initialValue: draft.due != nil)
-        _selectedDueDate = State(
-            initialValue: draft.due ?? Date().addingTimeInterval(86400)
-        )
+        _selectedDueDate = State(initialValue: pickerDate)
     }
 
     public var body: some View {
@@ -123,7 +128,11 @@ public struct TaskEditorView: View {
                         Text("Add due date", bundle: .module)
                     }
                     .onChange(of: includesDueDate) { _, newValue in
-                        draft.due = newValue ? selectedDueDate : nil
+                        draft.setDueEnabled(
+                            newValue,
+                            pickerDate: selectedDueDate,
+                            initialPickerDate: initialPickerDueDate
+                        )
                     }
                     if includesDueDate {
                         DatePicker(
@@ -132,7 +141,7 @@ public struct TaskEditorView: View {
                             displayedComponents: [.date, .hourAndMinute]
                         )
                         .onChange(of: selectedDueDate) { _, newValue in
-                            draft.due = newValue
+                            draft.setDueFromPicker(newValue)
                         }
                     }
                 }
@@ -267,7 +276,11 @@ public struct TaskEditorView: View {
                         isOn: $includesDueDate
                     )
                     .onChange(of: includesDueDate) { _, newValue in
-                        draft.due = newValue ? selectedDueDate : nil
+                        draft.setDueEnabled(
+                            newValue,
+                            pickerDate: selectedDueDate,
+                            initialPickerDate: initialPickerDueDate
+                        )
                     }
                     if includesDueDate {
                         DatePicker(
@@ -276,7 +289,7 @@ public struct TaskEditorView: View {
                             displayedComponents: [.date, .hourAndMinute]
                         )
                         .onChange(of: selectedDueDate) { _, newValue in
-                            draft.due = newValue
+                            draft.setDueFromPicker(newValue)
                         }
                     }
                 }

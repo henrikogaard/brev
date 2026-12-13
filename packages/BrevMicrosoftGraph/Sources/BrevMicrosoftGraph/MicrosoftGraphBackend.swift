@@ -1579,6 +1579,16 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         )
     }
 
+    public func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data? {
+        let resolvedSource = sourceID ?? activeSourceID()
+        guard let scope = try? await resolveScope(for: resolvedSource) else { return nil }
+        return try? await store.cachedAttachment(
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey,
+            attachmentID: attachment.id
+        )
+    }
+
     public func cachedListUnsubscribe(
         for messageID: MessageHeader.ID,
         sourceID: MailSourceID

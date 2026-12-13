@@ -397,8 +397,10 @@ public enum ICSParser {
         public var uid: String?
         public var summary: String?
         public var description: String?
-        /// DUE value; all-day when VALUE=DATE.
+        /// DUE value; floating UTC midnight when `dueIsDateOnly` is true (`VALUE=DATE`).
         public var due: Date?
+        /// True when DUE was encoded as a floating calendar date (`VALUE=DATE`) without a time of day.
+        public var dueIsDateOnly: Bool
         /// DTSTART when present.
         public var start: Date?
         /// COMPLETED timestamp.
@@ -429,6 +431,7 @@ public enum ICSParser {
             summary: String? = nil,
             description: String? = nil,
             due: Date? = nil,
+            dueIsDateOnly: Bool = false,
             start: Date? = nil,
             completed: Date? = nil,
             status: String? = nil,
@@ -446,6 +449,7 @@ public enum ICSParser {
             self.summary = summary
             self.description = description
             self.due = due
+            self.dueIsDateOnly = dueIsDateOnly
             self.start = start
             self.completed = completed
             self.status = status
@@ -510,6 +514,15 @@ public enum ICSParser {
         }
 
         let due = first("DUE")
+        let dueIsDateOnly = due?.params["VALUE"]?.uppercased() == "DATE"
+        let parsedDue = due.flatMap {
+            parseDate(
+                $0.value,
+                isAllDay: dueIsDateOnly,
+                tzid: $0.params["TZID"],
+                tzOffsets: tzOffsets
+            )
+        }
         let parent = props.first {
             $0.name == "RELATED-TO"
                 && $0.params["RELTYPE"]?.uppercased() == "PARENT"
@@ -523,14 +536,8 @@ public enum ICSParser {
             uid: first("UID")?.value,
             summary: first("SUMMARY")?.value.icsUnescaped,
             description: first("DESCRIPTION")?.value.icsUnescaped,
-            due: due.flatMap {
-                parseDate(
-                    $0.value,
-                    isAllDay: $0.params["VALUE"]?.uppercased() == "DATE",
-                    tzid: $0.params["TZID"],
-                    tzOffsets: tzOffsets
-                )
-            },
+            due: parsedDue,
+            dueIsDateOnly: dueIsDateOnly && parsedDue != nil,
             start: date("DTSTART"),
             completed: date("COMPLETED"),
             status: first("STATUS")?.value.uppercased(),

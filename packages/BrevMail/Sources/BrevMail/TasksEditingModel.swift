@@ -363,6 +363,7 @@ public final class TasksEditingModel {
             updated.title = draft.title
             updated.notes = draft.notes.isEmpty ? nil : draft.notes
             updated.due = draft.due
+            updated.dueIsDateOnly = draft.resolvedDueIsDateOnly
             updated.status = draft.status
             updated.completedAt = draft.status == .completed
                 ? (task.completedAt ?? now())

@@ -210,14 +210,14 @@ public struct TaskRowView: View {
     }
 
     private func dueLabel(_ due: Date) -> some View {
-        let overdue = TaskRowPresentation.isOverdue(task, now: now)
+        let overdue = TaskRowPresentation.isOverdue(task, now: now, calendar: calendar)
         return VStack(alignment: stacksDetails ? .leading : .trailing, spacing: 0) {
             if overdue {
                 Text(TaskRowPresentation.overdueText())
                     .brevFont(.caption)
                     .fontWeight(.semibold)
             }
-            Text(due.formatted(date: .abbreviated, time: .omitted))
+            Text(verbatim: TaskRowPresentation.dueText(due, isDateOnly: task.isDueDateOnly, calendar: calendar))
                 .brevFont(.caption)
         }
         .foregroundStyle(
@@ -267,11 +267,11 @@ public struct TaskRowView: View {
                 }
             }
             Spacer(minLength: BrevSpacing.sm)
-            if let due = task.due {
-                Text(due.formatted(date: .abbreviated, time: .omitted))
+            if let dueText = TaskRowPresentation.dueText(for: task, calendar: calendar) {
+                Text(verbatim: dueText)
                     .brevFont(.caption)
                     .foregroundStyle(
-                        TaskRowPresentation.isOverdue(task, now: now)
+                        TaskRowPresentation.isOverdue(task, now: now, calendar: calendar)
                             ? theme.danger.color
                             : theme.textSecondary.color
                     )

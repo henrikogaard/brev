@@ -2657,6 +2657,123 @@ struct MailboxToolRuntimeTests {
             #expect(entry.outcome == .denied)
         }
     }
+
+    @Test("list_tasks preserves dueIsDateOnly and due_date across runtime summary and MCP response")
+    func listTasksPreservesDateOnlySemantics() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        let floatingTask = PIMTask(
+            id: "t-floating",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-floating",
+            title: "Floating Dec 12 task",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true,
+            status: .needsAction
+        )
+        let legacyFloatingTask = PIMTask(
+            id: "t-legacy-floating",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-legacy-floating",
+            title: "Legacy Google floating task",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: false,
+            status: .needsAction,
+            rawPayload: #"{"id":"t-legacy-floating","title":"Legacy Google floating task","due":"2026-12-12T00:00:00.000Z"}"#
+        )
+        let timedMidnightTask = PIMTask(
+            id: "t-timed-midnight",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-timed-midnight",
+            title: "Timed midnight UTC deadline",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: false,
+            status: .needsAction
+        )
+        let undatedTask = PIMTask(
+            id: "t-undated",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-undated",
+            title: "Someday task",
+            due: nil,
+            dueIsDateOnly: false,
+            status: .needsAction
+        )
+
+        let calendarSnapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: [floatingTask, legacyFloatingTask, timedMidnightTask, undatedTask],
+            calendarNamesByCollectionID: [:],
+            taskListNamesByCollectionID: ["c1": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { calendarSnapshot }
+        )
+
+        let summaries = try await runtime.listTasks(scope: .builtInAssistant())
+        let summaryByID = Dictionary(uniqueKeysWithValues: summaries.map { ($0.id, $0) })
+        #expect(summaryByID["t-floating"]?.dueIsDateOnly == true)
+        #expect(summaryByID["t-legacy-floating"]?.dueIsDateOnly == true)
+        #expect(summaryByID["t-timed-midnight"]?.dueIsDateOnly == false)
+        #expect(summaryByID["t-undated"]?.dueIsDateOnly == false)
+
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true
+        )
+        let auditStore = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: auditStore,
+            calendarProvider: { calendarSnapshot }
+        )
+        let client = MCPClientContext(processName: "test-client", pid: 42)
+        let request: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": ["name": "list_tasks", "arguments": [:]]
+        ]
+        let responseData = try #require(try await broker.handleJSONRPCData(
+            JSONSerialization.data(withJSONObject: request),
+            client: client
+        ))
+        let response = try #require(try JSONSerialization.jsonObject(with: responseData) as? [String: Any])
+        let text = try #require(
+            ((response["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let rows = try #require(payload["tasks"] as? [[String: Any]])
+        let rowByID = Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (String, [String: Any])? in
+            guard let id = row["task_id"] as? String else { return nil }
+            return (id, row)
+        })
+
+        #expect(rowByID["t-floating"]?["due"] as? String == "2026-12-12T00:00:00Z")
+        #expect(rowByID["t-floating"]?["due_is_date_only"] as? Bool == true)
+        #expect(rowByID["t-floating"]?["due_date"] as? String == "2026-12-12")
+
+        #expect(rowByID["t-legacy-floating"]?["due_is_date_only"] as? Bool == true)
+        #expect(rowByID["t-legacy-floating"]?["due_date"] as? String == "2026-12-12")
+
+        #expect(rowByID["t-timed-midnight"]?["due"] as? String == "2026-12-12T00:00:00Z")
+        #expect(rowByID["t-timed-midnight"]?["due_is_date_only"] as? Bool == false)
+        #expect(rowByID["t-timed-midnight"]?["due_date"] == nil)
+
+        #expect(rowByID["t-undated"]?["due"] == nil)
+        #expect(rowByID["t-undated"]?["due_is_date_only"] == nil)
+        #expect(rowByID["t-undated"]?["due_date"] == nil)
+    }
 }
 
 private actor NoopPIMCredentialStore: CalDAVCredentialStore {

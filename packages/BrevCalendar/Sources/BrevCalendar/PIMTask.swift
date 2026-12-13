@@ -60,8 +60,20 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     public var title: String?
     public var notes: String?
     /// Due date. Google reports a date-only value; VTODO DUE may carry
-    /// a time. The instant is stored, not the display form.
+    /// a time (`dueIsDateOnly == false`) or a floating calendar date
+    /// (`dueIsDateOnly == true`, stored at UTC midnight).
     public var due: Date?
+    /// True when `due` represents a floating calendar date (e.g. VTODO
+    /// `DUE;VALUE=DATE:...` or a Google Tasks due date) stored at UTC
+    /// midnight rather than a specific instant in time.
+    public var dueIsDateOnly: Bool {
+        didSet { hasExplicitDueFormat = true }
+    }
+
+    /// True once `dueIsDateOnly` has been explicitly set or decoded from a
+    /// record that carried the key; prevents legacy `rawPayload` fallback from
+    /// overriding an explicit conversion from floating to timed at the same instant.
+    private var hasExplicitDueFormat = false
     /// When the task was completed; presence implies completion.
     public var completedAt: Date?
     public var status: PIMTaskStatus
@@ -92,6 +104,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         title: String? = nil,
         notes: String? = nil,
         due: Date? = nil,
+        dueIsDateOnly: Bool = false,
         completedAt: Date? = nil,
         status: PIMTaskStatus = .needsAction,
         position: String? = nil,
@@ -110,6 +123,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         self.title = title
         self.notes = notes
         self.due = due
+        self.dueIsDateOnly = dueIsDateOnly
         self.completedAt = completedAt
         self.status = status
         self.position = position
@@ -132,6 +146,154 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     public var isCompleted: Bool {
         status == .completed || status == .cancelled || completedAt != nil
     }
+
+    /// True when `due` should be interpreted as a floating UTC calendar date
+    /// rather than an exact instant. Checks the explicit `dueIsDateOnly` flag
+    /// first and falls back to inspecting `rawPayload` only for legacy records
+    /// without an explicitly resolved format.
+    public var isDueDateOnly: Bool {
+        guard let due else { return false }
+        if dueIsDateOnly { return true }
+        if hasExplicitDueFormat { return false }
+        guard let rawPayload, !rawPayload.isEmpty else { return false }
+        let trimmed = rawPayload.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("BEGIN:VTODO") {
+            let parsedTasks = ICSParser.parseTasks(from: rawPayload)
+            if let uid, let match = parsedTasks.first(where: { $0.uid == uid }) {
+                return match.dueIsDateOnly && match.due == due
+            }
+            if parsedTasks.count == 1, let single = parsedTasks.first {
+                return single.dueIsDateOnly && single.due == due
+            }
+            return parsedTasks.contains { $0.dueIsDateOnly && $0.due == due }
+        }
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let item = try? JSONDecoder().decode(GoogleTaskSync.TaskItem.self, from: data),
+           let parsedDue = GoogleTaskSync.parseRFC3339(item.due),
+           parsedDue == due {
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            let parts = utc.dateComponents([.hour, .minute, .second], from: parsedDue)
+            return parts.hour == 0 && parts.minute == 0 && parts.second == 0
+        }
+        return false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case sourceID
+        case collectionID
+        case providerItemKey
+        case providerVersion
+        case uid
+        case title
+        case notes
+        case due
+        case dueIsDateOnly
+        case completedAt
+        case status
+        case position
+        case parentKey
+        case links
+        case rawPayload
+        case providerUpdatedAt
+        case syncedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(ID.self, forKey: .id)
+        sourceID = try container.decode(PIMSource.ID.self, forKey: .sourceID)
+        collectionID = try container.decode(PIMCollection.ID.self, forKey: .collectionID)
+        providerItemKey = try container.decode(String.self, forKey: .providerItemKey)
+        providerVersion = try container.decodeIfPresent(String.self, forKey: .providerVersion)
+        uid = try container.decodeIfPresent(String.self, forKey: .uid)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        due = try container.decodeIfPresent(Date.self, forKey: .due)
+        let decodedDueIsDateOnly = try container.decodeIfPresent(Bool.self, forKey: .dueIsDateOnly)
+        dueIsDateOnly = decodedDueIsDateOnly ?? false
+        hasExplicitDueFormat = decodedDueIsDateOnly != nil
+        completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
+        status = try container.decode(PIMTaskStatus.self, forKey: .status)
+        position = try container.decodeIfPresent(String.self, forKey: .position)
+        parentKey = try container.decodeIfPresent(String.self, forKey: .parentKey)
+        links = try container.decode([String].self, forKey: .links)
+        rawPayload = try container.decodeIfPresent(String.self, forKey: .rawPayload)
+        providerUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .providerUpdatedAt)
+        syncedAt = try container.decode(Date.self, forKey: .syncedAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(sourceID, forKey: .sourceID)
+        try container.encode(collectionID, forKey: .collectionID)
+        try container.encode(providerItemKey, forKey: .providerItemKey)
+        try container.encodeIfPresent(providerVersion, forKey: .providerVersion)
+        try container.encodeIfPresent(uid, forKey: .uid)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(notes, forKey: .notes)
+        try container.encodeIfPresent(due, forKey: .due)
+        try container.encode(isDueDateOnly, forKey: .dueIsDateOnly)
+        try container.encodeIfPresent(completedAt, forKey: .completedAt)
+        try container.encode(status, forKey: .status)
+        try container.encodeIfPresent(position, forKey: .position)
+        try container.encodeIfPresent(parentKey, forKey: .parentKey)
+        try container.encode(links, forKey: .links)
+        try container.encodeIfPresent(rawPayload, forKey: .rawPayload)
+        try container.encodeIfPresent(providerUpdatedAt, forKey: .providerUpdatedAt)
+        try container.encode(syncedAt, forKey: .syncedAt)
+    }
+
+    public static func == (lhs: PIMTask, rhs: PIMTask) -> Bool {
+        lhs.id == rhs.id
+            && lhs.sourceID == rhs.sourceID
+            && lhs.collectionID == rhs.collectionID
+            && lhs.providerItemKey == rhs.providerItemKey
+            && lhs.providerVersion == rhs.providerVersion
+            && lhs.uid == rhs.uid
+            && lhs.title == rhs.title
+            && lhs.notes == rhs.notes
+            && lhs.due == rhs.due
+            && lhs.isDueDateOnly == rhs.isDueDateOnly
+            && lhs.completedAt == rhs.completedAt
+            && lhs.status == rhs.status
+            && lhs.position == rhs.position
+            && lhs.parentKey == rhs.parentKey
+            && lhs.links == rhs.links
+            && lhs.rawPayload == rhs.rawPayload
+            && lhs.providerUpdatedAt == rhs.providerUpdatedAt
+            && lhs.syncedAt == rhs.syncedAt
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(sourceID)
+        hasher.combine(collectionID)
+        hasher.combine(providerItemKey)
+        hasher.combine(providerVersion)
+        hasher.combine(uid)
+        hasher.combine(title)
+        hasher.combine(notes)
+        hasher.combine(due)
+        hasher.combine(isDueDateOnly)
+        hasher.combine(completedAt)
+        hasher.combine(status)
+        hasher.combine(position)
+        hasher.combine(parentKey)
+        hasher.combine(links)
+        hasher.combine(rawPayload)
+        hasher.combine(providerUpdatedAt)
+        hasher.combine(syncedAt)
+    }
+}
+
+public extension Notification.Name {
+    /// Posted when cached PIM tasks change (sync commit, task create/update/delete/completion,
+    /// collection visibility change, or tasks source lifecycle change) so open briefing surfaces refresh.
+    static let pimTasksCacheDidChange = Notification.Name("pim.tasksCacheDidChange")
 }
 
 /// Persistence for the cached task set of a task source (ADR-0072).
@@ -221,6 +383,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
         let data = try JSONEncoder.pimTaskStore.encode(tasks)
         try data.write(to: url, options: .atomic)
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = tasks
+        NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
     }
 
     public func deleteTasks(
@@ -232,6 +395,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
             try FileManager.default.removeItem(at: url)
         }
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = nil
+        NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
     }
 
     /// The tasks file location inside the source's cache directory.

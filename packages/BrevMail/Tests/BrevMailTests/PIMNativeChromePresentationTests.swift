@@ -287,6 +287,78 @@ struct PIMNativeChromePresentationTests {
         )
     }
 
+    @Test("floating date-only tasks avoid false overdue in Oslo and previous-day display west of UTC")
+    func floatingDateOnlyTaskPresentationAcrossTimeZones() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        let floatingTask = PIMTask(
+            id: "g-1",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "g-1",
+            title: "File expense report",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true,
+            status: .needsAction
+        )
+        let legacyFloatingTask = PIMTask(
+            id: "g-legacy",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "g-legacy",
+            title: "Legacy Google task",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: false,
+            status: .needsAction,
+            rawPayload: #"{"id":"g-legacy","title":"Legacy Google task","due":"2026-12-12T00:00:00.000Z"}"#
+        )
+
+        var oslo = Calendar(identifier: .gregorian)
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        oslo.locale = Locale(identifier: "en_US")
+        let osloDec12_1500 = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15)))
+        let osloDec13_0030 = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 0, minute: 30)))
+
+        #expect(!TaskRowPresentation.isOverdue(floatingTask, now: osloDec12_1500, calendar: oslo))
+        #expect(!TaskRowPresentation.isOverdue(legacyFloatingTask, now: osloDec12_1500, calendar: oslo))
+        #expect(TaskRowPresentation.isOverdue(floatingTask, now: osloDec13_0030, calendar: oslo))
+
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        la.locale = Locale(identifier: "en_US")
+        let laDec12_1700 = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17)))
+        let laDec13_0030 = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 0, minute: 30)))
+
+        #expect(!TaskRowPresentation.isOverdue(floatingTask, now: laDec12_1700, calendar: la))
+        #expect(TaskRowPresentation.isOverdue(floatingTask, now: laDec13_0030, calendar: la))
+        let laDueText = try #require(TaskRowPresentation.dueText(for: floatingTask, calendar: la))
+        #expect(laDueText.contains("12"))
+        #expect(!laDueText.contains("11"))
+        let laLabel = TaskRowPresentation.rowLabel(for: floatingTask, now: laDec12_1700, calendar: la)
+        #expect(laLabel.contains("12"))
+        #expect(!laLabel.contains("Overdue"))
+
+        // Timed task at Dec 12 16:00 PST (= Dec 13 00:00 UTC) stays timed.
+        let dec13MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 0)))
+        let timedTask = PIMTask(
+            id: "t-timed",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-timed",
+            title: "4 PM PST deadline",
+            due: dec13MidnightUTC,
+            dueIsDateOnly: false,
+            status: .needsAction
+        )
+        let laDec12_1500 = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15)))
+        #expect(!TaskRowPresentation.isOverdue(timedTask, now: laDec12_1500, calendar: la))
+        #expect(TaskRowPresentation.isOverdue(timedTask, now: laDec12_1700, calendar: la))
+        let timedDueText = try #require(TaskRowPresentation.dueText(for: timedTask, calendar: la))
+        #expect(timedDueText.contains("12"))
+    }
+
     // MARK: Catalog
 
     @Test("new PIM chrome strings carry a Norwegian translation")

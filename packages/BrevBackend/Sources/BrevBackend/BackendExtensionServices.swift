@@ -310,6 +310,19 @@ public protocol CachedMessageBodyProviding: AnyObject, Sendable {
     ///   - messageID: Provider message identifier to look up in local cache.
     ///   - sourceID: Optional mailbox source; `nil` targets the backend's default mailbox.
     func cachedBody(for messageID: MessageHeader.ID, sourceID: MailSourceID?) async -> MessageBody?
+
+    /// Returns locally cached bytes for `attachment` without performing any network fetch, or `nil` on a cache miss.
+    /// - Parameters:
+    ///   - attachment: Attachment metadata from a cached message body.
+    ///   - sourceID: Optional mailbox source; `nil` targets the backend's default mailbox.
+    func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data?
+}
+
+public extension CachedMessageBodyProviding {
+    /// Default cache-only attachment lookup returns `nil` when a backend does not retain attachment payloads locally.
+    func cachedAttachmentData(_: Attachment, sourceID _: MailSourceID?) async -> Data? {
+        nil
+    }
 }
 
 /// Persists extracted searchable attachment text into the backend's local FTS index.

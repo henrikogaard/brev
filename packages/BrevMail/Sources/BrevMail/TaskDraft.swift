@@ -39,6 +39,12 @@ public struct TaskDraft: Sendable, Hashable {
     var parentKey: String?
     var links: [String] = []
     var completedAt: Date?
+    var originalDue: Date?
+    var dueIsDateOnly = false
+    /// True once the user explicitly selected a date/time in the editor picker,
+    /// ensuring timed conversions survive even when the chosen local instant
+    /// equals the original UTC midnight instant (e.g. 01:00 CET or Dec 11 16:00 PST).
+    public private(set) var didExplicitlySetTimedDue = false
     /// The collection the edited task belongs to, for move detection.
     var originalCollectionID: PIMCollection.ID?
 
@@ -62,6 +68,64 @@ public struct TaskDraft: Sendable, Hashable {
         parentKey = task.parentKey
         links = task.links
         completedAt = task.completedAt
+        originalDue = task.due
+        dueIsDateOnly = task.isDueDateOnly
+    }
+
+    /// Whether the draft's due date stays a floating calendar date:
+    /// true only when the original task had a date-only due, the user did not
+    /// explicitly pick a concrete date/time, and `due` was not changed.
+    var resolvedDueIsDateOnly: Bool {
+        !didExplicitlySetTimedDue && due != nil && due == originalDue && dueIsDateOnly
+    }
+
+    /// Updates `due` from an explicit date+time picker edit, marking the draft
+    /// timed even if the selected local date+time lands on the same UTC instant
+    /// as the original floating midnight-UTC value.
+    public mutating func setDueFromPicker(_ pickedDate: Date) {
+        due = pickedDate
+        didExplicitlySetTimedDue = true
+    }
+
+    /// Returns the local `Date` a date+time picker should display for `task` (or `defaultDate`
+    /// when creating a task or editing an undated task).
+    ///
+    /// Floating date-only tasks (`DUE;VALUE=DATE:...` / Google Tasks) are stored at UTC midnight;
+    /// presenting that raw instant west of UTC shows the previous calendar day (e.g. Dec 11 16:00
+    /// in Los Angeles for Dec 12). Mapping the floating UTC `(year, month, day)` onto that same
+    /// local calendar day ensures hour-only edits keep the intended day while `draft.due` stays
+    /// untouched until the picker changes.
+    public static func initialPickerDueDate(
+        for task: PIMTask?,
+        calendar: Calendar = .current,
+        defaultDate: Date = Date().addingTimeInterval(86400)
+    ) -> Date {
+        guard let task, let due = task.due else { return defaultDate }
+        guard task.isDueDateOnly else { return due }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let floatingDay = utc.dateComponents([.year, .month, .day], from: due)
+        var localGregorian = Calendar(identifier: .gregorian)
+        localGregorian.timeZone = calendar.timeZone
+        return localGregorian.date(from: floatingDay) ?? due
+    }
+
+    /// Applies the "Add due date" toggle without discarding an untouched floating due date.
+    mutating func setDueEnabled(
+        _ enabled: Bool,
+        pickerDate: Date,
+        initialPickerDate: Date
+    ) {
+        guard enabled else {
+            due = nil
+            return
+        }
+        if !didExplicitlySetTimedDue, pickerDate == initialPickerDate, dueIsDateOnly, let originalDue {
+            due = originalDue
+        } else {
+            due = pickerDate
+            didExplicitlySetTimedDue = true
+        }
     }
 
     /// Whether the draft has enough to save — a non-empty title.
@@ -76,7 +140,7 @@ public struct TaskDraft: Sendable, Hashable {
         sourceID: PIMSource.ID,
         collectionID: PIMCollection.ID
     ) -> PIMTask {
-        PIMTask(
+        var result = PIMTask(
             id: providerItemKey.map {
                 PIMTask.makeID(
                     collectionID: collectionID,
@@ -91,6 +155,7 @@ public struct TaskDraft: Sendable, Hashable {
             title: title,
             notes: notes.isEmpty ? nil : notes,
             due: due,
+            dueIsDateOnly: resolvedDueIsDateOnly,
             completedAt: status == .completed
                 ? (completedAt ?? Date())
                 : nil,
@@ -101,5 +166,9 @@ public struct TaskDraft: Sendable, Hashable {
             rawPayload: rawPayload,
             providerUpdatedAt: providerUpdatedAt
         )
+        if didExplicitlySetTimedDue || resolvedDueIsDateOnly {
+            result.dueIsDateOnly = resolvedDueIsDateOnly
+        }
+        return result
     }
 }

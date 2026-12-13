@@ -1378,7 +1378,13 @@ public final class LocalMCPBroker {
                 ]
                 if let listName = task.listName { dict["list_name"] = listName }
                 if let notes = task.notes { dict["notes"] = notes }
-                if let due = task.due { dict["due"] = formatter.string(from: due) }
+                if let due = task.due {
+                    dict["due"] = formatter.string(from: due)
+                    dict["due_is_date_only"] = task.dueIsDateOnly
+                    if task.dueIsDateOnly {
+                        dict["due_date"] = Self.utcDateOnlyString(due)
+                    }
+                }
                 return dict
             }
             recordAudit(

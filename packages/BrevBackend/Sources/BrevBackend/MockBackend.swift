@@ -4172,4 +4172,11 @@ extension MockBackend: CachedMessageBodyProviding {
         }
         return try? await body(for: messageID)
     }
+
+    public func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data? {
+        if let sourceID {
+            return try? await downloadAttachment(attachment, sourceID: sourceID)
+        }
+        return try? await downloadAttachment(attachment)
+    }
 }

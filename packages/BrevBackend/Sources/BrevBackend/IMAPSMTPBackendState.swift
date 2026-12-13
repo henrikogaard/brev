@@ -58,6 +58,10 @@ actor IMAPSMTPBackendState {
     private var uidValidityByFolderID: [Folder.ID: Int] = [:]
     private var knownMessageIDsByFolderID: [Folder.ID: Set<MessageHeader.ID>] = [:]
     private var activeIdleFolderID: Folder.ID?
+    private var cachedPartDataByKey: [String: Data] = [:]
+    private var cachedPartDataOrder: [String] = []
+    private static let maxCachedPartCount = 64
+    private static let maxCachedPartBytes = 512 * 1024
 
     func install(
         folders: [Folder],
@@ -116,6 +120,7 @@ actor IMAPSMTPBackendState {
         uidValidityByFolderID = [:]
         knownMessageIDsByFolderID = [:]
         activeIdleFolderID = nil
+        clearCachedPartData()
     }
 
     func recordSyncFailure(
@@ -161,6 +166,34 @@ actor IMAPSMTPBackendState {
 
     func recordBackgroundRefreshSummary(_ summary: BackgroundRefreshSnapshot?) {
         lastBackgroundRefreshSnapshot = summary
+    }
+
+    func cachedPartData(forKey key: String) -> Data? {
+        cachedPartDataByKey[key]
+    }
+
+    func storeCachedPartData(
+        _ data: Data,
+        forKey key: String,
+        expectedResetRevision: UInt64? = nil
+    ) {
+        if let expectedResetRevision, expectedResetRevision != cacheResetRevision {
+            return
+        }
+        guard data.count <= Self.maxCachedPartBytes else { return }
+        if cachedPartDataByKey[key] == nil {
+            cachedPartDataOrder.append(key)
+        }
+        cachedPartDataByKey[key] = data
+        while cachedPartDataOrder.count > Self.maxCachedPartCount {
+            let evicted = cachedPartDataOrder.removeFirst()
+            cachedPartDataByKey.removeValue(forKey: evicted)
+        }
+    }
+
+    private func clearCachedPartData() {
+        cachedPartDataByKey.removeAll()
+        cachedPartDataOrder.removeAll()
     }
 
     private var isResettingLocalCache = false
@@ -376,6 +409,7 @@ actor IMAPSMTPBackendState {
             return false
         }
         knownMessageIDsByFolderID[folderID] = nil
+        clearCachedPartData()
         return true
     }
 
@@ -521,7 +555,14 @@ actor IMAPSMTPBackendState {
 
     private var cacheResetRevision: UInt64 = 0
 
-    func recordCacheReset() { cacheResetRevision &+= 1 }
+    func currentCacheResetRevision() -> UInt64 {
+        cacheResetRevision
+    }
+
+    func recordCacheReset() {
+        cacheResetRevision &+= 1
+        clearCachedPartData()
+    }
 
     func cachedMutationRevision(for folderID: String) -> UInt64 {
         cacheResetRevision &+ mutationRevisions.revision(for: folderID)
