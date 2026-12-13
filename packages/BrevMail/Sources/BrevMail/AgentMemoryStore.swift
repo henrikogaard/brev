@@ -123,6 +123,7 @@ public enum AgentMemoryWriteError: Error, LocalizedError, Equatable, Sendable {
     case paused
     case entryNotFound
     case staleUndo
+    case capacityFull(maxEntries: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -151,6 +152,14 @@ public enum AgentMemoryWriteError: Error, LocalizedError, Equatable, Sendable {
             String(
                 localized: "This memory item changed after it was saved, so Undo was skipped to avoid overwriting newer edits.",
                 bundle: .module
+            )
+        case .capacityFull(let maxEntries):
+            String(
+                format: String(
+                    localized: "Agent memory is full (%d pinned items). Unpin or delete an older item before saving another.",
+                    bundle: .module
+                ),
+                maxEntries
             )
         }
     }
@@ -358,7 +367,9 @@ public actor AgentMemoryStore {
             }
             state.entries[existingIndex] = updated
             let evicted = Self.enforceCapacity(&state.entries, now: now)
-                .filter { $0.id != updated.id }
+            guard !evicted.contains(where: { $0.id == updated.id }) else {
+                throw AgentMemoryWriteError.capacityFull(maxEntries: Self.maxEntryCount)
+            }
             try persist(state)
             return AgentMemoryMutationReceipt(
                 entry: updated,
@@ -378,7 +389,9 @@ public actor AgentMemoryStore {
         )
         state.entries.append(entry)
         let evicted = Self.enforceCapacity(&state.entries, now: now)
-            .filter { $0.id != entry.id }
+        guard !evicted.contains(where: { $0.id == entry.id }) else {
+            throw AgentMemoryWriteError.capacityFull(maxEntries: Self.maxEntryCount)
+        }
         try persist(state)
         return AgentMemoryMutationReceipt(
             entry: entry,

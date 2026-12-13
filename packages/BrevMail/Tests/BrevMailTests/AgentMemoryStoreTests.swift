@@ -363,4 +363,34 @@ struct AgentMemoryStoreTests {
         #expect(!afterUndo.contains(where: { $0.fact == "Newest overflow preference" }))
         #expect(afterUndo.contains(where: { $0.fact == "Stored preference number 0" }))
     }
+
+    @Test("remember throws capacityFull when 200 active pinned facts leave no room for a new unpinned entry")
+    func rememberRejectsImmediatelyEvictedInsertWhenAllPinned() async throws {
+        let store = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let base = Date(timeIntervalSince1970: 1_770_000_000)
+
+        for i in 0 ..< AgentMemoryStore.maxEntryCount {
+            _ = try await store.remember(
+                "Pinned preference number \(i)",
+                category: .activeProjects,
+                isPinned: true,
+                now: base.addingTimeInterval(Double(i))
+            )
+        }
+
+        let afterAllPinned = base.addingTimeInterval(500)
+        await #expect(throws: AgentMemoryWriteError.capacityFull(maxEntries: AgentMemoryStore.maxEntryCount)) {
+            _ = try await store.rememberWithReceipt(
+                "Unpinned overflow fact",
+                category: .activeProjects,
+                isPinned: false,
+                now: afterAllPinned
+            )
+        }
+
+        let stored = try await store.entries(now: afterAllPinned)
+        #expect(stored.count == AgentMemoryStore.maxEntryCount)
+        #expect(!stored.contains(where: { $0.fact == "Unpinned overflow fact" }))
+        #expect(try await !store.promptSummary(now: afterAllPinned).contains("Unpinned overflow fact"))
+    }
 }
