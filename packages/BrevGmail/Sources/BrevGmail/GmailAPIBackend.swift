@@ -768,6 +768,51 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return Self.folders(from: labels, localCounts: localCounts)
     }
 
+    /// Reads cached Gmail label roles without requiring a live connection so offline
+    /// cache-only search retains authoritative folder and Trash/Spam roles.
+    public func cachedFolders() async throws -> [Folder] {
+        let inMemoryLabels = lock.withLock { labelCatalog }
+        let labels: [GmailLabel] = if !inMemoryLabels.isEmpty {
+            inMemoryLabels
+        } else {
+            try await store.labels(accountID: account.id)
+        }
+        guard !labels.isEmpty else {
+            throw MailBackendError.notConnected
+        }
+        let localCounts = await (try? store.labelCounts(accountID: account.id)) ?? [:]
+        var folders = Self.folders(from: labels, localCounts: localCounts)
+        // Always expose Gmail's canonical TRASH and SPAM roles even for partial offline
+        // snapshots so cache-only callers retain fail-closed Trash/Spam exclusion.
+        if !folders.contains(where: { $0.role == .trash }) {
+            let count = localCounts["TRASH"]
+            folders.append(Folder(
+                id: "TRASH",
+                name: "Trash",
+                role: .trash,
+                unreadCount: count?.unread ?? 0,
+                totalCount: count?.total ?? 0
+            ))
+        }
+        if !folders.contains(where: { $0.role == .spam }) {
+            let count = localCounts["SPAM"]
+            folders.append(Folder(
+                id: "SPAM",
+                name: "Spam",
+                role: .spam,
+                unreadCount: count?.unread ?? 0,
+                totalCount: count?.total ?? 0
+            ))
+        }
+        return folders
+    }
+
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try validateSource(sourceID)
+        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
+        return try await cachedFolders()
+    }
+
     public func refresh(folder: Folder) async throws {
         if let syncReconciler {
             try await reconcileExclusive(syncReconciler)
@@ -1613,12 +1658,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func shouldQueryLocalAttachmentIndex(trimmedText: String) -> Bool {
         guard !trimmedText.isEmpty,
               Self.isPlainPositiveSearchText(trimmedText),
-              localSearchIndex != nil
+              localSearchIndex != nil,
+              let attachmentIndexConsent
         else { return false }
-        if let attachmentIndexConsent, !attachmentIndexConsent.isEnabled(accountID: account.id) {
-            return false
-        }
-        return true
+        return attachmentIndexConsent.isEnabled(accountID: account.id)
     }
 
     private func localAttachmentSearchMatches(
@@ -1829,6 +1872,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             if shouldAdjustCatalogCounts {
                 adjustLabelCatalogCounts(for: delta, previousLabelsByMessageID: previousLabelsByMessageID)
             }
+            if !delta.removedMessageIDs.isEmpty {
+                try? await localSearchIndex?.removeAttachmentText(
+                    accountID: account.id,
+                    messageIDs: delta.removedMessageIDs
+                )
+            }
             return
         }
         guard let transition = try await acceleratedStore.applyReturningVersionTransition(delta) else {
@@ -1836,34 +1885,45 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             if shouldAdjustCatalogCounts {
                 adjustLabelCatalogCounts(for: delta, previousLabelsByMessageID: previousLabelsByMessageID)
             }
+            if !delta.removedMessageIDs.isEmpty {
+                try? await localSearchIndex?.removeAttachmentText(
+                    accountID: account.id,
+                    messageIDs: delta.removedMessageIDs
+                )
+            }
             return
         }
         if shouldAdjustCatalogCounts {
             adjustLabelCatalogCounts(for: delta, previousLabelsByMessageID: previousLabelsByMessageID)
         }
-        guard delta.upsertedLabels.isEmpty, delta.removedLabelIDs.isEmpty else {
-            return
-        }
-        lock.withLock {
-            guard var existing = cachedHeaderIndex else { return }
-            // Only advance the cached index in-place when this delta committed
-            // directly on top of the version the index reflects. If a concurrent
-            // reconcile or sibling write landed first, discard the stale index
-            // so the next read rebuilds with all interleaved changes.
-            guard existing.version == transition.before else {
-                cachedHeaderIndex = nil
-                return
+        if delta.upsertedLabels.isEmpty, delta.removedLabelIDs.isEmpty {
+            lock.withLock {
+                guard var existing = cachedHeaderIndex else { return }
+                // Only advance the cached index in-place when this delta committed
+                // directly on top of the version the index reflects. If a concurrent
+                // reconcile or sibling write landed first, discard the stale index
+                // so the next read rebuilds with all interleaved changes.
+                guard existing.version == transition.before else {
+                    cachedHeaderIndex = nil
+                    return
+                }
+                let labels = labelCatalog
+                let labelNameByID = Self.labelNameMap(from: labels)
+                existing.applyDelta(
+                    upsertedMessages: delta.upsertedMessages,
+                    removedMessageIDs: delta.removedMessageIDs,
+                    labels: labels,
+                    labelNameByID: labelNameByID,
+                    newVersion: transition.after
+                )
+                cachedHeaderIndex = existing
             }
-            let labels = labelCatalog
-            let labelNameByID = Self.labelNameMap(from: labels)
-            existing.applyDelta(
-                upsertedMessages: delta.upsertedMessages,
-                removedMessageIDs: delta.removedMessageIDs,
-                labels: labels,
-                labelNameByID: labelNameByID,
-                newVersion: transition.after
+        }
+        if !delta.removedMessageIDs.isEmpty {
+            try? await localSearchIndex?.removeAttachmentText(
+                accountID: account.id,
+                messageIDs: delta.removedMessageIDs
             )
-            cachedHeaderIndex = existing
         }
     }
 
@@ -4877,5 +4937,84 @@ extension GmailAPIBackend: LocalAttachmentTextIndexing {
     /// Returns per-message sets of attachment IDs currently indexed for this Gmail account.
     public func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] {
         await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
+    }
+
+    /// Whether live attachment-indexing consent permits reading indexed text for this Gmail account.
+    public var isAttachmentTextReadingEnabled: Bool {
+        attachmentIndexConsent?.isEnabled(accountID: account.id) == true
+    }
+
+    /// Returns locally indexed attachment texts for one Gmail message without network calls.
+    public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        let rows = await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
+    }
+
+    /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`.
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`,
+    /// optionally constrained to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    /// Searches locally indexed attachment texts for this Gmail account excluding `excludedFolderIDs`
+    /// and `excludedMessageIDs`, optionally constrained to `allowedFolderID` and/or `allowedMessageIDs` before limiting.
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        let rows = await localSearchIndex?.searchIndexedAttachments(
+            accountID: account.id,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedMessageIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        ) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
     }
 }

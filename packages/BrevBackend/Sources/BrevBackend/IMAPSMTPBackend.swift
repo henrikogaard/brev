@@ -700,7 +700,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String] {
-        await localSearchIndex?.matchedAttachmentNames(
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return [:]
+        }
+        return await localSearchIndex?.matchedAttachmentNames(
             matching: query, account: account, messageIDs: messageIDs
         ) ?? [:]
     }
@@ -825,6 +828,21 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public func folders(in sourceID: MailSourceID) async throws -> [Folder] {
         try validateSourceID(sourceID)
         return try await folders()
+    }
+
+    public func cachedFolders() async throws -> [Folder] {
+        if let connected = try? await state.requireConnectedFolders(), !connected.isEmpty {
+            return connected
+        }
+        if let cached = await folderCache?.snapshot(accountID: account.id)?.folders, !cached.isEmpty {
+            return cached
+        }
+        throw MailBackendError.notConnected
+    }
+
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try validateSourceID(sourceID)
+        return try await cachedFolders()
     }
 
     public func refresh(folder: Folder) async throws {
@@ -6701,6 +6719,78 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
 
     public func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] {
         await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
+    }
+
+    public var isAttachmentTextReadingEnabled: Bool {
+        attachmentIndexConsent?.isEnabled(accountID: account.id) == true
+    }
+
+    public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        let rows = await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        let rows = await localSearchIndex?.searchIndexedAttachments(
+            accountID: account.id,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedMessageIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        ) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
     }
 }
 

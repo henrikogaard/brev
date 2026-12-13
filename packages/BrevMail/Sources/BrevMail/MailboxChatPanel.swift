@@ -210,6 +210,8 @@ struct MailboxChatPanel: View {
 
     @State private var draft = ""
     @State private var showAIConsent = false
+    @State private var includeAttachmentsForNextMessage = false
+    @State private var isAttachmentIndexingEnabled = false
     @State private var actionConfirmations: [UUID: String] = [:]
     @State private var selectedChipKind: MailboxChatScopeChipKind
     @StateObject private var controller: MailboxChatController
@@ -342,8 +344,22 @@ struct MailboxChatPanel: View {
                 search: controllerSearch
             )
         }
+        .onChange(of: selectedChipKind) { _, _ in
+            includeAttachmentsForNextMessage = false
+        }
+        .onChange(of: controllerConfigurationID) { _, _ in
+            includeAttachmentsForNextMessage = false
+        }
         .onChange(of: scopeContextIdentity) { _, _ in
             selectedChipKind = scopeContext.defaultChipKind
+            includeAttachmentsForNextMessage = false
+        }
+        .task(id: attachmentConsentAccountID) {
+            includeAttachmentsForNextMessage = false
+            refreshAttachmentIndexingAvailability()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AttachmentIndexConsentStore.didChangeNotification)) { _ in
+            refreshAttachmentIndexingAvailability()
         }
     }
 
@@ -409,6 +425,9 @@ struct MailboxChatPanel: View {
     private func scopeChipControl(_ chip: MailboxChatScopeChip) -> some View {
         if chip.isEnabled {
             Button {
+                if selectedChipKind != chip.kind {
+                    includeAttachmentsForNextMessage = false
+                }
                 selectedChipKind = chip.kind
             } label: {
                 scopeChip(chip)
@@ -482,27 +501,82 @@ struct MailboxChatPanel: View {
                         .frame(minHeight: 44)
                     #endif
                 } else if disabledReason == nil {
-                    Button {
-                        Task {
-                            await send()
+                    if canIncludeAttachmentsForNextMessage {
+                        HStack(spacing: BrevSpacing.xs) {
+                            attachmentReadingToggle
+                            Spacer(minLength: 0)
+                            sendButton
                         }
-                    } label: {
-                        Image(systemName: MailboxChatComposerPolicy.sendSymbolName)
-                            .fontWeight(.semibold)
-                        #if os(iOS)
-                            .frame(width: 44, height: 44)
-                        #else
-                            .frame(width: 22, height: 22)
-                        #endif
+                    } else {
+                        sendButton
                     }
-                    .buttonStyle(.borderedProminent)
-                    .clipShape(Circle())
-                    .tint(theme.accent.color)
-                    .disabled(isSendDisabled)
-                    .accessibilityLabel(String(localized: "Send", bundle: .module))
-                    .help(String(localized: "Send", bundle: .module))
                 }
             }
+        }
+    }
+
+    private var sendButton: some View {
+        Button {
+            Task {
+                await send()
+            }
+        } label: {
+            Image(systemName: MailboxChatComposerPolicy.sendSymbolName)
+                .fontWeight(.semibold)
+            #if os(iOS)
+                .frame(width: 44, height: 44)
+            #else
+                .frame(width: 22, height: 22)
+            #endif
+        }
+        .buttonStyle(.borderedProminent)
+        .clipShape(Circle())
+        .tint(theme.accent.color)
+        .disabled(isSendDisabled)
+        .accessibilityLabel(String(localized: "Send", bundle: .module))
+        .help(String(localized: "Send", bundle: .module))
+    }
+
+    private var attachmentReadingToggle: some View {
+        Button {
+            includeAttachmentsForNextMessage.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: includeAttachmentsForNextMessage ? "paperclip.circle.fill" : "paperclip")
+                Text("Include indexed attachments", bundle: .module)
+                    .brevFont(.caption)
+            }
+            .foregroundStyle(includeAttachmentsForNextMessage ? theme.accent.color : theme.textSecondary.color)
+            .padding(.horizontal, BrevSpacing.xs)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(includeAttachmentsForNextMessage ? theme.accent.color.opacity(0.14) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isComposerDisabled)
+        .accessibilityLabel(String(localized: "Include indexed attachments for next message", bundle: .module))
+        .accessibilityAddTraits(includeAttachmentsForNextMessage ? .isSelected : [])
+        .help(String(localized: "Include locally indexed attachments for this message only", bundle: .module))
+    }
+
+    private var attachmentConsentAccountID: String? {
+        sourceID?.accountID ?? activeContext?.accountID
+    }
+
+    private var canIncludeAttachmentsForNextMessage: Bool {
+        isAttachmentIndexingEnabled
+            && MailboxAgentRunner.supportsPerMessageAttachmentReading(for: aiBackend)
+    }
+
+    private func refreshAttachmentIndexingAvailability() {
+        let enabled = attachmentConsentAccountID.map {
+            AttachmentIndexConsentStore.shared.isEnabled(accountID: $0)
+        } ?? false
+        isAttachmentIndexingEnabled = enabled
+        if !enabled {
+            includeAttachmentsForNextMessage = false
         }
     }
 
@@ -1088,8 +1162,10 @@ struct MailboxChatPanel: View {
         case .ignore:
             return
         }
+        let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
+        includeAttachmentsForNextMessage = false
         draft = ""
-        await controller.send(userText: message)
+        await controller.send(userText: message, allowAttachmentReading: allowAttachments)
     }
 
     static func controllerConfigurationID(

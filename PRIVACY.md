@@ -847,6 +847,19 @@ sign-in codes and verification links, wraps received email text in
 `<<<UNTRUSTED_EMAIL_CONTENT>>>` untrusted-input boundaries, streams the answer
 with the active destination label, and pauses before any mailbox cleanup,
 draft creation, or memory update with an inline confirmation card.
+Locally indexed attachment text excerpts (capped at 16 KiB UTF-8 per excerpt and
+up to 10 excerpts per tool call, excluding Trash and Spam, with sign-in codes
+and verification links stripped; unindexed attachments are never downloaded
+automatically) are exposed via `read_attachment_text` in built-in tool-calling
+Mailbox Chat only when **both** per-account local attachment indexing is
+explicitly opted in **and** you explicitly enable **Include indexed
+attachments** for that chat message (hidden for non-tool-calling and external
+ACP backends, off by default, automatically reset after each send or scope,
+account, context, or backend change, invalidated immediately if indexing consent
+is revoked mid-turn, and never inferred from free text). External ACP and
+standalone MCP sessions access `read_attachment_text` separately under
+**Settings → Privacy & Security → Agent access** plus per-account local
+attachment indexing consent.
 Brev does not run cloud mailbox chat in the background, widen searches to the
 mail server implicitly, persist chat answers as mailbox metadata, send mail
 automatically, or send transcripts to a Brev service.
@@ -1229,10 +1242,17 @@ TCP or UDP ports and makes no network requests of its own.
   Mac only, and are excluded from `.brevbackup` exports and iCloud preference
   sync.
 - **Bounded scope:** Mail read tools (`list_accounts`, `list_folders`,
-  `get_cache_coverage`, `search_messages`, `read_message`, `read_thread`) return
-  only already-cached mail for enabled accounts (capped at 50 search results,
-  excluding Trash and Spam, with detected sign-in codes and sign-in links
-  redacted). Optional read-only Calendar & Tasks tools (`list_calendar_events`,
+  `get_cache_coverage`, `search_messages`, `read_message`, `read_thread`,
+  `read_attachment_text`) return only already-cached mail and already-indexed
+  attachment text for enabled accounts (capped at 50 search results and 16 KiB
+  per attachment excerpt with filename attribution, excluding Trash and Spam,
+  with detected sign-in codes and sign-in links redacted; unindexed attachments
+  are never downloaded automatically). When you explicitly enable **Include
+  indexed attachments** for a message in built-in tool-calling Mailbox Chat (off
+  by default and reset on send or scope/account/backend change) or invoke
+  `read_attachment_text` through an opted-in local MCP/ACP agent for an account
+  with local attachment indexing enabled, bounded redacted attachment excerpts
+  are sent only to the AI provider or local agent you selected. Optional read-only Calendar & Tasks tools (`list_calendar_events`,
   `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and shared Agent
   Memory (`read_user_memory`) stay hidden and fail closed unless you separately
   opt them in. `archive_messages`,

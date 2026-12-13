@@ -175,6 +175,11 @@ public protocol MailBackend: AnyObject, Sendable {
     /// backend-defined; view code is responsible for sorting / nesting.
     func folders() async throws -> [Folder]
 
+    /// Locally cached folders with authoritative roles without requiring a live
+    /// provider connection. Backends whose `folders()` requires an active
+    /// connection override this to read their persisted folder/label catalog.
+    func cachedFolders() async throws -> [Folder]
+
     /// Force a refresh of one folder's metadata + recent messages.
     func refresh(folder: Folder) async throws
 
@@ -418,6 +423,8 @@ public protocol MailBackend: AnyObject, Sendable {
     /// and multiple mailboxes without relying on mutable active
     /// mailbox state.
     func folders(in sourceID: MailSourceID) async throws -> [Folder]
+    /// Source-scoped locally cached folders without requiring a live connection.
+    func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder]
     func refresh(folder: Folder, in sourceID: MailSourceID) async throws
     func applyRetention(
         folderID: Folder.ID,
@@ -779,6 +786,14 @@ public extension MailBackend {
     func folders(in sourceID: MailSourceID) async throws -> [Folder] {
         try await selectSourceIfNeeded(sourceID)
         return try await folders()
+    }
+
+    func cachedFolders() async throws -> [Folder] {
+        try await folders()
+    }
+
+    func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try await folders(in: sourceID)
     }
 
     func refresh(folder: Folder, in sourceID: MailSourceID) async throws {

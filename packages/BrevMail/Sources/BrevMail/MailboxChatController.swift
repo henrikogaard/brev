@@ -79,6 +79,7 @@ final class MailboxChatController: ObservableObject {
     private var conversationResetEpoch: UInt64 = 0
     private var activeRequestGeneration: UInt64 = 0
     private let externalAccessSettingsProvider: @Sendable () -> AgentAccessSettings
+    private let attachmentConsentNotificationCenter: NotificationCenter
     private let maxMessages: Int
     private let maxBytes: Int
     private var inFlightTask: Task<MailboxChatTurnKind?, Never>?
@@ -102,6 +103,7 @@ final class MailboxChatController: ObservableObject {
         externalAccessSettingsProvider: @escaping @Sendable () -> AgentAccessSettings = {
             AgentAccessSettings.load(from: .standard)
         },
+        attachmentConsentNotificationCenter: NotificationCenter = .default,
         maxMessages: Int = 12,
         maxBytes: Int = 48 * 1024,
         turns: [MailboxChatTurnKind] = [],
@@ -128,6 +130,7 @@ final class MailboxChatController: ObservableObject {
         self.undoQueue = undoQueue
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
         self.externalAccessSettingsProvider = externalAccessSettingsProvider
+        self.attachmentConsentNotificationCenter = attachmentConsentNotificationCenter
         sessionPartitionKey = Self.partitionKey(
             scope: scope,
             sourceID: sourceID,
@@ -203,6 +206,7 @@ final class MailboxChatController: ObservableObject {
     func send(
         userText: String,
         starterIntent: MailboxChatStarterIntent? = nil,
+        allowAttachmentReading: Bool = false,
         referenceDate: Date = Date()
     ) async {
         let message = userText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,7 +241,12 @@ final class MailboxChatController: ObservableObject {
                 ))
                 return
             }
-            await sendWithAgentRunner(message: message, aiBackend: aiBackend, toolRuntime: toolRuntime)
+            await sendWithAgentRunner(
+                message: message,
+                aiBackend: aiBackend,
+                toolRuntime: toolRuntime,
+                allowAttachmentReading: allowAttachmentReading
+            )
             return
         }
 
@@ -683,7 +692,8 @@ final class MailboxChatController: ObservableObject {
     private func sendWithAgentRunner(
         message: String,
         aiBackend: any AIBackend,
-        toolRuntime: MailboxToolRuntime
+        toolRuntime: MailboxToolRuntime,
+        allowAttachmentReading: Bool
     ) async {
         cancel()
         let generation = activeRequestGeneration
@@ -694,7 +704,8 @@ final class MailboxChatController: ObservableObject {
         let runner = MailboxAgentRunner(
             toolRuntime: toolRuntime,
             memoryStore: memoryStore ?? .shared,
-            externalAccessSettingsProvider: externalAccessSettingsProvider
+            externalAccessSettingsProvider: externalAccessSettingsProvider,
+            attachmentConsentNotificationCenter: attachmentConsentNotificationCenter
         )
         let currentHistory = agentHistory
         let context = activeContext
@@ -713,6 +724,7 @@ final class MailboxChatController: ObservableObject {
                     aiBackend: aiBackend,
                     untrustedContentSeenInConversation: untrustedSeen,
                     sessionPartitionKey: externalPartitionKey,
+                    allowAttachmentReading: allowAttachmentReading,
                     onProgress: { [weak self] event in
                         guard let self, activeRequestGeneration == generation else { return }
                         switch event {
@@ -720,6 +732,9 @@ final class MailboxChatController: ObservableObject {
                             streamedText += delta
                         case .toolStatus(let status):
                             latestStatus = status
+                        case .resetStream(let replacement):
+                            streamedText = replacement
+                            latestStatus = nil
                         }
                         replaceStreamingPlaceholder(
                             text: streamedText,
@@ -918,7 +933,9 @@ final class MailboxChatController: ObservableObject {
                 }
                 resolvePendingApprovalToolCall(
                     forCardID: plan.id,
-                    resultText: "User approved cleanup. \(summary)",
+                    resultText: outcome.failedCount > 0
+                        ? "User approved cleanup, and it completed with partial failures."
+                        : "User approved and completed the proposed cleanup action.",
                     isError: outcome.failedCount > 0
                 )
                 turns.append(.clarification(text: summary, providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()))
@@ -930,7 +947,7 @@ final class MailboxChatController: ObservableObject {
                     removeCleanupCard(id: plan.id)
                     resolvePendingApprovalToolCall(
                         forCardID: plan.id,
-                        resultText: "Cleanup failed: \(error.localizedDescription)",
+                        resultText: "The proposed cleanup action failed.",
                         isError: true
                     )
                 }
@@ -986,7 +1003,7 @@ final class MailboxChatController: ObservableObject {
                 memoryUndoReceiptsByMutationID[receipt.id] = receipt
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "User approved and saved memory fact: \(receipt.entry.fact)",
+                    resultText: "User approved and saved the proposed memory entry.",
                     isError: false
                 )
                 turns.append(.memorySaved(
@@ -999,7 +1016,7 @@ final class MailboxChatController: ObservableObject {
                 removeMemoryCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "Saving memory failed: \(error.localizedDescription)",
+                    resultText: "Saving the proposed memory entry failed.",
                     isError: true
                 )
                 turns.append(.error(
@@ -1094,7 +1111,7 @@ final class MailboxChatController: ObservableObject {
                 removeDraftCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "User approved and saved draft '\(proposal.subject)' to Drafts.",
+                    resultText: "User approved and saved the proposed draft to Drafts.",
                     isError: false
                 )
                 turns.append(.clarification(
@@ -1106,7 +1123,7 @@ final class MailboxChatController: ObservableObject {
                 removeDraftCard(id: proposal.id)
                 resolvePendingApprovalToolCall(
                     forCardID: proposal.id,
-                    resultText: "Saving draft failed: \(error.localizedDescription)",
+                    resultText: "Saving the proposed draft failed.",
                     isError: true
                 )
                 turns.append(.error(
@@ -1141,7 +1158,7 @@ final class MailboxChatController: ObservableObject {
             }
             resolvePendingApprovalToolCall(
                 forCardKey: "rule:\(proposal.id)",
-                resultText: "User approved and saved local mail rule '\(proposal.rule.name)'.",
+                resultText: "User approved and saved the proposed local mail rule.",
                 isError: false
             )
             turns.append(.clarification(
@@ -1151,7 +1168,7 @@ final class MailboxChatController: ObservableObject {
         } catch {
             resolvePendingApprovalToolCall(
                 forCardKey: "rule:\(proposal.id)",
-                resultText: "Saving rule failed: \(error.localizedDescription)",
+                resultText: "Saving the proposed local mail rule failed.",
                 isError: true
             )
             turns.append(.error(text: error.localizedDescription, providerLabel: MailboxChatProviderLabelPolicy.localError()))
@@ -1181,7 +1198,7 @@ final class MailboxChatController: ObservableObject {
         }
         resolvePendingApprovalToolCall(
             forCardKey: "smart:\(proposal.id)",
-            resultText: "User approved and created Smart View '\(proposal.mailbox.name)'.",
+            resultText: "User approved and created the proposed Smart View.",
             isError: false
         )
         turns.append(.clarification(

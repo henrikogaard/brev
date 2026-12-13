@@ -467,6 +467,50 @@ struct GmailAPIMutationTests {
         try await backend.connect()
         return backend
     }
+
+    @Test("Gmail permanent delete purges indexed attachment text rows for the removed message")
+    func permanentDeletePurgesIndexedAttachmentTextRows() async throws {
+        let trashed = Self.message(labels: ["TRASH"])
+        let client = MutationClient(messages: [trashed])
+        let store = InMemoryGmailAccountStore()
+        let index = StubLocalSearchIndex()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress),
+            labels: client.labelCatalog,
+            messages: [trashed]
+        ))
+        try await index.indexAttachmentText(
+            accountID: Self.account.id,
+            messageID: trashed.id,
+            folderID: "INBOX",
+            attachmentID: "att-nda",
+            name: "NDA.pdf",
+            text: "Confidential NDA terms"
+        )
+        let suite = "GmailDeletePurge-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let consent = AttachmentIndexConsentStore(defaults: defaults, notificationCenter: NotificationCenter())
+        consent.setEnabled(true, accountID: Self.account.id)
+
+        let backend = GmailAPIBackend(
+            account: Self.account,
+            transport: client,
+            store: store,
+            client: client,
+            grantedScopes: ["https://mail.google.com/"],
+            localSearchIndex: index,
+            attachmentIndexConsent: consent
+        )
+        try await backend.connect()
+        #expect(await backend.indexedAttachmentTexts(for: trashed.id).count == 1)
+
+        try await backend.delete(messageIDs: [trashed.id])
+
+        #expect(await backend.indexedAttachmentTexts(for: trashed.id).isEmpty)
+        #expect(await backend.indexedAttachmentMessageIDs().isEmpty)
+    }
 }
 
 private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {

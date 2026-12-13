@@ -25,7 +25,8 @@ public final class AttachmentIndexConsentStore: @unchecked Sendable {
     public static let shared = AttachmentIndexConsentStore()
 
     /// Posted on `NotificationCenter.default` when a per-account flag changes.
-    /// `userInfo["accountID"]` carries the account ID.
+    /// `userInfo["accountID"]` carries the account ID and `userInfo["isEnabled"]`
+    /// carries the flag value written by this mutation (`false` for `revokeConsent`).
     public static let didChangeNotification = Notification.Name("AttachmentIndexConsentDidChange")
 
     private static let keyPrefix = "mail.attachmentContentIndexingEnabled."
@@ -53,7 +54,7 @@ public final class AttachmentIndexConsentStore: @unchecked Sendable {
         notificationCenter.post(
             name: Self.didChangeNotification,
             object: self,
-            userInfo: ["accountID": accountID]
+            userInfo: ["accountID": accountID, "isEnabled": isEnabled]
         )
     }
 
@@ -64,7 +65,7 @@ public final class AttachmentIndexConsentStore: @unchecked Sendable {
         notificationCenter.post(
             name: Self.didChangeNotification,
             object: self,
-            userInfo: ["accountID": accountID]
+            userInfo: ["accountID": accountID, "isEnabled": false]
         )
     }
 
