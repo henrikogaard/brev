@@ -6,7 +6,7 @@
 ## Hard Invariants
 
 1. **Zero telemetry, mechanically enforced.** Brev contains no analytics SDK, no crash reporter, no usage beacons, and no opt-in telemetry. Imports of `Matomo`, `Sentry`, `FirebaseAnalytics`, `Mixpanel`, and `Amplitude` are banned by SwiftLint and verified against built artifacts by `scripts/test-telemetry-artifacts.sh` and `scripts/privacy-audit.sh`.
-2. **No Brev-operated mail proxy or cloud server.** Brev connects directly from the user's device to the user's chosen mail, DAV, or AI endpoints. Ogard Labs (`privacy@brevmail.eu`) stores no user mailbox data, credentials, or analytics.
+2. **No Brev-operated mail proxy or cloud server.** Brev connects directly from the user's device to the user's chosen mail, DAV, or AI endpoints. Ogard Labs AS (`privacy@brevmail.eu`) stores no user mailbox data, credentials, or analytics.
 3. **Keychain-only secrets.** IMAP/SMTP passwords, app passwords, OAuth tokens, and BYOK AI API keys live exclusively in the macOS or iOS Keychain—never in `UserDefaults`, logs, crash reports, or portable backups.
 4. **No silent third-party leaks.** Tracking pixels are stripped before rendering, the sandboxed `WKWebView` reader disables sender-provided JavaScript, and every new external network call must be documented both in the ledger below and in [PRIVACY.md](../../PRIVACY.md).
    Brev's own layout code runs in WebKit's isolated client world to wrap wide tables, align amounts and fold quoted replies. Find in Message runs locally. Neither feature downloads content or transmits search terms.
@@ -98,5 +98,5 @@ Draft previews use the pending attachment bytes, never the original path or a re
 
 ## GDPR & Crash Reporting
 
-- **Controller:** Ogard Labs (`privacy@brevmail.eu`). Right to erasure is uninstalling the app; mail stays on the user's provider.
+- **Controller:** Ogard Labs AS (Norwegian organisation number 938 990 948) (`privacy@brevmail.eu`). Right to erasure is uninstalling the app; mail stays on the user's provider.
 - **Crash logs:** No third-party crash SDK. Diagnostics come only from Apple's opt-in App Store Connect crash aggregation or logs a user deliberately attaches to a GitHub issue.
