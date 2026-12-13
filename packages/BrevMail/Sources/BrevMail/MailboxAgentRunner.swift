@@ -655,8 +655,12 @@ public final class MailboxAgentRunner {
 
             case "list_calendar_events", "find_scheduling_conflicts", "find_free_slots":
                 readUntrustedContentInSession = true
-                let start = Self.parseISO8601(args["start"] as? String) ?? Calendar.current.startOfDay(for: now())
-                let end = Self.parseISO8601(args["end"] as? String) ?? start.addingTimeInterval(86400)
+                let calendar = localCalendar()
+                let start = try Self.parseOptionalISO8601(args["start"], field: "start")
+                    ?? calendar.startOfDay(for: now())
+                let end = try Self.parseOptionalISO8601(args["end"], field: "end")
+                    ?? calendar.date(byAdding: .day, value: 1, to: start)
+                    ?? start.addingTimeInterval(86400)
                 if call.name == "list_calendar_events" {
                     let events = try await toolRuntime.listCalendarEvents(start: start, end: end, scope: scope)
                     let text = events.map { event in
@@ -1252,14 +1256,16 @@ public final class MailboxAgentRunner {
                 sections.append("Cached matching messages:\n\(Self.wrapUntrusted(lines))")
             }
         }
-        let dayStart = Calendar.current.startOfDay(for: now())
-        let dayEnd = dayStart.addingTimeInterval(86400 * 2)
+        let calendar = localCalendar()
+        let dayStart = calendar.startOfDay(for: now())
+        let dayEnd = calendar.date(byAdding: .day, value: 2, to: dayStart)
+            ?? dayStart.addingTimeInterval(86400 * 2)
         if let events = try? await toolRuntime.listCalendarEvents(start: dayStart, end: dayEnd, scope: scope),
            !events.isEmpty {
             let lines = events.prefix(8).map { event in
                 let label: String
-                if event.isAllDay, let start = event.start {
-                    label = "\(Self.utcDateOnlyString(start)), all-day"
+                if event.isAllDay {
+                    label = Self.formattedCalendarEventWindow(event)
                 } else {
                     label = event.start.map(Self.isoString) ?? ""
                 }
@@ -1503,11 +1509,22 @@ public final class MailboxAgentRunner {
         }
     }
 
+    private func localCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = toolRuntime.currentTimeZone
+        return calendar
+    }
+
     private static func formattedCalendarEventWindow(_ event: MailboxToolCalendarEventSummary) -> String {
         if event.isAllDay, let start = event.start {
             let startDate = utcDateOnlyString(start)
-            if let end = event.end, end.timeIntervalSince(start) > 86400 {
-                let lastInclusive = end.addingTimeInterval(-86400)
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            if let end = event.end,
+               let singleDayEnd = utc.date(byAdding: .day, value: 1, to: start),
+               end > singleDayEnd {
+                let lastInclusive = utc.date(byAdding: .day, value: -1, to: end)
+                    ?? end.addingTimeInterval(-86400)
                 return "\(startDate) – \(utcDateOnlyString(lastInclusive)) (all-day)"
             }
             return "\(startDate) (all-day)"
@@ -1529,8 +1546,24 @@ public final class MailboxAgentRunner {
     }
 
     private static func parseISO8601(_ raw: String?) -> Date? {
-        guard let raw else { return nil }
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = fractional.date(from: raw) { return parsed }
         return ISO8601DateFormatter().date(from: raw)
+    }
+
+    private static func parseOptionalISO8601(_ raw: Any?, field: String) throws -> Date? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        guard let text = raw as? String else {
+            throw MailboxToolError.invalidArgument("Invalid ISO-8601 '\(field)' timestamp.")
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsed = parseISO8601(trimmed) else {
+            throw MailboxToolError.invalidArgument("Invalid ISO-8601 '\(field)' timestamp.")
+        }
+        return parsed
     }
 
     private static func builtInToolDefinitions() -> [AIToolDefinition] {

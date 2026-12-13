@@ -1659,6 +1659,163 @@ struct MailboxAgentRunnerTests {
         #expect(!conflictsOutput.contains("No scheduling conflicts found"))
         #expect(conflictsOutput.contains("recurring calendar series could not be fully projected"))
     }
+
+    @Test(
+        "built-in calendar tools and prefetch use calendar-day arithmetic across DST and parse fractional ISO-8601 timestamps"
+    )
+    @MainActor
+    func calendarToolsAndPrefetchUseCalendarDayArithmeticAcrossDSTAndParseFractionalISO8601() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let laTZ = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        var laCal = Calendar(identifier: .gregorian)
+        laCal.timeZone = laTZ
+
+        // 2026-03-08 is US spring-forward (23-hour day in America/Los_Angeles).
+        let springForwardNow = try #require(laCal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 1)))
+        let mar07UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 3, day: 7)))
+        let mar08UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 3, day: 8)))
+        let mar09UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 3, day: 9)))
+        let mar10UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 3, day: 10)))
+        let mar11UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 3, day: 11)))
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [
+                PIMEvent(
+                    id: "work|mar07",
+                    sourceID: "cal-1",
+                    collectionID: "work",
+                    providerItemKey: "mar07",
+                    summary: "DST Day Zero",
+                    start: mar07UTC,
+                    end: mar08UTC,
+                    isAllDay: true,
+                    status: .confirmed
+                ),
+                PIMEvent(
+                    id: "work|mar08",
+                    sourceID: "cal-1",
+                    collectionID: "work",
+                    providerItemKey: "mar08",
+                    summary: "DST Day One",
+                    start: mar08UTC,
+                    end: mar09UTC,
+                    isAllDay: true,
+                    status: .confirmed
+                ),
+                PIMEvent(
+                    id: "work|mar09",
+                    sourceID: "cal-1",
+                    collectionID: "work",
+                    providerItemKey: "mar09",
+                    summary: "DST Day Two",
+                    start: mar09UTC,
+                    end: mar10UTC,
+                    isAllDay: true,
+                    status: .confirmed
+                ),
+                PIMEvent(
+                    id: "work|mar10",
+                    sourceID: "cal-1",
+                    collectionID: "work",
+                    providerItemKey: "mar10",
+                    summary: "DST Day Three",
+                    start: mar10UTC,
+                    end: mar11UTC,
+                    isAllDay: true,
+                    status: .confirmed
+                ),
+            ],
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let (_, _, memoryStore) = makeFixture()
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore,
+            now: { springForwardNow },
+            timeZone: { laTZ }
+        )
+        let runner = MailboxAgentRunner(
+            toolRuntime: runtime,
+            memoryStore: memoryStore,
+            now: { springForwardNow }
+        )
+
+        // 1. Streaming-only two-day prefetch on LA spring-forward must cover Mar 8 + Mar 9 only (never Mar 10).
+        let streamingAI = StreamingOnlyAIBackend(chunks: ["Here is your schedule."])
+        _ = try await runner.runTurn(
+            userText: "What is on my calendar?",
+            history: [],
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: streamingAI
+        )
+        let prefetchRequest = try #require(await streamingAI.recordedRequests.first)
+        let prefetchJoined = prefetchRequest.messages.compactMap { msg -> String? in
+            switch msg {
+            case .system(let text), .user(let text): text
+            default: nil
+            }
+        }.joined(separator: "\n")
+        #expect(!prefetchJoined.contains("DST Day Zero"))
+        #expect(prefetchJoined.contains("DST Day One"))
+        #expect(prefetchJoined.contains("DST Day Two"))
+        #expect(!prefetchJoined.contains("DST Day Three"))
+
+        // 2. Built-in list_calendar_events:
+        //    - default 1-day range on spring-forward covers Mar 8 only (never Mar 9)
+        //    - fractional ISO-8601 range selects Mar 10 only
+        //    - malformed timestamp returns an explicit tool error rather than silently querying today
+        let toolAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(id: "c-default", name: "list_calendar_events", argumentsJSON: "{}")),
+                .toolCallRequested(AIToolCall(
+                    id: "c-fractional",
+                    name: "list_calendar_events",
+                    argumentsJSON: #"{"start":"2026-03-10T07:00:00.000Z","end":"2026-03-11T07:00:00.000Z"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "c-invalid",
+                    name: "list_calendar_events",
+                    argumentsJSON: #"{"start":"not-a-timestamp"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Done."),
+                .completed(usage: nil),
+            ],
+        ])
+        _ = try await runner.runTurn(
+            userText: "Check calendar ranges",
+            history: [],
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: toolAI
+        )
+        let toolRequests = await toolAI.recordedRequests
+        #expect(toolRequests.count == 2)
+        let toolResults = Dictionary(uniqueKeysWithValues: toolRequests[1].messages.compactMap { msg -> (String, AIToolResult)? in
+            if case .toolResult(let result) = msg { return (result.toolCallID, result) }
+            return nil
+        })
+
+        let defaultResult = try #require(toolResults["c-default"])
+        #expect(!defaultResult.isError)
+        #expect(!defaultResult.content.contains("DST Day Zero"))
+        #expect(defaultResult.content.contains("DST Day One"))
+        #expect(!defaultResult.content.contains("DST Day Two"))
+
+        let fractionalResult = try #require(toolResults["c-fractional"])
+        #expect(!fractionalResult.isError)
+        #expect(fractionalResult.content.contains("DST Day Three"))
+        #expect(!fractionalResult.content.contains("DST Day One"))
+
+        let invalidResult = try #require(toolResults["c-invalid"])
+        #expect(invalidResult.isError)
+        #expect(invalidResult.content.contains("Invalid ISO-8601"))
+    }
 }
 
 private final class SlowDraftSaveBackend: MailBackend, @unchecked Sendable {
