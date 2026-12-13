@@ -1306,6 +1306,270 @@ struct MailboxAgentRunnerTests {
         let emptyRows = try #require(emptyDecoded["tasks"] as? [[String: Any]])
         #expect(emptyRows.isEmpty)
     }
+
+    @Test("built-in list_tasks redacts individual fields before JSON serialization and preserves distinct safe CalDAV IDs")
+    @MainActor
+    func builtInListTasksRedactsFieldsBeforeJSONAndPreservesDistinctCalDAVTaskIDs() async throws {
+        let caldavID1 = "s|https://caldav.example.com/dav/tasks/550e8400-e29b-41d4-a716-446655440000.ics"
+        let caldavID2 = "s|https://caldav.example.com/dav/tasks/660e8400-e29b-41d4-a716-446655440001.ics"
+        let secretHrefID = "s|https://alice:secret@caldav.example.com/dav/tasks/770e8400.ics?token=topsecret"
+
+        let benignNoteTask = PIMTask(
+            id: caldavID1,
+            sourceID: "s",
+            collectionID: "c1",
+            providerItemKey: "https://caldav.example.com/dav/tasks/550e8400-e29b-41d4-a716-446655440000.ics",
+            title: "Audit docs",
+            notes: "Review verification code",
+            status: .needsAction
+        )
+        let otpNoteTask = PIMTask(
+            id: caldavID2,
+            sourceID: "s",
+            collectionID: "c1",
+            providerItemKey: "https://caldav.example.com/dav/tasks/660e8400-e29b-41d4-a716-446655440001.ics",
+            title: "Login follow-up",
+            notes: "Your verification code is 849201",
+            status: .needsAction
+        )
+        let secretHrefTask = PIMTask(
+            id: secretHrefID,
+            sourceID: "s",
+            collectionID: "c1",
+            providerItemKey: "https://alice:secret@caldav.example.com/dav/tasks/770e8400.ics?token=topsecret",
+            title: "Check sync",
+            status: .needsAction
+        )
+
+        let calendarSnapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: [benignNoteTask, otpNoteTask, secretHrefTask],
+            calendarNamesByCollectionID: [:],
+            taskListNamesByCollectionID: ["c1": "Work"],
+            userEmails: ["me@brev.example"]
+        )
+        let (_, _, memoryStore) = makeFixture()
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { calendarSnapshot },
+            memoryStore: memoryStore
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-tasks-caldav",
+                    name: "list_tasks",
+                    argumentsJSON: #"{}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Checked tasks."),
+                .completed(usage: nil),
+            ],
+        ])
+
+        _ = try await runner.runTurn(
+            userText: "List my CalDAV tasks",
+            history: [],
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: ai
+        )
+        let requests = await ai.recordedRequests
+        #expect(requests.count == 2)
+        let toolContent = try #require(requests[1].messages.compactMap { msg -> String? in
+            if case .toolResult(let result) = msg, result.name == "list_tasks" {
+                return result.content
+            }
+            return nil
+        }.first)
+
+        let startMarker = "<<<UNTRUSTED_EMAIL_CONTENT>>>\n"
+        let endMarker = "\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+        #expect(toolContent.hasPrefix(startMarker))
+        #expect(toolContent.hasSuffix(endMarker))
+        let innerJSON = String(toolContent.dropFirst(startMarker.count).dropLast(endMarker.count))
+        let decoded = try #require(
+            try JSONSerialization.jsonObject(with: Data(innerJSON.utf8)) as? [String: Any]
+        )
+        let rows = try #require(decoded["tasks"] as? [[String: Any]])
+        #expect(rows.count == 3)
+
+        let ids = rows.compactMap { $0["task_id"] as? String }
+        #expect(Set(ids).count == 3)
+        #expect(!innerJSON.contains("[redacted-link]"))
+        #expect(!innerJSON.contains("849201"))
+        #expect(!innerJSON.contains("topsecret"))
+        #expect(!innerJSON.contains("alice:secret"))
+
+        let benignRow = try #require(rows.first { $0["task_id"] as? String == caldavID1 })
+        #expect(benignRow["notes"] as? String == "Review verification code")
+
+        let otpRow = try #require(rows.first { $0["task_id"] as? String == caldavID2 })
+        #expect((otpRow["notes"] as? String)?.contains("Redacted") == true)
+    }
+
+    @Test("compactHistory preserves both untrusted markers and valid complete JSON rows for list_tasks")
+    @MainActor
+    func compactHistoryPreservesUntrustedBoundariesAndCompleteTaskJSONRows() async throws {
+        let startMarker = "<<<UNTRUSTED_EMAIL_CONTENT>>>\n"
+        let endMarker = "\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+
+        // 1. Live turn with a 320-byte note -> updatedHistory must keep both markers + valid JSON.
+        let longNoteTask = PIMTask(
+            id: "t-long",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "t-long",
+            title: "Quarterly filing",
+            notes: String(repeating: "a", count: 320),
+            status: .needsAction
+        )
+        let (_, _, memoryStore) = makeFixture()
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: {
+                MailboxToolCalendarSnapshot(
+                    events: [],
+                    tasks: [longNoteTask],
+                    calendarNamesByCollectionID: [:],
+                    taskListNamesByCollectionID: ["c1": "Work"],
+                    userEmails: ["me@brev.example"]
+                )
+            },
+            memoryStore: memoryStore
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-long",
+                    name: "list_tasks",
+                    argumentsJSON: #"{}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Done."),
+                .completed(usage: nil),
+            ],
+        ])
+        let outcome = try await runner.runTurn(
+            userText: "Show tasks",
+            history: [],
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: ai
+        )
+        let compactedLong = try #require(outcome.updatedHistory.compactMap { msg -> String? in
+            if case .toolResult(let result) = msg, result.name == "list_tasks" {
+                return result.content
+            }
+            return nil
+        }.first)
+        #expect(compactedLong.utf8.count <= 240)
+        #expect(compactedLong.hasPrefix(startMarker))
+        #expect(compactedLong.hasSuffix(endMarker))
+        let longInner = String(compactedLong.dropFirst(startMarker.count).dropLast(endMarker.count))
+        let longDecoded = try #require(
+            try JSONSerialization.jsonObject(with: Data(longInner.utf8)) as? [String: Any]
+        )
+        #expect(longDecoded["compacted"] as? Bool == true)
+        #expect(longDecoded["omitted_count"] as? Int == 1)
+        #expect((longDecoded["tasks"] as? [[String: Any]])?.isEmpty == true)
+
+        // Follow-up turn on compacted history still preserves conversation-level untrusted taint.
+        let followUpAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "c-mem",
+                    name: "remember_fact",
+                    argumentsJSON: #"{"fact":"Prefer morning standups","category":"triageAndRules"}"#
+                )),
+                .completed(usage: nil),
+            ],
+        ])
+        let followUpOutcome = try await runner.runTurn(
+            userText: "Remember that I prefer morning standups",
+            history: outcome.updatedHistory,
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: followUpAI
+        )
+        #expect(followUpOutcome.pendingMemoryProposal != nil)
+
+        // 2. Mixed task list: complete small row kept, oversized row omitted, idempotent & re-compactable.
+        let mixedPayload = """
+        {"tasks":[{"status":"needsAction","task_id":"t1","title":"Pay"},{"notes":"\(String(
+            repeating: "b",
+            count: 320
+        ))","status":"needsAction","task_id":"t2","title":"Long"}]}
+        """
+        let wrappedMixed = "\(startMarker)\(mixedPayload)\(endMarker)"
+        let mixedHistory: [AIAgentMessage] = [
+            .user("Tasks?"),
+            .assistant(text: "", toolCalls: [AIToolCall(id: "tc-mix", name: "list_tasks", argumentsJSON: "{}")]),
+            .toolResult(AIToolResult(toolCallID: "tc-mix", name: "list_tasks", content: wrappedMixed)),
+            .assistant(text: "Here."),
+        ]
+        let pass1 = MailboxAgentRunner.compactHistory(mixedHistory, maxMessages: 10, compactedToolResultBytes: 240)
+        let mixed1 = try #require(pass1.compactMap { msg -> String? in
+            if case .toolResult(let r) = msg, r.toolCallID == "tc-mix" { return r.content }
+            return nil
+        }.first)
+        #expect(mixed1.utf8.count <= 240)
+        #expect(mixed1.hasPrefix(startMarker))
+        #expect(mixed1.hasSuffix(endMarker))
+        let mixed1Inner = String(mixed1.dropFirst(startMarker.count).dropLast(endMarker.count))
+        let mixed1Decoded = try #require(
+            try JSONSerialization.jsonObject(with: Data(mixed1Inner.utf8)) as? [String: Any]
+        )
+        #expect(mixed1Decoded["compacted"] as? Bool == true)
+        #expect(mixed1Decoded["omitted_count"] as? Int == 1)
+        let keptRows = try #require(mixed1Decoded["tasks"] as? [[String: Any]])
+        #expect(keptRows.count == 1)
+        #expect(keptRows[0]["task_id"] as? String == "t1")
+
+        // Idempotent at same byte cap.
+        let pass2 = MailboxAgentRunner.compactHistory(pass1, maxMessages: 10, compactedToolResultBytes: 240)
+        let mixed2 = try #require(pass2.compactMap { msg -> String? in
+            if case .toolResult(let r) = msg, r.toolCallID == "tc-mix" { return r.content }
+            return nil
+        }.first)
+        #expect(mixed2 == mixed1)
+
+        // Tighter byte cap drops remaining row cleanly and preserves cumulative omitted_count.
+        let pass3 = MailboxAgentRunner.compactHistory(pass1, maxMessages: 10, compactedToolResultBytes: 120)
+        let mixed3 = try #require(pass3.compactMap { msg -> String? in
+            if case .toolResult(let r) = msg, r.toolCallID == "tc-mix" { return r.content }
+            return nil
+        }.first)
+        #expect(mixed3.utf8.count <= 120)
+        #expect(mixed3.hasPrefix(startMarker))
+        #expect(mixed3.hasSuffix(endMarker))
+        let mixed3Inner = String(mixed3.dropFirst(startMarker.count).dropLast(endMarker.count))
+        let mixed3Decoded = try #require(
+            try JSONSerialization.jsonObject(with: Data(mixed3Inner.utf8)) as? [String: Any]
+        )
+        #expect(mixed3Decoded["omitted_count"] as? Int == 2)
+        #expect((mixed3Decoded["tasks"] as? [[String: Any]])?.isEmpty == true)
+
+        // 3. Non-JSON wrapped untrusted tool output also preserves both markers on compaction.
+        let wrappedMail = "\(startMarker)\(String(repeating: "Body text. ", count: 50))\(endMarker)"
+        let mailHistory: [AIAgentMessage] = [
+            .user("Read"),
+            .assistant(text: "", toolCalls: [AIToolCall(id: "tc-mail", name: "read_message", argumentsJSON: "{}")]),
+            .toolResult(AIToolResult(toolCallID: "tc-mail", name: "read_message", content: wrappedMail)),
+            .assistant(text: "Summary."),
+        ]
+        let compactedMail = MailboxAgentRunner.compactHistory(mailHistory, maxMessages: 10, compactedToolResultBytes: 240)
+        let mailResult = try #require(compactedMail.compactMap { msg -> String? in
+            if case .toolResult(let r) = msg, r.toolCallID == "tc-mail" { return r.content }
+            return nil
+        }.first)
+        #expect(mailResult.utf8.count <= 240)
+        #expect(mailResult.hasPrefix(startMarker))
+        #expect(mailResult.hasSuffix(endMarker))
+    }
 }
 
 private final class SlowDraftSaveBackend: MailBackend, @unchecked Sendable {

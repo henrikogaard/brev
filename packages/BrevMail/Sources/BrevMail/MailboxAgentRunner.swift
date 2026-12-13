@@ -12,6 +12,7 @@
 
 import BrevAI
 import BrevBackend
+import CryptoKit
 import Foundation
 
 /// Structured snapshot of what the user is currently viewing in Brev so natural-language
@@ -712,15 +713,15 @@ public final class MailboxAgentRunner {
                 utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
                 let rows: [[String: Any]] = tasks.map { task in
                     var dict: [String: Any] = [
-                        "task_id": task.id,
-                        "title": task.title,
+                        "task_id": Self.safeTaskIdentifier(task.id),
+                        "title": Self.redactUntrustedField(task.title),
                         "status": task.status.rawValue,
                     ]
                     if let listName = task.listName, !listName.isEmpty {
-                        dict["list_name"] = listName
+                        dict["list_name"] = Self.redactUntrustedField(listName)
                     }
                     if let notes = task.notes, !notes.isEmpty {
-                        dict["notes"] = notes
+                        dict["notes"] = Self.redactUntrustedField(notes)
                     }
                     if let due = task.due {
                         dict["due"] = iso.string(from: due)
@@ -750,7 +751,7 @@ public final class MailboxAgentRunner {
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,
                     name: call.name,
-                    content: Self.wrapUntrusted(jsonText)
+                    content: Self.wrapPreRedactedUntrusted(jsonText)
                 ))
 
             case "read_user_memory":
@@ -1069,9 +1070,12 @@ public final class MailboxAgentRunner {
         )
     }
 
-    private static func wrapUntrusted(_ text: String) -> String {
+    private nonisolated static let untrustedContentStartMarker = "<<<UNTRUSTED_EMAIL_CONTENT>>>\n"
+    private nonisolated static let untrustedContentEndMarker = "\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+
+    private static func redactUntrustedField(_ text: String) -> String {
         let placeholder = "[Redacted: sign-in code or verification link hidden per ADR-0088]"
-        let redacted = text
+        return text
             .components(separatedBy: placeholder)
             .map { segment in
                 ProactiveTriageRedactor.redactSignInCodes(
@@ -1079,7 +1083,46 @@ public final class MailboxAgentRunner {
                 )
             }
             .joined(separator: placeholder)
-        return "<<<UNTRUSTED_EMAIL_CONTENT>>>\n\(redacted)\n<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+    }
+
+    /// Preserves distinct task identifiers (including CalDAV UUID resource URLs) while stripping
+    /// any URL userinfo, query string, or fragment and appending a deterministic hash tag when modified.
+    private static func safeTaskIdentifier(_ rawID: String) -> String {
+        let parts = rawID.split(separator: "|", omittingEmptySubsequences: false)
+        var modified = false
+        let sanitizedParts = parts.map { segment -> String in
+            let text = String(segment)
+            let lowered = text.lowercased()
+            guard lowered.hasPrefix("http://") || lowered.hasPrefix("https://"),
+                  var components = URLComponents(string: text)
+            else {
+                return text
+            }
+            if components.user != nil
+                || components.password != nil
+                || components.query != nil
+                || components.fragment != nil {
+                components.user = nil
+                components.password = nil
+                components.query = nil
+                components.fragment = nil
+                modified = true
+                return components.string ?? text
+            }
+            return text
+        }
+        guard modified else { return rawID }
+        let digest = SHA256.hash(data: Data(rawID.utf8))
+        let tag = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "\(sanitizedParts.joined(separator: "|"))#id-\(tag)"
+    }
+
+    private static func wrapPreRedactedUntrusted(_ text: String) -> String {
+        "\(untrustedContentStartMarker)\(text)\(untrustedContentEndMarker)"
+    }
+
+    private static func wrapUntrusted(_ text: String) -> String {
+        wrapPreRedactedUntrusted(redactUntrustedField(text))
     }
 
     private static func buildSystemPrompt(
@@ -1319,9 +1362,95 @@ public final class MailboxAgentRunner {
         }
     }
 
-    /// Compacts a prior tool output strictly within `maxBytes` UTF-8 bytes (including wrapper bytes)
-    /// and remains idempotent across repeated compaction passes without nesting wrappers.
+    /// Compacts a prior tool output strictly within `maxBytes` UTF-8 bytes (including wrapper bytes),
+    /// preserves opening and closing untrusted-content markers, compacts structured `list_tasks` JSON
+    /// on complete row boundaries (or uses a valid JSON omission placeholder), and remains idempotent
+    /// across repeated compaction passes without nesting wrappers.
     private static func compactToolResultContent(
+        _ content: String,
+        toolName: String,
+        maxBytes: Int
+    ) -> String {
+        guard maxBytes > 0 else { return "" }
+        guard content.utf8.count > maxBytes else { return content }
+
+        let markerOverhead = untrustedContentStartMarker.utf8.count + untrustedContentEndMarker.utf8.count
+        if content.hasPrefix(untrustedContentStartMarker),
+           content.hasSuffix(untrustedContentEndMarker) {
+            let start = content.index(content.startIndex, offsetBy: untrustedContentStartMarker.count)
+            let end = content.index(content.endIndex, offsetBy: -untrustedContentEndMarker.count)
+            let inner = start <= end ? String(content[start ..< end]) : ""
+            let innerBudget = maxBytes - markerOverhead
+            if innerBudget > 0 {
+                if toolName == "list_tasks" {
+                    if let compactedJSON = compactTaskListJSON(inner, maxBytes: innerBudget) {
+                        return "\(untrustedContentStartMarker)\(compactedJSON)\(untrustedContentEndMarker)"
+                    }
+                    let omitted = truncateUTF8Bytes("[Omitted]", maxBytes: innerBudget)
+                    return "\(untrustedContentStartMarker)\(omitted)\(untrustedContentEndMarker)"
+                }
+                let compactedInner = compactPlainToolBody(inner, toolName: toolName, maxBytes: innerBudget)
+                return "\(untrustedContentStartMarker)\(compactedInner)\(untrustedContentEndMarker)"
+            }
+            return truncateUTF8Bytes("[Earlier \(toolName) output omitted]", maxBytes: maxBytes)
+        }
+
+        return compactPlainToolBody(content, toolName: toolName, maxBytes: maxBytes)
+    }
+
+    private static func compactTaskListJSON(_ inner: String, maxBytes: Int) -> String? {
+        guard let data = inner.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = object["tasks"] as? [[String: Any]]
+        else {
+            return nil
+        }
+        let priorOmitted = (object["omitted_count"] as? Int) ?? 0
+        func encode(kept: [[String: Any]], omitted: Int) -> String? {
+            let payload: [String: Any] = [
+                "compacted": true,
+                "omitted_count": omitted,
+                "tasks": kept,
+            ]
+            guard let encoded = try? JSONSerialization.data(
+                withJSONObject: payload,
+                options: [.sortedKeys, .withoutEscapingSlashes]
+            ) else {
+                return nil
+            }
+            return String(data: encoded, encoding: .utf8)
+        }
+
+        var keptRows: [[String: Any]] = []
+        var bestJSON: String?
+        for row in rows {
+            var candidate = keptRows
+            candidate.append(row)
+            let omitted = priorOmitted + (rows.count - candidate.count)
+            guard let json = encode(kept: candidate, omitted: omitted),
+                  json.utf8.count <= maxBytes
+            else {
+                break
+            }
+            keptRows = candidate
+            bestJSON = json
+        }
+        if let bestJSON {
+            return bestJSON
+        }
+        let totalOmitted = priorOmitted + rows.count
+        if let emptyJSON = encode(kept: [], omitted: totalOmitted),
+           emptyJSON.utf8.count <= maxBytes {
+            return emptyJSON
+        }
+        let minimalOmission = #"{"omitted":true,"tasks":[]}"#
+        if minimalOmission.utf8.count <= maxBytes {
+            return minimalOmission
+        }
+        return nil
+    }
+
+    private static func compactPlainToolBody(
         _ content: String,
         toolName: String,
         maxBytes: Int
