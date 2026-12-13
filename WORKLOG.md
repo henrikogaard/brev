@@ -10807,3 +10807,18 @@ buttons, and package-aware localization.
   - `tuist generate --no-open` + unsigned `xcodebuild build -scheme BrevMacOS CODE_SIGNING_ALLOWED=NO`.
 - Skipped verification: iOS Simulator build/tests and macOS 26 CI snapshot host verification are deferred to GitHub Actions CI across all 8 PRs. No live provider accounts were mutated.
 - Handoff: Push all 8 branches atomically, resolve all 14 Round-2 Codex review threads, re-trigger `@codex review` on `#438`–`#445`, and monitor CI + reviews until all 8 PRs are green and clean.
+
+## 2026-12-13 — Agent — PRs #438–#445 Codex Round 3 review fixes
+
+- Goal: Fix all 12 findings (1 P1 + 11 P2) from Round-3 `@codex review` across `#438`–`#445` (`#443` passed Round 3 with 0 findings) and keep `#443` aligned with `#441`.
+- Changes by PR:
+  - `#438`: Renew expired `AgentMemoryStore` facts cleanly on re-remember (clearing past `expiresAt`) and record/restore capacity-evicted active entries in `AgentMemoryMutationReceipt` / `undoRemember`.
+  - `#439`: Add `briefingDayBucket` (`.NSCalendarDayChanged`, `.NSSystemTimeZoneDidChange`, `.NSSystemClockDidChange`, active-scene sync, and DST-aware midnight watcher) to both `todayRefreshKey` and `proactiveBriefingRefreshKey` in `BrevMailRootView`.
+  - `#440`: Prefetch bounded, OTP-redacted, scope-checked selected conversation in `MailboxAgentRunner` for selection-relative questions on streaming-only backends (Apple Intelligence); advertise `delete_permanently` in `builtInToolDefinitions()`.
+  - `#441`: Withhold `AIProviderKind.openCodeLocalServer` (`opencode serve` HTTP preset) until a native OpenCode session/provider HTTP adapter exists.
+  - `#442`: Localize `ACPClient` fallback tool-progress label (`String(localized:bundle:.module)`), fail closed with `ACPError.transportClosed` on all post-close prompts/RPCs, and isolate `ACPBridgeHost.localInferenceTimeoutNanoseconds` (300s, non-disconnecting on inference timeout while preserving bounded socket-write timeouts).
+  - `#443`: Align `ACPLocalServerProbe`, `AppSession.attachDirectLoopbackServer`, `LocalCLIAgentsSettingsGroup`, and `local-cli-agents-settings` snapshots with OpenAI-compatible loopback servers (Ollama, LM Studio).
+  - `#444`: Render structured `When` conditions and `Then` actions in `MailboxAgentRuleReviewCard` (`MailboxRuleProposal.conditionLabels`/`actionLabels`) before saving; update `InvoiceRadar.amountRegex` to accept single-digit currency-prefixed amounts (`USD 5`, `$5`, `€9`).
+  - `#445`: Switch `MailboxToolRuntime.cachedHeaderSummaries` and cache-only read helpers to `backend.cachedFolders()` so disconnected Gmail/IMAP Attachment Q&A resolves parent citations while preserving Trash/Spam exclusion.
+- Verification run on macOS 27.2.1: Full stack lint (`scripts/lint.sh`), privacy audit (`scripts/privacy-audit.sh`), linear ancestry + zero-merge check, Swift 6 helper typecheck, unsigned `BrevMacOS` `xcodebuild`, and targeted package test suites across `BrevAI`, `BrevCalendar`, `BrevSyncEngine`, `BrevGmail`, `BrevSettings` (including visually inspected snapshots), and `BrevMail`.
+- Skipped verification: iOS Simulator tests and macOS 26 CI snapshot host verification run in GitHub Actions CI.

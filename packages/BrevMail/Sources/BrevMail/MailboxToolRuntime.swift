@@ -698,7 +698,7 @@ public final class MailboxToolRuntime {
         scope: MailboxToolCallerScope
     ) async throws -> [MailboxToolFolderSummary] {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         return folders.map { folder in
             MailboxToolFolderSummary(
                 id: folder.id,
@@ -715,7 +715,7 @@ public final class MailboxToolRuntime {
         scope: MailboxToolCallerScope
     ) async throws -> MailboxToolCacheCoverage {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let availability = backend.extensionService(MailboxAvailabilityProviding.self)
         let folderRows = folders
             .filter { $0.role != .trash && $0.role != .spam }
@@ -743,7 +743,7 @@ public final class MailboxToolRuntime {
     ) async throws -> MailboxToolSearchResult {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let indexStartGeneration = await semanticSearchIndex.accountGeneration(for: backend.account.id)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
 
         let trimmedFolder = filter.folderID?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1075,7 +1075,7 @@ public final class MailboxToolRuntime {
     ) async throws -> [String: MailboxToolMessageSummary] {
         guard !messageIDs.isEmpty else { return [:] }
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
         let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
         let found = try await Self.findHeaders(
@@ -1113,7 +1113,7 @@ public final class MailboxToolRuntime {
             throw MailboxToolError.invalidArgument("Missing required 'message_id'.")
         }
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
         let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
         if excludedIDs.contains(trimmedID) {
@@ -1149,7 +1149,7 @@ public final class MailboxToolRuntime {
             throw MailboxToolError.invalidArgument("Missing required 'message_id'.")
         }
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let excludedFolderIDs = Set(folders.filter { $0.role == .trash || $0.role == .spam }.map(\.id))
         let excludedIDs = try await Self.excludedMessageIDs(in: folders, backend: backend)
         if excludedIDs.contains(trimmedID) {
@@ -3002,7 +3002,7 @@ public final class MailboxToolRuntime {
         if occurrences.isEmpty {
             briefs = []
         } else {
-            let folders = try await backend.folders()
+            let folders = try await backend.cachedFolders()
             let collected = try await collectCachedEligibleHeaders(
                 in: backend,
                 folders: folders,
@@ -3057,7 +3057,7 @@ public final class MailboxToolRuntime {
         scope: MailboxToolCallerScope
     ) async throws -> [ExtractedCommitment] {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let sentFolderIDs = Set(folders.filter { $0.role == .sent }.map(\.id))
         let userEmail = backend.account.emailAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let collected = try await collectCachedEligibleHeaders(
@@ -3091,7 +3091,7 @@ public final class MailboxToolRuntime {
         scope: MailboxToolCallerScope
     ) async throws -> (items: [InvoiceRadarItem], filingProposal: ReceiptFilingProposal?) {
         let backend = try resolveBackend(accountID: accountID, scope: scope)
-        let folders = try await backend.folders()
+        let folders = try await backend.cachedFolders()
         let collected = try await collectCachedEligibleHeaders(
             in: backend,
             folders: folders,

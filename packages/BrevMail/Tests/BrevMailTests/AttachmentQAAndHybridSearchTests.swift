@@ -2550,16 +2550,118 @@ struct AttachmentQAAndHybridSearchTests {
         )
         #expect(failClosedResults.isEmpty)
     }
+
+    @Test("disconnected Attachment Q&A resolves citation parents via cachedFolders and still excludes Trash/Spam")
+    @MainActor
+    func disconnectedAttachmentQAResolvesParentCitationsFromCachedFolders() async throws {
+        let account = BrevAccount(id: "acct-offline-att", displayName: "Gmail", emailAddress: "henrik@gmail.com")
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+        let now = Date()
+        let contractHeader = MessageHeader(
+            id: "msg-contract",
+            threadID: "t-contract",
+            folderID: "INBOX",
+            from: Correspondent(name: "Legal", email: "legal@acme.example"),
+            subject: "Annual Renewal Contract",
+            snippet: "Attached PDF.",
+            date: now,
+            isRead: true,
+            hasAttachments: true
+        )
+        let trashHeader = MessageHeader(
+            id: "msg-trash-att",
+            threadID: "t-trash-att",
+            folderID: "TRASH",
+            from: Correspondent(name: "Old", email: "old@acme.example"),
+            subject: "Deleted Contract",
+            snippet: "In trash.",
+            date: now.addingTimeInterval(-300),
+            isRead: true,
+            hasAttachments: true
+        )
+        let backend = DisconnectedCachedFoldersBackend(
+            account: account,
+            cachedFolderList: [inbox, trash],
+            headersByFolder: ["INBOX": [contractHeader], "TRASH": [trashHeader]],
+            indexedAttachments: [
+                LocalIndexedAttachmentText(
+                    messageID: "msg-contract",
+                    folderID: "INBOX",
+                    attachmentID: "att-1",
+                    filename: "Renewal-2026.pdf",
+                    text: "Renewal notice period is 45 days."
+                ),
+                LocalIndexedAttachmentText(
+                    messageID: "msg-trash-att",
+                    folderID: "TRASH",
+                    attachmentID: "att-trash",
+                    filename: "Deleted.pdf",
+                    text: "Renewal notice period is 999 days."
+                ),
+            ]
+        )
+
+        // Confirm live folders() throws disconnected while cachedHeaderSummaries + Attachment Q&A succeed.
+        await #expect(throws: MailBackendError.self) {
+            _ = try await backend.folders()
+        }
+
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(backendsProvider: { [backend] }, memoryStore: memoryStore)
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore)
+        let ai = ScriptedAttachmentQAAIBackend(
+            rounds: [
+                [
+                    .toolCallRequested(AIToolCall(
+                        id: "c-offline-att",
+                        name: "read_attachment_text",
+                        argumentsJSON: #"{"query":"Renewal"}"#
+                    )),
+                    .completed(usage: nil),
+                ],
+                [
+                    .textDelta("Renewal-2026.pdf specifies a 45-day notice period."),
+                    .completed(usage: nil),
+                ],
+            ]
+        )
+        let outcome = try await runner.runTurn(
+            userText: "Check the renewal notice period in the PDF",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id),
+            aiBackend: ai,
+            allowAttachmentReading: true
+        )
+        let reqs = await ai.recordedRequests
+        let toolOut = reqs[1].messages.compactMap { msg -> String? in
+            if case .toolResult(let r) = msg, r.name == "read_attachment_text" { return r.content }
+            return nil
+        }.first ?? ""
+        #expect(toolOut.contains("Renewal-2026.pdf"))
+        #expect(toolOut.contains("45 days"))
+        #expect(!toolOut.contains("Deleted.pdf"))
+        #expect(!toolOut.contains("999 days"))
+        #expect(outcome.citations.map(\.id) == ["msg-contract"])
+        #expect(outcome.citations.first?.subject.contains("Renewal-2026.pdf") == true)
+    }
 }
 
-private final class DisconnectedCachedFoldersBackend: MailBackend, @unchecked Sendable {
+private final class DisconnectedCachedFoldersBackend: MailBackend, LocalAttachmentTextIndexing, @unchecked Sendable {
     let account: BrevAccount
     private let cachedFolderList: [Folder]?
     private let wrapped: MockBackend
+    private let indexedAttachments: [LocalIndexedAttachmentText]
 
-    init(account: BrevAccount, cachedFolderList: [Folder]?, headersByFolder: [Folder.ID: [MessageHeader]]) {
+    init(
+        account: BrevAccount,
+        cachedFolderList: [Folder]?,
+        headersByFolder: [Folder.ID: [MessageHeader]],
+        indexedAttachments: [LocalIndexedAttachmentText] = []
+    ) {
         self.account = account
         self.cachedFolderList = cachedFolderList
+        self.indexedAttachments = indexedAttachments
         wrapped = MockBackend(
             account: account,
             folders: cachedFolderList ?? [],
@@ -2569,7 +2671,47 @@ private final class DisconnectedCachedFoldersBackend: MailBackend, @unchecked Se
 
     var capabilities: BackendCapabilities { wrapped.capabilities }
     var extendedCapabilities: BackendExtendedCapabilities { wrapped.extendedCapabilities }
-    func extensionService<Service>(_ serviceType: Service.Type) -> Service? { wrapped.extensionService(serviceType) }
+    func extensionService<Service>(_ serviceType: Service.Type) -> Service? {
+        if serviceType == LocalAttachmentTextIndexing.self {
+            return self as? Service
+        }
+        return wrapped.extensionService(serviceType)
+    }
+
+    var isAttachmentTextReadingEnabled: Bool { true }
+
+    func indexAttachmentText(
+        messageID _: MessageHeader.ID,
+        folderID _: Folder.ID,
+        attachmentID _: String,
+        name _: String,
+        text _: String
+    ) async throws {}
+
+    func indexedAttachmentMessageIDs() async -> Set<MessageHeader.ID> {
+        Set(indexedAttachments.map(\.messageID))
+    }
+
+    func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        indexedAttachments.filter { $0.messageID == messageID }
+    }
+
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        let needle = query.lowercased()
+        return Array(
+            indexedAttachments
+                .filter {
+                    !excludedFolderIDs.contains($0.folderID)
+                        && ($0.filename.lowercased().contains(needle) || $0.text.lowercased().contains(needle))
+                }
+                .prefix(limit)
+        )
+    }
+
     func connect() async throws {}
     func disconnect() async {}
 
