@@ -1,5 +1,26 @@
 # Worklog
 
+## 2026-12-13 — Agent — Address all 8 Round-5 Codex P2 review findings across PRs #439–#444
+
+- Goal: Resolve all 8 remaining Round-5 `chatgpt-codex-connector` P2 findings across PRs `#439`, `#440`, `#441`, `#442`, and `#444` (keeping `#438` `d529dec0`, which passed Round-5 Codex cleanly, untouched), cascade-rebase cleanly through `#445`, verify locally, push `#439`–`#445` atomically, resolve all 8 threads, and trigger fresh `@codex review`.
+- Changed:
+  - PR `#439` (`feat/proactive-today-and-assistant-briefing`):
+    - `IMAPSMTPBackendState.swift` & `IMAPSMTPBackend.swift`: cleared `cachedPartDataByKey`/`cachedPartDataOrder` on `recordCacheReset()`, `disconnect()`, and `recordUIDValidity` changes, and guarded in-flight `storeCachedPartData` writes against `cacheResetRevision`; added regression test `uidValidityChangesInvalidateCachedIMAPPartData`.
+    - `TodayDigest.swift`: updated `TodayDigestLoader.load` to still build calendar/task/memory/invite briefings via `TodayDigestBuilder.build` when `sources` is empty or every mail read returns `nil`, preserving `incomplete = loaded.count < sources.count`; added `todayDigestLoaderBuildsBriefingWithoutMailSources`.
+  - PR `#440` (`feat/streaming-agentic-harness`):
+    - `MailboxAgentRunner.swift`: extended `MailboxAgentCleanupIntentParser` to parse EN/NB `olderThanDays` constraints (`1...36_500`), forward `olderThanDays` to `toolRuntime.planCleanup`, and decline deterministic cleanup when unsupported filter qualifiers (e.g., `unread`, `before`, invalid `0 days`) are present; updated `recordCitation` (`parseCitationSender`) to store bare `senderEmail` and extracted `senderName`; added regression tests for both in `MailboxAgentRunnerTests`.
+  - PR `#441` (`feat/provider-presets-oauth-memory-ui`):
+    - `AIProviderConfiguration.swift`: updated `AIProviderKind.openCode.defaultModelID` from `"opencode/big-pickle"` to API model ID `"big-pickle"`; added assertion in `AIProviderPresetsAndOAuthTests`.
+  - PR `#442` (`feat/acp-sandbox-bridge`):
+    - `ACPBridgeHost.swift` & `apps/macOS/BrevAgentBridge/main.swift`: added request-scoped `inferenceID` on `bridge/run_local_model`, sent fire-and-forget `bridge/cancel_local_model` notifications on both task cancellation and response timeout without disconnecting unrelated ACP sessions, and wired `BridgeSessionManager` to track `.pending`/`.running`/`.cancelled` auxiliary runs so `llama-cli` is skipped or terminated (`SIGTERM` + bounded `SIGKILL` fallback) and reaped cleanly; added `bridgeHostPropagatesLocalInferenceCancellationAndTimeout`.
+  - PR `#444` (`feat/smart-mailbox-workflows`):
+    - `MailboxAgentRunner.swift`: included redacted `open_tasks` details (`title`, `status`, `due`, `due_is_date_only`, bounded `notes`) in `prepare_meeting_brief` tool output.
+    - `InvoiceRadar.swift`: unified `matchesFailure` onto `failureKeywords` (fixing missing `"charge failed"`) plus compound Norwegian failure checks; added regression tests for both in `SmartMailboxWorkflowsTests`.
+  - PR `#443` & `#445`: clean linear cascade rebase (single `recordCitation` merge resolved preserving both `#440` bare sender parsing and `#445` source-qualified citation keys).
+- Verification:
+  - Ran `scripts/lint.sh`, `scripts/privacy-audit.sh`, `git diff --check origin/main..HEAD`, strict linear ancestry verification across `#438`–`#445`, Swift 6 `-warnings-as-errors` typecheck on `BrevAgentBridge/main.swift`, and targeted package tests across `BrevBackend`, `BrevAI`, `BrevSettings`, and `BrevMail` (including `ProactiveAssistantEngineTests`, `TodayDigestTests`, `MailboxAgentRunnerTests`, `SmartMailboxWorkflowsTests`, `AttachmentQAAndSemanticSearchTests`).
+- Next: Push `#439`–`#445` atomically (leaving `#438` `d529dec0` untouched), link PRs, resolve all 8 Round-5 Codex threads, request Round-6 `@codex review` on changed PRs, and wait for CI + reviews to finish.
+
 ## 2026-12-13 — Agent — Backport Codex review fixes onto owning PRs #438 and #440, resolve addressed review threads, and re-run CI/Codex review across #438-#445
 
 - Goal: Get all 8 PRs (`#438`–`#445`) cleanly through GitHub Actions CI and automated code review (`chatgpt-codex-connector` + `Devin Review`). Audited all 26 unresolved `chatgpt-codex-connector` threads from the initial 2026-12-12 commits: 24/26 were already fixed directly on their owning PRs; backported the remaining 2 fixes that had landed on later stack layers (`#438` post-await MCP read consent rechecks previously added on `#442`, and `#440` cross-account citation `resolvedSourceID` previously added on `#445`) directly onto `#438` and `#440`, cascade-rebased `#439`–`#445` cleanly (zero net production drift at `#445` tip), verified locally, pushed atomically, resolved all 26 addressed review threads with factual replies, and triggered fresh `@codex review` + CI runs.
