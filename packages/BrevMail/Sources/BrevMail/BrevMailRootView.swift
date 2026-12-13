@@ -570,6 +570,7 @@ public struct BrevMailRootView: View {
     @State private var todayDailyBriefAttribution: String?
     @State private var todayQuickSweepRevision = 0
     @State private var pimBriefingRevision = 0
+    @State private var briefingDayBucket = BrevMailRootView.briefingDayBucket(for: Date())
     @State private var todayWaitingOnYouCount = 0
     @State private var todayYoureWaitingOnCount = 0
     @State private var hasLoadedTodayBriefing = false
@@ -1101,17 +1102,6 @@ public struct BrevMailRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: AppSession.didRequestPanelReplyNotification)) { _ in
                 consumePendingPanelReplyRouteIfReady()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .pimEventsCacheDidChange)) { _ in
-                pimBriefingRevision &+= 1
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .pimTasksCacheDidChange)) { _ in
-                pimBriefingRevision &+= 1
-            }
-            .onChange(of: dailyBriefSettingsKey) { _, newKey in
-                if !newKey.isPermitted {
-                    invalidateTodayDailyBriefImmediately()
-                }
-            }
             .onAppear {
                 consumePendingPanelReplyRouteIfReady()
             }
@@ -1156,7 +1146,10 @@ public struct BrevMailRootView: View {
             }
             .onChange(of: scenePhase) { previousPhase, newPhase in
                 handleScenePhaseChange(previousPhase: previousPhase, newPhase: newPhase)
-                if newPhase == .active { requestNoReplyFollowUpRefresh() }
+                if newPhase == .active {
+                    syncBriefingDayBucket()
+                    requestNoReplyFollowUpRefresh()
+                }
             }
             .onChange(of: BrevIntentHandoff.shared.refreshRequestCount) { _, _ in
                 // Check Mail enqueues here because openAppWhenRun fires no
@@ -1178,8 +1171,35 @@ public struct BrevMailRootView: View {
             }
     }
 
+    private var mailRootBriefingObservedContent: some View {
+        mailRootObservedContent
+            .onReceive(NotificationCenter.default.publisher(for: .pimEventsCacheDidChange)) { _ in
+                pimBriefingRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pimTasksCacheDidChange)) { _ in
+                pimBriefingRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                syncBriefingDayBucket()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                syncBriefingDayBucket()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+                syncBriefingDayBucket()
+            }
+            .task {
+                await observeLocalDayBoundaryForBriefing()
+            }
+            .onChange(of: dailyBriefSettingsKey) { _, newKey in
+                if !newKey.isPermitted {
+                    invalidateTodayDailyBriefImmediately()
+                }
+            }
+    }
+
     private var mailRootPresentationContent: some View {
-        MailRootRenderStage { mailRootObservedContent }
+        MailRootRenderStage { mailRootBriefingObservedContent }
             .accessibilityHidden(isMailBackgroundAccessibilityHidden)
             .modifier(
                 MailAuxiliaryPresentationModifier(sheet: sheetBinding) { sheet, close in
@@ -2112,7 +2132,8 @@ public struct BrevMailRootView: View {
         .task(id: Self.proactiveBriefingRefreshKey(
             sidebarSourceSections,
             quickSweepRevision: todayQuickSweepRevision,
-            pimRevision: pimBriefingRevision
+            pimRevision: pimBriefingRevision,
+            dayBucket: briefingDayBucket
         )) {
             await refreshProactiveBriefing(for: sidebarSourceSections)
         }
@@ -2710,7 +2731,8 @@ public struct BrevMailRootView: View {
         let refreshKey = Self.todayRefreshKey(
             sections,
             quickSweepRevision: todayQuickSweepRevision,
-            pimRevision: pimBriefingRevision
+            pimRevision: pimBriefingRevision,
+            dayBucket: briefingDayBucket
         )
         return TodayPageView(
             displayName: backends.first.map { account in
@@ -2779,16 +2801,18 @@ public struct BrevMailRootView: View {
         return newest
     }
 
-    /// Changes when any Inbox/Sent folder count, Quick Sweep revision, or cached PIM
-    /// calendar/task revision changes so the Today page re-reads the cache promptly.
+    /// Changes when any Inbox/Sent folder count, Quick Sweep revision, cached PIM
+    /// calendar/task revision, or local calendar day changes so Today re-reads the cache promptly.
     static func todayRefreshKey(
         _ sections: [MailSourceSection],
         quickSweepRevision: Int = 0,
-        pimRevision: Int = 0
+        pimRevision: Int = 0,
+        dayBucket: Date = BrevMailRootView.briefingDayBucket(for: Date())
     ) -> Int {
         var hasher = Hasher()
         hasher.combine(quickSweepRevision)
         hasher.combine(pimRevision)
+        hasher.combine(dayBucket)
         for section in sections {
             hasher.combine(section.id)
             for folder in section.folders where folder.role == .inbox || folder.role == .sent {
@@ -3044,15 +3068,46 @@ public struct BrevMailRootView: View {
         }
     }
 
+    /// Returns the local start-of-day bucket used to invalidate open briefings across midnight or timezone changes.
+    static func briefingDayBucket(for now: Date, calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: now)
+    }
+
+    /// Computes seconds remaining until just after the next local midnight (DST-aware, minimum 1 second).
+    static func secondsUntilNextLocalDay(from now: Date, calendar: Calendar = .current) -> TimeInterval {
+        let startOfToday = calendar.startOfDay(for: now)
+        let nextMidnight = calendar.date(byAdding: .day, value: 1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(86400)
+        return max(1, ceil(nextMidnight.timeIntervalSince(now)) + 1)
+    }
+
+    private func syncBriefingDayBucket() {
+        let current = Self.briefingDayBucket(for: Date())
+        if current != briefingDayBucket {
+            briefingDayBucket = current
+        }
+    }
+
+    private func observeLocalDayBoundaryForBriefing() async {
+        while !Task.isCancelled {
+            let delay = Self.secondsUntilNextLocalDay(from: Date())
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            syncBriefingDayBucket()
+        }
+    }
+
     /// Cross-platform refresh key for proactive Today & Assistant briefings.
     static func proactiveBriefingRefreshKey(
         _ sections: [MailSourceSection],
         quickSweepRevision: Int = 0,
-        pimRevision: Int = 0
+        pimRevision: Int = 0,
+        dayBucket: Date = BrevMailRootView.briefingDayBucket(for: Date())
     ) -> Int {
         var hasher = Hasher()
         hasher.combine(quickSweepRevision)
         hasher.combine(pimRevision)
+        hasher.combine(dayBucket)
         for section in sections {
             hasher.combine(section.id)
             for folder in section.folders where folder.role == .inbox || folder.role == .sent {

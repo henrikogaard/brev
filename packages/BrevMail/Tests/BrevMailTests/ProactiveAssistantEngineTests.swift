@@ -958,6 +958,29 @@ struct ProactiveAssistantEngineTests {
         #expect(freshResult == "Stale brief generated before opt-out.")
         #expect(await slowOnDevice.callCount == 2)
     }
+
+    @Test("Today and proactive briefing refresh keys invalidate across local midnight clock advance")
+    @MainActor
+    func briefingRefreshKeysInvalidateAtLocalDayBoundary() {
+        var oslo = Calendar(identifier: .gregorian)
+        oslo.timeZone = TimeZone(identifier: "Europe/Oslo")!
+        let beforeMidnight = oslo.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 23, minute: 59, second: 30))!
+        let afterMidnight = oslo.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0, minute: 0, second: 5))!
+
+        let day1 = BrevMailRootView.briefingDayBucket(for: beforeMidnight, calendar: oslo)
+        let day2 = BrevMailRootView.briefingDayBucket(for: afterMidnight, calendar: oslo)
+        #expect(day1 != day2)
+        #expect(BrevMailRootView.secondsUntilNextLocalDay(from: beforeMidnight, calendar: oslo) == 31)
+
+        let proactiveDay1 = BrevMailRootView.proactiveBriefingRefreshKey([], dayBucket: day1)
+        let proactiveDay2 = BrevMailRootView.proactiveBriefingRefreshKey([], dayBucket: day2)
+        #expect(proactiveDay1 != proactiveDay2)
+        #if os(macOS)
+        let todayDay1 = BrevMailRootView.todayRefreshKey([], dayBucket: day1)
+        let todayDay2 = BrevMailRootView.todayRefreshKey([], dayBucket: day2)
+        #expect(todayDay1 != todayDay2)
+        #endif
+    }
 }
 
 private final class NotificationCounter: @unchecked Sendable {
