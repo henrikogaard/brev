@@ -1234,16 +1234,20 @@ public final class MailboxToolRuntime {
         try requireCalendarReadPermission(scope)
         let interval = try validatedCalendarInterval(start: start, end: end)
         let snapshot = await calendarProvider()
-        let filteredEvents = snapshot.events.filter { event in
+        let scopedEvents = snapshot.events.filter { event in
             if let collectionIDs, !collectionIDs.isEmpty, !collectionIDs.contains(event.collectionID) {
                 return false
             }
-            return event.status != .cancelled
+            return true
         }
-        let projection = PIMOccurrenceProjector.project(filteredEvents, in: interval)
-        return projection.occurrences.map { occurrence in
-            Self.makeCalendarSummary(from: occurrence, names: snapshot.calendarNamesByCollectionID)
-        }
+        // Keep cancelled recurrence exceptions in the projection input so `PIMOccurrenceProjector`
+        // suppresses their overridden slots, then drop cancelled standalone/master occurrences.
+        let projection = PIMOccurrenceProjector.project(scopedEvents, in: interval)
+        return projection.occurrences
+            .filter { $0.event.status != .cancelled }
+            .map { occurrence in
+                Self.makeCalendarSummary(from: occurrence, names: snapshot.calendarNamesByCollectionID)
+            }
     }
 
     /// Finds overlapping meetings and duplicate bookings across cached calendars inside `[start, end)`.

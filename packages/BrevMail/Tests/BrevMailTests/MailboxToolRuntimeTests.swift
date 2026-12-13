@@ -1414,6 +1414,125 @@ struct MailboxToolRuntimeTests {
         let completedRow = try #require(allRows.first { $0["task_id"] as? String == "c1|completed-no-status" })
         #expect(completedRow["status"] as? String == "completed")
     }
+
+    @Test(
+        "list_calendar_events honors cancelled recurrence exceptions and excludes cancelled standalone events across runtime and MCP"
+    )
+    func listCalendarEventsHonorsCancelledRecurrenceExceptionsAndExcludesCancelledStandaloneEvents() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1Start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9)))
+        let day1End = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10)))
+        let day2Start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 9)))
+        let day2End = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10)))
+        let day3Start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9)))
+        let windowStart = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+        let windowEnd = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 0)))
+
+        let seriesMaster = PIMEvent(
+            id: "cal-work|series-master",
+            sourceID: "src-1",
+            collectionID: "cal-work",
+            providerItemKey: "series-master",
+            uid: "standup-series-uid",
+            summary: "Daily Standup",
+            start: day1Start,
+            end: day1End,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=DAILY;COUNT=3"),
+            recurrenceDescriptor: PIMRecurrenceDescriptor(
+                rrules: ["FREQ=DAILY;COUNT=3"],
+                startBasis: .utc
+            )
+        )
+        let day2CancelledException = PIMEvent(
+            id: "cal-work|series-day2-cancelled",
+            sourceID: "src-1",
+            collectionID: "cal-work",
+            providerItemKey: "series-day2-cancelled",
+            uid: "standup-series-uid",
+            summary: "Daily Standup",
+            start: day2Start,
+            end: day2End,
+            status: .cancelled,
+            recurrenceID: day2Start,
+            seriesMasterItemKey: "series-master"
+        )
+        let cancelledStandalone = PIMEvent(
+            id: "cal-work|cancelled-standalone",
+            sourceID: "src-1",
+            collectionID: "cal-work",
+            providerItemKey: "cancelled-standalone",
+            uid: "cancelled-standalone-uid",
+            summary: "Cancelled Lunch",
+            start: day1Start.addingTimeInterval(3 * 3600),
+            end: day1End.addingTimeInterval(3 * 3600),
+            status: .cancelled
+        )
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [seriesMaster, day2CancelledException, cancelledStandalone],
+            tasks: [],
+            calendarNamesByCollectionID: ["cal-work": "Work"],
+            taskListNamesByCollectionID: [:],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+
+        let runtimeEvents = try await runtime.listCalendarEvents(
+            start: windowStart,
+            end: windowEnd,
+            scope: .builtInAssistant()
+        )
+        #expect(runtimeEvents.map(\.start) == [day1Start, day3Start])
+        #expect(runtimeEvents.allSatisfy { $0.title == "Daily Standup" && $0.status == .confirmed })
+
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false),
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let iso = ISO8601DateFormatter()
+        let req: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": [
+                "name": "list_calendar_events",
+                "arguments": [
+                    "start": iso.string(from: windowStart),
+                    "end": iso.string(from: windowEnd),
+                ]
+            ]
+        ]
+        let data = try #require(
+            try await broker.handleJSONRPCData(
+                JSONSerialization.data(withJSONObject: req),
+                client: MCPClientContext(processName: "external-mcp-recurrence-test", pid: 81)
+            )
+        )
+        let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let contentText = try #require(
+            ((obj["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(contentText.utf8)) as? [String: Any])
+        let rows = try #require(payload["events"] as? [[String: Any]])
+        let mcpStarts = rows.compactMap { $0["start"] as? String }
+        #expect(mcpStarts == [iso.string(from: day1Start), iso.string(from: day3Start)])
+    }
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {
