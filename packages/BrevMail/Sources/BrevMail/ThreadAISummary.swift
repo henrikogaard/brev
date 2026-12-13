@@ -135,6 +135,7 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
         if allowCalendarContext, let snapshot = calendarSnapshot, !snapshot.events.isEmpty {
             let window = DateInterval(start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(7 * 86400))
             let occurrences = PIMOccurrenceProjector.project(snapshot.events, in: window).occurrences
+                .filter { $0.event.status != .cancelled }
             let report = CalendarConflictAnalyzer.analyze(
                 events: snapshot.events,
                 in: window,

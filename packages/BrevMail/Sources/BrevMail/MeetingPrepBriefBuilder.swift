@@ -123,10 +123,10 @@ public enum MeetingPrepBriefBuilder {
             .map { $0 }
 
         let matchingConflict = conflicts.first {
-            $0.primary.event.id == occurrence.event.id || $0.secondary.event.id == occurrence.event.id
+            $0.primary.id == occurrence.id || $0.secondary.id == occurrence.id
         }
         let conflictSummary: String? = matchingConflict.map { conflict in
-            let other = conflict.primary.event.id == occurrence.event.id ? conflict.secondary : conflict.primary
+            let other = conflict.primary.id == occurrence.id ? conflict.secondary : conflict.primary
             let otherTitle = other.event.summary ?? ""
             switch conflict.kind {
             case .duplicateBooking:

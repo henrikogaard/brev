@@ -1344,6 +1344,189 @@ struct SmartMailboxWorkflowsTests {
         }
         #expect(clarificationTexts.contains { $0.contains("Filed 1 receipts") && $0.contains("Receipts") })
     }
+
+    @Test(
+        "MeetingPrepBriefBuilder matches conflicts by occurrence ID so a single-day overlap never leaks to other recurring dates"
+    )
+    @MainActor
+    func meetingPrepMatchesConflictsByOccurrenceIDNotMasterEventID() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1Start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 10)))
+        let day1End = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 11)))
+        let day2Start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10)))
+        let day3Start = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 10)))
+        let windowStart = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 0)))
+        let windowEnd = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 0)))
+
+        let dailySeries = PIMEvent(
+            id: "work|daily-sync",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "daily-sync",
+            uid: "daily-sync-uid",
+            summary: "Daily Team Sync",
+            start: day1Start,
+            end: day1End,
+            status: .confirmed,
+            recurrenceRule: ICSParser.parseRecurrenceRule("FREQ=DAILY;COUNT=3"),
+            recurrenceDescriptor: PIMRecurrenceDescriptor(
+                rrules: ["FREQ=DAILY;COUNT=3"],
+                startBasis: .utc
+            )
+        )
+        let day1Conflict = PIMEvent(
+            id: "work|board-prep",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "board-prep",
+            uid: "board-prep-uid",
+            summary: "Board Prep",
+            start: day1Start.addingTimeInterval(15 * 60),
+            end: day1End.addingTimeInterval(15 * 60),
+            status: .confirmed
+        )
+
+        let account = BrevAccount(id: "acct-prep-occ", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let backend = MockBackend(account: account, folders: [inbox], messagesByFolder: [inbox.id: []])
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [dailySeries, day1Conflict],
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { snapshot }
+        )
+
+        let briefs = try await runtime.prepareMeetingBriefs(
+            accountID: account.id,
+            start: windowStart,
+            end: windowEnd,
+            scope: .builtInAssistant()
+        )
+        let dailyBriefs = briefs.filter { $0.event.event.summary == "Daily Team Sync" }
+        #expect(dailyBriefs.count == 3)
+
+        let dec14Brief = try #require(dailyBriefs.first { $0.event.start == day1Start })
+        let dec15Brief = try #require(dailyBriefs.first { $0.event.start == day2Start })
+        let dec16Brief = try #require(dailyBriefs.first { $0.event.start == day3Start })
+
+        #expect(dec14Brief.conflictSummary?.contains("Board Prep") == true)
+        #expect(dec15Brief.conflictSummary == nil)
+        #expect(dec16Brief.conflictSummary == nil)
+    }
+
+    @Test(
+        "prepareMeetingBriefs and ThreadCalendarSummaryContext exclude cancelled standalone events before applying result limits"
+    )
+    @MainActor
+    func prepareMeetingBriefsAndThreadSummaryExcludeCancelledEventsBeforeResultLimits() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let baseStart = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 8)))
+        let windowStart = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 7)))
+        let windowEnd = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 23)))
+
+        let maya = PIMEventPerson(name: "Maya", email: "maya@northwind.example")
+        var events: [PIMEvent] = []
+        // Place 8 cancelled standalone events earlier than confirmed ones so pre-limit filtering is proven.
+        for idx in 0 ..< 8 {
+            let start = baseStart.addingTimeInterval(TimeInterval(idx * 1800))
+            events.append(
+                PIMEvent(
+                    id: "work|cancelled-\(idx)",
+                    sourceID: "cal-work",
+                    collectionID: "work",
+                    providerItemKey: "cancelled-\(idx)",
+                    uid: "cancelled-uid-\(idx)",
+                    summary: "Cancelled Sync \(idx)",
+                    start: start,
+                    end: start.addingTimeInterval(1800),
+                    status: .cancelled,
+                    attendees: [maya]
+                )
+            )
+        }
+        let confirmed1Start = baseStart.addingTimeInterval(10 * 3600)
+        let confirmed2Start = baseStart.addingTimeInterval(12 * 3600)
+        events.append(
+            PIMEvent(
+                id: "work|confirmed-1",
+                sourceID: "cal-work",
+                collectionID: "work",
+                providerItemKey: "confirmed-1",
+                uid: "confirmed-uid-1",
+                summary: "Active Kickoff",
+                start: confirmed1Start,
+                end: confirmed1Start.addingTimeInterval(3600),
+                status: .confirmed,
+                attendees: [maya]
+            )
+        )
+        events.append(
+            PIMEvent(
+                id: "work|confirmed-2",
+                sourceID: "cal-work",
+                collectionID: "work",
+                providerItemKey: "confirmed-2",
+                uid: "confirmed-uid-2",
+                summary: "Active Follow-Up",
+                start: confirmed2Start,
+                end: confirmed2Start.addingTimeInterval(3600),
+                status: .confirmed,
+                attendees: [maya]
+            )
+        )
+
+        let account = BrevAccount(id: "acct-cancel-filter", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "m-maya",
+            threadID: "t-maya",
+            folderID: inbox.id,
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Sync planning",
+            snippet: "Looking forward to our kickoff.",
+            date: windowStart
+        )
+        let backend = MockBackend(account: account, folders: [inbox], messagesByFolder: [inbox.id: [header]])
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: events,
+            tasks: [],
+            calendarNamesByCollectionID: ["work": "Work"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { snapshot }
+        )
+
+        let briefs = try await runtime.prepareMeetingBriefs(
+            accountID: account.id,
+            start: windowStart,
+            end: windowEnd,
+            scope: .builtInAssistant()
+        )
+        #expect(briefs.map(\.event.event.summary) == ["Active Kickoff", "Active Follow-Up"])
+        #expect(briefs.allSatisfy { $0.event.event.status != .cancelled })
+
+        let threadContext = ThreadCalendarSummaryContext.build(
+            headers: [header],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: windowStart
+        )
+        #expect(threadContext.upcomingMeetingLines.count == 2)
+        #expect(threadContext.upcomingMeetingLines.allSatisfy { !$0.contains("Cancelled Sync") })
+        #expect(threadContext.upcomingMeetingLines.contains { $0.contains("Active Kickoff") })
+        #expect(threadContext.upcomingMeetingLines.contains { $0.contains("Active Follow-Up") })
+    }
 }
 
 private final class SlowMoveBackend: MailBackend, @unchecked Sendable {
