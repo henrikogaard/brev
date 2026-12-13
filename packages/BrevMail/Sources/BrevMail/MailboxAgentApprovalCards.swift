@@ -20,13 +20,15 @@ struct MailboxAgentStreamingTurnView: View {
 
     let text: String
     let status: String?
-    let providerLabel: String
+    let providerLabel: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+            if let providerLabel {
+                Text(verbatim: providerLabel)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
 
             if !text.isEmpty {
                 Text(verbatim: text)
@@ -61,7 +63,7 @@ struct MailboxAgentCleanupReviewCard: View {
     @Environment(\.brevTheme) private var theme
 
     let plan: MailboxToolCleanupPlan
-    let providerLabel: String
+    let providerLabel: String?
     let isConfirming: Bool
     let isDisabled: Bool
     let onConfirm: (_ alsoBlockSender: Bool, _ confirmationPhrase: String?) -> Void
@@ -72,7 +74,7 @@ struct MailboxAgentCleanupReviewCard: View {
 
     init(
         plan: MailboxToolCleanupPlan,
-        providerLabel: String,
+        providerLabel: String?,
         isConfirming: Bool,
         isDisabled: Bool,
         onConfirm: @escaping (_ alsoBlockSender: Bool, _ confirmationPhrase: String?) -> Void,
@@ -97,9 +99,11 @@ struct MailboxAgentCleanupReviewCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+            if let providerLabel {
+                Text(verbatim: providerLabel)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
 
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: iconName)
@@ -234,15 +238,17 @@ struct MailboxAgentMemoryReviewCard: View {
     @Environment(\.brevTheme) private var theme
 
     let proposal: MailboxAgentMemoryProposal
-    let providerLabel: String
+    let providerLabel: String?
     let onApprove: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+            if let providerLabel {
+                Text(verbatim: providerLabel)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
 
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: "brain")
@@ -319,7 +325,7 @@ struct MailboxAgentDraftReviewCard: View {
     @State private var isBodyExpanded = false
 
     let proposal: MailboxAgentDraftProposal
-    let providerLabel: String
+    let providerLabel: String?
     let isSaving: Bool
     let onSave: () -> Void
     let onCancel: () -> Void
@@ -330,9 +336,11 @@ struct MailboxAgentDraftReviewCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
+            if let providerLabel {
+                Text(verbatim: providerLabel)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+            }
 
             HStack(spacing: BrevSpacing.xs) {
                 Image(systemName: "square.and.pencil")

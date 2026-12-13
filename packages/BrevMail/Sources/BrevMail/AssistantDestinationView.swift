@@ -429,7 +429,7 @@ struct AssistantDestinationView: View {
                  .actionReview(_, let label),
                  .cleanupReview(_, let label),
                  .memoryReview(_, let label),
-                 .memorySaved(_, let label),
+                 .memorySaved(_, _, let label),
                  .draftReview(_, let label):
                 if previous != label { changes[index] = label }
                 previous = label
@@ -454,11 +454,11 @@ struct AssistantDestinationView: View {
                             .fill(theme.bgTertiary.color)
                     )
             }
-        case .streaming(let text, let status, let providerLabel):
+        case .streaming(let text, let status, _):
             MailboxAgentStreamingTurnView(
                 text: text,
                 status: status,
-                providerLabel: providerLabel
+                providerLabel: nil
             )
         case .answer(let text, let citations, _):
             answerTurnView(text: text, citations: citations)
@@ -468,10 +468,10 @@ struct AssistantDestinationView: View {
             calloutTurn(text: text, tone: .danger)
         case .actionReview(let plan, _):
             actionReviewCard(plan: plan)
-        case .cleanupReview(let plan, let providerLabel):
+        case .cleanupReview(let plan, _):
             MailboxAgentCleanupReviewCard(
                 plan: plan,
-                providerLabel: providerLabel,
+                providerLabel: nil,
                 isConfirming: controller.confirmingPlanID == plan.id,
                 isDisabled: controller.isSending,
                 onConfirm: { alsoBlock, phrase in
@@ -487,10 +487,10 @@ struct AssistantDestinationView: View {
                     controller.cancelCleanup(id: plan.id)
                 }
             )
-        case .memoryReview(let proposal, let providerLabel):
+        case .memoryReview(let proposal, _):
             MailboxAgentMemoryReviewCard(
                 proposal: proposal,
-                providerLabel: providerLabel,
+                providerLabel: nil,
                 onApprove: {
                     Task { await controller.approveMemory(proposal) }
                 },
@@ -502,10 +502,10 @@ struct AssistantDestinationView: View {
             MailboxAgentMemorySavedPill(entry: entry) {
                 Task { await controller.undoSavedMemory(receiptID: receiptID) }
             }
-        case .draftReview(let proposal, let providerLabel):
+        case .draftReview(let proposal, _):
             MailboxAgentDraftReviewCard(
                 proposal: proposal,
-                providerLabel: providerLabel,
+                providerLabel: nil,
                 isSaving: controller.confirmingPlanID == proposal.id,
                 onSave: {
                     Task { await controller.saveDraftProposal(proposal) }
