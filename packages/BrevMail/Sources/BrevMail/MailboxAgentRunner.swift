@@ -12,7 +12,6 @@
 
 import BrevAI
 import BrevBackend
-import CryptoKit
 import Foundation
 
 /// Structured snapshot of what the user is currently viewing in Brev so natural-language
@@ -713,7 +712,7 @@ public final class MailboxAgentRunner {
                 utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
                 let rows: [[String: Any]] = tasks.map { task in
                     var dict: [String: Any] = [
-                        "task_id": Self.safeTaskIdentifier(task.id),
+                        "task_id": task.id,
                         "title": Self.redactUntrustedField(task.title),
                         "status": task.status.rawValue,
                     ]
@@ -1083,38 +1082,6 @@ public final class MailboxAgentRunner {
                 )
             }
             .joined(separator: placeholder)
-    }
-
-    /// Preserves distinct task identifiers (including CalDAV UUID resource URLs) while stripping
-    /// any URL userinfo, query string, or fragment and appending a deterministic hash tag when modified.
-    private static func safeTaskIdentifier(_ rawID: String) -> String {
-        let parts = rawID.split(separator: "|", omittingEmptySubsequences: false)
-        var modified = false
-        let sanitizedParts = parts.map { segment -> String in
-            let text = String(segment)
-            let lowered = text.lowercased()
-            guard lowered.hasPrefix("http://") || lowered.hasPrefix("https://"),
-                  var components = URLComponents(string: text)
-            else {
-                return text
-            }
-            if components.user != nil
-                || components.password != nil
-                || components.query != nil
-                || components.fragment != nil {
-                components.user = nil
-                components.password = nil
-                components.query = nil
-                components.fragment = nil
-                modified = true
-                return components.string ?? text
-            }
-            return text
-        }
-        guard modified else { return rawID }
-        let digest = SHA256.hash(data: Data(rawID.utf8))
-        let tag = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-        return "\(sanitizedParts.joined(separator: "|"))#id-\(tag)"
     }
 
     private static func wrapPreRedactedUntrusted(_ text: String) -> String {
