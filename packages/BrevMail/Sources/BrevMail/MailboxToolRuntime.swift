@@ -699,8 +699,14 @@ public final class MailboxToolRuntime {
             }
             dateRange = after ... before
         } else if let after = filter.after {
+            guard after <= Date.distantFuture else {
+                throw MailboxToolError.invalidArgument("'after' date is outside the supported range.")
+            }
             dateRange = after ... Date.distantFuture
         } else if let before = filter.before {
+            guard before >= Date.distantPast else {
+                throw MailboxToolError.invalidArgument("'before' date is outside the supported range.")
+            }
             dateRange = Date.distantPast ... before
         } else {
             dateRange = nil

@@ -2186,15 +2186,51 @@ struct MailboxToolRuntimeTests {
             #expect(auditStore.entries().first?.outcome == .denied)
         }
 
-        // Malformed `after` / `before` on `search_messages` must return -32602 AND record exactly one denied audit entry.
+        // Malformed or out-of-range one-sided `after` / `before` on `search_messages` must never trap
+        // on reversed `Date.distantFuture`/`Date.distantPast` ranges: return -32602 AND record exactly
+        // one redacted `.denied` audit entry.
+        let searchRuntime = MailboxToolRuntime(
+            backendsProvider: { [searchBackend] },
+            calendarProvider: { .empty },
+            memoryStore: memoryStore,
+            timeZone: { laTZ }
+        )
+        let beyondDistantFuture = try #require(
+            MailboxToolRuntime.parseStrictISO8601Timestamp("9999-12-31T23:59:59Z")
+        )
+        #expect(beyondDistantFuture > Date.distantFuture)
+        // Positive UTC offset on 0001-01-01T00:00:00 parses strictly to a Date earlier than Date.distantPast.
+        let beforeDistantPast = try #require(
+            MailboxToolRuntime.parseStrictISO8601Timestamp("0001-01-01T00:00:00+02:00")
+        )
+        #expect(beforeDistantPast < Date.distantPast)
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await searchRuntime.searchMessages(
+                accountID: searchAccount.id,
+                filter: MailboxToolSearchFilter(query: "invoice", after: beyondDistantFuture),
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await searchRuntime.searchMessages(
+                accountID: searchAccount.id,
+                filter: MailboxToolSearchFilter(query: "invoice", before: beforeDistantPast),
+                scope: .builtInAssistant()
+            )
+        }
+
         for (field, badValue) in [
             ("after", "2026-02-30T08:00:00Z"),
             ("before", "2026-12-14T08:00:00.125Zjunk"),
+            ("after", "9999-12-31T23:59:59Z"),
+            ("after", "4001-01-01T00:00:00-02:00"),
+            ("before", "0001-01-01T00:00:00+02:00"),
+            ("before", "0000-01-01T00:00:00Z"),
         ] {
             let countBefore = auditStore.entries().count
             let searchReq: [String: Any] = [
                 "jsonrpc": "2.0",
-                "id": "search-\(field)",
+                "id": "search-\(field)-\(badValue)",
                 "method": "tools/call",
                 "params": [
                     "name": "search_messages",
@@ -2221,6 +2257,37 @@ struct MailboxToolRuntimeTests {
             #expect(entry.outcome == .denied)
             #expect(!entry.parameterSummary.contains(badValue))
         }
+
+        // Reversed two-sided `after` > `before` also returns -32602 with one redacted `.denied` audit entry.
+        let reversedCountBefore = auditStore.entries().count
+        let reversedReq: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": "search-reversed",
+            "method": "tools/call",
+            "params": [
+                "name": "search_messages",
+                "arguments": [
+                    "account_id": searchAccount.id,
+                    "query": "invoice",
+                    "after": "2026-12-15T00:00:00Z",
+                    "before": "2026-12-14T00:00:00Z",
+                ],
+            ],
+        ]
+        let reversedData = try #require(
+            try await broker.handleJSONRPCData(
+                JSONSerialization.data(withJSONObject: reversedReq),
+                client: client
+            )
+        )
+        let reversedResponse = try #require(JSONSerialization.jsonObject(with: reversedData) as? [String: Any])
+        #expect((reversedResponse["error"] as? [String: Any])?["code"] as? Int == -32602)
+        #expect(auditStore.entries().count == reversedCountBefore + 1)
+        let reversedEntry = try #require(auditStore.entries().first)
+        #expect(reversedEntry.toolName == "search_messages")
+        #expect(reversedEntry.accountID == searchAccount.id)
+        #expect(reversedEntry.outcome == .denied)
+        #expect(!reversedEntry.parameterSummary.contains("2026-12-15"))
     }
 
     @Test("analyzeSchedulingConflicts and MCP find_scheduling_conflicts propagate incomplete recurrence coverage")
