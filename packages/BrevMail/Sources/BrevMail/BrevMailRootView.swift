@@ -2958,45 +2958,14 @@ public struct BrevMailRootView: View {
         if movedCount > 0 {
             todayQuickSweepRevision &+= 1
         }
-        let failedCount = missingDestinationCount + providerFailureCount
-        if failedCount > 0 {
-            let message: String
-            if movedCount > 0 {
-                message = String(
-                    format: String(
-                        localized: "Cleaned up %d messages, but %d could not be moved.",
-                        bundle: .module
-                    ),
-                    movedCount,
-                    failedCount
-                )
-            } else if providerFailureCount > 0, missingDestinationCount == 0 {
-                message = String(
-                    format: String(
-                        localized: "Quick sweep failed while moving %d messages: %@",
-                        bundle: .module
-                    ),
-                    providerFailureCount,
-                    firstProviderError ?? String(localized: "Unknown error", bundle: .module)
-                )
-            } else if missingDestinationCount > 0, providerFailureCount == 0 {
-                message = String(
-                    localized: "Quick sweep could not move the selected messages because the destination folder was unavailable.",
-                    bundle: .module
-                )
-            } else {
-                message = String(
-                    format: String(
-                        localized: "Quick sweep could not move %d messages because of unavailable folders and provider errors.",
-                        bundle: .module
-                    ),
-                    failedCount
-                )
-            }
-            presentEphemeralToast(MailRootEphemeralToast(
-                message: message,
-                tone: movedCount > 0 ? .warning : .danger
-            ))
+        if let toast = QuickSweepOutcomeToastPolicy.toast(
+            movedCount: movedCount,
+            missingDestinationCount: missingDestinationCount,
+            providerFailureCount: providerFailureCount,
+            missingUndoCount: missingUndoCount,
+            firstProviderError: firstProviderError
+        ) {
+            presentEphemeralToast(toast)
         }
     }
     #endif
@@ -10934,6 +10903,82 @@ struct MailRootEphemeralToast: Equatable, Sendable, Identifiable {
         self.id = id
         self.message = message
         self.tone = tone
+    }
+}
+
+/// Computes the warning/error toast shown after executing a confirmed Quick Sweep batch.
+enum QuickSweepOutcomeToastPolicy {
+    static func toast(
+        movedCount: Int,
+        missingDestinationCount: Int,
+        providerFailureCount: Int,
+        missingUndoCount: Int,
+        firstProviderError: String?
+    ) -> MailRootEphemeralToast? {
+        let failedCount = missingDestinationCount + providerFailureCount
+        if failedCount > 0 {
+            let message: String
+            if movedCount > 0 {
+                if missingUndoCount > 0 {
+                    message = String(
+                        format: String(
+                            localized: "Cleaned up %d messages, but %d could not be moved. Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.",
+                            bundle: .module
+                        ),
+                        movedCount,
+                        failedCount,
+                        missingUndoCount
+                    )
+                } else {
+                    message = String(
+                        format: String(
+                            localized: "Cleaned up %d messages, but %d could not be moved.",
+                            bundle: .module
+                        ),
+                        movedCount,
+                        failedCount
+                    )
+                }
+            } else if providerFailureCount > 0, missingDestinationCount == 0 {
+                message = String(
+                    format: String(
+                        localized: "Quick sweep failed while moving %d messages: %@",
+                        bundle: .module
+                    ),
+                    providerFailureCount,
+                    firstProviderError ?? String(localized: "Unknown error", bundle: .module)
+                )
+            } else if missingDestinationCount > 0, providerFailureCount == 0 {
+                message = String(
+                    localized: "Quick sweep could not move the selected messages because the destination folder was unavailable.",
+                    bundle: .module
+                )
+            } else {
+                message = String(
+                    format: String(
+                        localized: "Quick sweep could not move %d messages because of unavailable folders and provider errors.",
+                        bundle: .module
+                    ),
+                    failedCount
+                )
+            }
+            return MailRootEphemeralToast(
+                message: message,
+                tone: movedCount > 0 ? .warning : .danger
+            )
+        }
+        if movedCount > 0, missingUndoCount > 0 {
+            let message = String(
+                format: String(
+                    localized: "Cleaned up %d messages, but Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.",
+                    bundle: .module
+                ),
+                movedCount,
+                missingUndoCount
+            )
+            return MailRootEphemeralToast(message: message, tone: .warning)
+        }
+        return nil
     }
 }
 

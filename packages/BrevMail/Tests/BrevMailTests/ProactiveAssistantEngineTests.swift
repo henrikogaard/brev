@@ -1139,6 +1139,38 @@ struct ProactiveAssistantEngineTests {
         #expect(noSourcesDigest.briefing.schedule.dueTasks.map(\.id) == ["task-due"])
         #expect(noSourcesDigest.briefing.memoryContext.count == 1)
     }
+
+    @Test("QuickSweepOutcomeToastPolicy warns explicitly when moved messages lack provider undo receipts")
+    func quickSweepOutcomeToastWarnsWhenUndoUnavailable() throws {
+        let normal = QuickSweepOutcomeToastPolicy.toast(
+            movedCount: 4,
+            missingDestinationCount: 0,
+            providerFailureCount: 0,
+            missingUndoCount: 0,
+            firstProviderError: nil
+        )
+        #expect(normal == nil)
+
+        let missingUndo = try #require(QuickSweepOutcomeToastPolicy.toast(
+            movedCount: 3,
+            missingDestinationCount: 0,
+            providerFailureCount: 0,
+            missingUndoCount: 3,
+            firstProviderError: nil
+        ))
+        #expect(missingUndo.tone == .warning)
+        #expect(missingUndo.message.contains("Undo"))
+
+        let partialFailureAndMissingUndo = try #require(QuickSweepOutcomeToastPolicy.toast(
+            movedCount: 2,
+            missingDestinationCount: 0,
+            providerFailureCount: 1,
+            missingUndoCount: 2,
+            firstProviderError: "timeout"
+        ))
+        #expect(partialFailureAndMissingUndo.tone == .warning)
+        #expect(partialFailureAndMissingUndo.message.contains("Undo"))
+    }
 }
 
 private final class NotificationCounter: @unchecked Sendable {
