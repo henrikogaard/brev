@@ -3213,12 +3213,15 @@ public struct BrevMailRootView: View {
             for header in headers.prefix(25) {
                 guard !Task.isCancelled else { return invites }
                 guard let body = await bodyProvider.cachedBody(for: header.id, sourceID: sourceID) else { continue }
-                let rawCandidates = [body.plainText, body.html].compactMap { $0 }
-                for candidate in rawCandidates where candidate.contains("BEGIN:VCALENDAR") {
-                    if let parsed = ICSParser.parseFirstEvent(from: candidate) {
-                        invites.append(ProactiveIncomingInvite(sourceID: sourceID, header: header, parsedEvent: parsed))
-                        break
+                if let invite = await ProactiveAssistantEngine.extractCachedIncomingInvite(
+                    header: header,
+                    body: body,
+                    sourceID: sourceID,
+                    cachedAttachmentData: { attachment in
+                        await bodyProvider.cachedAttachmentData(attachment, sourceID: sourceID)
                     }
+                ) {
+                    invites.append(invite)
                 }
             }
         }

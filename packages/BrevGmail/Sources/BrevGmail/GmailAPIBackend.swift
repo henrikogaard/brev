@@ -4750,6 +4750,27 @@ extension GmailAPIBackend: CachedMessageBodyProviding {
         let parsed = Self.body(from: cachedMessage)
         return Self.hasBodyContent(parsed) ? parsed : nil
     }
+
+    /// Returns locally cached Gmail attachment bytes or inline cached payload bytes without network fetches.
+    public func cachedAttachmentData(_ attachment: Attachment, sourceID _: MailSourceID?) async -> Data? {
+        if let cached = try? await readCache?.cachedAttachment(accountID: account.id, attachmentID: attachment.id) {
+            return cached
+        }
+        guard let resource = attachment.resource,
+              let separator = resource.firstIndex(of: "|")
+        else {
+            return nil
+        }
+        let messageID = String(resource[..<separator])
+        let attachmentID = String(resource[resource.index(after: separator)...])
+        guard let message = try? await store.message(accountID: account.id, messageID: messageID),
+              let part = Self.part(in: message.payload, id: attachmentID),
+              let encoded = part.body?.data
+        else {
+            return nil
+        }
+        return Self.decodeBase64URL(encoded)
+    }
 }
 
 extension GmailAPIBackend: CachedListUnsubscribeProviding {

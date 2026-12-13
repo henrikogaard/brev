@@ -981,6 +981,85 @@ struct ProactiveAssistantEngineTests {
         #expect(todayDay1 != todayDay2)
         #endif
     }
+
+    @Test("extractCachedIncomingInvite parses cached text/calendar invite.ics attachments without network")
+    func extractCachedIncomingInviteReadsCachedICSAttachments() async throws {
+        let now = Date(timeIntervalSince1970: 1_770_019_200) // 2026-02-02 08:00 UTC
+        let sourceID = MailSourceID(accountID: "acc-1", mailboxID: "me")
+        let header = MessageHeader(
+            id: "msg-ics-att",
+            threadID: "thr-ics-att",
+            folderID: "INBOX",
+            from: Correspondent(name: "Sarah", email: "sarah@example.com"),
+            to: [Correspondent(name: "Henrik", email: "henrik@ogard.no")],
+            subject: "Invitation: Architecture Review",
+            snippet: "Please see attached invite.ics",
+            date: now.addingTimeInterval(-300),
+            isRead: false,
+            isFlagged: false,
+            hasAttachments: true
+        )
+        let icsPayload = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        METHOD:REQUEST
+        BEGIN:VEVENT
+        UID:invite-att-1@example.com
+        DTSTART:20260202T100000Z
+        DTEND:20260202T110000Z
+        SUMMARY:Architecture Review
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let icsData = try #require(icsPayload.data(using: .utf8))
+        let pdfAttachment = Attachment(
+            id: "att-pdf",
+            name: "agenda.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 2048,
+            resource: "r-pdf"
+        )
+        let icsAttachment = Attachment(
+            id: "att-ics",
+            name: "invite.ics",
+            mimeType: "text/calendar; method=REQUEST",
+            sizeBytes: icsData.count,
+            resource: "r-ics"
+        )
+        let body = MessageBody(
+            messageID: header.id,
+            html: nil,
+            plainText: "Please join us for the architecture review.",
+            attachments: [pdfAttachment, icsAttachment]
+        )
+
+        let lookedUpIDs = NotificationCounter()
+        let extracted = await ProactiveAssistantEngine.extractCachedIncomingInvite(
+            header: header,
+            body: body,
+            sourceID: sourceID,
+            cachedAttachmentData: { attachment in
+                lookedUpIDs.increment()
+                return attachment.id == icsAttachment.id ? icsData : nil
+            }
+        )
+
+        let invite = try #require(extracted)
+        #expect(invite.header.id == header.id)
+        #expect(invite.sourceID == sourceID)
+        #expect(invite.parsedEvent.summary == "Architecture Review")
+        // Non-calendar attachments like agenda.pdf must never be fetched during invite scanning.
+        #expect(lookedUpIDs.value == 1)
+
+        // Uncached attachment miss returns nil gracefully without erroring.
+        let uncached = await ProactiveAssistantEngine.extractCachedIncomingInvite(
+            header: header,
+            body: body,
+            sourceID: sourceID,
+            cachedAttachmentData: { _ in nil }
+        )
+        #expect(uncached == nil)
+    }
 }
 
 private final class NotificationCounter: @unchecked Sendable {

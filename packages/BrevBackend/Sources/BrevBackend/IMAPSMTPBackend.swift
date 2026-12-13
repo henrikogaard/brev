@@ -1767,18 +1767,23 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public func downloadAttachment(_ attachment: Attachment) async throws -> Data {
         if let resource = attachment.resource,
            resource.hasPrefix("imap-part:") {
+            if let cached = await state.cachedPartData(forKey: resource) {
+                return cached
+            }
             let part = try IMAPMessagePartReference(resource: resource)
             let messageReference = try Self.messageReference(from: part.messageID)
             guard fetchMessagePartOperation != nil else {
                 throw MailBackendError.notFound(id: attachment.id)
             }
             try await state.requireConnected()
-            return try await fetchMessagePartWithAuthenticatedOAuthRetry(
+            let data = try await fetchMessagePartWithAuthenticatedOAuthRetry(
                 folderID: messageReference.folderID,
                 uid: messageReference.uid,
                 section: part.section,
                 transferEncoding: part.transferEncoding
             )
+            await state.storeCachedPartData(data, forKey: resource)
+            return data
         }
         let reference = try Self.attachmentReference(from: attachment)
         let source = try await loadMessageSource(
@@ -6597,6 +6602,31 @@ extension IMAPSMTPBackend: CachedMessageBodyProviding {
         )
         await bodyCache?.setBody(body, accountID: account.id, messageID: messageID)
         return body
+    }
+
+    public func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data? {
+        if let sourceID, (try? validateSourceID(sourceID)) == nil {
+            return nil
+        }
+        if let resource = attachment.resource, resource.hasPrefix("imap-part:") {
+            if let cached = await state.cachedPartData(forKey: resource) {
+                return cached
+            }
+            if let part = try? IMAPMessagePartReference(resource: resource),
+               let source = await cachedMessageSource(messageID: part.messageID) {
+                return IMAPMessageBodyParser().attachmentData(matching: attachment, rawMessage: source.rawMessage)
+            }
+            return nil
+        }
+        guard let reference = try? Self.attachmentReference(from: attachment),
+              let source = await cachedMessageSource(messageID: reference.messageID)
+        else {
+            return nil
+        }
+        return IMAPMessageBodyParser().attachmentData(
+            attachmentIndex: reference.attachmentIndex,
+            rawMessage: source.rawMessage
+        )
     }
 }
 

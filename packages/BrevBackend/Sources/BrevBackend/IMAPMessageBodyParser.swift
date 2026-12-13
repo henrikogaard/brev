@@ -162,6 +162,28 @@ public struct IMAPMessageBodyParser: Sendable {
         return collector.attachmentPayloads[payloadIndex]
     }
 
+    func attachmentData(
+        matching attachment: Attachment,
+        rawMessage: String
+    ) -> Data? {
+        let part = MIMEPart.parse(rawMessage)
+        var collector = MIMEBodyCollector(messageID: "message")
+        collector.consume(part)
+        let targetMime = attachment.mimeType.lowercased()
+        let targetName = attachment.name.lowercased()
+        if let exactIndex = collector.attachments.firstIndex(where: {
+            $0.mimeType.lowercased() == targetMime && $0.name.lowercased() == targetName
+        }), collector.attachmentPayloads.indices.contains(exactIndex) {
+            return collector.attachmentPayloads[exactIndex]
+        }
+        if let mimeIndex = collector.attachments.firstIndex(where: {
+            $0.mimeType.lowercased() == targetMime
+        }), collector.attachmentPayloads.indices.contains(mimeIndex) {
+            return collector.attachmentPayloads[mimeIndex]
+        }
+        return nil
+    }
+
     private static func declaredRawMessageEncoding(in data: Data) -> String.Encoding? {
         guard let headerData = rawHeaderData(in: data),
               let headerBlock = String(data: headerData, encoding: .ascii)

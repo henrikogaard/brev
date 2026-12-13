@@ -443,6 +443,43 @@ public enum ProactiveAssistantEngine {
     public static let maxDueTasks = 4
     /// Maximum number of highlighted active memory pills surfaced on Today.
     public static let maxMemoryContextItems = 2
+    /// Maximum cached calendar attachment size parsed during zero-network invite scans.
+    public static let maxCachedInviteAttachmentBytes = 512 * 1024
+
+    /// Extracts an incoming iCalendar invite strictly from a cached message body or its cached
+    /// `text/calendar` / `.ics` attachments without performing any network request.
+    public static func extractCachedIncomingInvite(
+        header: MessageHeader,
+        body: MessageBody,
+        sourceID: MailSourceID,
+        cachedAttachmentData: @Sendable (Attachment) async -> Data?
+    ) async -> ProactiveIncomingInvite? {
+        let inlineCandidates = [body.plainText, body.html].compactMap { $0 }
+        for candidate in inlineCandidates where candidate.contains("BEGIN:VCALENDAR") {
+            if let parsed = ICSParser.parseFirstEvent(from: candidate) {
+                return ProactiveIncomingInvite(sourceID: sourceID, header: header, parsedEvent: parsed)
+            }
+        }
+        for attachment in body.attachments where isCalendarInviteAttachment(attachment) {
+            guard attachment.sizeBytes <= maxCachedInviteAttachmentBytes else { continue }
+            guard let data = await cachedAttachmentData(attachment),
+                  data.count <= maxCachedInviteAttachmentBytes,
+                  let raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+                  raw.contains("BEGIN:VCALENDAR"),
+                  let parsed = ICSParser.parseFirstEvent(from: raw)
+            else { continue }
+            return ProactiveIncomingInvite(sourceID: sourceID, header: header, parsedEvent: parsed)
+        }
+        return nil
+    }
+
+    private static func isCalendarInviteAttachment(_ attachment: Attachment) -> Bool {
+        let mime = attachment.mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if mime.hasPrefix("text/calendar") || mime == "application/ics" {
+            return true
+        }
+        return attachment.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasSuffix(".ics")
+    }
 
     /// Builds a complete deterministic `TodayProactiveBriefing` from cached local mail, calendar, tasks, and memory.
     public static func buildBriefing(
