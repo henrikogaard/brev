@@ -24,11 +24,14 @@ public struct MeetingPrepBrief: Identifiable, Equatable, Sendable {
     public let conflictSummary: String?
     /// Number of busy recurring calendar series in the prep window that could not be projected.
     public let incompleteRecurrenceSeriesCount: Int
+    /// Number of local calendar sources that failed to load in the prep window.
+    public let unreadableCalendarSourceCount: Int
     public let oneLineSummary: String
 
-    /// True when all busy recurring series in the prep window were projected for conflict detection.
+    /// True when all local calendar sources were readable and all busy recurring series in the
+    /// prep window were projected for conflict detection.
     public var isConflictCoverageComplete: Bool {
-        incompleteRecurrenceSeriesCount == 0
+        incompleteRecurrenceSeriesCount == 0 && unreadableCalendarSourceCount == 0
     }
 
     /// Creates a meeting preparation brief.
@@ -39,6 +42,7 @@ public struct MeetingPrepBrief: Identifiable, Equatable, Sendable {
         openTasks: [PIMTask],
         conflictSummary: String?,
         incompleteRecurrenceSeriesCount: Int = 0,
+        unreadableCalendarSourceCount: Int = 0,
         oneLineSummary: String
     ) {
         self.event = event
@@ -47,7 +51,46 @@ public struct MeetingPrepBrief: Identifiable, Equatable, Sendable {
         self.openTasks = openTasks
         self.conflictSummary = conflictSummary
         self.incompleteRecurrenceSeriesCount = max(0, incompleteRecurrenceSeriesCount)
+        self.unreadableCalendarSourceCount = max(0, unreadableCalendarSourceCount)
         self.oneLineSummary = oneLineSummary
+    }
+}
+
+/// Report-level result of preparing meeting briefs across a window together with recurrence
+/// and local calendar source coverage completeness (Slice 7).
+public struct MeetingPrepBriefReport: Equatable, Sendable {
+    public let briefs: [MeetingPrepBrief]
+    /// Number of busy recurring calendar series in the prep window that could not be projected.
+    public let incompleteRecurrenceSeriesCount: Int
+    /// Number of local calendar sources that failed to load in the prep window.
+    public let unreadableCalendarSourceCount: Int
+
+    /// True when every local calendar source was readable and every busy recurring series
+    /// in the prep window was projected.
+    public var isCoverageComplete: Bool {
+        incompleteRecurrenceSeriesCount == 0 && unreadableCalendarSourceCount == 0
+    }
+
+    /// Human-readable warning explaining why meeting-prep coverage is incomplete, or `nil` when complete.
+    public var coverageWarning: String? {
+        guard let reason = MailboxToolRuntime.calendarIncompleteCoverageReason(
+            incompleteRecurrenceSeriesCount: incompleteRecurrenceSeriesCount,
+            unreadableCalendarSourceCount: unreadableCalendarSourceCount
+        ) else {
+            return nil
+        }
+        return "Meeting prep coverage is incomplete because \(reason)."
+    }
+
+    /// Creates a meeting preparation report with coverage completeness metadata.
+    public init(
+        briefs: [MeetingPrepBrief],
+        incompleteRecurrenceSeriesCount: Int = 0,
+        unreadableCalendarSourceCount: Int = 0
+    ) {
+        self.briefs = briefs
+        self.incompleteRecurrenceSeriesCount = max(0, incompleteRecurrenceSeriesCount)
+        self.unreadableCalendarSourceCount = max(0, unreadableCalendarSourceCount)
     }
 }
 
@@ -65,7 +108,8 @@ public enum MeetingPrepBriefBuilder {
         tasks: [PIMTask] = [],
         conflicts: [CalendarConflict] = [],
         userEmails: Set<String> = [],
-        incompleteRecurrenceSeriesCount: Int = 0
+        incompleteRecurrenceSeriesCount: Int = 0,
+        unreadableCalendarSourceCount: Int = 0
     ) -> MeetingPrepBrief {
         let normalizedUserEmails = Set(userEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         var attendeeSet: Set<String> = []
@@ -147,9 +191,11 @@ public enum MeetingPrepBriefBuilder {
         }
 
         let clampedIncompleteCount = max(0, incompleteRecurrenceSeriesCount)
-        let coverageWarning: String? = clampedIncompleteCount > 0
-            ? "Conflict check incomplete (\(clampedIncompleteCount) recurring calendar series could not be fully projected)."
-            : nil
+        let clampedUnreadableCount = max(0, unreadableCalendarSourceCount)
+        let coverageWarning: String? = MailboxToolRuntime.calendarIncompleteCoverageReason(
+            incompleteRecurrenceSeriesCount: clampedIncompleteCount,
+            unreadableCalendarSourceCount: clampedUnreadableCount
+        ).map { "Conflict check incomplete (\($0))." }
 
         var summaryBits: [String] = []
         if !relatedMessages.isEmpty {
@@ -175,6 +221,7 @@ public enum MeetingPrepBriefBuilder {
             openTasks: openTasks,
             conflictSummary: conflictSummary,
             incompleteRecurrenceSeriesCount: clampedIncompleteCount,
+            unreadableCalendarSourceCount: clampedUnreadableCount,
             oneLineSummary: oneLineSummary
         )
     }

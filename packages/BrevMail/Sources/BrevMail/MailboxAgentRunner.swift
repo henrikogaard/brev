@@ -1121,7 +1121,7 @@ public final class MailboxAgentRunner {
                 let end = try Self.parseOptionalISO8601(args["end"], field: "end")
                     ?? calendar.date(byAdding: .day, value: 1, to: start)
                     ?? start.addingTimeInterval(86400)
-                let briefs = try await toolRuntime.prepareMeetingBriefs(
+                let report = try await toolRuntime.analyzeMeetingBriefs(
                     accountID: accountID,
                     start: start,
                     end: end,
@@ -1129,7 +1129,7 @@ public final class MailboxAgentRunner {
                     restrictedSenderEmail: activeContext.restrictedSenderEmail,
                     scope: scope
                 )
-                let payload: [[String: Any]] = briefs.map { brief in
+                let briefRows: [[String: Any]] = report.briefs.map { brief in
                     let startString: String
                     if brief.event.event.isAllDay, let eventStart = brief.event.start {
                         startString = Self.utcDateOnlyString(eventStart)
@@ -1144,11 +1144,21 @@ public final class MailboxAgentRunner {
                         "relatedSubjects": brief.relatedMessages.map(\.subject),
                         "conflict_coverage_complete": brief.isConflictCoverageComplete,
                         "incomplete_recurrence_series_count": brief.incompleteRecurrenceSeriesCount,
+                        "unreadable_calendar_source_count": brief.unreadableCalendarSourceCount,
                     ]
                     if let conflictSummary = brief.conflictSummary {
                         row["conflict_summary"] = conflictSummary
                     }
                     return row
+                }
+                var payload: [String: Any] = [
+                    "briefs": briefRows,
+                    "coverage_complete": report.isCoverageComplete,
+                    "incomplete_recurrence_series_count": report.incompleteRecurrenceSeriesCount,
+                    "unreadable_calendar_source_count": report.unreadableCalendarSourceCount,
+                ]
+                if let warning = report.coverageWarning {
+                    payload["warning"] = warning
                 }
                 return .toolResult(AIToolResult(
                     toolCallID: call.id,

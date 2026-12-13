@@ -4009,30 +4009,13 @@ public struct ComposeView: View {
     }
 
     private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
-        let startingAccountID = selectedComposeBackend.account.id
-        return await ComposeVoiceStyleContext.loadLocalWithConsentRevalidation(
+        let startingBackend = selectedComposeBackend
+        return await ComposeVoiceStyleContext.loadLocalForPinnedBackend(
+            startingBackend: startingBackend,
+            currentAccountID: { selectedComposeBackend.account.id },
             recipientEmails: { currentVoiceStyleRecipients() },
-            consentPolicy: {
-                let policy = currentVoiceStyleConsentPolicy(for: aiBackend)
-                if selectedComposeBackend.account.id != startingAccountID {
-                    return ComposeVoiceStyleContext.ConsentPolicy(
-                        allowVoiceMatching: policy.allowVoiceMatching,
-                        allowSentSamples: false,
-                        allowMemoryFacts: policy.allowMemoryFacts
-                    )
-                }
-                return policy
-            },
-            memoryStore: memoryStore,
-            sentHeadersProvider: {
-                let folders = await (try? selectedComposeBackend.folders()) ?? []
-                guard let sentFolder = folders.first(where: { $0.role == .sent }) else {
-                    return []
-                }
-                return await (try? selectedComposeBackend.search(
-                    SearchQuery(text: "", folderID: sentFolder.id, execution: .cacheOnly)
-                )) ?? []
-            }
+            consentPolicy: { currentVoiceStyleConsentPolicy(for: aiBackend) },
+            memoryStore: memoryStore
         )
     }
 

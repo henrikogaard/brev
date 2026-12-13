@@ -168,6 +168,54 @@ public struct ComposeVoiceStyleContext: Equatable, Sendable {
         }
     }
 
+    /// Loads already-cached Sent headers from a single pinned `backend` (zero network).
+    /// Pinning `backend` across both `folders()` and `search(...)` prevents an `A -> B -> A`
+    /// sender switch from resolving a folder ID on account A and searching account B's cache.
+    public static func loadCachedSentHeaders(
+        from backend: any MailBackend
+    ) async -> [MessageHeader] {
+        let folders = await (try? backend.folders()) ?? []
+        guard let sentFolder = folders.first(where: { $0.role == .sent }) else {
+            return []
+        }
+        return await (try? backend.search(
+            SearchQuery(text: "", folderID: sentFolder.id, execution: .cacheOnly)
+        )) ?? []
+    }
+
+    /// Loads local Compose voice-matching cues for one pinned `startingBackend`, re-evaluating
+    /// live consent, active sender account, and draft recipients before and after every async
+    /// suspension so neither an `A -> B` switch nor an `A -> B -> A` switch between accounts
+    /// sharing a Sent folder ID (such as Gmail `"SENT"`) can leak another account's Sent samples.
+    @MainActor
+    public static func loadLocalForPinnedBackend(
+        startingBackend: any MailBackend,
+        currentAccountID: () -> String,
+        recipientEmails: () -> [String],
+        consentPolicy: () -> ConsentPolicy,
+        memoryStore: AgentMemoryStore?
+    ) async -> ComposeVoiceStyleContext {
+        let startingAccountID = startingBackend.account.id
+        return await loadLocalWithConsentRevalidation(
+            recipientEmails: recipientEmails,
+            consentPolicy: {
+                let policy = consentPolicy()
+                if currentAccountID() != startingAccountID {
+                    return ConsentPolicy(
+                        allowVoiceMatching: policy.allowVoiceMatching,
+                        allowSentSamples: false,
+                        allowMemoryFacts: policy.allowMemoryFacts
+                    )
+                }
+                return policy
+            },
+            memoryStore: memoryStore,
+            sentHeadersProvider: {
+                await loadCachedSentHeaders(from: startingBackend)
+            }
+        )
+    }
+
     /// Loads local Compose voice-matching cues while evaluating live consent and recipients
     /// before and after every async suspension so revoked consent or edited recipients
     /// never leak stale Sent snippets or memory facts into an outgoing AI request.

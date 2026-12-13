@@ -2645,19 +2645,20 @@ public final class MailboxToolRuntime {
         return (cachedHeaders, excludedFolderIDs, resolvedSourceID)
     }
 
-    /// Builds cache-only preparation briefs for upcoming meetings within `[start, end]` (zero network).
-    public func prepareMeetingBriefs(
+    /// Builds cache-only preparation briefs for upcoming meetings within `[start, end)` together
+    /// with report-level recurrence and local calendar source coverage completeness (zero network).
+    public func analyzeMeetingBriefs(
         accountID: String,
         start: Date,
         end: Date,
         restrictedFolderID: Folder.ID? = nil,
         restrictedSenderEmail: String? = nil,
         scope: MailboxToolCallerScope
-    ) async throws -> [MeetingPrepBrief] {
+    ) async throws -> MeetingPrepBriefReport {
         try requireCalendarReadPermission(scope)
+        let window = try validatedCalendarInterval(start: start, end: end)
         let backend = try resolveBackend(accountID: accountID, scope: scope)
         let snapshot = await calendarProvider()
-        let window = DateInterval(start: start, end: max(start, end))
         let occurrences = Self.projectActiveOccurrences(
             from: snapshot.events,
             in: window,
@@ -2673,24 +2674,55 @@ public final class MailboxToolRuntime {
             interval: window,
             userEmails: snapshot.userEmails
         )
-        let folders = try await backend.folders()
-        let collected = try await collectCachedEligibleHeaders(
-            in: backend,
-            folders: folders,
-            restrictedFolderID: restrictedFolderID,
-            restrictedSenderEmail: restrictedSenderEmail
-        )
-        return occurrences.prefix(8).map { occurrence in
-            MeetingPrepBriefBuilder.build(
-                for: occurrence,
-                cachedHeaders: collected.headers,
-                excludedFolderIDs: collected.excludedFolderIDs,
-                tasks: snapshot.tasks,
-                conflicts: report.allConflicts,
-                userEmails: snapshot.userEmails,
-                incompleteRecurrenceSeriesCount: incompleteRecurrenceCount
+        let unreadableCalendarSourceCount = snapshot.unreadableCalendarSourceCount
+        let briefs: [MeetingPrepBrief]
+        if occurrences.isEmpty {
+            briefs = []
+        } else {
+            let folders = try await backend.folders()
+            let collected = try await collectCachedEligibleHeaders(
+                in: backend,
+                folders: folders,
+                restrictedFolderID: restrictedFolderID,
+                restrictedSenderEmail: restrictedSenderEmail
             )
+            briefs = occurrences.prefix(8).map { occurrence in
+                MeetingPrepBriefBuilder.build(
+                    for: occurrence,
+                    cachedHeaders: collected.headers,
+                    excludedFolderIDs: collected.excludedFolderIDs,
+                    tasks: snapshot.tasks,
+                    conflicts: report.allConflicts,
+                    userEmails: snapshot.userEmails,
+                    incompleteRecurrenceSeriesCount: incompleteRecurrenceCount,
+                    unreadableCalendarSourceCount: unreadableCalendarSourceCount
+                )
+            }
         }
+        return MeetingPrepBriefReport(
+            briefs: briefs,
+            incompleteRecurrenceSeriesCount: incompleteRecurrenceCount,
+            unreadableCalendarSourceCount: unreadableCalendarSourceCount
+        )
+    }
+
+    /// Builds cache-only preparation briefs for upcoming meetings within `[start, end)` (zero network).
+    public func prepareMeetingBriefs(
+        accountID: String,
+        start: Date,
+        end: Date,
+        restrictedFolderID: Folder.ID? = nil,
+        restrictedSenderEmail: String? = nil,
+        scope: MailboxToolCallerScope
+    ) async throws -> [MeetingPrepBrief] {
+        try await analyzeMeetingBriefs(
+            accountID: accountID,
+            start: start,
+            end: end,
+            restrictedFolderID: restrictedFolderID,
+            restrictedSenderEmail: restrictedSenderEmail,
+            scope: scope
+        ).briefs
     }
 
     /// Extracts recent self-commitments and incoming asks from cached mail (zero network).

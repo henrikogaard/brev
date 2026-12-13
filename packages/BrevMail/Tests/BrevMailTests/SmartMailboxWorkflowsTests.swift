@@ -1902,8 +1902,8 @@ struct SmartMailboxWorkflowsTests {
         )
         #expect(replacedVoice.recentSentSamples == ["Hi Bob, confidential-bob-sample!"])
 
-        // Task cancellation during ThreadCalendarSummaryContext snapshot load must return nil
-        // even if the caller's session check has not yet observed the cancellation.
+        // Task cancellation AFTER snapshotProvider has entered exercises the post-await guard
+        // deterministically and must return nil even if isRequestStillActive() still returns true.
         let header = MessageHeader(
             id: "m-cancel-task",
             threadID: "t-cancel-task",
@@ -1913,12 +1913,25 @@ struct SmartMailboxWorkflowsTests {
             snippet: "See you soon.",
             date: Date()
         )
+        let matchingMeeting = PIMEvent(
+            id: "work|retreat-cancel",
+            sourceID: "cal-work",
+            collectionID: "work",
+            providerItemKey: "retreat-cancel",
+            summary: "Board Retreat Sync",
+            start: Date().addingTimeInterval(3600),
+            end: Date().addingTimeInterval(7200),
+            isAllDay: false,
+            status: .confirmed,
+            attendees: [PIMEventPerson(name: "Maya", email: "maya@northwind.example")]
+        )
         let snapshot = MailboxToolCalendarSnapshot(
-            events: [],
+            events: [matchingMeeting],
             tasks: [],
-            calendarNamesByCollectionID: [:],
+            calendarNamesByCollectionID: ["work": "Work"],
             userEmails: ["henrik@ogard.no"]
         )
+        let snapshotGate = SlowMoveGate()
         let task = Task { @MainActor in
             await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
                 headers: [header],
@@ -1927,13 +1940,15 @@ struct SmartMailboxWorkflowsTests {
                 isCalendarConsentAllowed: { true },
                 isRequestStillActive: { true },
                 snapshotProvider: {
-                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    await snapshotGate.recordAndWait()
                     return snapshot
                 },
                 sourceID: nil
             )
         }
+        await snapshotGate.waitUntilStarted()
         task.cancel()
+        await snapshotGate.release()
         let result = await task.value
         #expect(result == nil)
     }
@@ -2073,7 +2088,238 @@ struct SmartMailboxWorkflowsTests {
         #expect(prepResult.content.contains("Conflict check incomplete"))
         #expect(prepResult.content.contains(#""conflict_coverage_complete":false"#))
         #expect(prepResult.content.contains(#""incomplete_recurrence_series_count":1"#))
+
+        // When ONLY an unprojectable recurring series predating the window exists (zero projected rows),
+        // prepare_meeting_brief must still preserve report-level coverage_complete == false and warning.
+        let emptyProjectedRuntime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: {
+                MailboxToolCalendarSnapshot(
+                    events: [unprojectedBusySeries],
+                    tasks: [],
+                    calendarNamesByCollectionID: ["work": "Work"],
+                    userEmails: ["henrik@ogard.no"]
+                )
+            },
+            now: { start },
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let emptyProjectedRunner = MailboxAgentRunner(
+            toolRuntime: emptyProjectedRuntime,
+            memoryStore: memoryStore,
+            now: { start }
+        )
+        let emptyProjectedAI = RecordingWorkflowAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "prep-empty",
+                    name: "prepare_meeting_brief",
+                    argumentsJSON: #"{"account_id":"acct-prep-incomplete","start":"2026-12-14T08:00:00.000Z","end":"2026-12-14T18:00:00.000Z"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Checked."),
+                .completed(usage: nil),
+            ],
+        ])
+        _ = try await emptyProjectedRunner.runTurn(
+            userText: "Prepare my meeting brief",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id),
+            aiBackend: emptyProjectedAI
+        )
+        let emptyPrepRequests = await emptyProjectedAI.recordedRequests
+        let emptyPrepResult = try #require(emptyPrepRequests[1].messages.compactMap { msg -> AIToolResult? in
+            if case .toolResult(let result) = msg, result.toolCallID == "prep-empty" { return result }
+            return nil
+        }.first)
+        #expect(!emptyPrepResult.isError)
+        #expect(emptyPrepResult.content.contains(#""coverage_complete":false"#))
+        #expect(emptyPrepResult.content.contains(#""incomplete_recurrence_series_count":1"#))
+        #expect(emptyPrepResult.content.contains(#""warning":"#))
+
+        // Direct analyzeMeetingBriefs report exposes both empty-window incomplete recurrence and
+        // unreadable calendar source coverage warnings without requiring a projected meeting row.
+        let emptyRecurrenceReport = try await emptyProjectedRuntime.analyzeMeetingBriefs(
+            accountID: account.id,
+            start: start,
+            end: end,
+            scope: .builtInAssistant()
+        )
+        #expect(emptyRecurrenceReport.briefs.isEmpty)
+        #expect(!emptyRecurrenceReport.isCoverageComplete)
+        #expect(emptyRecurrenceReport.incompleteRecurrenceSeriesCount == 1)
+        #expect(emptyRecurrenceReport.unreadableCalendarSourceCount == 0)
+        #expect(emptyRecurrenceReport.coverageWarning?.contains("1 recurring calendar series") == true)
+
+        let unreadableSourceRuntime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: {
+                MailboxToolCalendarSnapshot(
+                    events: [],
+                    tasks: [],
+                    calendarNamesByCollectionID: [:],
+                    userEmails: ["henrik@ogard.no"],
+                    unreadableCalendarSourceCount: 1
+                )
+            },
+            now: { start },
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        let unreadableReport = try await unreadableSourceRuntime.analyzeMeetingBriefs(
+            accountID: account.id,
+            start: start,
+            end: end,
+            scope: .builtInAssistant()
+        )
+        #expect(unreadableReport.briefs.isEmpty)
+        #expect(!unreadableReport.isCoverageComplete)
+        #expect(unreadableReport.incompleteRecurrenceSeriesCount == 0)
+        #expect(unreadableReport.unreadableCalendarSourceCount == 1)
+        #expect(unreadableReport.coverageWarning?.contains("1 local calendar source") == true)
+
+        // Reversed and >90-day meeting-prep intervals must fail validation BEFORE loading snapshot.
+        let snapshotProbeCount = ProbeCounter()
+        let validatedRuntime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: {
+                await snapshotProbeCount.increment()
+                return incompleteSnapshot
+            },
+            now: { start },
+            timeZone: { TimeZone(secondsFromGMT: 0)! }
+        )
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await validatedRuntime.prepareMeetingBriefs(
+                accountID: account.id,
+                start: end,
+                end: start,
+                scope: .builtInAssistant()
+            )
+        }
+        await #expect(throws: MailboxToolError.self) {
+            _ = try await validatedRuntime.prepareMeetingBriefs(
+                accountID: account.id,
+                start: start,
+                end: start.addingTimeInterval(91 * 86400),
+                scope: .builtInAssistant()
+            )
+        }
+        #expect(await snapshotProbeCount.value == 0)
     }
+
+    @Test(
+        "ComposeVoiceStyleContext.loadLocalForPinnedBackend prevents A->B->A and A->B cross-account Sent leakage across identical folder IDs"
+    )
+    @MainActor
+    func composePinnedBackendPreventsABACrossAccountSentLeakage() async throws {
+        let sentFolder = Folder(id: "SENT", name: "Sent", role: .sent)
+        let accountA = BrevAccount(id: "acct-a", displayName: "Work", emailAddress: "work@example.com")
+        let accountB = BrevAccount(id: "acct-b", displayName: "Personal", emailAddress: "personal@example.com")
+
+        let sentA = MessageHeader(
+            id: "sent-a-1",
+            threadID: "t-a-1",
+            folderID: "SENT",
+            from: Correspondent(name: "Work", email: "work@example.com"),
+            to: [Correspondent(name: "Alice", email: "alice@northwind.example")],
+            subject: "Re: Proposal",
+            snippet: "Hei Alice, sample-from-account-A.",
+            date: Date()
+        )
+        let sentB = MessageHeader(
+            id: "sent-b-1",
+            threadID: "t-b-1",
+            folderID: "SENT",
+            from: Correspondent(name: "Personal", email: "personal@example.com"),
+            to: [Correspondent(name: "Alice", email: "alice@northwind.example")],
+            subject: "Re: Private",
+            snippet: "Hi Alice, secret-from-account-B.",
+            date: Date()
+        )
+
+        // Scenario 1: A -> B -> A where the active account is switched to B while folders()
+        // is suspended, stays on B throughout search(), and switches back to A before completion.
+        // Pinning startingBackend guarantees search() still queries account A, never account B.
+        let abaFoldersGate = SlowMoveGate()
+        let abaSearchGate = SlowMoveGate()
+        let backendA = RecordingCacheOnlyBackend(
+            account: accountA,
+            folders: [sentFolder],
+            messagesByFolder: ["SENT": [sentA]],
+            foldersGate: abaFoldersGate,
+            searchGate: abaSearchGate
+        )
+        let backendB = RecordingCacheOnlyBackend(
+            account: accountB,
+            folders: [sentFolder],
+            messagesByFolder: ["SENT": [sentB]]
+        )
+        var selectedAccountID = accountA.id
+        let abaTask = Task { @MainActor in
+            await ComposeVoiceStyleContext.loadLocalForPinnedBackend(
+                startingBackend: backendA,
+                currentAccountID: { selectedAccountID },
+                recipientEmails: { ["alice@northwind.example"] },
+                consentPolicy: {
+                    ComposeVoiceStyleContext.ConsentPolicy(
+                        allowVoiceMatching: true,
+                        allowSentSamples: true,
+                        allowMemoryFacts: false
+                    )
+                },
+                memoryStore: nil
+            )
+        }
+        await abaFoldersGate.waitUntilStarted()
+        selectedAccountID = accountB.id
+        await abaFoldersGate.release()
+        await abaSearchGate.waitUntilStarted()
+        // Active sender is still B while search() runs, then switches back to A before final check.
+        selectedAccountID = accountA.id
+        await abaSearchGate.release()
+        let abaVoice = await abaTask.value
+        #expect(backendB.recordedQueries.isEmpty)
+        #expect(backendA.recordedQueries.count == 1)
+        #expect(abaVoice.recentSentSamples == ["Hei Alice, sample-from-account-A."])
+
+        // Scenario 2: A -> B (remains on B) drops Account A's Sent samples so A never leaks into B.
+        let abGate = SlowMoveGate()
+        let backendA2 = RecordingCacheOnlyBackend(
+            account: accountA,
+            folders: [sentFolder],
+            messagesByFolder: ["SENT": [sentA]],
+            foldersGate: abGate
+        )
+        selectedAccountID = accountA.id
+        let abTask = Task { @MainActor in
+            await ComposeVoiceStyleContext.loadLocalForPinnedBackend(
+                startingBackend: backendA2,
+                currentAccountID: { selectedAccountID },
+                recipientEmails: { ["alice@northwind.example"] },
+                consentPolicy: {
+                    ComposeVoiceStyleContext.ConsentPolicy(
+                        allowVoiceMatching: true,
+                        allowSentSamples: true,
+                        allowMemoryFacts: false
+                    )
+                },
+                memoryStore: nil
+            )
+        }
+        await abGate.waitUntilStarted()
+        selectedAccountID = accountB.id
+        await abGate.release()
+        let abVoice = await abTask.value
+        #expect(backendB.recordedQueries.isEmpty)
+        #expect(abVoice.recentSentSamples.isEmpty)
+    }
+}
+
+private actor ProbeCounter {
+    private(set) var value = 0
+    func increment() { value += 1 }
 }
 
 private actor RecordingWorkflowAIBackend: AIBackend {
@@ -2197,6 +2443,8 @@ private actor SlowMoveGate {
 private final class RecordingCacheOnlyBackend: MailBackend, @unchecked Sendable {
     let inner: MockBackend
     private let failingFolderIDs: Set<Folder.ID>
+    private let foldersGate: SlowMoveGate?
+    private let searchGate: SlowMoveGate?
     private let lock = NSLock()
     private var queries: [SearchQuery] = []
 
@@ -2208,10 +2456,14 @@ private final class RecordingCacheOnlyBackend: MailBackend, @unchecked Sendable 
         account: BrevAccount,
         folders: [Folder],
         messagesByFolder: [Folder.ID: [MessageHeader]],
-        failingFolderIDs: Set<Folder.ID> = []
+        failingFolderIDs: Set<Folder.ID> = [],
+        foldersGate: SlowMoveGate? = nil,
+        searchGate: SlowMoveGate? = nil
     ) {
         inner = MockBackend(account: account, folders: folders, messagesByFolder: messagesByFolder)
         self.failingFolderIDs = failingFolderIDs
+        self.foldersGate = foldersGate
+        self.searchGate = searchGate
     }
 
     var account: BrevAccount { inner.account }
@@ -2220,7 +2472,11 @@ private final class RecordingCacheOnlyBackend: MailBackend, @unchecked Sendable 
     func extensionService<Service>(_ serviceType: Service.Type) -> Service? { inner.extensionService(serviceType) }
     func connect() async throws { try await inner.connect() }
     func disconnect() async { await inner.disconnect() }
-    func folders() async throws -> [Folder] { try await inner.folders() }
+    func folders() async throws -> [Folder] {
+        await foldersGate?.recordAndWait()
+        return try await inner.folders()
+    }
+
     func refresh(folder: Folder) async throws { try await inner.refresh(folder: folder) }
     func messages(in folder: Folder, pageToken: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
         try await inner.messages(in: folder, pageToken: pageToken)
@@ -2244,6 +2500,7 @@ private final class RecordingCacheOnlyBackend: MailBackend, @unchecked Sendable 
     func discard(draftID: String) async throws { try await inner.discard(draftID: draftID) }
     func send(draft: Draft) async throws -> SendResult { try await inner.send(draft: draft) }
     func search(_ query: SearchQuery) async throws -> [MessageHeader] {
+        await searchGate?.recordAndWait()
         lock.withLock { queries.append(query) }
         if let scope = query.folderScope, !scope.isDisjoint(with: failingFolderIDs) {
             throw MailBackendError.network(underlying: "Simulated cache read failure")
