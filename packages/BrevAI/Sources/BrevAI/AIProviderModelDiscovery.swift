@@ -111,7 +111,7 @@ public enum AIProviderModelDiscovery {
                 request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
             }
         case .openAIResponses, .openAICompatible, .openRouter, .openCode, .mistral,
-             .chatGPTOAuth, .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+             .chatGPTOAuth, .ollamaLocal, .lmStudio, .customOpenAICompatible:
             if let key = resolvedBearer {
                 request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             }

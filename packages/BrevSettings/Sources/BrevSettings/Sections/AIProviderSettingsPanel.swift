@@ -569,7 +569,7 @@ struct AIProviderSettingsPanel: View {
             return [.onDeviceDownloadedModel]
         case .openRouter, .openCode, .chatGPTOAuth, .anthropic, .openAIResponses,
              .openAICompatible, .mistral, .gemini, .ollamaLocal, .lmStudio,
-             .openCodeLocalServer, .customOpenAICompatible:
+             .customOpenAICompatible:
             return AIProviderKind.allCases.filter { !$0.isOnDevice }
         }
     }

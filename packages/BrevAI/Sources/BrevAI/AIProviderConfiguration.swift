@@ -47,7 +47,6 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
     case gemini
     case ollamaLocal
     case lmStudio
-    case openCodeLocalServer
     case customOpenAICompatible
 
     /// Whether this provider runs strictly on-device with zero network egress during inference (#304).
@@ -57,7 +56,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
 
     /// Whether this provider targets a user-run local HTTP server on loopback by default.
     public var isLocalServer: Bool {
-        self == .ollamaLocal || self == .lmStudio || self == .openCodeLocalServer
+        self == .ollamaLocal || self == .lmStudio
     }
 
     /// Whether this provider offers an interactive browser OAuth PKCE sign-in button in Settings.
@@ -78,7 +77,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         case .openRouter, .openCode, .chatGPTOAuth:
             return .subscriptionsAndSignIn
         case .anthropic, .openAIResponses, .openAICompatible, .mistral, .gemini,
-             .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+             .ollamaLocal, .lmStudio, .customOpenAICompatible:
             return .apiKeysAndLocalServers
         }
     }
@@ -106,8 +105,6 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
             return "http://localhost:11434/v1"
         case .lmStudio:
             return "http://localhost:1234/v1"
-        case .openCodeLocalServer:
-            return "http://127.0.0.1:4096/v1"
         case .customOpenAICompatible:
             return ""
         }
@@ -134,7 +131,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
             return "mistral-large-latest"
         case .gemini:
             return "gemini-2.5-flash"
-        case .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+        case .ollamaLocal, .lmStudio, .customOpenAICompatible:
             return ""
         }
     }
@@ -155,7 +152,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
         case .gemini:
             return URL(string: "https://aistudio.google.com/apikey")
         case .appleIntelligence, .onDeviceDownloadedModel, .chatGPTOAuth,
-             .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+             .ollamaLocal, .lmStudio, .customOpenAICompatible:
             return nil
         }
     }
@@ -186,8 +183,6 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable {
             return "Ollama"
         case .lmStudio:
             return "LM Studio"
-        case .openCodeLocalServer:
-            return "OpenCode Server"
         case .customOpenAICompatible:
             return "Custom endpoint"
         }

@@ -278,7 +278,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             providerID = LocalDownloadedModelAIBackend.providerID
         case .openRouter, .openCode, .chatGPTOAuth, .anthropic, .openAIResponses,
              .openAICompatible, .mistral, .gemini, .ollamaLocal, .lmStudio,
-             .openCodeLocalServer, .customOpenAICompatible:
+             .customOpenAICompatible:
             providerID = AIProviderID("provider-\(UUID().uuidString)")
         }
         return AIProviderSettingsDraft(
@@ -326,7 +326,7 @@ struct AIProviderSettingsDraft: Equatable, Sendable {
             resolvedModelID = trimmed.isEmpty ? LocalModelCatalog.defaultModelID : trimmed
         case .openRouter, .openCode, .chatGPTOAuth, .anthropic, .openAIResponses,
              .openAICompatible, .mistral, .gemini, .ollamaLocal, .lmStudio,
-             .openCodeLocalServer, .customOpenAICompatible:
+             .customOpenAICompatible:
             resolvedEndpoint = URL(string: endpointURLString.trimmingCharacters(in: .whitespacesAndNewlines))
             resolvedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -651,7 +651,7 @@ enum AIProviderEditorValidation {
             return nil
         case .openRouter, .openCode, .anthropic, .openAIResponses,
              .openAICompatible, .mistral, .gemini, .ollamaLocal, .lmStudio,
-             .openCodeLocalServer, .customOpenAICompatible:
+             .customOpenAICompatible:
             return nil
         }
     }
@@ -712,8 +712,6 @@ extension AIProviderKind {
             return String(localized: "Ollama", bundle: .module)
         case .lmStudio:
             return String(localized: "LM Studio", bundle: .module)
-        case .openCodeLocalServer:
-            return String(localized: "OpenCode Server", bundle: .module)
         case .customOpenAICompatible:
             return String(localized: "Custom endpoint", bundle: .module)
         }
@@ -745,8 +743,6 @@ extension AIProviderKind {
             return String(localized: "Ollama/local", bundle: .module)
         case .lmStudio:
             return String(localized: "LM Studio (local)", bundle: .module)
-        case .openCodeLocalServer:
-            return String(localized: "OpenCode Server (127.0.0.1)", bundle: .module)
         case .customOpenAICompatible:
             return String(localized: "Custom endpoint", bundle: .module)
         }
@@ -796,11 +792,6 @@ extension AIProviderKind {
             return String(localized: "Local OpenAI-compatible endpoint; no API key by default.", bundle: .module)
         case .lmStudio:
             return String(localized: "Local LM Studio server on localhost:1234; no API key by default.", bundle: .module)
-        case .openCodeLocalServer:
-            return String(
-                localized: "Attach directly to a running local opencode serve instance on 127.0.0.1:4096.",
-                bundle: .module
-            )
         case .customOpenAICompatible:
             return String(localized: "Self-hosted or OpenAI-compatible endpoint.", bundle: .module)
         }
@@ -808,7 +799,7 @@ extension AIProviderKind {
 
     var platformCaveatMessage: String? {
         switch self {
-        case .ollamaLocal, .lmStudio, .openCodeLocalServer:
+        case .ollamaLocal, .lmStudio:
             return String(
                 localized: "On macOS, localhost is this Mac. On iOS devices and Simulator, localhost may not be your Mac-hosted server.",
                 bundle: .module

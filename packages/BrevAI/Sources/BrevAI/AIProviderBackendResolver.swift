@@ -241,7 +241,7 @@ public actor AIProviderBackendResolver {
                 urlSession: responsesURLSession
             )
         case .openAICompatible, .openRouter, .openCode, .mistral,
-             .ollamaLocal, .lmStudio, .openCodeLocalServer, .customOpenAICompatible:
+             .ollamaLocal, .lmStudio, .customOpenAICompatible:
             return OpenAICompatibleBackend(
                 providerName: configuration.displayName,
                 transparencyLabel: configuration.transparencyLabel,

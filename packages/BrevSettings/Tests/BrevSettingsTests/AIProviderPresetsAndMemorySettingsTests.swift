@@ -34,12 +34,10 @@ struct AIProviderPresetsAndMemorySettingsTests {
         #expect(apiAndLocal.contains(.gemini))
         #expect(apiAndLocal.contains(.ollamaLocal))
         #expect(apiAndLocal.contains(.lmStudio))
-        #expect(apiAndLocal.contains(.openCodeLocalServer))
 
         // Local servers require no API key by default.
         #expect(!AIProviderSettingsDraft.new(kind: .ollamaLocal).requiresAPIKey)
         #expect(!AIProviderSettingsDraft.new(kind: .lmStudio).requiresAPIKey)
-        #expect(!AIProviderSettingsDraft.new(kind: .openCodeLocalServer).requiresAPIKey)
 
         // Hosted & OAuth presets require a Keychain secret and default to HTTPS.
         for hosted: AIProviderKind in [.openRouter, .openCode, .chatGPTOAuth, .anthropic, .openAIResponses, .mistral, .gemini] {
