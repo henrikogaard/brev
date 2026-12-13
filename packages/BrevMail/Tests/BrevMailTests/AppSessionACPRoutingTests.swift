@@ -576,6 +576,87 @@ struct AppSessionACPRoutingTests {
         #expect(persistedAssignments.providerID(forAccountID: accountA.id) == AIProviderID("local-server-ollama"))
         #expect(persistedAssignments.providerID(forAccountID: accountB.id) == AIProviderID("local-server-ollama"))
     }
+
+    @Test("AppSession replaces unused ACP backend when a new bridge connection replaces the previous connection")
+    func bridgeReplacementBeforeFirstTurnSpawnsFreshBackend() async throws {
+        let suiteName = "AppSessionACPRoutingTests.bridgeReplace.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let account = BrevAccount(id: "acct-bridge-replace", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let backend = MockBackend(account: account)
+
+        let shortDir = URL(fileURLWithPath: "/tmp/brev-acpr-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: shortDir) }
+        let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
+        let host = ACPBridgeHost(socketURL: socketURL)
+        let resolver = AIProviderBackendResolver(defaults: defaults, secretStore: InMemorySecretStore())
+
+        let session = AppSession(
+            backend: backend,
+            accountStore: InMemoryAccountStore(accounts: [account], current: account),
+            tokenStore: StubTokenStore(),
+            loginCoordinator: {
+                AppSession.LoginResult(backend: backend, account: account, aiBackend: nil)
+            },
+            aiProviderBackendResolver: resolver,
+            agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            aiSettingsDefaults: defaults
+        )
+        session.setACPBridgeHostForTesting(host)
+        await session.reloadConfiguredAIBackends()
+
+        let controller = session.localCLIAgentsController()
+        _ = try await controller.setBridgeListenerEnabled(true)
+        let peer1 = try FakeACPBridgePeer(socketURL: socketURL)
+        var peer2: FakeACPBridgePeer?
+        defer {
+            peer1.closePeer()
+            peer2?.closePeer()
+            Task { await host.stop() }
+        }
+        for _ in 0 ..< 40 {
+            if await host.isBridgeConnected { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await host.isBridgeConnected)
+        let firstGeneration = try #require(await host.activeBridgeConnectionGeneration)
+
+        // Activate OpenCode on peer1, and intentionally DO NOT send a chat turn yet
+        // (so ACPClient's lazy reader has not started observing stream termination).
+        _ = try await controller.activateHarness("opencode")
+        let firstBackend = try #require(session.aiBackends[account.id] as? ACPAgentBackend)
+
+        // Connect a replacement bridge peer directly (without disconnecting peer1 first),
+        // simulating a LaunchAgent restart replacing the socket connection.
+        peer2 = try FakeACPBridgePeer(socketURL: socketURL)
+        for _ in 0 ..< 50 {
+            if let gen = await host.activeBridgeConnectionGeneration,
+               gen > firstGeneration,
+               let current = session.aiBackends[account.id] as? ACPAgentBackend,
+               current !== firstBackend {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let secondGeneration = try #require(await host.activeBridgeConnectionGeneration)
+        #expect(secondGeneration > firstGeneration)
+        let replacementBackend = try #require(session.aiBackends[account.id] as? ACPAgentBackend)
+        #expect(replacementBackend !== firstBackend)
+
+        // The very first chat turn MUST succeed over peer2 instead of failing with transportClosed.
+        var reply = ""
+        for try await event in replacementBackend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Hello after reconnect")],
+            sessionPartitionKey: "acct-bridge-replace::inbox",
+            sessionAccountID: account.id
+        )) {
+            if case .textDelta(let delta) = event {
+                reply += delta
+            }
+        }
+        #expect(reply == "Reply from acp-sess-1")
+    }
 }
 
 private actor StubBuiltInAIBackend: AIBackend {

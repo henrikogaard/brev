@@ -126,6 +126,7 @@ public final class AppSession {
     private var activeACPSessionID: String?
     private var activeACPHarnessID: String?
     private var activeACPBackend: ACPAgentBackend?
+    private var activeACPBridgeConnectionGeneration: UInt64?
     private var acpBridgeHandlersRegistered = false
     private var lastObservedAgentAccessSettings: AgentAccessSettings?
 
@@ -1393,7 +1394,8 @@ public final class AppSession {
                 let participatingAccountIDs = backends.keys.filter {
                     localACPSettings.includes(accountID: $0)
                 }
-                let bridgeConnected = await acpBridgeHost.isBridgeConnected
+                let currentBridgeGeneration = await acpBridgeHost.activeBridgeConnectionGeneration
+                let bridgeConnected = await acpBridgeHost.isBridgeConnected && currentBridgeGeneration != nil
                 if !backends.isEmpty, participatingAccountIDs.isEmpty {
                     if activeACPClient != nil || activeACPBackend != nil {
                         await teardownActiveACPSession(clearPersistedSelection: false)
@@ -1401,8 +1403,10 @@ public final class AppSession {
                 } else {
                     let isLiveReusable: Bool
                     if bridgeConnected,
+                       let currentBridgeGeneration,
                        let liveBackend = activeACPBackend,
-                       activeACPHarnessID == persistedHarnessID {
+                       activeACPHarnessID == persistedHarnessID,
+                       activeACPBridgeConnectionGeneration == currentBridgeGeneration {
                         isLiveReusable = await liveBackend.isHealthy()
                     } else {
                         isLiveReusable = false
@@ -1604,6 +1608,7 @@ public final class AppSession {
         activeACPSessionID = nil
         activeACPHarnessID = nil
         activeACPBackend = nil
+        activeACPBridgeConnectionGeneration = nil
         await localMCPBroker?.revokeAllSessionScopes()
         await backendToInvalidate?.invalidateAllSessions()
         if let client {
@@ -1639,7 +1644,13 @@ public final class AppSession {
         ) else {
             throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not configured or installed.")
         }
+        guard let bridgeGeneration = await acpBridgeHost.activeBridgeConnectionGeneration else {
+            throw ACPError.bridgeNotConnected
+        }
         let (transport, scratchCWD) = try await acpBridgeHost.spawnAgent(spec)
+        guard await acpBridgeHost.activeBridgeConnectionGeneration == bridgeGeneration else {
+            throw ACPError.transportClosed
+        }
         let client = ACPClient(transport: transport)
         let displayName = match?.displayName
             ?? ACPHarnessCatalog.descriptor(for: harnessID)?.displayName
@@ -1674,10 +1685,12 @@ public final class AppSession {
         let previousClient = activeACPClient
         let previousSessionID = activeACPSessionID
         let previousBackend = activeACPBackend
+        let previousBridgeGeneration = activeACPBridgeConnectionGeneration
         activeACPClient = client
         activeACPSessionID = sessionID
         activeACPHarnessID = harnessID
         activeACPBackend = acpBackend
+        activeACPBridgeConnectionGeneration = bridgeGeneration
 
         // Tear down the replaced session only after the replacement is live and stored.
         if previousClient != nil || previousSessionID != nil || previousBackend != nil {
@@ -1686,7 +1699,7 @@ public final class AppSession {
             if let previousClient {
                 await previousClient.close()
             }
-            if let previousSessionID {
+            if let previousSessionID, previousBridgeGeneration == bridgeGeneration {
                 await acpBridgeHost.stopAgent(sessionID: previousSessionID)
             }
         }
