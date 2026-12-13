@@ -330,11 +330,12 @@ scripts/test-testflight-export-options.sh
 mise exec -- tuist generate
 ```
 
-Before archiving an iOS build, run the Release mailbox launch regression.
-It constrains the simulator's main-thread stack to the phone's 1 MiB budget;
-Debug builds and the normal simulator stack missed the launch crash in
-internal builds 5 and 6. A passing simulator check does not replace a cold
-launch on a physical phone after TestFlight processing.
+Before archiving an iOS build, run the Release mailbox regressions.
+They constrain the simulator's main-thread stack to the phone's 1 MiB budget
+at launch and when opening the reader across a simulated hinge in both
+orientations. Debug builds and the normal simulator stack missed the launch
+crash in internal builds 5 and 6. After TestFlight processing, check a cold
+launch on a physical phone and fold and unfold on a Duo.
 
 ```bash
 destination="$(scripts/ios-simulator-destination.sh)"

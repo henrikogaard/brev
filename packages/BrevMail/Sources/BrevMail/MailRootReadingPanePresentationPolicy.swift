@@ -53,7 +53,8 @@ enum MailRootSizeClassTransitionPolicy {
         selectedMessageID: MessageHeader.ID?,
         hasSelectedMessageDestination: Bool,
         readingPanePresentation: MailRootReadingPanePresentation,
-        currentSplitViewVisibility: NavigationSplitViewVisibility = .automatic
+        currentSplitViewVisibility: NavigationSplitViewVisibility = .automatic,
+        showingMailboxes: Bool = false
     ) -> MailRootSizeClassTransitionOutcome? {
         guard let newSizeClass, oldSizeClass != newSizeClass else { return nil }
 
@@ -81,6 +82,16 @@ enum MailRootSizeClassTransitionPolicy {
             )
 
         case .compact:
+            // The user can be browsing folders with a message still selected
+            // on the other half of the display.
+            if showingMailboxes {
+                return MailRootSizeClassTransitionOutcome(
+                    selectedMessageIDToPreserve: nil,
+                    compactReaderHeader: nil,
+                    preferredCompactColumn: .sidebar,
+                    splitViewVisibility: nil
+                )
+            }
             // Bottom-stack layouts render `bottomReadingPane` directly instead of
             // `splitDetailPane`; leaving `compactReaderHeader` nil keeps its reader
             // mounted rather than collapsing `backgroundReadingPaneContent` to clear.

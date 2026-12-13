@@ -819,6 +819,10 @@ public struct BrevMailRootView: View {
             // A back swipe or the Back button pops the detail column; the
             // system reports it by moving the preferred column off `.detail`.
             .onChange(of: preferredCompactColumn) { _, column in
+                // Back to Mailboxes on the cover should also pop the inner list.
+                if horizontalSizeClass == .compact, unfoldedEditor == nil {
+                    showsUnfoldedList = column != .sidebar
+                }
                 if column != .detail, compactReaderHeader != nil {
                     compactReaderHeader = nil
                 }
@@ -834,7 +838,8 @@ public struct BrevMailRootView: View {
                     selectedMessageID: navigation.selectedMessageID,
                     hasSelectedMessageDestination: hasSelectedMessageDestination,
                     readingPanePresentation: readingPanePresentation,
-                    currentSplitViewVisibility: splitViewVisibility
+                    currentSplitViewVisibility: splitViewVisibility,
+                    showingMailboxes: !showsUnfoldedList && unfoldedEditor == nil
                 ) else { return }
                 if let messageID = outcome.selectedMessageIDToPreserve,
                    navigation.selectedMessageID != messageID {

@@ -329,7 +329,9 @@ public struct MessageDetailView: View {
     }
 
     public var body: some View {
-        readerObservedContent
+        // On iPhone the newly visible reader can be built during a size-class
+        // change. Resolve the sheets and the observed reader in separate frames.
+        MailRootRenderStage { readerObservedContent }
             .focusedSceneValue(\.mailPrintExportActions, printExportActions)
             .sheet(item: $attachmentController.pendingDriveSave, onDismiss: {
                 attachmentController.pendingDriveSave?.payload.clear()
@@ -408,13 +410,13 @@ public struct MessageDetailView: View {
                 if showsWindowActionBar {
                     VStack(spacing: 0) {
                         windowActionBar(for: header)
-                        content(for: header)
+                        messageContent(for: header)
                         #if os(macOS)
                         detachedReplyButton(for: header)
                         #endif
                     }
                 } else {
-                    content(for: header)
+                    messageContent(for: header)
                 }
             } else {
                 placeholder
@@ -723,6 +725,12 @@ public struct MessageDetailView: View {
         #else
         mailboxListDensity.metadataSpacing
         #endif
+    }
+
+    // Keep the full message's generic view type out of both branches of the
+    // reader, including a first unfold with no selected message.
+    private func messageContent(for header: MessageHeader) -> some View {
+        MailRootRenderStage { content(for: header) }
     }
 
     @ViewBuilder
