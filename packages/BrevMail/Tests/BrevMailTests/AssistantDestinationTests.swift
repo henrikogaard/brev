@@ -71,6 +71,29 @@ struct AssistantDestinationTests {
         )
     }
 
+    @Test("Provider attribution follows changes without repeating the header")
+    func changedProvider() {
+        let turns: [MailboxChatTurnKind] = [
+            .answer(text: "First", citations: [], providerLabel: "Local"),
+            .user("And next?"),
+            .clarification(text: "Which one?", providerLabel: "Remote"),
+            .error(text: "Offline", providerLabel: "Remote"),
+            .answer(text: "Last", citations: [], providerLabel: "Local")
+        ]
+        #expect(AssistantDestinationView.providerChanges(in: turns, current: "Local") == [2: "Remote", 4: "Local"])
+        #expect(AssistantDestinationView.providerChanges(in: turns, current: nil)[0] == "Local")
+    }
+
+    @Test("Assistant chips use singular and plural counts")
+    func chipCounts() {
+        let presentation = AssistantAnswerCardsBuilder.build(
+            citations: [Self.citation(id: "urgent")], locale: Locale(identifier: "en_US")
+        )
+        #expect(presentation.summaryChips.contains("1 needs you"))
+        #expect(AssistantAnswerActionChip.archiveUpdates(count: 1, cards: []).title == "Archive 1 message")
+        #expect(AssistantAnswerActionChip.archiveUpdates(count: 3, cards: []).title == "Archive 3 messages")
+    }
+
     @Test("Answer cards group real citations into Needs you, Worth a look, and Updates & newsletters with tags and chips")
     func buildsGroupedAnswerCardsFromRealCitations() {
         let urgent = Self.citation(
@@ -378,6 +401,7 @@ struct AssistantDestinationTests {
             Issue.record("Expected action review turn")
             return
         }
+        #expect(plan.request == "Archive 2 messages")
         #expect(plan.matchingMessageIDs == [m1.id, m2.id])
         #expect(plan.operation == .archive(to: archive))
         // Both distinct senders must be surfaced in the review challenge.
@@ -604,7 +628,7 @@ struct AssistantDestinationTests {
             "%lld need you",
             "%lld worth a look",
             "Reply to %@…",
-            "Archive all %lld",
+            "Archive %lld messages",
         ]
         for key in requiredKeys {
             let entry = try #require(catalog[key] as? [String: Any], "Missing catalog key \(key)")

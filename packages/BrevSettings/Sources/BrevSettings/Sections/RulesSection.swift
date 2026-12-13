@@ -17,7 +17,7 @@ import SwiftUI
 
 // MARK: - RulesSection
 
-/// Top-level rules section. Shows a segmented control switching
+/// Top-level rules section. Shows a source picker switching
 /// between server-side rules (when the active account supports them)
 /// and the always-available local rules.
 ///
@@ -27,6 +27,7 @@ import SwiftUI
 /// id to look up the matching backend.
 public struct RulesSection: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.settingsSearchTarget) private var searchTarget
     @State private var selectedTab: RulesTab = .local
 
     private let settingsStore: SettingsPersistenceStore
@@ -67,6 +68,11 @@ public struct RulesSection: View {
                 }
             }
         }
+        .onChange(of: searchTarget, initial: true) {
+            if let searchTarget {
+                selectedTab = searchTarget == RulesTab.server.title ? .server : .local
+            }
+        }
     }
 
     private var activeBackend: (any MailBackend)? {
@@ -87,7 +93,8 @@ public struct RulesSection: View {
                 label: String(localized: "Rules source", bundle: .module),
                 options: RulesTab.allCases,
                 title: \.title,
-                selection: $selectedTab
+                selection: $selectedTab,
+                style: .inspector
             )
         }
         #endif
@@ -155,7 +162,7 @@ private struct ServerRulesPane: View {
 
     var body: some View {
         SettingsGroupStack {
-            capabilityGroup
+            capabilityGroup.id(RulesTab.server.title)
             #if os(macOS)
             if isServerRulesSupported {
                 listGroup
@@ -195,10 +202,10 @@ private struct ServerRulesPane: View {
 
     private var capabilityGroup: some View {
         SettingsGroup(
-            title: String(localized: "Server rules", bundle: .module),
-            subtitle: isServerRulesSupported
-                ? String(localized: "Provider-side filters evaluated on the mail server.", bundle: .module)
-                : String(localized: "Server-side rules are not supported by this account.", bundle: .module),
+            title: String(localized: "Account support", bundle: .module),
+            subtitle: isServerRulesSupported ? "" : String(
+                localized: "Server-side rules are not supported by this account.", bundle: .module
+            ),
             symbolName: "server.rack"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
@@ -511,7 +518,7 @@ private struct LocalRulesPane: View {
 
     var body: some View {
         SettingsGroupStack {
-            controlsGroup
+            controlsGroup.id(RulesTab.local.title)
             listGroup
         }
         .confirmationDialog(
@@ -534,8 +541,8 @@ private struct LocalRulesPane: View {
 
     private var controlsGroup: some View {
         SettingsGroup(
-            title: String(localized: "Local rules", bundle: .module),
-            subtitle: String(localized: "Provider-neutral rules evaluated deterministically by Brev.", bundle: .module),
+            title: String(localized: "Automatic filtering", bundle: .module),
+            subtitle: "",
             symbolName: "line.3.horizontal.decrease.circle"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
@@ -544,14 +551,6 @@ private struct LocalRulesPane: View {
                     title: String(localized: "Run local rules automatically", bundle: .module),
                     subtitle: String(localized: "Apply enabled local rules whenever a folder reloads.", bundle: .module),
                     isOn: automaticExecutionBinding
-                )
-                SettingsInfoCallout(
-                    symbolName: "info.circle",
-                    message: String(
-                        localized: "Local rules work for every account, including providers that don't expose server rules.",
-                        bundle: .module
-                    ),
-                    tone: .info
                 )
                 manageSieveSyncControls
             }
@@ -601,16 +600,7 @@ private struct LocalRulesPane: View {
             symbolName: "list.bullet.rectangle"
         ) {
             SettingsRowStack(spacing: BrevSpacing.md) {
-                if settings.rules.isEmpty {
-                    SettingsInfoCallout(
-                        symbolName: "checklist.unchecked",
-                        message: String(
-                            localized: "No local rules yet. Add one to enable deterministic local filtering.",
-                            bundle: .module
-                        ),
-                        tone: .info
-                    )
-                } else {
+                if !settings.rules.isEmpty {
                     SettingsList(settings.rules) { rule in
                         LocalRuleRow(
                             rule: rule,

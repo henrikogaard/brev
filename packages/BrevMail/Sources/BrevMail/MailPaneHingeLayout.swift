@@ -410,7 +410,9 @@ struct MailHingePanes<Mailbox: View, Reader: View>: View {
 
     var body: some View {
         let stacked = division?.orientation == .horizontal
-        let editingBelowHinge = stacked && editor == .reply
+        // Either keyboard can leave only 105 pt below a portrait hinge.
+        // Reserve that space for the message and draft, including while searching.
+        let compactReaderChrome = stacked && editor != nil
         let hidesList = division == nil && editor == .reply
         let hidesReader = division == nil && editor == .search
         layout {
@@ -428,9 +430,8 @@ struct MailHingePanes<Mailbox: View, Reader: View>: View {
             NavigationStack {
                 reader()
                     .environment(\.isStackedMailReader, stacked)
-                    .safeAreaPadding(.top, stacked && !editingBelowHinge ? BrevSpacing.sm : 0)
-                    // A portrait keyboard can leave only 105 pt below the hinge.
-                    .toolbar(editingBelowHinge ? .hidden : .automatic, for: .navigationBar)
+                    .safeAreaPadding(.top, stacked && !compactReaderChrome ? BrevSpacing.sm : 0)
+                    .toolbar(compactReaderChrome ? .hidden : .automatic, for: .navigationBar)
                     .toolbarBackground(stacked ? .visible : .automatic, for: .navigationBar)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

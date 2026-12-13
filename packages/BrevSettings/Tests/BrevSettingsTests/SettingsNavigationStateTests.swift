@@ -42,6 +42,22 @@ struct SettingsNavigationStateTests {
         #expect(SettingsSectionAvailability.allVisible.visibleCategories.contains(.developer))
     }
 
+    @Test("Rules search routes support and filtering to the right source")
+    func ruleTargets() {
+        #expect(SettingsSearchResult.results(for: "Account support", sections: [.rules]).first?.target == "Server rules")
+        #expect(SettingsSearchResult.results(for: "Automatic filtering", sections: [.rules]).first?.target == "Local rules")
+    }
+
+    @Test("search paths omit repeated category, pane and result names")
+    func searchPaths() {
+        let fonts = SettingsSearchResult(section: .appearance, title: "Fonts", target: "Fonts")
+        #expect(fonts.path == SettingsSection.appearance.title)
+        let appearance = SettingsSearchResult(section: .appearance, title: SettingsSection.appearance.title, target: nil)
+        #expect(appearance.path.isEmpty)
+        let library = SettingsSearchResult(section: .signature, title: "Signature library", target: nil)
+        #expect(library.path == "Writing › Signature")
+    }
+
     @Test("search results name the matching control and its scroll target")
     func searchDestinations() throws {
         let results = SettingsSearchResult.results(for: "font", sections: [.accounts, .mailboxView, .appearance])

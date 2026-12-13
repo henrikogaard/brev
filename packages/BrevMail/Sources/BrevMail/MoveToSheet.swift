@@ -241,27 +241,9 @@ public struct MoveToSheet: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(theme.textTertiary.color)
-                .font(.system(size: 14))
-            TextField(String(localized: "Search folders", bundle: .module), text: $searchText)
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
-                .textFieldStyle(.plain)
-            if !searchText.isEmpty {
-                BrevIconButton(
-                    systemName: "xmark.circle.fill",
-                    accessibilityLabel: "Clear search",
-                    bundle: .module,
-                    iconSize: 14
-                ) {
-                    searchText = ""
-                }
-            }
-        }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
+        BrevSearchField(text: $searchText, prompt: String(localized: "Search folders", bundle: .module))
+            .padding(.horizontal, BrevSpacing.md)
+            .padding(.vertical, BrevSpacing.sm)
     }
 
     private var folderList: some View {

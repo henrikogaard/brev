@@ -208,7 +208,13 @@ struct AssistantDestinationView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                        ForEach(Array(controller.turns.enumerated()), id: \.offset) { _, turn in
+                        let labels = Self.providerChanges(in: controller.turns, current: aiBackend?.transparencyLabel)
+                        ForEach(Array(controller.turns.enumerated()), id: \.offset) { index, turn in
+                            if let label = labels[index] {
+                                Text(verbatim: label)
+                                    .brevFont(.caption)
+                                    .foregroundStyle(theme.textSecondary.color)
+                            }
                             turnView(turn)
                         }
                         if controller.isSending {
@@ -300,10 +306,6 @@ struct AssistantDestinationView: View {
         }
     }
 
-    private var heroTrustLabel: String {
-        aiBackend?.transparencyLabel ?? String(localized: "On this Mac", bundle: .module, locale: locale)
-    }
-
     private var welcomeState: some View {
         let starters = AssistantStarterPrompt.defaults(locale: locale)
         let columns = [
@@ -312,23 +314,6 @@ struct AssistantDestinationView: View {
         ]
         return VStack(spacing: BrevSpacing.lg) {
             VStack(spacing: BrevSpacing.sm) {
-                HStack(spacing: BrevSpacing.xs) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.accent.color)
-                        .accessibilityHidden(true)
-                    Text(verbatim: heroTrustLabel)
-                        .brevFont(.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(theme.textSecondary.color)
-                }
-                .padding(.horizontal, BrevSpacing.sm)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(theme.bgSecondary.color))
-                .overlay(
-                    Capsule().strokeBorder(theme.border.color, lineWidth: 0.5)
-                )
-
                 Text("Ask about your mail", bundle: .module)
                     .brevFont(.largeTitle)
                     .fontWeight(.semibold)
@@ -395,6 +380,21 @@ struct AssistantDestinationView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// The header names the current provider. Mark transitions in history without repeating it on every turn.
+    static func providerChanges(in turns: [MailboxChatTurnKind], current: String?) -> [Int: String] {
+        var previous = current
+        var changes: [Int: String] = [:]
+        for (index, turn) in turns.enumerated() {
+            switch turn {
+            case .user: continue
+            case .answer(_, _, let label), .clarification(_, let label), .error(_, let label), .actionReview(_, let label):
+                if previous != label { changes[index] = label }
+                previous = label
+            }
+        }
+        return changes
+    }
+
     @ViewBuilder
     private func turnView(_ turn: MailboxChatTurnKind) -> some View {
         switch turn {
@@ -411,21 +411,20 @@ struct AssistantDestinationView: View {
                             .fill(theme.bgTertiary.color)
                     )
             }
-        case .answer(let text, let citations, let providerLabel):
-            answerTurnView(text: text, citations: citations, providerLabel: providerLabel)
-        case .clarification(let text, let providerLabel):
-            calloutTurn(text: text, providerLabel: providerLabel, tone: .info)
-        case .error(let text, let providerLabel):
-            calloutTurn(text: text, providerLabel: providerLabel, tone: .danger)
-        case .actionReview(let plan, let providerLabel):
-            actionReviewCard(plan: plan, providerLabel: providerLabel)
+        case .answer(let text, let citations, _):
+            answerTurnView(text: text, citations: citations)
+        case .clarification(let text, _):
+            calloutTurn(text: text, tone: .info)
+        case .error(let text, _):
+            calloutTurn(text: text, tone: .danger)
+        case .actionReview(let plan, _):
+            actionReviewCard(plan: plan)
         }
     }
 
     private func answerTurnView(
         text: String,
-        citations: [MailboxChatCitation],
-        providerLabel: String
+        citations: [MailboxChatCitation]
     ) -> some View {
         let presentation = AssistantAnswerCardsBuilder.build(citations: citations, locale: locale)
         return VStack(alignment: .leading, spacing: BrevSpacing.md) {
@@ -479,10 +478,6 @@ struct AssistantDestinationView: View {
                     }
                 }
             }
-
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
         }
     }
 
@@ -547,7 +542,7 @@ struct AssistantDestinationView: View {
         .buttonStyle(.plain)
     }
 
-    private func actionReviewCard(plan: MailboxActionAgentPlan, providerLabel: String) -> some View {
+    private func actionReviewCard(plan: MailboxActionAgentPlan) -> some View {
         let phraseBinding = Binding(
             get: { confirmationPhrases[plan.id] ?? "" },
             set: { confirmationPhrases[plan.id] = $0 }
@@ -586,9 +581,6 @@ struct AssistantDestinationView: View {
                         != plan.confirmationChallenge.requiredPhrase
                 )
             }
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
         }
         .padding(BrevSpacing.md)
         .background(
@@ -601,13 +593,8 @@ struct AssistantDestinationView: View {
         )
     }
 
-    private func calloutTurn(text: String, providerLabel: String, tone: BrevInlineStatusTone) -> some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-            BrevInlineStatus(message: text, tone: tone)
-            Text(verbatim: providerLabel)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-        }
+    private func calloutTurn(text: String, tone: BrevInlineStatusTone) -> some View {
+        BrevInlineStatus(message: text, tone: tone)
     }
 
     private var promptBar: some View {

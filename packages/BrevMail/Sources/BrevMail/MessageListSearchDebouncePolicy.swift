@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import BrevDesign
 import BrevSettings
 import CoreGraphics
 import Foundation
@@ -73,7 +74,7 @@ enum MessageListSearchFieldPolicy {
                 placement: .inPaneField,
                 disablesAutocorrection: false,
                 hidesInputAssistant: false,
-                chromeHeight: 40
+                chromeHeight: BrevSearchFieldSize.full.height
             )
         }
     }

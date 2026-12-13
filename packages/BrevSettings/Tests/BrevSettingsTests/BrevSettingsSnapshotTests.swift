@@ -254,6 +254,23 @@ import Testing
 @Suite("AI Writer macOS snapshots")
 @MainActor
 struct AIWriterSectionMacSnapshotTests {
+    @Test("The Rules source is subordinate to the category tabs", arguments: ["light", "dark"])
+    func ruleSources(_ mode: String) throws {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let suite = "RuleSources-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = BrevAccount(id: "account", displayName: "Personal", emailAddress: "personal@example.org")
+        let backend = MockBackend(account: account, automaticDeliveryEnabled: false)
+        let view = SettingsView(
+            accountStore: InMemoryAccountStore(accounts: [account], current: account),
+            activeTheme: .constant(theme), sectionAvailability: .allVisible, initialSection: .rules,
+            initialAccounts: [account], initialCurrentAccountID: account.id,
+            settingsStore: SettingsPersistenceStore(defaults: defaults), backendProvider: { _ in backend }
+        )
+        capture(view, theme: theme, name: "rules-" + mode, size: CGSize(width: 960, height: 680))
+    }
+
     @Test("Settings tabs use a full control height and fit both account destinations")
     func accountTabs() {
         let picker = SettingsChipPicker(

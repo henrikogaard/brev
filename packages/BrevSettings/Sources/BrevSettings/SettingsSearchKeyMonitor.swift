@@ -16,12 +16,17 @@ import SwiftUI
 
 /// A key typed in the Settings search field that moves through its results.
 enum SettingsSearchKey: Equatable {
+    case focus
     case up
     case down
     case submit
 
     /// The key an unmodified key press stands for, if any.
     init?(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) {
+        if keyCode == 3, modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+            self = .focus
+            return
+        }
         guard modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return nil }
         switch keyCode {
         case 125: self = .down
@@ -32,10 +37,7 @@ enum SettingsSearchKey: Equatable {
     }
 }
 
-/// Hands Return and the up and down arrows typed in the Settings search field
-/// to `handle` (#405). `.searchable` puts AppKit's own `NSSearchField` there,
-/// which keeps these keys for itself, so neither `onSubmit(of: .search)` nor
-/// `onKeyPress` sees them while the field is being edited.
+/// Routes Find in the Settings window, plus Return and arrow keys while editing its native search field.
 struct SettingsSearchKeyMonitor: NSViewRepresentable {
     /// Returns whether it used the key; a key it does not use reaches the field.
     let handle: (SettingsSearchKey) -> Bool
@@ -74,8 +76,12 @@ struct SettingsSearchKeyMonitor: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak view] event in
                 guard let self,
                       let settingsWindow = view?.window,
-                      let key = SettingsSearchKey(keyCode: event.keyCode, modifierFlags: event.modifierFlags),
-                      let editor = event.window?.firstResponder as? NSTextView,
+                      let key = SettingsSearchKey(keyCode: event.keyCode, modifierFlags: event.modifierFlags)
+                else { return event }
+                if key == .focus {
+                    return event.window === settingsWindow && handle(key) ? nil : event
+                }
+                guard let editor = event.window?.firstResponder as? NSTextView,
                       editor.isFieldEditor,
                       // An input method still composing uses these keys itself.
                       !editor.hasMarkedText(),

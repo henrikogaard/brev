@@ -289,9 +289,12 @@ struct MailPaletteEntry: Identifiable {
                     keyEquivalent: item.keyEquivalent,
                     modifiers: item.keyEquivalentModifierMask
                 )
+                // AppKit can supply the English menu title even when Brev is running in Norwegian.
+                let settings = isTopLevelAppMenu && Self.isSettingsTitle(normalizedCommandTitle(title))
                 return [Self(
-                    title,
+                    settings ? String(localized: "Settings", bundle: .module) + "…" : title,
                     detail: detail,
+                    keywords: settings ? title : "",
                     category: classification.category,
                     emptyQueryPriority: classification.priority,
                     shortcutKeycaps: keycaps
@@ -405,6 +408,17 @@ struct MailPaletteEntry: Identifiable {
         "orderFrontColorPanel:",
     ]
 
+    private static func isSettingsTitle(_ title: String) -> Bool {
+        ["settings…", "preferences…", "innstillinger…"].contains(title)
+    }
+
+    private static func normalizedCommandTitle(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "...", with: "…")
+            .replacingOccurrences(of: "\u{AD}", with: "")
+    }
+
     private static func inferClassification(
         title: String,
         detail: String,
@@ -416,15 +430,11 @@ struct MailPaletteEntry: Identifiable {
             return (.settings, 100)
         }
 
-        let normalizedTitle = title
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "...", with: "…")
-            .replacingOccurrences(of: "\u{AD}", with: "")
+        let normalizedTitle = normalizedCommandTitle(title)
         let normalizedDetail = detail.lowercased()
 
         // Settings… from the macOS app menu is a useful jump destination rather than boilerplate.
-        if normalizedTitle == "settings…" || normalizedTitle == "preferences…" || normalizedTitle == "innstillinger…" {
+        if isSettingsTitle(normalizedTitle) {
             return (.jumpTo, 80)
         }
 

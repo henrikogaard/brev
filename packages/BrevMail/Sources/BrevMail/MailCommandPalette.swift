@@ -74,35 +74,26 @@ private struct MailCommandPaletteView: View {
     @State private var query = ""
     @State private var cursor = 0
     @State private var ranking = MailPaletteRanking()
-    @FocusState private var searching: Bool
 
     var body: some View {
         let (matches, sections) = ranking.results(entries: entries, query: query)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(theme.textSecondary.color)
-                    .accessibilityHidden(true)
-                TextField(text: $query) {
-                    Text("Search commands, mailboxes, accounts and settings", bundle: .module)
+            BrevSearchField(
+                text: $query,
+                prompt: String(localized: "Search commands, mailboxes, accounts and settings", bundle: .module),
+                size: .full,
+                focusRequestID: 1,
+                onCommand: { command in
+                    switch command {
+                    case #selector(NSResponder.moveDown(_:)): cursor = min(max(0, matches.count - 1), cursor + 1)
+                    case #selector(NSResponder.moveUp(_:)): cursor = max(0, cursor - 1)
+                    case #selector(NSResponder.insertNewline(_:)):
+                        if matches.indices.contains(cursor) { choose(matches[cursor]) }
+                    case #selector(NSResponder.cancelOperation(_:)): choose(nil)
+                    default: return false
+                    }
+                    return true
                 }
-                .textFieldStyle(.plain)
-                .brevFont(.body, desktopSize: 15)
-                .focused($searching)
-                .onSubmit { if matches.indices.contains(cursor) { choose(matches[cursor]) } }
-                .onKeyPress(.downArrow) { cursor = min(max(0, matches.count - 1), cursor + 1); return .handled }
-                .onKeyPress(.upArrow) { cursor = max(0, cursor - 1); return .handled }
-            }
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, BrevSpacing.sm)
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .fill(theme.bgSecondary.color)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: BrevRadius.md)
-                    .strokeBorder(theme.border.color, lineWidth: 0.5)
             )
 
             if matches.isEmpty {
@@ -150,7 +141,6 @@ private struct MailCommandPaletteView: View {
         .foregroundStyle(theme.textPrimary.color)
         .brevGlassSurface(cornerRadius: 18, tint: theme.bgPrimary.color)
         .tint(theme.accent.color)
-        .onAppear { searching = true }
         .onChange(of: query) { _, _ in cursor = 0 }
         .onExitCommand { choose(nil) }
     }
