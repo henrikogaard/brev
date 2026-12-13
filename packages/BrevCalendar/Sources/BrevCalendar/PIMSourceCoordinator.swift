@@ -152,9 +152,7 @@ public actor PIMSourceCoordinator {
         }
         sources?[source.id] = source
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
         return source
     }
 
@@ -195,9 +193,7 @@ public actor PIMSourceCoordinator {
         try await store.save(source)
         sources?[source.id] = source
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
         return source
     }
 
@@ -325,9 +321,7 @@ public actor PIMSourceCoordinator {
         try await store.deleteSource(id: sourceID)
         sources?[sourceID] = nil
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
     }
 
     // MARK: - Internals
@@ -359,10 +353,19 @@ public actor PIMSourceCoordinator {
         try await store.save(source)
         sources?[id] = source
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
         return source
+    }
+
+    private static func postCacheChangeNotification(for kind: PIMSourceKind) {
+        switch kind {
+        case .contacts:
+            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        case .calendar:
+            NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
+        case .tasks:
+            NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
+        }
     }
 
     /// Keychain account key for a source's credential. Namespaced so a

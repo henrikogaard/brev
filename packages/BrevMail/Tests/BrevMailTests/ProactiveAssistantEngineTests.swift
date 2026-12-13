@@ -831,6 +831,206 @@ struct ProactiveAssistantEngineTests {
         #expect(osloByID["date-dec13-legacy"] == nil)
         #expect(osloByID["date-dec13-google"] == nil)
     }
+
+    @Test("PIM event/task store writes notify briefing invalidation keys independently of mail counts")
+    @MainActor
+    func pimStoreNotificationsAndBriefingRefreshKeys() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-pim-notify-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let localData = FilePIMSourceLocalDataStore(rootURL: rootDir)
+        let eventStore = JSONPIMEventStore(localDataStore: localData)
+        let taskStore = JSONPIMTaskStore(localDataStore: localData)
+
+        let eventCounter = NotificationCounter()
+        let taskCounter = NotificationCounter()
+        let eventToken = NotificationCenter.default.addObserver(
+            forName: .pimEventsCacheDidChange,
+            object: nil,
+            queue: nil
+        ) { _ in eventCounter.increment() }
+        let taskToken = NotificationCenter.default.addObserver(
+            forName: .pimTasksCacheDidChange,
+            object: nil,
+            queue: nil
+        ) { _ in taskCounter.increment() }
+        defer {
+            NotificationCenter.default.removeObserver(eventToken)
+            NotificationCenter.default.removeObserver(taskToken)
+        }
+
+        let event = PIMEvent(
+            id: "ev-1",
+            sourceID: "src-cal",
+            collectionID: "cal-1",
+            providerItemKey: "ev-1",
+            summary: "Design Sync",
+            start: Self.now,
+            end: Self.now.addingTimeInterval(1800),
+            isAllDay: false,
+            status: .confirmed
+        )
+        try await eventStore.saveEvents([event], for: "src-cal", collectionID: "cal-1")
+        #expect(eventCounter.value >= 1)
+        let afterSaveEvents = eventCounter.value
+        try await eventStore.deleteEvents(for: "src-cal", collectionID: "cal-1")
+        #expect(eventCounter.value > afterSaveEvents)
+
+        let task = PIMTask(
+            id: "task-1",
+            sourceID: "src-task",
+            collectionID: "list-1",
+            providerItemKey: "task-1",
+            title: "Ship release",
+            due: Self.now,
+            status: .needsAction
+        )
+        try await taskStore.saveTasks([task], for: "src-task", collectionID: "list-1")
+        #expect(taskCounter.value >= 1)
+        let afterSaveTasks = taskCounter.value
+        try await taskStore.deleteTasks(for: "src-task", collectionID: "list-1")
+        #expect(taskCounter.value > afterSaveTasks)
+
+        let assistantKey0 = BrevMailRootView.proactiveBriefingRefreshKey([], quickSweepRevision: 0, pimRevision: 0)
+        let assistantKey1 = BrevMailRootView.proactiveBriefingRefreshKey([], quickSweepRevision: 0, pimRevision: 1)
+        #expect(assistantKey0 != assistantKey1)
+        #if os(macOS)
+        let todayKey0 = BrevMailRootView.todayRefreshKey([], quickSweepRevision: 0, pimRevision: 0)
+        let todayKey1 = BrevMailRootView.todayRefreshKey([], quickSweepRevision: 0, pimRevision: 1)
+        #expect(todayKey0 != todayKey1)
+        #endif
+    }
+
+    @Test("ProactiveDailyBriefGenerator clear() rejects stale in-flight results and resets cache")
+    func dailyBriefGeneratorRejectsInFlightResultAfterOptOutClear() async {
+        let gate = AsyncResumeGate()
+        let slowOnDevice = GatedStubBriefAIBackend(
+            gate: gate,
+            replyText: "Stale brief generated before opt-out."
+        )
+        let headers = [
+            Self.header("suno", fromName: "Suno", fromEmail: "billing@suno.com",
+                        subject: "Payment failed", snippet: "Card declined", minutesAgo: 30)
+        ]
+        let briefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [(Self.source, headers)],
+            calendarSnapshot: .empty,
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: Self.now,
+            calendar: Self.utcCalendar,
+            classify: { header, id in
+                InboxClassificationPolicy.classification(for: header, sourceID: id, overrideStore: .empty).category
+            }
+        )
+        let generator = ProactiveDailyBriefGenerator()
+        let optIn = AIWriterSettings(isEnabled: true, consentGiven: true, proactiveOnDeviceTriageEnabled: true)
+
+        let inFlight = Task {
+            await generator.generateBrief(
+                for: briefing,
+                waitingOnYouCount: 1,
+                youreWaitingOnCount: 0,
+                aiBackend: slowOnDevice,
+                settings: optIn
+            )
+        }
+        await gate.waitUntilEntered()
+        await generator.clear()
+        await gate.release()
+
+        let staleResult = await inFlight.value
+        #expect(staleResult == nil)
+        #expect(await slowOnDevice.callCount == 1)
+
+        // Because the stale result was not cached, re-enabling opt-in performs a fresh generation.
+        await gate.setAutoRelease(true)
+        let freshResult = await generator.generateBrief(
+            for: briefing,
+            waitingOnYouCount: 1,
+            youreWaitingOnCount: 0,
+            aiBackend: slowOnDevice,
+            settings: optIn
+        )
+        #expect(freshResult == "Stale brief generated before opt-out.")
+        #expect(await slowOnDevice.callCount == 2)
+    }
+}
+
+private final class NotificationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+
+    var value: Int {
+        lock.withLock { count }
+    }
+}
+
+private actor AsyncResumeGate {
+    private var entered = false
+    private var released = false
+    private var autoRelease = false
+    private var enterWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func setAutoRelease(_ value: Bool) {
+        autoRelease = value
+    }
+
+    func enterAndWait() async {
+        entered = true
+        enterWaiter?.resume()
+        enterWaiter = nil
+        if autoRelease || released { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiter = continuation
+        }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { continuation in
+            enterWaiter = continuation
+        }
+    }
+
+    func release() {
+        released = true
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+}
+
+private actor GatedStubBriefAIBackend: AIBackend {
+    nonisolated let identifier = "gated-stub-brief"
+    nonisolated let displayName = "Gated On-Device AI"
+    nonisolated let transparencyLabel = "On this Mac"
+    nonisolated let isOnDeviceZeroNetwork = true
+    private let gate: AsyncResumeGate
+    private let replyText: String
+    private(set) var callCount = 0
+
+    init(gate: AsyncResumeGate, replyText: String) {
+        self.gate = gate
+        self.replyText = replyText
+    }
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        callCount += 1
+        await gate.enterAndWait()
+        return AIResponse(text: replyText)
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
+    }
 }
 
 private actor StubBriefAIBackend: AIBackend {

@@ -1024,12 +1024,15 @@ public enum ProactiveAssistantEngine {
 public actor ProactiveDailyBriefGenerator {
     private var cachedFingerprint: String?
     private var cachedBrief: String?
+    private var generation: UInt64 = 0
 
     /// Creates a daily brief generator with an empty in-memory cache.
     public init() {}
 
-    /// Clears the cached Daily Brief immediately (called when AI or proactive triage is turned off).
+    /// Clears the cached Daily Brief immediately and invalidates any in-flight generation
+    /// (called when AI or proactive triage is turned off or switched away from on-device AI).
     public func clear() {
+        generation &+= 1
         cachedFingerprint = nil
         cachedBrief = nil
     }
@@ -1066,6 +1069,7 @@ public actor ProactiveDailyBriefGenerator {
             return cachedBrief
         }
 
+        let startedGeneration = generation
         let systemPrompt = """
         You write a calm, concise 1-2 sentence Today briefing for a mail and calendar user.
         Use ONLY the verified local facts provided below. Never invent events, names, or counts.
@@ -1078,6 +1082,9 @@ public actor ProactiveDailyBriefGenerator {
 
         do {
             let response = try await aiBackend.generateReply(to: [userMessage], instruction: systemPrompt)
+            guard !Task.isCancelled, generation == startedGeneration else {
+                return nil
+            }
             let cleaned = ProactiveTriageRedactor.redactSignInCodes(
                 MailboxToolRuntime.redactSignInCodes(
                     response.text.trimmingCharacters(in: .whitespacesAndNewlines)

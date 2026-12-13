@@ -355,6 +355,12 @@ public enum PIMEventStoreError: Error, Sendable {
     case unreadableStore
 }
 
+public extension Notification.Name {
+    /// Posted when cached PIM calendar events change (sync commit, event create/update/delete,
+    /// collection visibility change, or calendar source lifecycle change) so open briefing surfaces refresh.
+    static let pimEventsCacheDidChange = Notification.Name("pim.eventsCacheDidChange")
+}
+
 /// Persistence for synced calendar events (ADR-0072).
 ///
 /// Stores normalized display fields plus the adapter-owned raw payload.
@@ -439,6 +445,7 @@ public actor JSONPIMEventStore: PIMEventStore {
         let data = try JSONEncoder.pimEventStore.encode(events)
         try data.write(to: url, options: .atomic)
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = events
+        NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
     }
 
     public func deleteEvents(
@@ -450,6 +457,7 @@ public actor JSONPIMEventStore: PIMEventStore {
             try FileManager.default.removeItem(at: url)
         }
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = nil
+        NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
     }
 
     /// The events file location inside the source's cache directory.

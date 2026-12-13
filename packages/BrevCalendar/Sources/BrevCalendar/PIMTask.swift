@@ -290,6 +290,12 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     }
 }
 
+public extension Notification.Name {
+    /// Posted when cached PIM tasks change (sync commit, task create/update/delete/completion,
+    /// collection visibility change, or tasks source lifecycle change) so open briefing surfaces refresh.
+    static let pimTasksCacheDidChange = Notification.Name("pim.tasksCacheDidChange")
+}
+
 /// Persistence for the cached task set of a task source (ADR-0072).
 public protocol PIMTaskStore: Sendable {
     /// Cached tasks for one collection, in stored order.
@@ -377,6 +383,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
         let data = try JSONEncoder.pimTaskStore.encode(tasks)
         try data.write(to: url, options: .atomic)
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = tasks
+        NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
     }
 
     public func deleteTasks(
@@ -388,6 +395,7 @@ public actor JSONPIMTaskStore: PIMTaskStore {
             try FileManager.default.removeItem(at: url)
         }
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = nil
+        NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
     }
 
     /// The tasks file location inside the source's cache directory.

@@ -569,6 +569,11 @@ public struct BrevMailRootView: View {
     @State private var todayDailyBriefLine: String?
     @State private var todayDailyBriefAttribution: String?
     @State private var todayQuickSweepRevision = 0
+    @State private var pimBriefingRevision = 0
+    @State private var todayWaitingOnYouCount = 0
+    @State private var todayYoureWaitingOnCount = 0
+    @State private var hasLoadedTodayBriefing = false
+    @State private var todayDailyBriefRevision: UInt64 = 0
     /// Session-owned periodic sync for PIM sources the user enabled sync on.
     /// The root view hands it the fetch interval so its cadence tracks the
     /// mail schedule; once started it keeps ticking while the session lives.
@@ -1095,6 +1100,17 @@ public struct BrevMailRootView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: AppSession.didRequestPanelReplyNotification)) { _ in
                 consumePendingPanelReplyRouteIfReady()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pimEventsCacheDidChange)) { _ in
+                pimBriefingRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pimTasksCacheDidChange)) { _ in
+                pimBriefingRevision &+= 1
+            }
+            .onChange(of: dailyBriefSettingsKey) { _, newKey in
+                if !newKey.isPermitted {
+                    invalidateTodayDailyBriefImmediately()
+                }
             }
             .onAppear {
                 consumePendingPanelReplyRouteIfReady()
@@ -2093,7 +2109,11 @@ public struct BrevMailRootView: View {
                 navigation.endSelection()
             }
         )
-        .task(id: Self.proactiveBriefingRefreshKey(sidebarSourceSections) ^ todayQuickSweepRevision) {
+        .task(id: Self.proactiveBriefingRefreshKey(
+            sidebarSourceSections,
+            quickSweepRevision: todayQuickSweepRevision,
+            pimRevision: pimBriefingRevision
+        )) {
             await refreshProactiveBriefing(for: sidebarSourceSections)
         }
     }
@@ -2687,7 +2707,11 @@ public struct BrevMailRootView: View {
     /// The Today smart view shows the digest until a message is selected.
     private var todayPage: some View {
         let sections = sidebarSourceSections
-        let refreshKey = Self.todayRefreshKey(sections) ^ todayQuickSweepRevision
+        let refreshKey = Self.todayRefreshKey(
+            sections,
+            quickSweepRevision: todayQuickSweepRevision,
+            pimRevision: pimBriefingRevision
+        )
         return TodayPageView(
             displayName: backends.first.map { account in
                 account.account.displayName
@@ -2717,6 +2741,9 @@ public struct BrevMailRootView: View {
         .id(sections.map(\.id))
         .task(id: refreshKey) {
             todayActiveSignInCode = await loadTodayActiveSignInCode(sections)
+        }
+        .task(id: dailyBriefSettingsKey) {
+            await refreshTodayDailyBrief()
         }
     }
 
@@ -2752,10 +2779,16 @@ public struct BrevMailRootView: View {
         return newest
     }
 
-    /// Changes when any Inbox or Sent folder's counts change, so the Today
-    /// page re-reads the cache after a sync.
-    private static func todayRefreshKey(_ sections: [MailSourceSection]) -> Int {
+    /// Changes when any Inbox/Sent folder count, Quick Sweep revision, or cached PIM
+    /// calendar/task revision changes so the Today page re-reads the cache promptly.
+    static func todayRefreshKey(
+        _ sections: [MailSourceSection],
+        quickSweepRevision: Int = 0,
+        pimRevision: Int = 0
+    ) -> Int {
         var hasher = Hasher()
+        hasher.combine(quickSweepRevision)
+        hasher.combine(pimRevision)
         for section in sections {
             hasher.combine(section.id)
             for folder in section.folders where folder.role == .inbox || folder.role == .sent {
@@ -2813,25 +2846,10 @@ public struct BrevMailRootView: View {
 
         if let loaded {
             latestProactiveBriefing = loaded.briefing
-            let aiSettings = AIWriterSettings(
-                isEnabled: aiWriterEnabled,
-                consentGiven: aiWriterConsentGiven,
-                proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
-            )
-            let candidateBackend = selectedAIBackend
-            if let brief = await proactiveDailyBriefGenerator?.generateBrief(
-                for: loaded.briefing,
-                waitingOnYouCount: loaded.waitingOnYouCount,
-                youreWaitingOnCount: loaded.youreWaitingOnCount,
-                aiBackend: candidateBackend,
-                settings: aiSettings
-            ) {
-                todayDailyBriefLine = brief
-                todayDailyBriefAttribution = candidateBackend?.transparencyLabel
-            } else {
-                todayDailyBriefLine = nil
-                todayDailyBriefAttribution = nil
-            }
+            todayWaitingOnYouCount = loaded.waitingOnYouCount
+            todayYoureWaitingOnCount = loaded.youreWaitingOnCount
+            hasLoadedTodayBriefing = true
+            await refreshTodayDailyBrief()
         }
         return loaded
     }
@@ -2953,9 +2971,88 @@ public struct BrevMailRootView: View {
     }
     #endif
 
+    private struct DailyBriefSettingsKey: Equatable {
+        let aiWriterEnabled: Bool
+        let aiWriterConsentGiven: Bool
+        let proactiveOnDeviceTriageEnabled: Bool
+        let aiBackendIdentifier: String?
+        let aiBackendIsOnDeviceZeroNetwork: Bool
+
+        var isPermitted: Bool {
+            aiWriterEnabled
+                && aiWriterConsentGiven
+                && proactiveOnDeviceTriageEnabled
+                && aiBackendIsOnDeviceZeroNetwork
+        }
+    }
+
+    private var dailyBriefSettingsKey: DailyBriefSettingsKey {
+        DailyBriefSettingsKey(
+            aiWriterEnabled: aiWriterEnabled,
+            aiWriterConsentGiven: aiWriterConsentGiven,
+            proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled,
+            aiBackendIdentifier: selectedAIBackend?.identifier,
+            aiBackendIsOnDeviceZeroNetwork: selectedAIBackend?.isOnDeviceZeroNetwork ?? false
+        )
+    }
+
+    private func invalidateTodayDailyBriefImmediately() {
+        todayDailyBriefRevision &+= 1
+        todayDailyBriefLine = nil
+        todayDailyBriefAttribution = nil
+        let generator = proactiveDailyBriefGenerator
+        Task { await generator?.clear() }
+    }
+
+    private func refreshTodayDailyBrief() async {
+        todayDailyBriefRevision &+= 1
+        let requestRevision = todayDailyBriefRevision
+        let key = dailyBriefSettingsKey
+        guard key.isPermitted else {
+            todayDailyBriefLine = nil
+            todayDailyBriefAttribution = nil
+            await proactiveDailyBriefGenerator?.clear()
+            return
+        }
+        guard hasLoadedTodayBriefing else { return }
+        let aiSettings = AIWriterSettings(
+            isEnabled: aiWriterEnabled,
+            consentGiven: aiWriterConsentGiven,
+            proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
+        )
+        let candidateBackend = selectedAIBackend
+        let brief = await proactiveDailyBriefGenerator?.generateBrief(
+            for: latestProactiveBriefing,
+            waitingOnYouCount: todayWaitingOnYouCount,
+            youreWaitingOnCount: todayYoureWaitingOnCount,
+            aiBackend: candidateBackend,
+            settings: aiSettings
+        )
+        guard !Task.isCancelled,
+              requestRevision == todayDailyBriefRevision,
+              dailyBriefSettingsKey == key,
+              key.isPermitted
+        else {
+            return
+        }
+        if let brief {
+            todayDailyBriefLine = brief
+            todayDailyBriefAttribution = candidateBackend?.transparencyLabel
+        } else {
+            todayDailyBriefLine = nil
+            todayDailyBriefAttribution = nil
+        }
+    }
+
     /// Cross-platform refresh key for proactive Today & Assistant briefings.
-    private static func proactiveBriefingRefreshKey(_ sections: [MailSourceSection]) -> Int {
+    static func proactiveBriefingRefreshKey(
+        _ sections: [MailSourceSection],
+        quickSweepRevision: Int = 0,
+        pimRevision: Int = 0
+    ) -> Int {
         var hasher = Hasher()
+        hasher.combine(quickSweepRevision)
+        hasher.combine(pimRevision)
         for section in sections {
             hasher.combine(section.id)
             for folder in section.folders where folder.role == .inbox || folder.role == .sent {
