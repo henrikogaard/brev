@@ -2643,6 +2643,76 @@ struct SmartMailboxWorkflowsTests {
         #expect(toolOutput.contains("due_is_date_only"))
         #expect(toolOutput.contains("Verify TestFlight sign-off with Maya"))
     }
+
+    @Test(
+        "ThreadCalendarSummaryContext matches meetings where thread correspondent is the organizer even if absent from attendees"
+    )
+    func threadCalendarSummaryContextMatchesOrganizerOnlyMeetings() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = now.addingTimeInterval(3600)
+        let end = now.addingTimeInterval(7200)
+        let organizedMeeting = PIMEvent(
+            id: "ev-org-1on1",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-org-1on1",
+            summary: "1:1 Catch-up",
+            start: start,
+            end: end,
+            organizer: PIMEventPerson(name: "Maya", email: "maya@northwind.example"),
+            attendees: [PIMEventPerson(name: "Henrik", email: "henrik@ogard.no")]
+        )
+        let overlappingPrivate = PIMEvent(
+            id: "ev-private-overlap",
+            sourceID: "cal",
+            collectionID: "personal",
+            providerItemKey: "ev-private-overlap",
+            summary: "Dentist Appointment",
+            start: start.addingTimeInterval(900),
+            end: end
+        )
+        let unrelatedOrganized = PIMEvent(
+            id: "ev-other-org",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-other-org",
+            summary: "Quarterly Contract Negotiation",
+            start: start.addingTimeInterval(10800),
+            end: end.addingTimeInterval(10800),
+            organizer: PIMEventPerson(name: "Legal", email: "legal@other.example"),
+            attendees: [PIMEventPerson(name: "Henrik", email: "henrik@ogard.no")]
+        )
+        let header = MessageHeader(
+            id: "m-maya",
+            threadID: "t-maya",
+            folderID: "inbox",
+            from: Correspondent(name: "Maya", email: "maya@northwind.example"),
+            subject: "Quarterly Contract Negotiation",
+            snippet: "Quick note before our call.",
+            date: now
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [organizedMeeting, overlappingPrivate, unrelatedOrganized],
+            tasks: [],
+            userEmails: ["henrik@ogard.no"]
+        )
+
+        let context = ThreadCalendarSummaryContext.build(
+            headers: [header],
+            bodies: [:],
+            userEmail: "henrik@ogard.no",
+            calendarSnapshot: snapshot,
+            allowCalendarContext: true,
+            sourceID: nil,
+            now: now
+        )
+        #expect(context.upcomingMeetingLines.count == 1)
+        #expect(context.upcomingMeetingLines[0].contains("1:1 Catch-up"))
+        #expect(!context.upcomingMeetingLines.joined(separator: "\n").contains("Quarterly Contract Negotiation"))
+        #expect(context.conflictNotes.count == 1)
+        #expect(context.conflictNotes[0].contains("1:1 Catch-up"))
+        #expect(context.conflictNotes[0].contains("another calendar commitment"))
+    }
 }
 
 private actor ProbeCounter {

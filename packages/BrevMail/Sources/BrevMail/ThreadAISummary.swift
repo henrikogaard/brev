@@ -160,17 +160,24 @@ public struct ThreadCalendarSummaryContext: Equatable, Sendable {
             allDayFormatter.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
 
             func isRelevantToThread(_ occurrence: PIMEventOccurrence) -> Bool {
-                let externalAttendees = Set(
+                var externalParticipants = Set(
                     occurrence.event.attendees
                         .map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                         .filter { !$0.isEmpty && !normalizedUserEmails.contains($0) }
                 )
-                if !participantEmails.isEmpty, !externalAttendees.isDisjoint(with: participantEmails) {
+                if let organizer = occurrence.event.organizer?.email
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased(),
+                    !organizer.isEmpty,
+                    !normalizedUserEmails.contains(organizer) {
+                    externalParticipants.insert(organizer)
+                }
+                if !participantEmails.isEmpty, !externalParticipants.isDisjoint(with: participantEmails) {
                     return true
                 }
-                // If the event explicitly lists external attendees and none overlap this thread,
-                // never disclose its private title based on subject-token similarity alone.
-                guard externalAttendees.isEmpty else { return false }
+                // If the event explicitly lists external participants (organizer or attendees) and none overlap
+                // this thread, never disclose its private title based on subject-token similarity alone.
+                guard externalParticipants.isEmpty else { return false }
                 // Without direct attendee overlap, require at least two distinctive (non-generic,
                 // non-temporal) shared title tokens so generic subjects like "Monday morning meeting"
                 // never disclose unrelated private calendar appointments like "Monday morning therapy".
