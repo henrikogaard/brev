@@ -14,6 +14,7 @@ import BrevAI
 import BrevBackend
 import BrevCalendar
 import BrevSettings
+import CryptoKit
 import Foundation
 
 /// Execution scope enforcing strict permission boundaries between Brev's built-in assistant
@@ -1340,10 +1341,10 @@ public final class MailboxToolRuntime {
             }
             .map { task in
                 MailboxToolTaskSummary(
-                    id: task.id,
+                    id: Self.safeTaskIdentifier(task.id),
                     sourceID: task.sourceID,
-                    collectionID: task.collectionID,
-                    listName: snapshot.taskListNamesByCollectionID[task.collectionID],
+                    collectionID: Self.safeTaskIdentifier(task.collectionID),
+                    listName: snapshot.taskListNamesByCollectionID[task.collectionID].map { Self.redactSignInCodes($0) },
                     title: Self.redactSignInCodes(task.title ?? ""),
                     notes: task.notes.map { Self.redactSignInCodes($0) },
                     due: task.due,
@@ -1459,6 +1460,44 @@ public final class MailboxToolRuntime {
         fallbackCredentialPatterns.contains { pattern in
             text.range(of: pattern, options: .regularExpression) != nil
         }
+    }
+
+    /// Preserves distinct task and collection identifiers (including CalDAV UUID resource URLs)
+    /// while stripping URL userinfo, query strings, and fragments and appending a deterministic
+    /// SHA-256 tag whenever any component was stripped or a malformed URL contained credentials/queries.
+    public nonisolated static func safeTaskIdentifier(_ rawID: String) -> String {
+        let parts = rawID.split(separator: "|", omittingEmptySubsequences: false)
+        var modified = false
+        let sanitizedParts = parts.map { segment -> String in
+            let text = String(segment)
+            let lowered = text.lowercased()
+            guard lowered.hasPrefix("http://") || lowered.hasPrefix("https://") else {
+                return text
+            }
+            if var components = URLComponents(string: text) {
+                if components.user != nil
+                    || components.password != nil
+                    || components.query != nil
+                    || components.fragment != nil {
+                    components.user = nil
+                    components.password = nil
+                    components.query = nil
+                    components.fragment = nil
+                    modified = true
+                    return components.string ?? "[sanitized-url]"
+                }
+                return text
+            }
+            if text.contains("@") || text.contains("?") || text.contains("#") {
+                modified = true
+                return "[sanitized-url]"
+            }
+            return text
+        }
+        guard modified else { return rawID }
+        let digest = SHA256.hash(data: Data(rawID.utf8))
+        let tag = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "\(sanitizedParts.joined(separator: "|"))#id-\(tag)"
     }
 
     /// Extracts plain text from a `MessageBody`, stripping scripts/styles/HTML markup and capping UTF-8 bytes.

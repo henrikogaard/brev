@@ -791,6 +791,128 @@ struct MailboxToolRuntimeTests {
         #expect(freeJSON["coverage_complete"] as? Bool == false)
         #expect(freeJSON["incomplete_recurrence_series_count"] as? Int == 1)
     }
+
+    @Test("list_tasks sanitizes URL credentials/queries/fragments on CalDAV identifiers across runtime and external MCP")
+    func listTasksSanitizesCalDAVIdentifiersAcrossRuntimeAndMCP() async throws {
+        let caldavID1 = "s|https://caldav.example.com/dav/tasks/550e8400-e29b-41d4-a716-446655440000.ics"
+        let caldavID2 = "s|https://caldav.example.com/dav/tasks/660e8400-e29b-41d4-a716-446655440001.ics"
+        let secretHrefA = "s|https://alice:secret@caldav.example.com/dav/tasks/770e8400.ics?token=topsecret#frag"
+        let secretHrefB = "s|https://alice:secret@caldav.example.com/dav/tasks/770e8400.ics?token=different#other"
+        let malformedSecretHref = "s|https://bob:pw@caldav.example.com/bad path/task.ics?token=leak"
+
+        let tasks = [
+            PIMTask(
+                id: caldavID1,
+                sourceID: "s",
+                collectionID: "c1",
+                providerItemKey: "https://caldav.example.com/dav/tasks/550e8400-e29b-41d4-a716-446655440000.ics",
+                title: "Clean UUID 1",
+                status: .needsAction
+            ),
+            PIMTask(
+                id: caldavID2,
+                sourceID: "s",
+                collectionID: "c1",
+                providerItemKey: "https://caldav.example.com/dav/tasks/660e8400-e29b-41d4-a716-446655440001.ics",
+                title: "Clean UUID 2",
+                status: .needsAction
+            ),
+            PIMTask(
+                id: secretHrefA,
+                sourceID: "s",
+                collectionID: "s|https://alice:secret@caldav.example.com/dav/tasks/?list=1",
+                providerItemKey: "https://alice:secret@caldav.example.com/dav/tasks/770e8400.ics?token=topsecret#frag",
+                title: "Credentialed A",
+                status: .needsAction
+            ),
+            PIMTask(
+                id: secretHrefB,
+                sourceID: "s",
+                collectionID: "c1",
+                providerItemKey: "https://alice:secret@caldav.example.com/dav/tasks/770e8400.ics?token=different#other",
+                title: "Credentialed B",
+                status: .needsAction
+            ),
+            PIMTask(
+                id: malformedSecretHref,
+                sourceID: "s",
+                collectionID: "c1",
+                providerItemKey: "https://bob:pw@caldav.example.com/bad path/task.ics?token=leak",
+                title: "Malformed URL",
+                status: .needsAction
+            ),
+        ]
+
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [],
+            tasks: tasks,
+            calendarNamesByCollectionID: [:],
+            taskListNamesByCollectionID: ["c1": "Work"],
+            userEmails: ["me@brev.example"]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+
+        // 1. Direct runtime consumer.
+        let summaries = try await runtime.listTasks(scope: .builtInAssistant())
+        #expect(summaries.count == 5)
+        let runtimeIDs = summaries.map(\.id)
+        #expect(Set(runtimeIDs).count == 5)
+        #expect(runtimeIDs.contains(caldavID1))
+        #expect(runtimeIDs.contains(caldavID2))
+        for summary in summaries {
+            for leaked in ["alice:secret", "topsecret", "different", "#frag", "#other", "bob:pw", "leak", "list=1"] {
+                #expect(!summary.id.contains(leaked))
+                #expect(!summary.collectionID.contains(leaked))
+            }
+        }
+
+        // 2. External MCP consumer (`list_tasks`).
+        let settings = AgentAccessSettings(
+            isEnabled: true,
+            enabledAccountIDs: [],
+            allowCalendarAndTasksRead: true,
+            allowAgentMemoryRead: false
+        )
+        let auditStore = AgentAccessAuditLogStore(fileURL: nil, postsChangeNotification: false)
+        let broker = LocalMCPBroker(
+            backendsProvider: { [] },
+            settingsProvider: { settings },
+            auditStore: auditStore,
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore
+        )
+        let client = MCPClientContext(processName: "external-mcp-test", pid: 77)
+        let request: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": ["name": "list_tasks", "arguments": [:]]
+        ]
+        let responseData = try #require(
+            try await broker.handleJSONRPCData(JSONSerialization.data(withJSONObject: request), client: client)
+        )
+        let responseText = try #require(String(data: responseData, encoding: .utf8))
+        for leaked in ["alice:secret", "topsecret", "different", "#frag", "#other", "bob:pw", "leak", "[redacted-link]"] {
+            #expect(!responseText.contains(leaked))
+        }
+        let responseObj = try #require(try JSONSerialization.jsonObject(with: responseData) as? [String: Any])
+        let contentText = try #require(
+            ((responseObj["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        )
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(contentText.utf8)) as? [String: Any])
+        let rows = try #require(payload["tasks"] as? [[String: Any]])
+        #expect(rows.count == 5)
+        let mcpIDs = rows.compactMap { $0["task_id"] as? String }
+        #expect(Set(mcpIDs).count == 5)
+        #expect(mcpIDs.contains(caldavID1))
+        #expect(mcpIDs.contains(caldavID2))
+        #expect(Set(mcpIDs) == Set(runtimeIDs))
+    }
 }
 
 private final class PartialFailureCleanupBackend: MailBackend, @unchecked Sendable {
