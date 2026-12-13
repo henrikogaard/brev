@@ -224,13 +224,9 @@ enum BrevAgentBridgeCLI {
                 continue
             }
 
-            let writerLock = NSLock()
+            let connection = BridgeSocketConnection(fd: fd)
             let sendFrame: @Sendable ([String: Any]) -> Void = { frame in
-                guard var data = try? JSONSerialization.data(withJSONObject: frame) else { return }
-                data.append(0x0A)
-                writerLock.lock()
-                defer { writerLock.unlock() }
-                _ = writeAll(data, to: fd)
+                connection.sendFrame(frame)
             }
 
             sendFrame([
@@ -253,11 +249,14 @@ enum BrevAgentBridgeCLI {
                     let lineData = buffer.subdata(in: 0 ..< newlineIndex)
                     buffer.removeSubrange(0 ... newlineIndex)
                     guard !lineData.isEmpty else { continue }
-                    handleFrame(lineData, sessionManager: sessionManager, sendFrame: sendFrame)
+                    handleFrame(lineData, sessionManager: sessionManager, connection: connection)
                 }
             }
 
-            close(fd)
+            // Invalidate all callback writers and drain in-flight writes before closing
+            // the descriptor so an old stdout/local-model callback can never write into a
+            // reused descriptor after reconnection.
+            connection.invalidateAndClose()
             sessionManager.terminateAll()
             Thread.sleep(forTimeInterval: 1.0)
         }
@@ -301,8 +300,11 @@ enum BrevAgentBridgeCLI {
     private static func handleFrame(
         _ lineData: Data,
         sessionManager: BridgeSessionManager,
-        sendFrame: @escaping @Sendable ([String: Any]) -> Void
+        connection: BridgeSocketConnection
     ) {
+        let sendFrame: @Sendable ([String: Any]) -> Void = { frame in
+            connection.sendFrame(frame)
+        }
         guard let object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
               let method = object["method"] as? String
         else { return }
@@ -389,12 +391,15 @@ enum BrevAgentBridgeCLI {
             }
             let maxTokens = (params["maxTokens"] as? Int) ?? 512
             DispatchQueue.global(qos: .userInitiated).async {
+                guard connection.isActive else { return }
                 do {
                     let output = try runLocalLlamaCLI(
                         modelPath: modelPath,
                         prompt: prompt,
                         maxTokens: maxTokens,
-                        searchPaths: resolvedSearchPaths()
+                        searchPaths: resolvedSearchPaths(),
+                        sessionManager: sessionManager,
+                        isConnectionActive: { connection.isActive }
                     )
                     if let requestID {
                         sendFrame(["jsonrpc": "2.0", "id": requestID.jsonValue, "result": ["output": output]])
@@ -486,8 +491,17 @@ enum BrevAgentBridgeCLI {
         modelPath: String,
         prompt: String,
         maxTokens: Int,
-        searchPaths: [String]
+        searchPaths: [String],
+        sessionManager: BridgeSessionManager,
+        isConnectionActive: @Sendable () -> Bool
     ) throws -> String {
+        guard isConnectionActive() else {
+            throw NSError(
+                domain: "BrevAgentBridge",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Bridge connection closed before starting local model."]
+            )
+        }
         guard let binary = findExecutable("llama-completion", in: searchPaths)
             ?? findExecutable("llama-cli", in: searchPaths)
         else {
@@ -521,6 +535,10 @@ enum BrevAgentBridgeCLI {
         let errPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
+
+        let localRunID = UUID()
+        sessionManager.registerAuxiliaryProcess(process, id: localRunID)
+        defer { sessionManager.unregisterAuxiliaryProcess(id: localRunID) }
 
         try process.run()
         let outBox = LockedDataBox()
@@ -657,13 +675,16 @@ enum BrevAgentBridgeCLI {
         return fd
     }
 
-    private static func writeAll(_ payload: Data, to fd: Int32) -> Bool {
+    fileprivate static func writeAll(_ payload: Data, to fd: Int32) -> Bool {
         payload.withUnsafeBytes { rawPtr -> Bool in
             guard let base = rawPtr.baseAddress else { return false }
             var total = 0
             while total < payload.count {
                 let written = write(fd, base.advanced(by: total), payload.count - total)
-                if written <= 0 { return false }
+                if written <= 0 {
+                    if written < 0, errno == EINTR { continue }
+                    return false
+                }
                 total += written
             }
             return true
@@ -673,15 +694,183 @@ enum BrevAgentBridgeCLI {
 }
 
 #if os(macOS)
+/// Lifetime-managed writer for a single reverse-mux bridge socket connection.
+///
+/// Rejects writes after `invalidateAndClose()` begins and waits for any in-flight
+/// socket write to finish before closing the descriptor so stale callbacks from
+/// earlier connections can never write into a reused descriptor after reconnection.
+private final class BridgeSocketConnection: @unchecked Sendable {
+    private let stateCondition = NSCondition()
+    private let writeLock = NSLock()
+    private var fd: Int32
+    private var isInvalidated = false
+    private var activeWriters = 0
+
+    init(fd: Int32) {
+        self.fd = fd
+    }
+
+    var isActive: Bool {
+        stateCondition.lock()
+        defer { stateCondition.unlock() }
+        return !isInvalidated && fd >= 0
+    }
+
+    func sendFrame(_ frame: [String: Any]) {
+        guard var data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        data.append(0x0A)
+
+        stateCondition.lock()
+        guard !isInvalidated, fd >= 0 else {
+            stateCondition.unlock()
+            return
+        }
+        let targetFD = fd
+        activeWriters += 1
+        stateCondition.unlock()
+
+        defer {
+            stateCondition.lock()
+            activeWriters -= 1
+            if activeWriters == 0 {
+                stateCondition.broadcast()
+            }
+            stateCondition.unlock()
+        }
+
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        _ = BrevAgentBridgeCLI.writeAll(data, to: targetFD)
+    }
+
+    func invalidateAndClose() {
+        stateCondition.lock()
+        guard !isInvalidated else {
+            stateCondition.unlock()
+            return
+        }
+        isInvalidated = true
+        let targetFD = fd
+        if targetFD >= 0 {
+            // Wake any writer blocked in kernel send so it returns EPIPE promptly.
+            _ = shutdown(targetFD, SHUT_RDWR)
+        }
+        while activeWriters > 0 {
+            stateCondition.wait()
+        }
+        fd = -1
+        stateCondition.unlock()
+
+        if targetFD >= 0 {
+            close(targetFD)
+        }
+    }
+}
+
+/// Bounded asynchronous stdin writer dedicated to one spawned ACP child process.
+///
+/// Decouples pipe writes from the bridge's socket receive loop so an unresponsive
+/// agent with a full stdin pipe can never stall control frames, cancellation, or
+/// disconnect handling.
+private final class SessionStdinWriter: @unchecked Sendable {
+    static let maxPendingFrames = 64
+    static let maxPendingBytes = 2 * 1024 * 1024
+
+    private let condition = NSCondition()
+    private let stdinPipe: Pipe
+    private var queue: [Data] = []
+    private var pendingBytes = 0
+    private var isClosed = false
+    private let onWriteFailure: @Sendable () -> Void
+
+    init(
+        sessionID: String,
+        stdinPipe: Pipe,
+        onWriteFailure: @escaping @Sendable () -> Void
+    ) {
+        self.stdinPipe = stdinPipe
+        self.onWriteFailure = onWriteFailure
+        let writerQueue = DispatchQueue(label: "no.brev.agent-bridge.stdin.\(sessionID)", qos: .userInitiated)
+        writerQueue.async { [weak self] in
+            self?.drainLoop()
+        }
+    }
+
+    /// Enqueues `payload` without blocking on pipe I/O. Returns `false` if the
+    /// writer is already closed or its bounded queue overflowed.
+    func enqueue(_ payload: Data) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !isClosed else { return false }
+        guard queue.count < Self.maxPendingFrames,
+              pendingBytes + payload.count <= Self.maxPendingBytes
+        else {
+            isClosed = true
+            queue.removeAll()
+            pendingBytes = 0
+            condition.broadcast()
+            return false
+        }
+        queue.append(payload)
+        pendingBytes += payload.count
+        condition.signal()
+        return true
+    }
+
+    func close() {
+        condition.lock()
+        isClosed = true
+        queue.removeAll()
+        pendingBytes = 0
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    private func drainLoop() {
+        let fd = stdinPipe.fileHandleForWriting.fileDescriptor
+        defer {
+            try? stdinPipe.fileHandleForWriting.close()
+        }
+        while true {
+            condition.lock()
+            while queue.isEmpty && !isClosed {
+                condition.wait()
+            }
+            guard !isClosed, !queue.isEmpty else {
+                condition.unlock()
+                return
+            }
+            let payload = queue.removeFirst()
+            pendingBytes -= payload.count
+            condition.unlock()
+
+            if !BrevAgentBridgeCLI.writeAll(payload, to: fd) {
+                close()
+                onWriteFailure()
+                return
+            }
+        }
+    }
+}
+
 private final class BridgeSessionManager: @unchecked Sendable {
     private struct ActiveSession {
         let process: Process
-        let stdinPipe: Pipe
+        let stdinWriter: SessionStdinWriter
         let scratchDir: URL
     }
 
     private let lock = NSLock()
     private var sessions: [String: ActiveSession] = [:]
+    private var auxiliaryProcesses: [UUID: Process] = [:]
+
+    func registerAuxiliaryProcess(_ process: Process, id: UUID) {
+        lock.withLock { auxiliaryProcesses[id] = process }
+    }
+
+    func unregisterAuxiliaryProcess(id: UUID) {
+        _ = lock.withLock { auxiliaryProcesses.removeValue(forKey: id) }
+    }
 
     func spawn(
         sessionID: String,
@@ -748,7 +937,14 @@ private final class BridgeSessionManager: @unchecked Sendable {
         process.standardError = stderrPipe
 
         try process.run()
-        let active = ActiveSession(process: process, stdinPipe: stdinPipe, scratchDir: scratchDir)
+        let stdinWriter = SessionStdinWriter(
+            sessionID: sessionID,
+            stdinPipe: stdinPipe,
+            onWriteFailure: { [weak self] in
+                self?.stop(sessionID: sessionID, expectedProcess: process)
+            }
+        )
+        let active = ActiveSession(process: process, stdinWriter: stdinWriter, scratchDir: scratchDir)
         lock.withLock { sessions[sessionID] = active }
 
         // Drain stderr continuously so verbose CLIs never deadlock on pipe buffer fill.
@@ -770,7 +966,7 @@ private final class BridgeSessionManager: @unchecked Sendable {
                     }
                 }
             }
-            self?.cleanup(sessionID: sessionID)
+            self?.cleanup(sessionID: sessionID, expectedProcess: process)
             onExit()
         }
 
@@ -784,34 +980,68 @@ private final class BridgeSessionManager: @unchecked Sendable {
         if data.last != 0x0A {
             data.append(0x0A)
         }
-        try? session.stdinPipe.fileHandleForWriting.write(contentsOf: data)
+        if !session.stdinWriter.enqueue(data) {
+            stop(sessionID: sessionID, expectedProcess: session.process, forceKillIfUnresponsive: true)
+        }
     }
 
-    func stop(sessionID: String) {
-        let session = lock.withLock { sessions.removeValue(forKey: sessionID) }
-        guard let session else { return }
-        if session.process.isRunning {
-            session.process.terminate()
+    func stop(
+        sessionID: String,
+        expectedProcess: Process? = nil,
+        forceKillIfUnresponsive: Bool = true
+    ) {
+        let session = lock.withLock { () -> ActiveSession? in
+            if let expectedProcess,
+               let current = sessions[sessionID],
+               current.process !== expectedProcess {
+                return nil
+            }
+            return sessions.removeValue(forKey: sessionID)
         }
+        guard let session else { return }
+        session.stdinWriter.close()
+        terminateProcess(session.process, forceKillIfUnresponsive: forceKillIfUnresponsive)
         try? FileManager.default.removeItem(at: session.scratchDir)
     }
 
     func terminateAll() {
-        let all = lock.withLock { () -> [ActiveSession] in
-            let values = Array(sessions.values)
+        let (allSessions, allAuxiliary) = lock.withLock { () -> ([ActiveSession], [Process]) in
+            let sessionValues = Array(sessions.values)
+            let auxValues = Array(auxiliaryProcesses.values)
             sessions.removeAll()
-            return values
+            auxiliaryProcesses.removeAll()
+            return (sessionValues, auxValues)
         }
-        for session in all {
-            if session.process.isRunning {
-                session.process.terminate()
-            }
+        for session in allSessions {
+            session.stdinWriter.close()
+            terminateProcess(session.process, forceKillIfUnresponsive: true)
             try? FileManager.default.removeItem(at: session.scratchDir)
+        }
+        for process in allAuxiliary {
+            terminateProcess(process, forceKillIfUnresponsive: true)
         }
     }
 
-    private func cleanup(sessionID: String) {
-        let session = lock.withLock { sessions.removeValue(forKey: sessionID) }
+    private func terminateProcess(_ process: Process, forceKillIfUnresponsive: Bool) {
+        guard process.isRunning else { return }
+        let pid = process.processIdentifier
+        process.terminate()
+        guard forceKillIfUnresponsive, pid > 0 else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+            if process.isRunning {
+                _ = kill(pid, SIGKILL)
+            }
+        }
+    }
+
+    private func cleanup(sessionID: String, expectedProcess: Process) {
+        let session = lock.withLock { () -> ActiveSession? in
+            guard let current = sessions[sessionID], current.process === expectedProcess else {
+                return nil
+            }
+            return sessions.removeValue(forKey: sessionID)
+        }
+        session?.stdinWriter.close()
         if let scratch = session?.scratchDir {
             try? FileManager.default.removeItem(at: scratch)
         }
