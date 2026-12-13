@@ -679,13 +679,14 @@ public final class MailboxAgentRunner {
                         "[\(conflict.kind.rawValue)] \(conflict.primary.title) (\(conflict.primary.calendarName ?? "")) vs \(conflict.secondary.title) (\(conflict.secondary.calendarName ?? "")) at \(Self.isoString(conflict.overlapStart))–\(Self.isoString(conflict.overlapEnd))"
                     }.joined(separator: "\n")
                     let content: String
-                    if !report.isComplete {
+                    if let reason = MailboxToolRuntime.calendarIncompleteCoverageReason(
+                        incompleteRecurrenceSeriesCount: report.incompleteRecurrenceSeriesCount,
+                        unreadableCalendarSourceCount: report.unreadableCalendarSourceCount
+                    ) {
                         if conflictLines.isEmpty {
-                            content =
-                                "Cannot confirm there are no scheduling conflicts because \(report.incompleteRecurrenceSeriesCount) recurring calendar series could not be fully projected in this window."
+                            content = "Cannot confirm there are no scheduling conflicts because \(reason)."
                         } else {
-                            let warning =
-                                "Warning: conflict detection may be incomplete because \(report.incompleteRecurrenceSeriesCount) recurring calendar series could not be fully projected in this window."
+                            let warning = "Warning: conflict detection may be incomplete because \(reason)."
                             content = Self.wrapUntrusted("\(warning)\n\(conflictLines)")
                         }
                     } else {
@@ -707,8 +708,11 @@ public final class MailboxAgentRunner {
                         scope: scope
                     )
                     let content: String
-                    if !report.isComplete {
-                        content = "Cannot suggest reliable open slots because \(report.incompleteSeries.count) recurring calendar series could not be fully projected in this window."
+                    if let reason = MailboxToolRuntime.calendarIncompleteCoverageReason(
+                        incompleteRecurrenceSeriesCount: report.incompleteSeries.count,
+                        unreadableCalendarSourceCount: report.unreadableCalendarSourceCount
+                    ) {
+                        content = "Cannot suggest reliable open slots because \(reason)."
                     } else {
                         let text = report.slots.map { "\(Self.isoString($0.start)) – \(Self.isoString($0.end))" }
                             .joined(separator: "\n")
@@ -1546,24 +1550,11 @@ public final class MailboxAgentRunner {
     }
 
     private static func parseISO8601(_ raw: String?) -> Date? {
-        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let parsed = fractional.date(from: raw) { return parsed }
-        return ISO8601DateFormatter().date(from: raw)
+        MailboxToolRuntime.parseStrictISO8601Timestamp(raw)
     }
 
     private static func parseOptionalISO8601(_ raw: Any?, field: String) throws -> Date? {
-        guard let raw, !(raw is NSNull) else { return nil }
-        guard let text = raw as? String else {
-            throw MailboxToolError.invalidArgument("Invalid ISO-8601 '\(field)' timestamp.")
-        }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        guard let parsed = parseISO8601(trimmed) else {
-            throw MailboxToolError.invalidArgument("Invalid ISO-8601 '\(field)' timestamp.")
-        }
-        return parsed
+        try MailboxToolRuntime.parseOptionalStrictISO8601Timestamp(raw, field: field)
     }
 
     private static func builtInToolDefinitions() -> [AIToolDefinition] {

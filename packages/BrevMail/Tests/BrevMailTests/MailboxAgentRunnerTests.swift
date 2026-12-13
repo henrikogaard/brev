@@ -1781,6 +1781,16 @@ struct MailboxAgentRunnerTests {
                     name: "list_calendar_events",
                     argumentsJSON: #"{"start":"not-a-timestamp"}"#
                 )),
+                .toolCallRequested(AIToolCall(
+                    id: "c-trailing-junk",
+                    name: "list_calendar_events",
+                    argumentsJSON: #"{"start":"2026-12-14T08:00:00.125Zjunk","end":"2026-12-15T08:00:00Z"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "c-feb30",
+                    name: "list_calendar_events",
+                    argumentsJSON: #"{"start":"2026-02-30T08:00:00Z","end":"2026-03-03T08:00:00Z"}"#
+                )),
                 .completed(usage: nil),
             ],
             [
@@ -1815,6 +1825,77 @@ struct MailboxAgentRunnerTests {
         let invalidResult = try #require(toolResults["c-invalid"])
         #expect(invalidResult.isError)
         #expect(invalidResult.content.contains("Invalid ISO-8601"))
+
+        let junkResult = try #require(toolResults["c-trailing-junk"])
+        #expect(junkResult.isError)
+        #expect(junkResult.content.contains("Invalid ISO-8601"))
+
+        let feb30Result = try #require(toolResults["c-feb30"])
+        #expect(feb30Result.isError)
+        #expect(feb30Result.content.contains("Invalid ISO-8601"))
+
+        // 3. Unreadable calendar source suppresses free-slot and no-conflict claims cleanly.
+        let unreadableRuntime = MailboxToolRuntime(
+            backendsProvider: { [] },
+            calendarProvider: {
+                MailboxToolCalendarSnapshot(
+                    events: [],
+                    tasks: [],
+                    userEmails: ["henrik@ogard.no"],
+                    unreadableCalendarSourceCount: 1
+                )
+            },
+            memoryStore: memoryStore,
+            now: { springForwardNow },
+            timeZone: { laTZ }
+        )
+        let unreadableRunner = MailboxAgentRunner(
+            toolRuntime: unreadableRuntime,
+            memoryStore: memoryStore,
+            now: { springForwardNow }
+        )
+        let unreadableAI = ScriptedAgentAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "u-slots",
+                    name: "find_free_slots",
+                    argumentsJSON: #"{"start":"2026-03-09T07:00:00Z","end":"2026-03-10T07:00:00Z"}"#
+                )),
+                .toolCallRequested(AIToolCall(
+                    id: "u-conflicts",
+                    name: "find_scheduling_conflicts",
+                    argumentsJSON: #"{"start":"2026-03-09T07:00:00Z","end":"2026-03-10T07:00:00Z"}"#
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Done."),
+                .completed(usage: nil),
+            ],
+        ])
+        _ = try await unreadableRunner.runTurn(
+            userText: "Am I free tomorrow?",
+            history: [],
+            activeContext: MailboxAgentActiveContext(),
+            aiBackend: unreadableAI
+        )
+        let unreadableRequests = await unreadableAI.recordedRequests
+        #expect(unreadableRequests.count == 2)
+        let unreadableResults = Dictionary(uniqueKeysWithValues: unreadableRequests[1].messages.compactMap { msg -> (
+            String,
+            String
+        )? in
+            if case .toolResult(let result) = msg { return (result.toolCallID, result.content) }
+            return nil
+        })
+        let slotsMsg = try #require(unreadableResults["u-slots"])
+        #expect(slotsMsg.contains("local calendar source could not be read"))
+        #expect(!slotsMsg.contains("0 recurring calendar series"))
+
+        let conflictsMsg = try #require(unreadableResults["u-conflicts"])
+        #expect(conflictsMsg.contains("local calendar source could not be read"))
+        #expect(!conflictsMsg.contains("No scheduling conflicts found"))
+        #expect(!conflictsMsg.contains("0 recurring calendar series"))
     }
 }
 
