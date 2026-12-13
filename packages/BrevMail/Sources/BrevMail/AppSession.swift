@@ -1626,7 +1626,8 @@ public final class AppSession {
         _ harnessID: String,
         settings: LocalACPAgentSettings
     ) async throws -> ACPAgentBackend {
-        await teardownActiveACPSession(clearPersistedSelection: false)
+        // Validate and spawn the replacement harness BEFORE tearing down any working
+        // active ACP session so a failed spawn leaves existing routes and active state intact.
         let detected = await (try? acpBridgeHost.detectAgents()) ?? []
         let match = detected.first { $0.id == harnessID }
         let sessionID = "chat-\(UUID().uuidString.prefix(8))"
@@ -1669,10 +1670,26 @@ public final class AppSession {
             brevMCPServer: fallbackMCPSpec,
             sessionMCPServerProvider: sessionMCPServerProvider
         )
+
+        let previousClient = activeACPClient
+        let previousSessionID = activeACPSessionID
+        let previousBackend = activeACPBackend
         activeACPClient = client
         activeACPSessionID = sessionID
         activeACPHarnessID = harnessID
         activeACPBackend = acpBackend
+
+        // Tear down the replaced session only after the replacement is live and stored.
+        if previousClient != nil || previousSessionID != nil || previousBackend != nil {
+            await localMCPBroker?.revokeAllSessionScopes()
+            await previousBackend?.invalidateAllSessions()
+            if let previousClient {
+                await previousClient.close()
+            }
+            if let previousSessionID {
+                await acpBridgeHost.stopAgent(sessionID: previousSessionID)
+            }
+        }
         return acpBackend
     }
 
@@ -1745,12 +1762,7 @@ public final class AppSession {
                 )
             )
         }
-        await teardownActiveACPSession(clearPersistedSelection: true)
-
-        let store = AIProviderConfigurationStore(defaults: aiSettingsDefaults)
-        var configs = (try? store.load()) ?? []
         let id = AIProviderID("local-server-\(server.id)")
-        configs.removeAll { $0.id == id }
         guard let config = AIProviderConfiguration(
             id: id,
             kind: .openCodeLocalServer,
@@ -1763,6 +1775,10 @@ public final class AppSession {
         ) else {
             throw ACPError.invalidJSONRPC("Invalid loopback server URL.")
         }
+
+        let store = AIProviderConfigurationStore(defaults: aiSettingsDefaults)
+        var configs = (try? store.load()) ?? []
+        configs.removeAll { $0.id == id }
         configs = configs.map { item in
             var copy = item
             copy.isDefault = false
@@ -1770,6 +1786,17 @@ public final class AppSession {
         }
         configs.append(config)
         try store.save(configs)
+
+        // Update explicit account assignments so accounts with prior overrides or
+        // built-in AI backends switch immediately to the attached local server.
+        let assignmentStore = AIProviderAccountAssignmentStore(defaults: aiSettingsDefaults)
+        var assignments = (try? assignmentStore.load()) ?? AIProviderAccountAssignments()
+        for accountID in backends.keys {
+            assignments.assign(providerID: id, toAccountID: accountID)
+        }
+        try assignmentStore.save(assignments)
+
+        await teardownActiveACPSession(clearPersistedSelection: true)
         await reloadConfiguredAIBackends()
         return String(
             localized: "Attached \(server.displayName) directly on \(server.baseURL.absoluteString).",

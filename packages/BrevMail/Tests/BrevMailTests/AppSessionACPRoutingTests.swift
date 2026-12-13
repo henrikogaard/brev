@@ -149,11 +149,19 @@ struct AppSessionACPRoutingTests {
                     ],
                 ])
             case "bridge/spawn_agent":
-                sendJSON([
-                    "jsonrpc": "2.0",
-                    "id": id as Any,
-                    "result": ["cwd": "/tmp/brev-fake-scratch"],
-                ])
+                if (params["command"] as? String) == "broken-cli" {
+                    sendJSON([
+                        "jsonrpc": "2.0",
+                        "id": id as Any,
+                        "error": ["code": -32000, "message": "Executable not found on PATH: broken-cli"],
+                    ])
+                } else {
+                    sendJSON([
+                        "jsonrpc": "2.0",
+                        "id": id as Any,
+                        "result": ["cwd": "/tmp/brev-fake-scratch"],
+                    ])
+                }
             case "bridge/stop_agent":
                 sendJSON([
                     "jsonrpc": "2.0",
@@ -449,6 +457,138 @@ struct AppSessionACPRoutingTests {
         }
         #expect(secondReply == "Reply from acp-sess-2")
         #expect(peer.snapshotSessionMCPArgs().count == 2)
+    }
+
+    @Test(
+        "failed replacement harness spawn preserves existing active ACP routes, and attaching a local server updates account assignments"
+    )
+    func failedReplacementSpawnPreservesWorkingRoutesAndAttachRoutesAllAccounts() async throws {
+        let suiteName = "AppSessionACPFailover-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let socketDir = URL(fileURLWithPath: "/tmp/brev-s6f-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: socketDir) }
+        let socketURL = socketDir.appendingPathComponent("ab.sock", isDirectory: false)
+        let host = ACPBridgeHost(socketURL: socketURL)
+
+        let secretStore = InMemorySecretStore()
+        let hostedProviderID = AIProviderID("hosted-openai")
+        let hostedConfig = try #require(AIProviderConfiguration(
+            id: hostedProviderID,
+            kind: .openAICompatible,
+            displayName: "OpenAI Hosted",
+            endpointURL: URL(string: "https://api.openai.com/v1")!,
+            modelID: "gpt-4.1-mini",
+            isEnabled: true,
+            isDefault: false,
+            assignedAccountID: nil
+        ))
+        try AIProviderConfigurationStore(defaults: defaults).save([hostedConfig])
+        try await secretStore.setAPIKey("sk-hosted-test", for: hostedProviderID)
+
+        let accountA = BrevAccount(id: "acct-explicit", displayName: "Explicit", emailAddress: "a@example.org")
+        let accountB = BrevAccount(id: "acct-builtin", displayName: "BuiltIn", emailAddress: "b@example.org")
+        var initialAssignments = AIProviderAccountAssignments()
+        initialAssignments.assign(providerID: hostedProviderID, toAccountID: accountA.id)
+        try AIProviderAccountAssignmentStore(defaults: defaults).save(initialAssignments)
+
+        let resolver = AIProviderBackendResolver(defaults: defaults, secretStore: secretStore)
+        let backendA = MockBackend(account: accountA)
+        let backendB = MockBackend(account: accountB)
+        let builtInAI = StubBuiltInAIBackend()
+
+        let session = AppSession(
+            backend: backendA,
+            accountStore: InMemoryAccountStore(accounts: [accountA], current: accountA),
+            tokenStore: StubTokenStore(),
+            loginCoordinator: {
+                AppSession.LoginResult(backend: backendB, account: accountB, aiBackend: builtInAI)
+            },
+            aiProviderBackendResolver: resolver,
+            agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+            aiSettingsDefaults: defaults
+        )
+        session.setACPBridgeHostForTesting(host)
+        await session.signIn(requestInitialMailboxSelection: false)
+
+        let controller = session.localCLIAgentsController()
+        _ = try await controller.setBridgeListenerEnabled(true)
+        let peer = try FakeACPBridgePeer(socketURL: socketURL)
+        defer {
+            peer.closePeer()
+            Task { await host.stop() }
+        }
+        for _ in 0 ..< 40 {
+            if await host.isBridgeConnected { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await host.isBridgeConnected)
+
+        // 1. Activate working OpenCode ACP harness.
+        _ = try await controller.activateHarness("opencode")
+        #expect(session.aiBackends[accountA.id]?.identifier == "acp-opencode")
+        #expect(session.aiBackends[accountB.id]?.identifier == "acp-opencode")
+
+        // 2. Configure an unlaunchable custom command and try switching to it -> MUST fail AND keep OpenCode live!
+        var brokenSettings = LocalACPAgentSettings.load(from: defaults)
+        brokenSettings.customCommand = "broken-cli"
+        _ = try await controller.updateSettings(brokenSettings)
+
+        await #expect(throws: Error.self) {
+            _ = try await controller.activateHarness("custom")
+        }
+        #expect(LocalACPAgentSettings.load(from: defaults).activeHarnessID == "opencode")
+        #expect(session.aiBackends[accountA.id]?.identifier == "acp-opencode")
+        #expect(session.aiBackends[accountB.id]?.identifier == "acp-opencode")
+
+        // Confirm the existing OpenCode ACP client was NOT closed and still serves prompts cleanly.
+        let preservedBackend = try #require(session.aiBackends[accountA.id])
+        var preservedReply = ""
+        for try await event in preservedBackend.streamTurn(AIAgentTurnRequest(
+            messages: [.user("Still working?")],
+            sessionPartitionKey: "acct-explicit::inbox",
+            sessionAccountID: accountA.id
+        )) {
+            if case .textDelta(let delta) = event {
+                preservedReply += delta
+            }
+        }
+        #expect(preservedReply == "Reply from acp-sess-1")
+
+        // 3. Attach a direct loopback server -> MUST route BOTH the explicitly-assigned account
+        //    AND the built-in AI account to the newly attached local server (not revert to old providers!).
+        let localServer = ACPLocalServerDetection(
+            id: "ollama",
+            displayName: "Ollama Local",
+            baseURL: URL(string: "http://127.0.0.1:11434/v1")!,
+            isReachable: true,
+            modelCount: 1,
+            modelIDs: ["qwen2.5:7b"]
+        )
+        let message = try await controller.attachLocalServer(localServer)
+        #expect(message.contains("Ollama Local"))
+        #expect(LocalACPAgentSettings.load(from: defaults).activeHarnessID == nil)
+        #expect(session.aiBackends[accountA.id]?.identifier.contains("local-server-ollama") == true)
+        #expect(session.aiBackends[accountB.id]?.identifier.contains("local-server-ollama") == true)
+
+        let persistedAssignments = try AIProviderAccountAssignmentStore(defaults: defaults).load()
+        #expect(persistedAssignments.providerID(forAccountID: accountA.id) == AIProviderID("local-server-ollama"))
+        #expect(persistedAssignments.providerID(forAccountID: accountB.id) == AIProviderID("local-server-ollama"))
+    }
+}
+
+private actor StubBuiltInAIBackend: AIBackend {
+    nonisolated let identifier = "provider-hosted"
+    nonisolated let displayName = "Built-in AI"
+    nonisolated let transparencyLabel = "Sent to: Built-in AI"
+
+    func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse {
+        AIResponse(text: "Built-in reply")
+    }
+
+    func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse {
+        AIResponse(text: text)
     }
 }
 #endif
