@@ -1136,12 +1136,30 @@ public final class MailboxAgentRunner {
                     } else {
                         startString = brief.event.start.map(Self.isoString) ?? ""
                     }
+                    let openTaskRows: [[String: Any]] = brief.openTasks.map { task in
+                        var taskRow: [String: Any] = [
+                            "title": Self.redactUntrustedField(task.title ?? ""),
+                            "status": task.status.rawValue,
+                        ]
+                        if let due = task.due {
+                            taskRow["due"] = task.dueIsDateOnly
+                                ? Self.utcDateOnlyString(due)
+                                : Self.isoString(due)
+                            taskRow["due_is_date_only"] = task.dueIsDateOnly
+                        }
+                        if let notes = task.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !notes.isEmpty {
+                            taskRow["notes"] = Self.redactUntrustedField(String(notes.prefix(160)))
+                        }
+                        return taskRow
+                    }
                     var row: [String: Any] = [
                         "title": brief.event.event.summary ?? "",
                         "start": startString,
                         "attendees": brief.attendeeEmails,
                         "summary": brief.oneLineSummary,
                         "relatedSubjects": brief.relatedMessages.map(\.subject),
+                        "open_tasks": openTaskRows,
                         "conflict_coverage_complete": brief.isConflictCoverageComplete,
                         "incomplete_recurrence_series_count": brief.incompleteRecurrenceSeriesCount,
                         "unreadable_calendar_source_count": brief.unreadableCalendarSourceCount,

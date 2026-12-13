@@ -2531,6 +2531,118 @@ struct SmartMailboxWorkflowsTests {
         #expect(proposal.targetFolder.role == .allMail)
         #expect(proposal.items.map(\.header.id) == ["m-gmail-receipt"])
     }
+
+    @Test("InvoiceRadar classifies charge failed notices as paymentFailed without misclassifying receipts")
+    func invoiceRadarRecognizesChargeFailedNotices() {
+        let chargeFailed = MessageHeader(
+            id: "m-charge-failed",
+            threadID: "t-charge-failed",
+            folderID: "INBOX",
+            from: Correspondent(name: "Cloud Billing", email: "billing@cloud.example"),
+            subject: "Charge failed for your workspace subscription",
+            snippet: "Your $49 charge failed; please update your payment method.",
+            date: Date(),
+            isRead: false
+        )
+        let normalReceipt = MessageHeader(
+            id: "m-nb-receipt",
+            threadID: "t-nb-receipt",
+            folderID: "INBOX",
+            from: Correspondent(name: "Ruter", email: "kvittering@ruter.no"),
+            subject: "Kvittering for betaling",
+            snippet: "Takk for betalingen på 42 kr.",
+            date: Date(),
+            isRead: true
+        )
+        let items = InvoiceRadar.scan(headers: [chargeFailed, normalReceipt])
+        #expect(items.first(where: { $0.header.id == "m-charge-failed" })?.category == .paymentFailed)
+        #expect(items.first(where: { $0.header.id == "m-nb-receipt" })?.category == .receipt)
+    }
+
+    @Test("prepare_meeting_brief tool output includes matched open task titles, statuses, and deadlines")
+    @MainActor
+    func prepareMeetingBriefToolIncludesMatchedOpenTasks() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let account = BrevAccount(id: "acct-brief-tasks", displayName: "Henrik", emailAddress: "henrik@ogard.no")
+        let inbox = Folder(id: "inbox", name: "Inbox", role: .inbox)
+        let meeting = PIMEvent(
+            id: "ev-q4",
+            sourceID: "cal",
+            collectionID: "work",
+            providerItemKey: "ev-q4",
+            summary: "Aurora Launch Review",
+            start: now.addingTimeInterval(3600),
+            end: now.addingTimeInterval(7200),
+            attendees: [PIMEventPerson(name: "Maya", email: "maya@northwind.example")]
+        )
+        let matchedTask = PIMTask(
+            id: "task-aurora-1",
+            sourceID: "cal",
+            collectionID: "tasks-work",
+            providerItemKey: "task-aurora-1",
+            title: "Finalize Aurora launch checklist",
+            notes: "Verify TestFlight sign-off with Maya",
+            due: Date(timeIntervalSince1970: 1_800_057_600), // UTC date-only midnight
+            dueIsDateOnly: true,
+            status: .inProcess
+        )
+        let snapshot = MailboxToolCalendarSnapshot(
+            events: [meeting],
+            tasks: [matchedTask],
+            calendarNamesByCollectionID: ["work": "Work"],
+            taskListNamesByCollectionID: ["tasks-work": "Work Tasks"],
+            userEmails: ["henrik@ogard.no"]
+        )
+        let backend = MockBackend(
+            account: account,
+            folders: [inbox],
+            messagesByFolder: ["inbox": []]
+        )
+        let memoryStore = AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+        let runtime = MailboxToolRuntime(
+            backendsProvider: { [backend] },
+            calendarProvider: { snapshot },
+            memoryStore: memoryStore,
+            now: { now }
+        )
+        let runner = MailboxAgentRunner(toolRuntime: runtime, memoryStore: memoryStore, now: { now })
+        let scriptedAI = ScriptedAutomationAIBackend(rounds: [
+            [
+                .toolCallRequested(AIToolCall(
+                    id: "call-brief-1",
+                    name: "prepare_meeting_brief",
+                    argumentsJSON: "{\"account_id\":\"acct-brief-tasks\"}"
+                )),
+                .completed(usage: nil),
+            ],
+            [
+                .textDelta("Your Aurora Launch Review has one open task: Finalize Aurora launch checklist."),
+                .completed(usage: nil),
+            ],
+        ])
+
+        _ = try await runner.runTurn(
+            userText: "Prep me for my upcoming Aurora Launch Review",
+            history: [],
+            activeContext: MailboxAgentActiveContext(accountID: account.id, selectedFolderID: "inbox"),
+            aiBackend: scriptedAI
+        )
+
+        let secondRoundMessages = try #require(await scriptedAI.recordedRequests.last?.messages)
+        let toolOutput = try #require(
+            secondRoundMessages.compactMap { message -> String? in
+                if case .toolResult(let result) = message, result.name == "prepare_meeting_brief" {
+                    return result.content
+                }
+                return nil
+            }.first
+        )
+        #expect(toolOutput.contains("open_tasks"))
+        #expect(toolOutput.contains("Finalize Aurora launch checklist"))
+        #expect(toolOutput.contains("inProcess"))
+        #expect(toolOutput.contains("due_is_date_only"))
+        #expect(toolOutput.contains("Verify TestFlight sign-off with Maya"))
+    }
 }
 
 private actor ProbeCounter {
@@ -2743,6 +2855,7 @@ private actor ScriptedAutomationAIBackend: AIBackend {
 
     private let rounds: [[AIStreamEvent]]
     private var idx = 0
+    private(set) var recordedRequests: [AIAgentTurnRequest] = []
 
     init(rounds: [[AIStreamEvent]]) {
         self.rounds = rounds
@@ -2750,10 +2863,10 @@ private actor ScriptedAutomationAIBackend: AIBackend {
 
     func generateReply(to _: [AIMessage], instruction _: String?) async throws -> AIResponse { AIResponse(text: "") }
     func shortcut(_: AIShortcutAction, on text: String) async throws -> AIResponse { AIResponse(text: text) }
-    nonisolated func streamTurn(_: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
+    nonisolated func streamTurn(_ request: AIAgentTurnRequest) -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             Task {
-                for event in await self.nextEvents() {
+                for event in await self.nextEvents(for: request) {
                     continuation.yield(event)
                 }
                 continuation.finish()
@@ -2761,7 +2874,8 @@ private actor ScriptedAutomationAIBackend: AIBackend {
         }
     }
 
-    private func nextEvents() -> [AIStreamEvent] {
+    private func nextEvents(for request: AIAgentTurnRequest) -> [AIStreamEvent] {
+        recordedRequests.append(request)
         guard idx < rounds.count else { return [.completed(usage: nil)] }
         let out = rounds[idx]
         idx += 1

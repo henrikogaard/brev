@@ -66,7 +66,7 @@ public enum InvoiceRadar {
 
     private static let failureKeywords = [
         "payment failed", "card declined", "billing failed", "charge failed",
-        "betaling", "mislyktes", "kunne ikke belaste", "avvist", "past due", "forfalt",
+        "past due", "kunne ikke belaste", "forfalt",
     ]
     private static let invoiceKeywords = [
         "invoice", "faktura", "amount due", "forfallsdato", "til betaling", "bill ready",
@@ -147,12 +147,11 @@ public enum InvoiceRadar {
     }
 
     private static func matchesFailure(_ lower: String) -> Bool {
-        if lower.contains("payment failed") || lower.contains("card declined")
-            || lower.contains("billing failed") || lower.contains("past due")
-            || lower.contains("kunne ikke belaste") || lower.contains("forfalt") {
+        if failureKeywords.contains(where: { lower.contains($0) }) {
             return true
         }
-        return lower.contains("betaling") && lower.contains("mislyktes")
+        return (lower.contains("betaling") && (lower.contains("mislyktes") || lower.contains("avvist")))
+            || (lower.contains("kort") && lower.contains("avvist"))
     }
 
     private static func sortRank(_ category: InvoiceRadarCategory) -> Int {
