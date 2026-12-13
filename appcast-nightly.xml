@@ -1,12 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261213</title><pubDate>Sun, 13 Dec 2026 00:24:48 GMT</pubDate><sparkle:version>2026121300</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 9b6753c7c5cb0d6b68a485f2e3d2efcb1963c9fe.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261213</title><pubDate>Sun, 13 Dec 2026 19:36:41 GMT</pubDate><sparkle:version>2026121319</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at d64b6e129bc8f1f5640b8edd212ad7e68a5d4587.
+
+- Merge pull request #449 from henrikogaard/feature/search-settings-consistency (d64b6e12)
+- Merge pull request #448 from henrikogaard/feature/mail-usability (2b739b65)
+- fix(mail): preserve singular Assistant counts without compiled plural tables (de303d1e)
+- feat(ui): unify search, simplify Settings and clarify empty mail views (3866e62a)
+- feat(mail): keep replies on target and preview draft attachments on Mac and iPhone (42e805ee)
+- Merge pull request #447 from henrikogaard/fix/mail-list-interactions (3cafc7e0)
+- Merge pull request #446 from henrikogaard/feature/mail-and-settings-polish (29cf650d)
+- Merge pull request #436 from henrikogaard/fix/mailbox-onboarding-ui (d418d5d1)
+- fix(mail): target nested replies and align search result controls (95bd9e54)
+- test(mail): wait for the retried message to load before checking its content (b4026533)
+- fix(macos): inherit window appearance in mailbox and empty-state controls (fd6980d8)
+- fix(macos): match the inbox search field to its full click target (3b883c20)
+- fix(mail): skip disabled preview credentials and align macOS 26 thread references (2ab34052)
+- feat(mail): refine setup, mailbox headers and reader recovery across devices (d89ef166)
+- feat(ui): align mail and settings and streamline the unfolded inbox (fb3ac24b)
+- fix(mail): inherit window appearance and stabilize inbox and Find checks (93f2ffce)
+- test(sync): compare alternating warm search medians and exact matches (a1765244)
+- test(mail): match macOS 26 references to the taller thread rows (7862a4f1)
+- test(mail): align inbox references with persistent thread disclosure (c6f7a8ef)
+- fix(mail): refine inbox and settings typography and soften pane boundaries (c993b6b3)
+- feat(mail): align account setup and inbox layouts across Mac, iPhone and Duo (5ac12de4)
+- feat(macos): unify welcome and add-account provider selection (9e060675)
+- Merge pull request #437 from henrikogaard/fix/nightly-microsoft-oauth (716db818)
+- docs: keep Microsoft setup notes alongside other December 12 changes (3ea28139)
+- test(ci): isolate hosted Find and concurrent mailbox tests from main actor contention (53b1ed9a)
+- fix(mail): enable Microsoft 365 sign-in in Nightly and recognize work domains (a84215aa)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42410263" type="application/octet-stream" sparkle:edSignature="xO+9MFwvBqMVKF/rlde1EI7j7ADwbMwzwEKk6dx2C7JrKQjMR+jZw+noWhkg2p2UfHUDXWdp7OhG8hWL6ITYBg==" /></item><item><title>0.3.0-nightly.20261213</title><pubDate>Sun, 13 Dec 2026 00:24:48 GMT</pubDate><sparkle:version>2026121300</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 9b6753c7c5cb0d6b68a485f2e3d2efcb1963c9fe.
 
 - Merge pull request #435 from henrikogaard/fix/inbox-disclosure-and-delete (9b6753c7)
 - test(mail): wait for the rejected folder refresh before retrying (0c1e1322)
 - test(reader): drive host layout before checking replacement documents (11ba55eb)
 - test(mail): verify persistent thread disclosure before and after hover (173352f0)
 - test(mail): refresh macOS 26 thread rows and record only snapshot cases (9a68c64a)
-- fix(mail): keep confirmed deletes and streamline inbox disclosure and reading (cd4384a3)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42022270" type="application/octet-stream" sparkle:edSignature="60i/rhT6MfoT5EZ/QJ2Wnj/RdzUuzgU6J1tgotHHT8D9DbZKuaF9ado9Pp/ypd0wcv8IlNbrrtGbZjV8ebOgDg==" /></item><item><title>0.3.0-nightly.20261212</title><pubDate>Sat, 12 Dec 2026 11:23:40 GMT</pubDate><sparkle:version>2026121211</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261212</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at bf164b5bce231806c50af971935ac96388cdf735.
+- fix(mail): keep confirmed deletes and streamline inbox disclosure and reading (cd4384a3)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42022270" type="application/octet-stream" sparkle:edSignature="60i/rhT6MfoT5EZ/QJ2Wnj/RdzUuzgU6J1tgotHHT8D9DbZKuaF9ado9Pp/ypd0wcv8IlNbrrtGbZjV8ebOgDg==" /></item><item><title>0.3.0-nightly.20261212</title><pubDate>Sat, 12 Dec 2026 11:23:40 GMT</pubDate><sparkle:version>2026121211</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261212</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at bf164b5bce231806c50af971935ac96388cdf735.
 
 - Merge pull request #434 from henrikogaard/fix/reader-compose-continuity (bf164b5b)
 - fix(reader): publish short plain-text Find counts on first render (ced59752)
@@ -80,6 +107,4 @@
 - Merge pull request #383 from henrikogaard/chore/add-project-icon (d2ae9c93)
 - chore: add project icon at assets/icon.png (7383e538)
 - perf(mail,sync): eliminate navigation, reader, WebView, and SQLite hot-path bottlenecks (#382) (eda59c9b)
-- perf(ui): eliminate cross-platform scroll, hover, and list-rendering hot paths (#381) (86b3dda1)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261127.dmg" length="34929704" type="application/octet-stream" sparkle:edSignature="M7UOhiTGiNq41TTaSk6+8H/ViyAfUzYIzgiwGpz3UkVK6mu1+7QGDQjCsl8yriQ0+nCS0xBmY7lHiHCyLmo1BA==" /></item><item><title>0.3.0-nightly.20261126</title><pubDate>Fri, 27 Nov 2026 00:09:59 GMT</pubDate><sparkle:version>2026112623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261126</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at d66902bfc3c60b150390cd6e514ead69518f882e.
-
-- chore(release): cut 0.3.0 (#380) (d66902bf)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261126.dmg" length="34330914" type="application/octet-stream" sparkle:edSignature="b13sQF2Hh8rkODGGrL3Dxa5B60d32zqKG6jZdzs10C8PvNmEC2W0KOvNlo8b2o7gyS06Xm16aq+KXu1THfzeCQ==" /></item></channel></rss>
+- perf(ui): eliminate cross-platform scroll, hover, and list-rendering hot paths (#381) (86b3dda1)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261127.dmg" length="34929704" type="application/octet-stream" sparkle:edSignature="M7UOhiTGiNq41TTaSk6+8H/ViyAfUzYIzgiwGpz3UkVK6mu1+7QGDQjCsl8yriQ0+nCS0xBmY7lHiHCyLmo1BA==" /></item></channel></rss>
