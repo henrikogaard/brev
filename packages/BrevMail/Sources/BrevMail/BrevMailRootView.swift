@@ -1058,7 +1058,7 @@ public struct BrevMailRootView: View {
             }
     }
 
-    private var mailRootObservedContent: some View {
+    private var mailRootCoreObservedContent: some View {
         mailRootSettingsContextStage
             .onChange(of: sourceSectionsRevision, initial: true) { _, _ in
                 onSettingsMailboxContextChange?(settingsMailboxContext)
@@ -1099,6 +1099,10 @@ public struct BrevMailRootView: View {
                 navigation.requestReload()
                 updateUnreadBadge()
             }
+    }
+
+    private var mailRootObservedContent: some View {
+        mailRootCoreObservedContent
             .onReceive(NotificationCenter.default.publisher(for: AppSession.didRequestPanelReplyNotification)) { _ in
                 consumePendingPanelReplyRouteIfReady()
             }
@@ -1146,10 +1150,7 @@ public struct BrevMailRootView: View {
             }
             .onChange(of: scenePhase) { previousPhase, newPhase in
                 handleScenePhaseChange(previousPhase: previousPhase, newPhase: newPhase)
-                if newPhase == .active {
-                    syncBriefingDayBucket()
-                    requestNoReplyFollowUpRefresh()
-                }
+                if newPhase == .active { requestNoReplyFollowUpRefresh() }
             }
             .onChange(of: BrevIntentHandoff.shared.refreshRequestCount) { _, _ in
                 // Check Mail enqueues here because openAppWhenRun fires no
@@ -1187,6 +1188,11 @@ public struct BrevMailRootView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
                 syncBriefingDayBucket()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    syncBriefingDayBucket()
+                }
             }
             .task {
                 await observeLocalDayBoundaryForBriefing()
