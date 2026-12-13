@@ -15,6 +15,7 @@ import Foundation
 import Testing
 #if os(macOS)
 import Darwin
+import Dispatch
 #endif
 
 @Suite("Sandbox-safe ACP Client, ACPAgentBackend, and ACPBridgeHost (Slice 5)")
@@ -287,6 +288,82 @@ struct ACPClientAndBridgeTests {
     }
 
     #if os(macOS)
+    /// Runs blocking POSIX socket read loops on GCD (off the Swift concurrency cooperative pool)
+    /// and serializes `shutdown(SHUT_RDWR)` before `close(fd)` so teardown never races `read(2)`.
+    private final class TestPeerSocket: @unchecked Sendable {
+        let fd: Int32
+        private let lock = NSLock()
+        private var readerActive = false
+        private var shutdownRequested = false
+        private var closed = false
+        private var exitContinuations: [CheckedContinuation<Void, Never>] = []
+
+        init(fd: Int32) {
+            self.fd = fd
+        }
+
+        var isShutdown: Bool {
+            lock.withLock { shutdownRequested || closed }
+        }
+
+        func startReader(_ body: @escaping @Sendable (Int32) -> Void) {
+            let canStart: Bool = lock.withLock {
+                guard !closed, !shutdownRequested, !readerActive, fd >= 0 else { return false }
+                readerActive = true
+                return true
+            }
+            guard canStart else { return }
+            let socketFD = fd
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                defer {
+                    let continuations: [CheckedContinuation<Void, Never>] = lock.withLock {
+                        readerActive = false
+                        if shutdownRequested, !closed, socketFD >= 0 {
+                            Darwin.close(socketFD)
+                            closed = true
+                        }
+                        let pending = exitContinuations
+                        exitContinuations.removeAll()
+                        return pending
+                    }
+                    for continuation in continuations {
+                        continuation.resume()
+                    }
+                }
+                body(socketFD)
+            }
+        }
+
+        func waitForReaderExit() async {
+            await withCheckedContinuation { continuation in
+                let shouldResumeNow: Bool = lock.withLock {
+                    if !readerActive {
+                        return true
+                    }
+                    exitContinuations.append(continuation)
+                    return false
+                }
+                if shouldResumeNow {
+                    continuation.resume()
+                }
+            }
+        }
+
+        func close() {
+            lock.withLock {
+                guard !closed, fd >= 0 else { return }
+                if !shutdownRequested {
+                    shutdownRequested = true
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                }
+                if !readerActive {
+                    Darwin.close(fd)
+                    closed = true
+                }
+            }
+        }
+    }
+
     @Test(
         "ACPBridgeHost binds 0600 AF_UNIX socket, verifies same-UID getpeereid, receives bridge/hello, and multiplexes detect_agents"
     )
@@ -307,7 +384,8 @@ struct ACPClientAndBridgeTests {
         // Simulate unsandboxed brev-agent-bridge connecting to Brev.app's socket.
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         #expect(fd >= 0)
-        defer { close(fd) }
+        let peer = TestPeerSocket(fd: fd)
+        defer { peer.close() }
 
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -341,10 +419,10 @@ struct ACPClientAndBridgeTests {
         #expect(await host.isBridgeConnected)
         #expect(await host.connectedBridgeHello?.bridgePID == 1234)
 
-        // Spawn reader/responder on the simulated bridge socket to answer bridge/detect_agents.
-        let bridgeResponder = Task.detached {
+        // Spawn reader/responder off the Swift cooperative pool to answer bridge/detect_agents.
+        peer.startReader { socketFD in
             var buf = [UInt8](repeating: 0, count: 4096)
-            let n = read(fd, &buf, buf.count)
+            let n = read(socketFD, &buf, buf.count)
             guard n > 0 else { return }
             let incoming = Data(buf[0 ..< n])
             guard let obj = try? JSONSerialization.jsonObject(with: incoming) as? [String: Any],
@@ -356,12 +434,12 @@ struct ACPClientAndBridgeTests {
             ),"result":{"agents":[{"id":"opencode","displayName":"OpenCode","command":"opencode","arguments":["acp"],"resolvedPath":"/opt/homebrew/bin/opencode","isInstalled":true}]}}
             """ + "\n"
             _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                write(fd, ptr.baseAddress, reply.utf8.count)
+                write(socketFD, ptr.baseAddress, reply.utf8.count)
             }
         }
 
         let detected = try await host.detectAgents()
-        await bridgeResponder.value
+        await peer.waitForReaderExit()
         #expect(detected.count == 1)
         #expect(detected.first?.id == "opencode")
         #expect(detected.first?.isInstalled == true)
@@ -920,7 +998,8 @@ struct ACPClientAndBridgeTests {
         defer { Task { await host.stop() } }
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        defer { close(fd) }
+        let peer = TestPeerSocket(fd: fd)
+        defer { peer.close() }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let pathBytes = Array(socketURL.path.utf8)
@@ -941,14 +1020,14 @@ struct ACPClientAndBridgeTests {
         }
         #expect(await host.isBridgeConnected == true)
 
-        // Background responder: replies to first run_local_model after 350ms (> 150ms control timeout, < 1.2s inference timeout),
-        // and intentionally ignores the second run_local_model to trigger an inference-only timeout.
-        let responder = Task.detached {
+        // Background responder on GCD (off the cooperative pool): replies to first run_local_model after 350ms
+        // (> 150ms control timeout, < 1.2s inference timeout), and intentionally ignores the second run_local_model.
+        peer.startReader { socketFD in
             var buffer = Data()
             var temp = [UInt8](repeating: 0, count: 4096)
             var inferenceCount = 0
             while true {
-                let n = read(fd, &temp, temp.count)
+                let n = read(socketFD, &temp, temp.count)
                 if n <= 0 { break }
                 buffer.append(temp, count: n)
                 while let nl = buffer.firstIndex(of: 0x0A) {
@@ -961,23 +1040,23 @@ struct ACPClientAndBridgeTests {
                     if method == "bridge/run_local_model" {
                         inferenceCount += 1
                         if inferenceCount == 1 {
-                            try? await Task.sleep(for: .milliseconds(350))
+                            Thread.sleep(forTimeInterval: 0.35)
+                            guard !peer.isShutdown else { return }
                             let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"output\":\"slow-local-reply\"}}\n"
                             _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                                write(fd, ptr.baseAddress, reply.utf8.count)
+                                write(socketFD, ptr.baseAddress, reply.utf8.count)
                             }
                         }
                         // Second inference call intentionally stalls past localInferenceTimeoutNanoseconds.
                     } else if method == "bridge/detect_agents" {
                         let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"agents\":[]}}\n"
                         _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                            write(fd, ptr.baseAddress, reply.utf8.count)
+                            write(socketFD, ptr.baseAddress, reply.utf8.count)
                         }
                     }
                 }
             }
         }
-        defer { responder.cancel() }
 
         // 1. Slow local inference (350ms > 150ms control timeout) MUST succeed!
         let output = try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Hi", maxTokens: 32)
@@ -1002,13 +1081,22 @@ struct ACPClientAndBridgeTests {
 
     @Test("ACPBridgeHost sends bridge/cancel_local_model on task cancellation and timeout without disconnecting")
     func bridgeHostPropagatesLocalInferenceCancellationAndTimeout() async throws {
-        actor InferenceFrameRecorder {
-            var startedIDs: [String] = []
-            var cancelledIDs: [String] = []
+        final class InferenceFrameRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var startedIDs: [String] = []
+            private var cancelledIDs: [String] = []
 
-            func recordStart(_ id: String) { startedIDs.append(id) }
-            func recordCancel(_ id: String) { cancelledIDs.append(id) }
-            func snapshot() -> (started: [String], cancelled: [String]) { (startedIDs, cancelledIDs) }
+            func recordStart(_ id: String) {
+                lock.withLock { startedIDs.append(id) }
+            }
+
+            func recordCancel(_ id: String) {
+                lock.withLock { cancelledIDs.append(id) }
+            }
+
+            func snapshot() -> (started: [String], cancelled: [String]) {
+                lock.withLock { (startedIDs, cancelledIDs) }
+            }
         }
 
         let shortDir = URL(fileURLWithPath: "/tmp/brev-acpcnl-\(UUID().uuidString.prefix(6))", isDirectory: true)
@@ -1024,7 +1112,8 @@ struct ACPClientAndBridgeTests {
         defer { Task { await host.stop() } }
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        defer { close(fd) }
+        let peer = TestPeerSocket(fd: fd)
+        defer { peer.close() }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let pathBytes = Array(socketURL.path.utf8)
@@ -1046,11 +1135,11 @@ struct ACPClientAndBridgeTests {
         #expect(await host.isBridgeConnected == true)
 
         let recorder = InferenceFrameRecorder()
-        let responder = Task.detached {
+        peer.startReader { socketFD in
             var buffer = Data()
             var temp = [UInt8](repeating: 0, count: 4096)
             while true {
-                let n = read(fd, &temp, temp.count)
+                let n = read(socketFD, &temp, temp.count)
                 if n <= 0 { break }
                 buffer.append(temp, count: n)
                 while let nl = buffer.firstIndex(of: 0x0A) {
@@ -1061,25 +1150,24 @@ struct ACPClientAndBridgeTests {
                     else { continue }
                     let params = obj["params"] as? [String: Any]
                     if method == "bridge/run_local_model", let inferenceID = params?["inferenceID"] as? String {
-                        await recorder.recordStart(inferenceID)
+                        recorder.recordStart(inferenceID)
                     } else if method == "bridge/cancel_local_model", let inferenceID = params?["inferenceID"] as? String {
-                        await recorder.recordCancel(inferenceID)
+                        recorder.recordCancel(inferenceID)
                     } else if method == "bridge/detect_agents", let id = obj["id"] as? Int {
                         let reply = "{\"jsonrpc\":\"2.0\",\"id\":\(id),\"result\":{\"agents\":[]}}\n"
                         _ = reply.utf8CString.withUnsafeBufferPointer { ptr in
-                            write(fd, ptr.baseAddress, reply.utf8.count)
+                            write(socketFD, ptr.baseAddress, reply.utf8.count)
                         }
                     }
                 }
             }
         }
-        defer { responder.cancel() }
 
         // 1. Task cancellation propagates bridge/cancel_local_model with the exact inferenceID.
         let cancelledTask = Task {
             try await host.runLocalModelInference(modelPath: "/tmp/m.gguf", prompt: "Cancel me", maxTokens: 32)
         }
-        for _ in 0 ..< 50 where await recorder.snapshot().started.isEmpty {
+        for _ in 0 ..< 50 where recorder.snapshot().started.isEmpty {
             try await Task.sleep(for: .milliseconds(10))
         }
         cancelledTask.cancel()
@@ -1089,10 +1177,10 @@ struct ACPClientAndBridgeTests {
         } catch is CancellationError {
             // Expected
         }
-        for _ in 0 ..< 50 where await recorder.snapshot().cancelled.isEmpty {
+        for _ in 0 ..< 50 where recorder.snapshot().cancelled.isEmpty {
             try await Task.sleep(for: .milliseconds(10))
         }
-        let afterCancel = await recorder.snapshot()
+        let afterCancel = recorder.snapshot()
         #expect(afterCancel.started.count == 1)
         #expect(afterCancel.cancelled == afterCancel.started)
         #expect(await host.isBridgeConnected == true)
@@ -1107,10 +1195,10 @@ struct ACPClientAndBridgeTests {
                 return
             }
         }
-        for _ in 0 ..< 50 where await recorder.snapshot().cancelled.count < 2 {
+        for _ in 0 ..< 50 where recorder.snapshot().cancelled.count < 2 {
             try await Task.sleep(for: .milliseconds(10))
         }
-        let afterTimeout = await recorder.snapshot()
+        let afterTimeout = recorder.snapshot()
         #expect(afterTimeout.started.count == 2)
         #expect(afterTimeout.cancelled == afterTimeout.started)
         #expect(await host.isBridgeConnected == true)
