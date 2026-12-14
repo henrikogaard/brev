@@ -462,11 +462,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 .serverSideThreading,
                 .junkAPI
             ]
-            if client != nil { result.formUnion([.folderCreate, .folderRename, .folderDelete, .folderFlush]) }
+            if client != nil {
+                // Settings reads work with the mail scope; writes ask for consent on first use.
+                result.formUnion([
+                    .folderCreate, .folderRename, .folderDelete, .folderFlush,
+                    .autoReply, .serverRules, .blockSender
+                ])
+            }
             if !labelCatalog.isEmpty { result.insert(.labels) }
             if profile?.historyID != nil { result.insert(.historyDeltaSync) }
-            // Settings reads work with the mail scope; writes ask for consent on first use.
-            if client != nil { result.formUnion([.autoReply, .serverRules, .blockSender, .junkAPI]) }
             if sendAsProbeCompleted, sendAsAliases != nil {
                 result.insert(.aliases)
                 if sendAsAliases?.contains(where: {
