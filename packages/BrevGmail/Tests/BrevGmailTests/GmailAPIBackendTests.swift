@@ -758,6 +758,7 @@ struct GmailAPIBackendTests {
         #expect(await transport.fullMessageRequestCount() == 0)
         #expect(await transport.maximumConcurrentRequests() > 1)
         #expect(await transport.maximumConcurrentRequests() <= 4)
+        #expect(await transport.batchCallSizes == [8])
     }
 
     @Test("cached folder rows remain readable when the remote listing fails")
@@ -1846,6 +1847,20 @@ private actor StubGmailTransport: GmailAPITransporting {
     ) async throws -> GmailMessagePage {
         self.includeSpamTrash = includeSpamTrash
         return try await listMessages(labelID: labelID, query: query, pageToken: pageToken, maxResults: maxResults)
+    }
+
+    private(set) var batchCallSizes: [Int] = []
+
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        batchCallSizes.append(messageIDs.count)
+        return try await gmailFetchIndividually(ids: messageIDs, maxConcurrent: maxConcurrentRequests) { id in
+            try await self.getMessage(messageID: id, format: format)
+        }
     }
 
     func getMessage(messageID: String, format: GmailMessageFormat) async throws -> GmailMessage {

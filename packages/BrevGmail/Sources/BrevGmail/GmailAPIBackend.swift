@@ -1080,29 +1080,20 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func listingMetadata(_ ids: [String]) async throws -> [String: GmailMessage] {
         guard !ids.isEmpty else { return [:] }
         let generation = lock.withLock { listingGeneration }
-        let loaded = try await withThrowingTaskGroup(of: GmailMessage?.self) { group in
-            var next = 0
-            var results: [String: GmailMessage] = [:]
-            func enqueue(_ id: String) {
-                group.addTask { [transport] in
-                    do {
-                        return try await transport.getMessage(
-                            messageID: id, format: .metadata, metadataHeaders: GmailAPIClient.requiredMetadataHeaders
-                        )
-                    } catch GmailAPIError.httpFailure(statusCode: 404) {
-                        return nil // Deleted between list and get.
-                    }
-                }
+        let fetched = try await transport.getMessages(
+            messageIDs: ids,
+            format: .metadata,
+            metadataHeaders: GmailAPIClient.requiredMetadataHeaders,
+            maxConcurrentRequests: 4
+        )
+        var loaded: [String: GmailMessage] = [:]
+        for id in ids {
+            switch fetched[id] {
+            case .success(let message): loaded[message.id] = message
+            case .failure(.httpFailure(statusCode: 404)): continue // Deleted between list and get.
+            case .failure(let error): throw error
+            case nil: throw GmailAPIError.malformedResponse
             }
-            while next < min(4, ids.count) {
-                enqueue(ids[next]); next += 1
-            }
-            while let result = try await group.next() {
-                try Task.checkCancellation()
-                if let result { results[result.id] = result }
-                if next < ids.count { enqueue(ids[next]); next += 1 }
-            }
-            return results
         }
         try Task.checkCancellation()
         guard lock.withLock({ listingGeneration == generation && isConnected }) else { throw CancellationError() }

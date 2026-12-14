@@ -59,6 +59,16 @@ public protocol GmailAPIClientProtocol: Sendable {
         format: GmailMessageFormat,
         metadataHeaders: [String]
     ) async throws -> GmailMessage
+    /// Fetches many message details with per-ID results. Implementations may use
+    /// Gmail batch requests; the default calls `getMessage` for each ID with at
+    /// most `maxConcurrentRequests` calls in flight. Errors other than
+    /// `GmailAPIError` (including cancellation) are thrown.
+    func getMessages(
+        ids: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>]
     /// Fetches one attachment body.
     func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment
     /// Lists chronological mailbox history after a cursor.
@@ -140,6 +150,17 @@ public extension GmailAPIClientProtocol {
 }
 
 public extension GmailAPIClientProtocol {
+    func getMessages(
+        ids: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        try await gmailFetchIndividually(ids: ids, maxConcurrent: maxConcurrentRequests) { id in
+            try await getMessage(id: id, format: format, metadataHeaders: metadataHeaders)
+        }
+    }
+
     func modifyMessageLabels(id: String, addLabelIDs: [String],
                              removeLabelIDs: [String]) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
     func modifyThreadLabels(id: String, addLabelIDs: [String],
@@ -181,8 +202,8 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         "List-Unsubscribe", "List-Unsubscribe-Post", "Precedence", "Auto-Submitted"
     ]
 
-    private let transport: GmailAPITransport
-    private let userID: String
+    let transport: GmailAPITransport
+    let userID: String
 
     /// Creates a client for `userID`; `me` addresses the authenticated mailbox.
     public init(transport: GmailAPITransport, userID: String = "me") {
@@ -726,6 +747,21 @@ extension GmailAPIClient: GmailAPITransporting {
             labelIDs: labelID.map { [$0] } ?? [],
             query: query,
             includeSpamTrash: includeSpamTrash
+        )
+    }
+
+    /// Loads many messages through Gmail batch requests where possible.
+    public func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        try await getMessages(
+            ids: messageIDs,
+            format: format,
+            metadataHeaders: metadataHeaders,
+            maxConcurrentRequests: maxConcurrentRequests
         )
     }
 

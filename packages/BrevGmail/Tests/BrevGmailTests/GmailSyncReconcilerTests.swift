@@ -58,6 +58,22 @@ struct GmailSyncReconcilerTests {
         #expect(await client.requestedMessageIDs().sorted() == ["m1", "m2", "m3"])
     }
 
+    @Test("full sync hands every detail ID to the batch fetch and keeps 404 handling")
+    func fullSyncUsesBatchFetch() async throws {
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "20"),
+            messagePages: [GmailMessagePage(messages: [.init(id: "m1"), .init(id: "gone"), .init(id: "m3")])],
+            messages: ["m1": GmailMessage(id: "m1"), "m3": GmailMessage(id: "m3")],
+            detailErrors: ["gone": .httpFailure(statusCode: 404)]
+        )
+        let store = InMemoryGmailAccountStore()
+        _ = try await GmailSyncReconciler(client: client, store: store, accountID: "acct").fullSync()
+
+        #expect(try await store.messages(accountID: "acct").map(\.id) == ["m1", "m3"])
+        #expect(await client.batchCallIDs().count == 1)
+        #expect(await client.batchCallIDs().first?.sorted() == ["gone", "m1", "m3"])
+    }
+
     @Test("full sync stops enumerating when the initial cache limit is reached")
     func fullSyncInitialCacheLimit() async throws {
         let client = FakeGmailClient(
@@ -452,6 +468,7 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
     private var maximum = 0
     private var listMessageRequests = 0
     private var metadataHeaderValues: [[String]] = []
+    private var batchCalls: [[String]] = []
 
     init(
         profile: GmailProfile,
@@ -495,6 +512,20 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
         defer { recordEnd() }
         return messagesValue[id] ?? GmailMessage(id: id)
     }
+
+    func getMessages(
+        ids: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        lock.withLock { batchCalls.append(ids) }
+        return try await gmailFetchIndividually(ids: ids, maxConcurrent: maxConcurrentRequests) { id in
+            try await self.getMessage(id: id, format: format, metadataHeaders: metadataHeaders)
+        }
+    }
+
+    func batchCallIDs() async -> [[String]] { lock.withLock { batchCalls } }
 
     func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment { .init(
         id: attachmentID,

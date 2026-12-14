@@ -424,55 +424,30 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     /// still propagates.
     private func fetchDetails(for ids: [String]) async throws -> (messages: [GmailMessage], missingIDs: [String]) {
         guard !ids.isEmpty else { return ([], []) }
+        try Task.checkCancellation()
+        let results = try await api {
+            try await self.client.getMessages(
+                ids: ids,
+                format: .metadata,
+                metadataHeaders: GmailAPIClient.requiredMetadataHeaders,
+                maxConcurrentRequests: self.configuration.maxConcurrentDetailFetches
+            )
+        }
         var details: [GmailMessage] = []
         var missingIDs: [String] = []
-        for start in stride(from: 0, to: ids.count, by: configuration.maxConcurrentDetailFetches) {
-            try Task.checkCancellation()
-            let end = min(start + configuration.maxConcurrentDetailFetches, ids.count)
-            let chunk = Array(ids[start ..< end])
-            let fetched = try await withThrowingTaskGroup(of: FetchedDetail.self, returning: [FetchedDetail].self) { group in
-                for id in chunk {
-                    group.addTask {
-                        try Task.checkCancellation()
-                        do {
-                            let message = try await self.api {
-                                try await self.client.getMessage(
-                                    id: id,
-                                    format: .metadata,
-                                    metadataHeaders: GmailAPIClient.requiredMetadataHeaders
-                                )
-                            }
-                            return .message(message)
-                        } catch let error as GmailSyncError {
-                            if case .api(.httpFailure(statusCode: 404)) = error {
-                                return .missing(id: id)
-                            }
-                            throw error
-                        }
-                    }
-                }
-                var result: [FetchedDetail] = []
-                for try await item in group {
-                    result.append(item)
-                }
-                return result
-            }
-            for item in fetched {
-                switch item {
-                case .message(let message):
-                    details.append(message)
-                case .missing(let id):
-                    missingIDs.append(id)
-                }
+        for id in ids {
+            switch results[id] {
+            case .success(let message):
+                details.append(message)
+            case .failure(.httpFailure(statusCode: 404)):
+                missingIDs.append(id)
+            case .failure(let error):
+                throw GmailSyncError.api(error)
+            case nil:
+                throw GmailSyncError.api(.malformedResponse)
             }
         }
         return (details.sorted { $0.id < $1.id }, missingIDs.sorted())
-    }
-
-    /// Outcome of a single message detail request.
-    private enum FetchedDetail: Sendable {
-        case message(GmailMessage)
-        case missing(id: String)
     }
 
     private func api<T>(_ operation: () async throws -> T) async throws -> T {

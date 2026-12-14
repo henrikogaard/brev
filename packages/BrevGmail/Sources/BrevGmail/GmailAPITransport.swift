@@ -88,6 +88,14 @@ public protocol GmailAPITransporting: Sendable {
     /// Loads one account-wide Gmail message, requesting only the listed
     /// headers when `format` is `.metadata`.
     func getMessage(messageID: String, format: GmailMessageFormat, metadataHeaders: [String]) async throws -> GmailMessage
+    /// Loads many messages, returning per-ID results. Implementations may batch
+    /// requests; the default fetches each ID with `getMessage`.
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>]
     /// Loads one thread in metadata format, returning only the requested
     /// headers (ADR-0074 related-header discovery). Implementations must not
     /// upgrade to a body/full format — discovery is metadata-only.
@@ -155,6 +163,17 @@ public extension GmailAPITransporting {
 
     func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage {
         throw GmailAPIError.invalidRequest
+    }
+
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        try await gmailFetchIndividually(ids: messageIDs, maxConcurrent: maxConcurrentRequests) { id in
+            try await getMessage(messageID: id, format: format, metadataHeaders: metadataHeaders)
+        }
     }
 
     func listSendAs() async throws -> [GmailSendAs] { throw GmailAPIError.invalidRequest }
@@ -494,6 +513,62 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             if let pause, pause.until >= until { return }
             pause = (until, error)
         }
+    }
+
+    /// Sends one multipart request to Gmail's HTTP batch endpoint (the REST
+    /// base path prefixed with `/batch`, same host). It makes a single attempt
+    /// and does not retry: callers fall back to single requests, which carry
+    /// retry and re-authentication handling. A paused account sends nothing.
+    func sendBatch(body: Data, boundary: String) async throws -> (data: Data, boundary: String) {
+        if let pause = activePause { throw pause.error }
+        guard var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https" else { throw GmailAPIError.invalidRequest }
+        components.percentEncodedPath = "/batch" + components.percentEncodedPath
+        guard let url = components.url else { throw GmailAPIError.invalidRequest }
+        let token: String
+        do {
+            token = try await accessTokenProvider.accessToken()
+        } catch let error as GmailAPIError {
+            throw error
+        } catch {
+            throw GmailAPIError.missingAccessToken
+        }
+        guard !token.isEmpty else { throw GmailAPIError.missingAccessToken }
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = GmailAPIRequest.Method.post.rawValue
+        urlRequest.httpBody = body
+        urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        urlRequest.setValue("multipart/mixed; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        try Task.checkCancellation()
+        let result: (Data, URLResponse)
+        do {
+            result = try await httpExecutor.data(for: urlRequest)
+        } catch {
+            throw GmailAPIError.transportFailure
+        }
+        guard let response = result.1 as? HTTPURLResponse else { throw GmailAPIError.invalidResponse }
+        guard result.0.count <= configuration.maxResponseBytes else {
+            throw GmailAPIError.responseTooLarge(limit: configuration.maxResponseBytes)
+        }
+        guard (200 ..< 300).contains(response.statusCode) else {
+            let error = classify(response: response, body: result.0)
+            let providerDelay = error.retryAfter ?? 0
+            let limited = response.statusCode == 429 || (response.statusCode == 403 && error.isRetryable)
+            deferRequests(for: providerDelay > 0 ? providerDelay : (limited ? 30 : 0), error: error)
+            throw error
+        }
+        guard let responseBoundary = GmailBatchMultipart.boundary(
+            fromContentType: response.value(forHTTPHeaderField: "Content-Type")
+        ) else { throw GmailAPIError.malformedResponse }
+        return (result.0, responseBoundary)
+    }
+
+    /// Builds the origin-form request target (path and query) for a GET sent inside a batch part.
+    func batchRequestTarget(for request: GmailAPIRequest) throws -> String {
+        guard let components = try URLComponents(url: url(for: request), resolvingAgainstBaseURL: false) else {
+            throw GmailAPIError.invalidRequest
+        }
+        return components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
     private func perform(_ request: GmailAPIRequest) async throws -> Data {
