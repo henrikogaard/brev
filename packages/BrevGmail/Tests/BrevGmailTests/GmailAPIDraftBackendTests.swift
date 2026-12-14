@@ -1147,12 +1147,14 @@ struct GmailAPISMIMESendTests {
     private static func backend(
         transport: DraftBackendTransport,
         preparer: (any OutboundMessagePreparing)?,
-        store: any GmailAccountStore = InMemoryGmailAccountStore()
+        store: any GmailAccountStore = InMemoryGmailAccountStore(),
+        grantedScopes: Set<String> = []
     ) -> GmailAPIBackend {
         GmailAPIBackend(
             account: account,
             transport: transport,
             store: store,
+            grantedScopes: grantedScopes,
             draftStaging: InMemoryGmailDraftStagingStore(),
             outboundMessagePreparer: preparer
         )
@@ -1284,6 +1286,29 @@ struct GmailAPISMIMESendTests {
         #expect(await preparer.prepareCount() == 1)
         #expect(await transport.rawSendCount() == 1)
         #expect(try #require(await transport.sentRawMIME()).hasSuffix("PREPARED-OUTPUT"))
+        await backend.disconnect()
+    }
+
+    @Test("scheduled protected delivery signs as the same Gmail sender as an immediate send")
+    func scheduledProtectedSignsAsPrimarySendAs() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-smime-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport(sendAs: [GmailSendAs(
+            sendAsEmail: "alias@custom.example",
+            displayName: "Alias",
+            isPrimary: true,
+            isDefault: true
+        )])
+        let preparer = FakeOutboundPreparer()
+        let backend = try Self.backend(transport: transport, preparer: preparer,
+                                       store: SQLiteGmailAccountStore(databaseURL: url),
+                                       grantedScopes: ["https://www.googleapis.com/auth/gmail.settings.basic"])
+        try await backend.connect()
+        let draft = Draft(id: "sched", to: [.init(email: "to@example.org")], subject: "Later",
+                          htmlBody: "<p>Secret</p>", scheduledFor: .distantPast, securityMode: .sign)
+        _ = try await backend.send(draft: draft)
+        await backend.deliverDueScheduledSends()
+        #expect(try #require(await preparer.lastRequest()).senderEmail == "alias@custom.example")
         await backend.disconnect()
     }
 

@@ -2931,7 +2931,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                                     decoding: self.prepareProtected(
                                         mime: Data(source.utf8),
                                         draft: attempt.draft,
-                                        senderEmail: attempt.draft.identityID ?? self.account.emailAddress
+                                        senderEmail: self.sender(for: attempt.draft).email
                                     ),
                                     as: UTF8.self
                                 )
@@ -3208,11 +3208,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         guard let client else { throw unsupported() }
         let current = try label(id: id)
         guard current.type == "user" else { throw unsupported() }
-        let renamed = Self.fullLabelName(
-            name: name,
-            parentID: Self.parentID(for: current, labels: labelCatalog),
-            labels: labelCatalog
-        )
+        // Use the sidebar's parent (nearest existing ancestor) so a label shown as
+        // `Mid/Leaf` under `Parent` stays under `Parent` after a rename.
+        let labelIDByName = lock.withLock {
+            Dictionary(labelCatalog.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
+        }
+        let renamed = Self.parentMatch(for: current, labelIDByName: labelIDByName)
+            .map { "\($0.name)/\(name)" } ?? name
         let updated = try await client.patchLabel(id: id, with: GmailLabelWrite(name: renamed))
         try await store.apply(GmailStoreDelta(accountID: account.id, upsertedLabels: [updated]))
         updateLabelCatalog(updated)
@@ -3253,6 +3255,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     // MARK: Folder management (Gmail user labels)
 
     public func createFolder(name: String, parentID: Folder.ID?) async throws -> Folder {
+        // Gmail nests by name, so a system parent would yield `INBOX/Name`, and an
+        // unknown one would silently create a top-level label.
+        if let parentID, (try? label(id: parentID))?.type != "user" {
+            throw MailBackendError.notSupported(.folderCreate)
+        }
         let label = try await createLabel(name: name, parentID: parentID, sourceID: labelSourceID)
         return try folder(forLabelID: label.id)
     }
@@ -3272,12 +3279,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let renamed = try await renameLabel(id: id, name: name, sourceID: labelSourceID)
         // Gmail does not cascade renames, so nested labels are re-prefixed here.
         let newPrefix = Self.label(id: id, in: lock.withLock { labelCatalog })?.name ?? renamed.name
+        // One failed child must not strand the rest; report the first failure afterwards.
+        var firstFailure: (any Error)?
         for child in children {
             let newName = newPrefix + "/" + child.name.dropFirst(oldPrefix.count)
-            let updated = try await client.patchLabel(id: child.id, with: GmailLabelWrite(name: newName))
-            try await store.apply(GmailStoreDelta(accountID: account.id, upsertedLabels: [updated]))
-            updateLabelCatalog(updated)
+            do {
+                let updated = try await client.patchLabel(id: child.id, with: GmailLabelWrite(name: newName))
+                try await store.apply(GmailStoreDelta(accountID: account.id, upsertedLabels: [updated]))
+                updateLabelCatalog(updated)
+            } catch {
+                firstFailure = firstFailure ?? error
+            }
         }
+        if let firstFailure { throw firstFailure }
         return try folder(forLabelID: id)
     }
 
@@ -4394,12 +4408,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             return name
         }
         return "\(parent.name)/\(name)"
-    }
-
-    private static func parentID(for label: GmailLabel, labels: [GmailLabel]) -> String? {
-        guard let slash = label.name.lastIndex(of: "/") else { return nil }
-        let parentName = String(label.name[..<slash])
-        return labels.first { $0.name == parentName }?.id
     }
 
     private static func message(_ message: GmailMessage, labels: [String]) -> GmailMessage {

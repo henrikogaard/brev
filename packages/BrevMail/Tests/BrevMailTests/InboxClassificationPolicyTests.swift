@@ -113,7 +113,6 @@ struct InboxClassificationPolicyTests {
     @Test("Gmail inbox categories decide the category before keyword heuristics", arguments: [
         ("\\CATEGORY_PROMOTIONS", InboxCategory.promotions),
         ("CATEGORY_SOCIAL", InboxCategory.updates),
-        ("\\CATEGORY_UPDATES", InboxCategory.updates),
         ("CATEGORY_FORUMS", InboxCategory.updates)
     ])
     func providerCategoriesDecide(label: String, expected: InboxCategory) {
@@ -122,6 +121,22 @@ struct InboxClassificationPolicyTests {
         let result = InboxClassificationPolicy.classification(for: header, sourceID: Self.source, overrideStore: .empty)
         #expect(result.category == expected)
         #expect(result.reason == .providerCategory(label.hasPrefix("\\") ? String(label.dropFirst()) : label))
+    }
+
+    @Test("Gmail Updates keeps receipts in Transactions, because Gmail has no Transactions tab")
+    func providerUpdatesKeepsTransactions() {
+        let receipt = Self.header(subject: "Invoice paid", labels: ["\\CATEGORY_UPDATES"])
+        let receiptResult = InboxClassificationPolicy.classification(
+            for: receipt, sourceID: Self.source, overrideStore: .empty
+        )
+        #expect(receiptResult.category == .transactions)
+
+        let notice = Self.header(subject: "Hello", labels: ["\\CATEGORY_UPDATES"])
+        let noticeResult = InboxClassificationPolicy.classification(
+            for: notice, sourceID: Self.source, overrideStore: .empty
+        )
+        #expect(noticeResult.category == .updates)
+        #expect(noticeResult.reason == .providerCategory("CATEGORY_UPDATES"))
     }
 
     @Test("Gmail Primary falls through to heuristics and manual overrides still win")

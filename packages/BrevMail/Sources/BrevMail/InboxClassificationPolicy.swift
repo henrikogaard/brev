@@ -85,15 +85,10 @@ enum InboxClassificationPolicy {
             return InboxClassificationResult(category: override, reason: .manualOverride)
         }
 
-        if let provider = ProviderInboxCategory.category(in: header) {
-            switch provider {
-            case .promotions:
-                return InboxClassificationResult(category: .promotions, reason: .providerCategory(provider.rawValue))
-            case .social, .updates, .forums:
-                return InboxClassificationResult(category: .updates, reason: .providerCategory(provider.rawValue))
-            case .personal:
-                break
-            }
+        let provider = ProviderInboxCategory.category(in: header)
+        if let provider, provider != .updates, provider != .personal {
+            let category: InboxCategory = provider == .promotions ? .promotions : .updates
+            return InboxClassificationResult(category: category, reason: .providerCategory(provider.rawValue))
         }
 
         let searchableText = [
@@ -110,6 +105,14 @@ enum InboxClassificationPolicy {
 
         if !isHumanReply, let keyword = firstMatch(in: searchableText, keywords: transactionKeywords) {
             return InboxClassificationResult(category: .transactions, reason: .matchedKeyword(keyword))
+        }
+        // Gmail files receipts under Updates because it has no Transactions tab,
+        // so its Updates category decides only after the transaction check.
+        if provider == .updates {
+            return InboxClassificationResult(
+                category: .updates,
+                reason: .providerCategory(ProviderInboxCategory.updates.rawValue)
+            )
         }
         if let keyword = firstMatch(in: searchableText, keywords: promotionKeywords) {
             return InboxClassificationResult(category: .promotions, reason: .matchedKeyword(keyword))

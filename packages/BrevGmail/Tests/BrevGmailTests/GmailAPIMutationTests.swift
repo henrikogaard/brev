@@ -503,6 +503,44 @@ struct GmailAPIMutationTests {
         #expect(work.parentID == "label-parent")
     }
 
+    @Test("renameFolder keeps the nearest existing parent when an intermediate label is missing")
+    func renamesFolderUnderNearestParent() async throws {
+        let client = MutationClient(
+            messages: [],
+            extraLabels: [GmailLabel(id: "label-leaf", name: "Parent/Mid/Leaf", type: "user")]
+        )
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore())
+        let before = try #require(try await backend.folders().first { $0.id == "label-leaf" })
+        #expect(before.name == "Mid/Leaf")
+        #expect(before.parentID == "label-parent")
+        _ = try await backend.renameFolder(id: "label-leaf", name: "Renamed")
+        #expect(await client.recordedPatches()["label-leaf"] == "Parent/Renamed")
+    }
+
+    @Test("renameFolder still re-prefixes the other nested labels when one child fails")
+    func renameFolderContinuesPastChildFailure() async throws {
+        let client = MutationClient(
+            messages: [],
+            extraLabels: [GmailLabel(id: "label-other", name: "Parent/Other", type: "user")]
+        )
+        await client.failPatches(ids: ["label-work"])
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore())
+        await #expect(throws: GmailAPIError.self) { _ = try await backend.renameFolder(id: "label-parent", name: "Archive") }
+        let patches = await client.recordedPatches()
+        #expect(patches["label-parent"] == "Archive")
+        #expect(patches["label-other"] == "Archive/Other")
+    }
+
+    @Test("createFolder nests only under user labels")
+    func createFolderRejectsSystemParents() async throws {
+        let client = MutationClient(messages: [])
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore())
+        for parent in ["INBOX", "IMPORTANT", "ALL_MAIL", "missing-label"] {
+            await #expect(throws: MailBackendError.self) { _ = try await backend.createFolder(name: "Child", parentID: parent) }
+        }
+        #expect(await client.createdLabelNames().isEmpty)
+    }
+
     @Test("deleteFolder removes only that label and rejects system labels")
     func deletesFolderAndRejectsSystemLabels() async throws {
         let client = MutationClient(messages: [])
@@ -610,14 +648,7 @@ struct GmailAPIMutationTests {
 
 private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     private var messages: [String: GmailMessage]
-    let labelCatalog: [GmailLabel] = [
-        GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
-        GmailLabel(id: "SPAM", name: "Spam", type: "system"),
-        GmailLabel(id: "TRASH", name: "Trash", type: "system"),
-        GmailLabel(id: "IMPORTANT", name: "Important", type: "system"),
-        GmailLabel(id: "label-parent", name: "Parent", type: "user"),
-        GmailLabel(id: "label-work", name: "Parent/Work", type: "user", color: GmailLabelColor(backgroundColor: "#123456"))
-    ]
+    let labelCatalog: [GmailLabel]
     let messageSnapshot: GmailMessage?
     private let shouldFailWrites: Bool
     private var trashOperations = 0
@@ -636,7 +667,19 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     func modifiedMessageIDs() -> [String] { modifiedIDs }
     func recordedListLabelIDs() -> [String?] { listLabelIDs }
 
-    init(messages: [GmailMessage], shouldFailWrites: Bool = false) {
+    private var failingPatchIDs: Set<String> = []
+
+    func failPatches(ids: Set<String>) { failingPatchIDs = ids }
+
+    init(messages: [GmailMessage], shouldFailWrites: Bool = false, extraLabels: [GmailLabel] = []) {
+        labelCatalog = [
+            GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
+            GmailLabel(id: "SPAM", name: "Spam", type: "system"),
+            GmailLabel(id: "TRASH", name: "Trash", type: "system"),
+            GmailLabel(id: "IMPORTANT", name: "Important", type: "system"),
+            GmailLabel(id: "label-parent", name: "Parent", type: "user"),
+            GmailLabel(id: "label-work", name: "Parent/Work", type: "user", color: GmailLabelColor(backgroundColor: "#123456"))
+        ] + extraLabels
         self.messages = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         messageSnapshot = messages.first
         self.shouldFailWrites = shouldFailWrites
@@ -747,7 +790,7 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     }
 
     func patchLabel(id: String, with label: GmailLabelWrite) async throws -> GmailLabel {
-        if shouldFailWrites { throw GmailAPIError.httpFailure(statusCode: 500) }
+        if shouldFailWrites || failingPatchIDs.contains(id) { throw GmailAPIError.httpFailure(statusCode: 500) }
         let current = try #require(labelCatalog.first { $0.id == id })
         if let name = label.name { patchedNames[id] = name }
         return GmailLabel(

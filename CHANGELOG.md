@@ -8,7 +8,7 @@ All notable changes to Brev are documented here.
 - Gmail accounts gained several features and fixes:
   - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.
   - Empty Trash and Empty Spam, which permanently delete those messages in Gmail.
-  - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Mail in Gmail's Primary tab still follows Brev's own rules.
+  - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Receipts in Gmail's Updates tab stay in Transactions, and mail in Gmail's Primary tab still follows Brev's own rules.
   - S/MIME signed and encrypted sending, using the same local certificates as IMAP accounts. Encrypted mail with Bcc recipients is refused for Gmail.
   - Faster first sync and catch-up: message details are fetched in batches of 25.
   - Report Junk and Not Junk use Gmail's Spam label directly.
