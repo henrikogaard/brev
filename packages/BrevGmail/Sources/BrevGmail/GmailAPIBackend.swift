@@ -2751,10 +2751,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             } else if let remoteID = draft.remoteID {
                 sent = try await transport.sendDraft(id: remoteID)
             } else {
+                // `messages.send` reads recipients from the raw headers and strips Bcc
+                // on delivery, so the header must be present or Bcc recipients are lost.
                 let MIME = try await MIMEMessageBuilder(
                     draft: draft,
                     from: sender(for: draft),
-                    attachments: stagedMIMEAttachments(for: draft)
+                    attachments: stagedMIMEAttachments(for: draft),
+                    includeBccHeader: true
                 ).build()
                 try await draftOperations.check(lease)
                 sent = try await transport.sendMessage(
@@ -2779,9 +2782,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         guard let scheduledStore else { throw unsupported() }
         try await draftOperations.withStaging(lease) { try await self.draftStaging.setDraft(draft, accountID: self.account.id) }
         // Protected drafts store plaintext MIME and are prepared at delivery time, as on IMAP.
+        // Delivery uses `messages.send`, which needs the Bcc header to reach Bcc recipients.
         let mime = try await MIMEMessageBuilder(draft: draft, from: sender(for: draft),
                                                 attachments: stagedMIMEAttachments(for: draft),
-                                                includeBccHeader: draft.securityMode != .none).build()
+                                                includeBccHeader: true).build()
         try await draftOperations.withStaging(lease) {
             try await scheduledStore.enqueueScheduledSend(draft, rawMIME: mime, accountID: self.account.id)
         }

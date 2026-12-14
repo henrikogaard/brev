@@ -283,6 +283,44 @@ struct GmailAPIDraftBackendTests {
         await backend.disconnect()
     }
 
+    // Gmail's `messages.send` takes recipients from the raw headers and strips
+    // Bcc on delivery, so a raw send without a Bcc header drops those recipients.
+    @Test("raw sends without a remote draft keep Bcc recipients")
+    func rawSendKeepsBccRecipients() async throws {
+        let transport = DraftBackendTransport()
+        let backend = Self.backend(transport: transport)
+        try await backend.connect()
+        let draft = Draft(id: "bcc-direct", to: [.init(email: "to@example.org")],
+                          bcc: [.init(email: "hidden@example.org")], subject: "Bcc", htmlBody: "<p>Hi</p>")
+
+        _ = try await backend.send(draft: draft)
+
+        let raw = try #require(await transport.sentRawMIME())
+        #expect(raw.contains("Bcc:"))
+        #expect(raw.contains("hidden@example.org"))
+    }
+
+    @Test("scheduled sends keep Bcc recipients")
+    func scheduledSendKeepsBccRecipients() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-schedule-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport()
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        let draft = Draft(id: "bcc-scheduled", to: [.init(email: "to@example.org")],
+                          bcc: [.init(email: "hidden@example.org")], subject: "Bcc later",
+                          htmlBody: "<p>Hi</p>", scheduledFor: .distantPast)
+
+        _ = try await backend.send(draft: draft)
+        await backend.deliverDueScheduledSends()
+
+        let raw = try #require(await transport.sentRawMIME())
+        #expect(raw.contains("Bcc:"))
+        #expect(raw.contains("hidden@example.org"))
+        await backend.disconnect()
+    }
+
     @Test("explicit scheduling persists without submitting mail and survives restart")
     func schedulesWithoutSending() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-schedule-\(UUID().uuidString).sqlite")
