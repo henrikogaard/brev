@@ -12,6 +12,7 @@
 
 #if canImport(UIKit)
 import BrevCalendar
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import SnapshotTesting
@@ -184,6 +185,19 @@ struct PIMNativeChromeSnapshotTests {
         )
     }
 
+    @Test("Main navigation shows the active section and all four destinations", arguments: Variant.allCases)
+    func workspace(variant: Variant) {
+        Self.snapshot(
+            VStack(spacing: BrevSpacing.lg) {
+                BrevSectionSwitcher(selection: .constant(.calendar))
+                    .frame(width: 320)
+                BrevSectionSwitcher(selection: .constant(.mail), inToolbar: true)
+            }
+            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
+            variant: variant, named: "switcher"
+        )
+    }
+
     // MARK: - Calendar grids (P3)
 
     @Test("the compact month grid shows event dots and a today marker", arguments: Variant.allCases)
@@ -241,6 +255,18 @@ struct PIMNativeChromeSnapshotTests {
         .padding(.horizontal, 16)
         .frame(maxHeight: .infinity, alignment: .top)
         Self.snapshot(rows, variant: variant, named: "task-rows")
+    }
+
+    @Test("contact initials and full names stay legible", arguments: Variant.allCases)
+    func contactRow(variant: Variant) {
+        let contact = PIMContact(
+            id: "c1", sourceID: "s1", collectionID: "people", providerItemKey: "c1",
+            displayName: "Marte Solheim", organization: "Harbour Logistics", syncedAt: Self.today
+        )
+        let row = ContactRowView(contact: contact)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        Self.snapshot(row, variant: variant, named: "contact-row")
     }
 
     // MARK: - Empty states (P1)

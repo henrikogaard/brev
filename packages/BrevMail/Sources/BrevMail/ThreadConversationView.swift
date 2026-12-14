@@ -310,8 +310,12 @@ public struct ThreadConversationView: View {
                             .foregroundStyle(theme.textPrimary.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, BrevSpacing.md)
+                        #if os(iOS)
+                            .padding(.vertical, BrevSpacing.xs)
+                        #else
                             .padding(.top, BrevSpacing.lg)
                             .padding(.bottom, BrevSpacing.sm)
+                        #endif
                             .accessibilityAddTraits(.isHeader)
                         #if os(macOS)
                             .dynamicTypeSize(denseChromeDynamicTypeRange)
@@ -325,7 +329,7 @@ public struct ThreadConversationView: View {
                     participantSummary
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, BrevSpacing.md)
-                        .padding(.bottom, BrevSpacing.sm)
+                        .padding(.bottom, BrevSpacing.xs)
                     #else
                     conversationMetadataRow
                         .dynamicTypeSize(denseChromeDynamicTypeRange)
@@ -408,15 +412,13 @@ public struct ThreadConversationView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if let quickReplyFooter {
                         quickReplyFooter
-                        #if os(macOS)
-                        .frame(maxWidth: Self.columnWidth)
-                        .frame(maxWidth: .infinity)
-                        #endif
-                        .padding(.leading, readerHingeInsets.leading)
-                        .padding(.trailing, readerHingeInsets.trailing)
-                        .background {
-                            ReaderQuickReplyBottomFade()
-                        }
+                            .frame(maxWidth: Self.columnWidth)
+                            .frame(maxWidth: .infinity)
+                            .padding(.leading, readerHingeInsets.leading)
+                            .padding(.trailing, readerHingeInsets.trailing)
+                            .background {
+                                ReaderQuickReplyBottomFade()
+                            }
                     } else if let readerFooter {
                         readerFooter
                             .padding(.leading, readerHingeInsets.leading)

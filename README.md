@@ -136,10 +136,17 @@ Anything not listed is roadmap, not release-blocker.
 
 ### Calendar, Contacts, and Tasks
 
-- Dedicated Calendar, Contacts, and Tasks windows on macOS and
-  full-screen surfaces on iOS, backed by connected Google and DAV
-  sources. Browsing works read-only; editing needs a source that
-  reports write capability.
+- Switch between Mail, Calendar, Contacts and Tasks at the bottom of
+  the mailbox sidebar or from the inbox toolbar on iPhone and iPad.
+  On Mac, hover over an icon to see its name. When the sidebar is hidden,
+  the switcher stays below the message list. The Window menu also opens
+  each service in a separate window.
+- After adding a mail account, choose Mail only or connect individual
+  services with Google or a compatible DAV server. Each new connection
+  syncs immediately and follows the mail fetch schedule. Existing choices
+  stay in place. In Settings → Accounts → Calendar & Contacts, turn on
+  Background sync for an older paused source. Editing is a separate choice
+  and requires a writable source.
 - Events: day/week/month browsing, event detail with attendee state,
   and create/edit/delete including recurring-edit scopes for the whole
   series or this-and-future occurrences. Single-occurrence edits are

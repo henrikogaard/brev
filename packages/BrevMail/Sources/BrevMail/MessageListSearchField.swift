@@ -44,11 +44,37 @@ extension View {
     }
 }
 
+/// Keep one searchable view alive across folding, including its field tokens and focus.
+private struct MailListSearchToolbar: ViewModifier {
+    let compact: Bool
+    let selecting: Bool
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content
+                .searchToolbarBehavior(compact ? .minimize : .automatic)
+                .toolbar(removing: selecting ? .search : nil)
+                .toolbar {
+                    if compact, !selecting {
+                        DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                    }
+                }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 private struct MailListSearchModifier: ViewModifier {
     @Bindable var navigation: MailNavigationState
     let configuration: MailListSearchConfiguration
 
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var isPresented = false
     @State private var recents = MailRecentSearches.load()
 
@@ -59,17 +85,31 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
+    private var placement: SearchFieldPlacement {
+        guard horizontalSizeClass == .compact, unfoldedEditor == nil else {
+            return .navigationBarDrawer(displayMode: .always)
+        }
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { return .toolbar }
+        #endif
+        return .navigationBarDrawer(displayMode: .automatic)
+    }
+
     func body(content: Content) -> some View {
         content
             .searchable(
                 text: $navigation.searchFreeText,
                 tokens: $navigation.searchTokens,
                 isPresented: $isPresented,
-                placement: .navigationBarDrawer(displayMode: .always),
+                placement: placement,
                 prompt: Text(MessageListSearchFieldPolicy.searchPrompt(platform: .iOS))
             ) { token in
                 Label(token.title, systemImage: token.symbolName)
             }
+            .modifier(MailListSearchToolbar(
+                compact: horizontalSizeClass == .compact && unfoldedEditor == nil,
+                selecting: navigation.isInSelectionMode && !isPresented && !navigation.hasActiveSearch
+            ))
             .searchScopes(mailboxScope, activation: .onSearchPresentation) {
                 if configuration.showsMailboxScope {
                     Text("Current mailbox", bundle: .module).tag(MailSearchMailboxScope.currentMailbox)
@@ -82,6 +122,14 @@ private struct MailListSearchModifier: ViewModifier {
             .onSubmit(of: .search) { submit() }
             // Focus Search (the keyboard shortcut) presents the field the way tapping it does.
             .onChange(of: navigation.searchFocusRequestID) { isPresented = true }
+            .onAppear {
+                // The Duo replaces the navigation stack on first unfold. Restore
+                // the active field so a subsequent fold keeps this editor alive.
+                if navigation.hasActiveSearch {
+                    isPresented = true
+                    unfoldedEditor?.wrappedValue = .search
+                }
+            }
             // Cancel dismisses search and takes the query, its tokens and the scope with it.
             .onChange(of: isPresented) { _, presented in
                 if presented {

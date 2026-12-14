@@ -10299,6 +10299,17 @@
         }
       }
     },
+    "Mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post"
+          }
+        }
+      }
+    },
     "Mailbox": {
       "extractionState": "manual",
       "localizations": {
@@ -20278,6 +20289,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "leverandøren din"
+          }
+        }
+      }
+    },
+    "Mail settings authorization is unavailable in this session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisering for e-postinnstillinger er ikke tilgjengelig i denne økten."
           }
         }
       }

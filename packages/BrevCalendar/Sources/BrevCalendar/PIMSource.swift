@@ -90,8 +90,7 @@ public struct PIMSource: Sendable, Hashable, Codable, Identifiable {
     /// Keychain account key for the stored credential. Never the secret.
     public var credentialAccount: String?
     public var enabledCapabilities: Set<PIMSourceCapability>
-    /// Background-sync opt-in. Stays false until the user explicitly enables
-    /// the source's sync; connecting alone never schedules work.
+    /// Background-sync consent, recorded during setup or changed in Settings.
     public var syncEnabled: Bool
     public var status: PIMSourceStatus
     /// Short diagnostic for .failed / .permissionLimited; not localized.

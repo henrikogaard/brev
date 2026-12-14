@@ -151,6 +151,19 @@ struct SettingsFormSnapshotTests {
         }
     }
 
+    @Test("mail setup offers optional sync for DAV services", arguments: Variant.allCases)
+    func sourceSetup(variant: Variant) async throws {
+        let model = try await PIMSourcesFixture.model()
+        try snapshot("source-setup", variant: variant) { _ in
+            PIMSourceOnboardingView(
+                account: BrevAccount(id: "new", displayName: "Work", emailAddress: "work@example.org"),
+                model: model,
+                kinds: PIMSourceKind.allCases,
+                onFinish: {}
+            )
+        }
+    }
+
     @Test("calendar & contacts sources list one line per collection", arguments: Variant.allCases)
     func pimSources(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()

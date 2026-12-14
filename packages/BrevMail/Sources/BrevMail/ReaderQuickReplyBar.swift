@@ -136,6 +136,7 @@ struct ReaderQuickReplyBar: View {
     @Binding private var draftWasSaved: Bool
     @Binding private var draftText: String
     @State private var isSending = false
+    @Environment(\.brevWorkspace) private var workspace
     @State private var remainingSeconds: Int?
     @State private var pendingSendText: String?
     @State private var sendTask: Task<Void, Never>?
@@ -405,7 +406,11 @@ struct ReaderQuickReplyBar: View {
             if isCountingDown { announce(String(localized: "Sending", bundle: .module)) }
         }
         #endif
+        .onChange(of: isSending) { _, sending in
+            workspace?.route.isEditing = sending
+        }
         .onDisappear {
+            if isSending { workspace?.route.isEditing = false }
             if remainingSeconds != nil {
                 sendTask?.cancel()
             }

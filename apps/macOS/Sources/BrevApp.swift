@@ -131,6 +131,7 @@ struct BrevApp: App {
                         },
                         onOpenCalendar: { openWindow(id: BrevWindowID.calendar) },
                         onOpenContacts: { openWindow(id: BrevWindowID.contacts) },
+                        onOpenTasks: { openWindow(id: BrevWindowID.tasks) },
                         onSettingsMailboxContextChange: { settingsMailboxContext = $0 },
                         onAddAccount: {
                             addAccountPrefillEmail = ""
@@ -195,6 +196,14 @@ struct BrevApp: App {
                         }
                     )
                     .frame(minWidth: 960, minHeight: 600)
+                    .brevWorkspace(
+                        session: session, calendar: calendarBrowsingModel, contacts: contactsBrowsingModel,
+                        tasks: tasksBrowsingModel,
+                        onOpenSettings: { section in
+                            settingsSectionRequest = section
+                            openWindow(id: BrevWindowID.settings)
+                        }
+                    )
                     .environment(\.openURL, browserOpenURLAction)
                     .networkMonitor(networkMonitor)
                 } else if AppSessionRestorePresentationPolicy.shouldShowRestoreProgress(
@@ -240,6 +249,7 @@ struct BrevApp: App {
                 }
                 .brevRootAppearance(session: session)
             }
+            .accountSourceOnboarding(session: session, isAvailable: !isShowingAddAccountSheet)
             .sheet(
                 isPresented: $isShowingPrivacyOnboardingSheet,
                 onDismiss: {
@@ -337,6 +347,9 @@ struct BrevApp: App {
                 presentPrivacyOnboardingIfNeeded()
             }
             .onChange(of: session.pendingInitialMailboxSelectionAccountID) { _, _ in
+                presentPrivacyOnboardingIfNeeded()
+            }
+            .onChange(of: session.pendingSourceSetupAccountID) { _, _ in
                 presentPrivacyOnboardingIfNeeded()
             }
             .onChange(of: session.isSigningIn) { _, _ in
@@ -624,6 +637,7 @@ struct BrevApp: App {
             isRestoringSession: session.isRestoringSession,
             hasPendingInitialMailboxSelection: session.pendingInitialMailboxSelectionAccountID != nil,
             hasOtherModalPresented: isShowingAddAccountSheet
+                || session.pendingSourceSetupAccountID != nil
                 || showRestoreErrorAlert
                 || session.mcpApprovalCoordinator.activeRequest != nil,
             hasExistingCustomizedSettings: PrivacyOnboardingChoices.hasExistingCustomizedSettings()
@@ -1026,7 +1040,8 @@ extension AppSession {
                     databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID),
                     cipher: .deviceKeychain()
                 )
-            }
+            },
+            outboundMessagePreparer: OutboundMessagePreparerFactory.makeStandard()
         )
         let microsoftGraphConnector = MicrosoftGraphAccountConnector.standard(
             applicationSupportURL: applicationSupportURL,
@@ -1098,6 +1113,20 @@ extension AppSession {
                     try await gmailConnector.enablePIMFeature(
                         accountID: accountID,
                         additionalScopes: [GoogleDriveClient.scope],
+                        authorize: { scopes in
+                            try await GoogleOAuthFlow().signIn(
+                                presentationContext: oauthPresentationAnchor(),
+                                additionalScopes: scopes
+                            )
+                        }
+                    )
+                },
+                // Gmail auto-reply, filters and Block Sender need the settings
+                // scope, which is requested only after the user confirms the prompt.
+                googleMailSettingsEnablementCoordinator: { accountID in
+                    try await gmailConnector.enablePIMFeature(
+                        accountID: accountID,
+                        additionalScopes: [gmailSettingsBasicScope],
                         authorize: { scopes in
                             try await GoogleOAuthFlow().signIn(
                                 presentationContext: oauthPresentationAnchor(),

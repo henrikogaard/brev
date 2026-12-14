@@ -462,7 +462,8 @@ struct PIMSourceSettingsModelTests {
         #expect(connected)
         #expect(model.sources.count == 1)
         #expect(model.sources.first?.status == .ready)
-        #expect(model.sources.first?.syncEnabled == false)
+        #expect(model.sources.first?.syncEnabled == true)
+        #expect(model.sources.first?.enabledCapabilities == [.read])
     }
 
     @Test("connectDAV surfaces an actionable error and stores nothing on failure")
@@ -515,6 +516,7 @@ struct PIMSourceSettingsModelTests {
 
         #expect(reconnected)
         #expect(model.sources.first?.status == .ready)
+        #expect(model.sources.first?.syncEnabled == false)
     }
 
     @Test("a rejected reconnect keeps the authentication-required state")
@@ -553,26 +555,43 @@ struct PIMSourceSettingsModelTests {
         #expect(model.pendingGoogleAccountID == nil)
     }
 
-    @Test("a successful Google enablement forwards account and kind then reloads")
+    @Test("Google setup retries a cancellation but leaves an existing paused source untouched")
     @MainActor
-    func googleEnablementForwardsAndReloads() async throws {
-        let store = InMemorySourceStore()
-        var calls: [(accountID: String, kind: PIMSourceKind)] = []
+    func googleSetupPreservesUserChoices() async throws {
+        let coordinator = PIMSourceCoordinator(
+            store: InMemorySourceStore(),
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore()
+        )
+        var attempts = 0
         let model = makeModel(
-            store: store,
+            coordinator: coordinator,
             googleFeatureHandler: { accountID, kind in
-                calls.append((accountID, kind))
-                try await store.save(Self.source(id: "google-cal", status: .ready))
+                attempts += 1
+                if attempts == 1 { throw CancellationError() }
+                _ = try await coordinator.connectGoogleSource(
+                    kind: kind, accountID: accountID, displayName: "Test", syncEnabled: true
+                )
             }
         )
 
+        let cancelled = await model.enableGoogleFeature(accountID: "acct-1", kind: .calendar)
+        #expect(!cancelled)
+        #expect(model.lastError == nil)
+        #expect(try await coordinator.allSources().isEmpty)
         let enabled = await model.enableGoogleFeature(accountID: "acct-1", kind: .calendar)
-
         #expect(enabled)
-        #expect(calls.count == 1)
-        #expect(calls.first?.accountID == "acct-1")
-        #expect(calls.first?.kind == .calendar)
-        #expect(model.sources.map(\.id) == ["google-cal"])
+        let source = try #require(model.sources.first)
+        #expect(source.kind == .calendar)
+        #expect(source.linkedAccountID == "acct-1")
+        #expect(source.syncEnabled)
+        #expect(source.enabledCapabilities == [.read])
+
+        await model.setSyncEnabled(false, for: source.id)
+        await model.enableGoogleFeature(accountID: "acct-1", kind: .calendar)
+        #expect(attempts == 2)
+        #expect(model.sources.count == 1)
+        #expect(model.sources.first?.syncEnabled == false)
         #expect(model.pendingGoogleAccountID == nil)
     }
 
@@ -708,9 +727,9 @@ struct PIMSourceSettingsModelTests {
     /// Two-step scripted transport: home-set answer, then the Depth:1
     /// listing.
     private static func collectionDiscoveryTransport() -> StubTransport {
-        var responses = [Self.homeSetResponse, Self.collectionListingResponse]
-        return StubTransport { request in
-            let body = responses.isEmpty ? "" : responses.removeFirst()
+        StubTransport { request in
+            let body = request.value(forHTTPHeaderField: "Depth") == "1"
+                ? Self.collectionListingResponse : Self.homeSetResponse
             return Self.response(207, url: request.url!, body: body)
         }
     }
@@ -745,6 +764,56 @@ struct PIMSourceSettingsModelTests {
         #expect(
             model.collectionsBySource["a"]?.first?.displayName == "Personal"
         )
+    }
+
+    @Test("DAV setup syncs the discovered calendar immediately and keeps a failed first read retryable")
+    @MainActor
+    func davSetupStartsInitialSync() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let localData = FilePIMSourceLocalDataStore(rootURL: root)
+        let credentials = InMemoryCredentialStore()
+        let collections = InMemoryCollectionStore()
+        let coordinator = PIMSourceCoordinator(
+            store: InMemorySourceStore(),
+            credentials: credentials,
+            localData: localData,
+            davClient: PIMDAVClient(transport: StubTransport { request in
+                Self.response(207, url: request.url!, body: Self.multistatus)
+            })
+        )
+        let model = PIMSourceSettingsModel(
+            coordinator: coordinator,
+            collectionService: PIMCollectionService(
+                coordinator: coordinator, store: collections, credentials: credentials,
+                davDiscovery: PIMDAVCollectionDiscovery(transport: Self.collectionDiscoveryTransport())
+            ),
+            eventSyncService: PIMEventSyncService(
+                coordinator: coordinator,
+                collectionStore: collections,
+                eventStore: JSONPIMEventStore(localDataStore: localData),
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: localData),
+                credentials: credentials,
+                davSync: PIMDAVEventSync(transport: StubTransport { request in
+                    #expect(request.httpMethod == "REPORT")
+                    return Self.response(503, url: request.url!)
+                })
+            )
+        )
+        var form = PIMDAVConnectForm()
+        form.endpointMode = .manual
+        form.address = "https://dav.example.com/"
+        form.credentialMode = .bearerToken
+        form.bearerToken = "test"
+        let connected = await model.connectDAV(form, linkedAccountID: "mail")
+        #expect(connected)
+        let source = try #require(model.sources.first)
+        #expect(source.linkedAccountID == "mail")
+        #expect(source.syncEnabled)
+        #expect(source.enabledCapabilities == [.read])
+        #expect(source.status == .failed)
+        #expect(model.lastError != nil)
+        #expect(model.pendingSourceID == nil)
     }
 
     @Test("connectDAV discovers collections right after connecting")

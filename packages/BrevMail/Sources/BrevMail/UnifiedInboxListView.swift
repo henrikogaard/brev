@@ -135,6 +135,9 @@ struct UnifiedInboxListView: View {
     @State private var loadMoreErrorStatus: MessageListFooterStatus?
     @State private var pendingDeleteItemID: UnifiedInboxItem.ID?
     @State private var pendingBlockSenderItemID: UnifiedInboxItem.ID?
+    /// Set when blocking a sender needs an extra account permission (Gmail settings).
+    @State private var blockSenderPermission: AccountPermissionRequiredError?
+    @State private var blockSenderRetryItem: UnifiedInboxItem?
     @State private var isBulkPermanentDeletePresented = false
     /// The row whose phone "More" swipe sheet is open.
     @State private var swipeMoreItem: UnifiedInboxItem?
@@ -472,7 +475,7 @@ struct UnifiedInboxListView: View {
         #if os(iOS)
             .toolbar {
                 if isInSelectionMode {
-                    selectionToolbar(visibleItems: presentationSnapshot.visibleItems)
+                    selectionToolbar(visibleIDs: presentationSnapshot.visibleBulkRowIDs(expandedThreadKeys: expandedThreadKeys))
                 }
             }
         #endif
@@ -839,6 +842,11 @@ struct UnifiedInboxListView: View {
                     Text("Block this sender?", bundle: .module)
                 }
             }
+            .accountPermissionPrompt($blockSenderPermission) {
+                guard let item = blockSenderRetryItem else { return }
+                blockSenderRetryItem = nil
+                await blockSender(for: item, afterGrant: true)
+            }
             .sheet(isPresented: isUnifiedSnoozePickerPresented) {
                 if let item = pendingSnoozeItems.first {
                     SnoozePickerView(
@@ -916,13 +924,21 @@ struct UnifiedInboxListView: View {
     /// Blocks the item's sender through its own backend (`blockSender` is a
     /// capability, so the menu only surfaces this when advertised). On success
     /// the item leaves the list like a junk move.
-    private func blockSender(for item: UnifiedInboxItem) async {
+    private func blockSender(for item: UnifiedInboxItem, afterGrant: Bool = false) async {
         await performMutation([item], removeFromList: true) { group in
             let sourceID = group.sourceID
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            try await backend.blockSender(email: item.header.from.email, sourceID: sourceID)
+            do {
+                try await backend.blockSender(email: item.header.from.email, sourceID: sourceID)
+            } catch {
+                if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                    blockSenderRetryItem = item
+                    blockSenderPermission = requirement
+                }
+                throw error
+            }
         } optimisticUpdate: { _ in }
     }
 
@@ -1654,10 +1670,9 @@ struct UnifiedInboxListView: View {
     /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
     /// bottom bar while the list is in selection mode (audit L1).
     @ToolbarContentBuilder
-    private func selectionToolbar(visibleItems: [UnifiedInboxItem]) -> some ToolbarContent {
+    private func selectionToolbar(visibleIDs allVisible: Set<UnifiedInboxItem.ID>) -> some ToolbarContent {
         if isInSelectionMode {
             let selected = selectedItems
-            let allVisible = Set(visibleItems.map(\.id))
             let moveSourceID = singleMoveSourceID(for: selected)
             MailSelectionToolbar(
                 selectionCount: selectedItemIDs.count,
@@ -1870,6 +1885,7 @@ struct UnifiedInboxListView: View {
                     position: position,
                     showAvatar: showSenderAvatars,
                     isInSelectionMode: isInSelectionMode,
+                    isChecked: selectedItemIDs.contains(child.id),
                     onSelect: {
                         if !isInSelectionMode {
                             if child.folder.role == .drafts,
@@ -3667,9 +3683,11 @@ struct UnifiedInboxListView: View {
         return (snapshot.keyboardOrder(expandedThreadKeys: expandedThreadKeys), row)
     }
 
+    #endif
+
     /// Parents in displayed order with expanded thread children spliced
-    /// in after their parent — the sequence arrow-key selection walks.
-    static func keyboardNavigableSequence(
+    /// in after their parent. Keyboard navigation and Select All share this order.
+    nonisolated static func keyboardNavigableSequence(
         parents: [UnifiedInboxItem],
         itemsByThreadKey: [String: [UnifiedInboxItem]],
         expandedThreadKeys: Set<String>
@@ -3687,6 +3705,7 @@ struct UnifiedInboxListView: View {
         return flattened
     }
 
+    #if os(macOS)
     /// Moves selection to the next/previous row in displayed order —
     /// across sources, matching the merged timeline. The bulk set is
     /// preserved (MessageListView's contract) so Return can keep toggling

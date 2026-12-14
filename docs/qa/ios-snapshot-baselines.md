@@ -241,3 +241,85 @@ search field now has its own surface and the signature pane drops repeated
 instructions. Reviewed on iOS 27.2 with Xcode 27.2, en / en_US. Both phone
 categories also passed in the integrated mail run. The reference iOS 27.0
 runtime was unavailable.
+
+### Duo Mailboxes and reader (2026-12-13)
+
+Reviewed twelve phone references on iPhone 18 Pro, iOS 27.2, Xcode 27.2,
+en / en_US. The eight sidebar cases show tighter section spacing, theme
+colours, selection, account markers and the separate utility dock. The
+single-account fixture selects the actual mock inbox and includes all three
+utility actions. Checked the native toolbar and dock in the Duo simulator.
+
+The Favorites editor uses the same folder colours. Its en_US title, drag
+handles, Drafts symbol, footer wrapping and opt-in account inboxes already
+differed from the old image before this change. The fixture enables All
+Inboxes and Personal Drafts. Both conversation sizes now show “1 message”,
+the current disclosure control and inset, and no leading rule. The detached
+reader keeps the action bar and shows the current margins and initials.
+Before recolouring Favorites, all four renders matched the earlier
+1d8f42b1 captures byte for byte on this runtime. The full phone suite
+passed without recording. The iOS 27.0 reference runtime was unavailable.
+
+### Adaptive Mail, Settings and organizer screens (2026-12-14)
+
+Reviewed 46 updated images against the same fixtures on `df24f8c5` and
+six new images using Xcode 27.2 (27B52), iPhone 18 Pro, iOS 27.2, en / en_US.
+The new cases cover the email-only account picker in two appearances,
+contact rows in light, dark and AX3, and both attachment controls at
+320 pt with the opt-in on and off. Recompared without recording.
+
+- Mailboxes shows account initials, highlighted folder symbols and unread
+  counts. Inbox, thread, detached reader and sender fixtures use contrasting
+  initials. Expanded messages reclaim the space below the avatar.
+- Compose keeps the clock and send actions together, with a stacked sender
+  and signature at accessibility sizes. Settings uses category colours.
+- Calendar, Contacts and Tasks use inline titles for disconnected panes and
+  an accent setup action. Long task rows align the check control at the top.
+
+Light-only hosts explicitly request light UIKit chrome so a prior dark-mode
+walkthrough cannot recolour them. Both system appearances were exercised.
+The iOS 27.0 CI runtime was unavailable. Kept 24 Mail and 12 Settings
+references unchanged where the 27.2 output also differed on the base and
+matched it byte for byte. See the [simulator results](results/2026-12-14-ios-adaptive-polish.md).
+
+### Inbox space, workspace navigation and source setup (2026-12-14)
+
+Reviewed 12 updated and eight new images on iPhone 18 Pro with Xcode
+27.2 (27B52), iOS 27.2 and en / en_US. Recompared without recording.
+
+- Reader cards and conversations use tighter spacing. Expanded child
+  selection uses a check column shared with the parent. The two new nested
+  selection references cover light and dark mode.
+- Three switcher and three setup references cover light, dark and AX3.
+  The DAV error reference includes the on-device and sync disclosure and
+  the full Connect and sync action.
+- Kept the unrelated Quick Reply bar (two appearances) and undo toast
+  references unchanged. These three iOS 27.2 renders match the earlier
+  control images byte for byte. The pinned iOS 27.0 runtime was unavailable.
+
+### Section switcher, empty panes and account setup (2026-12-14)
+
+Reviewed and compared 22 references without recording on the iPhone 18 Pro
+simulator with Xcode 27.2 (27B52), iOS 27.2 and en / en_US.
+
+- Three switcher images include the labelled and toolbar layouts. Light,
+  dark and AX3 cover the selected section and the icon-only fallback.
+- Three no-source images and six compact and wide organizer covers show
+  the new icon treatment, the connection action and Done where applicable.
+  Two idle reader images retain the reading hint. On a running iPad with a
+  connected demo mailbox, New Message opened the existing composer.
+- Three onboarding images show read-only sync consent above the service
+  rows and provider guidance below them. The DAV submission error also
+  runs in the Settings comparison lane.
+- Five stale references matched earlier control renders byte for byte.
+  The accessibility row uses the semantic unread dot and current subject
+  weight. The two date headings keep their different disclosure behavior.
+  Quick Reply uses the paper plane from 42e805ee in both appearances.
+  Native glass on Quick Reply and Undo is not captured by the offscreen
+  renderer on 27.2. The tests still compare the full controls and text
+  without a tolerance change. The iOS 27.0 runtime was unavailable.
+
+The Duo simulator check used both orientations and both screens. With an
+open search, the query survived folding and reopening. The portrait setup
+action stayed above the fold and the landscape switcher remained in the
+first pane when switching between sections.

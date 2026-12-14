@@ -59,6 +59,16 @@ public protocol GmailAPIClientProtocol: Sendable {
         format: GmailMessageFormat,
         metadataHeaders: [String]
     ) async throws -> GmailMessage
+    /// Fetches many message details with per-ID results. Implementations may use
+    /// Gmail batch requests; the default calls `getMessage` for each ID with at
+    /// most `maxConcurrentRequests` calls in flight. Errors other than
+    /// `GmailAPIError` (including cancellation) are thrown.
+    func getMessages(
+        ids: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>]
     /// Fetches one attachment body.
     func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment
     /// Lists chronological mailbox history after a cursor.
@@ -99,6 +109,8 @@ public protocol GmailAPIClientProtocol: Sendable {
         addLabelIDs: [String],
         removeLabelIDs: [String]
     ) async throws
+    /// Permanently deletes up to 1,000 messages in one request.
+    func batchDeleteMessages(messageIDs: [String]) async throws
     /// Creates a user label.
     func createLabel(_ label: GmailLabelWrite) async throws -> GmailLabel
     /// Patches a user label.
@@ -117,6 +129,16 @@ public protocol GmailAPIClientProtocol: Sendable {
     func sendMessage(rawMIME: String, threadID: String?) async throws -> GmailMessage
     /// Lists configured send-as identities and signature/default metadata.
     func listSendAs() async throws -> [GmailSendAs]
+    /// Reads the vacation responder (`GET users/me/settings/vacation`).
+    func getVacationSettings() async throws -> GmailVacationSettings
+    /// Replaces the vacation responder (`PUT users/me/settings/vacation`).
+    func updateVacationSettings(_ settings: GmailVacationSettings) async throws -> GmailVacationSettings
+    /// Lists Gmail filters.
+    func listFilters() async throws -> [GmailFilter]
+    /// Creates a Gmail filter.
+    func createFilter(_ filter: GmailFilter) async throws -> GmailFilter
+    /// Deletes a Gmail filter.
+    func deleteFilter(id: String) async throws
     /// Registers or renews a Gmail push watch (`POST /users/me/watch`) against a user-owned Pub/Sub topic.
     func watchMailbox(topicName: String, labelIDs: [String]) async throws -> GmailWatchResponse
     /// Cancels an active Gmail push watch (`POST /users/me/stop`).
@@ -138,6 +160,17 @@ public extension GmailAPIClientProtocol {
 }
 
 public extension GmailAPIClientProtocol {
+    func getMessages(
+        ids: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        try await gmailFetchIndividually(ids: ids, maxConcurrent: maxConcurrentRequests) { id in
+            try await getMessage(id: id, format: format, metadataHeaders: metadataHeaders)
+        }
+    }
+
     func modifyMessageLabels(id: String, addLabelIDs: [String],
                              removeLabelIDs: [String]) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
     func modifyThreadLabels(id: String, addLabelIDs: [String],
@@ -152,6 +185,7 @@ public extension GmailAPIClientProtocol {
         throw GmailAPIError.invalidRequest
     }
 
+    func batchDeleteMessages(messageIDs: [String]) async throws { throw GmailAPIError.invalidRequest }
     func createLabel(_ label: GmailLabelWrite) async throws -> GmailLabel { throw GmailAPIError.invalidRequest }
     func patchLabel(id: String, with label: GmailLabelWrite) async throws -> GmailLabel { throw GmailAPIError.invalidRequest }
     func deleteLabel(id: String) async throws { throw GmailAPIError.invalidRequest }
@@ -162,6 +196,14 @@ public extension GmailAPIClientProtocol {
     func sendDraft(id: String) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
     func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
     func listSendAs() async throws -> [GmailSendAs] { throw GmailAPIError.invalidRequest }
+    func getVacationSettings() async throws -> GmailVacationSettings { throw GmailAPIError.invalidRequest }
+    func updateVacationSettings(_ settings: GmailVacationSettings) async throws -> GmailVacationSettings {
+        throw GmailAPIError.invalidRequest
+    }
+
+    func listFilters() async throws -> [GmailFilter] { throw GmailAPIError.invalidRequest }
+    func createFilter(_ filter: GmailFilter) async throws -> GmailFilter { throw GmailAPIError.invalidRequest }
+    func deleteFilter(id: String) async throws { throw GmailAPIError.invalidRequest }
 }
 
 /// Typed Gmail REST operations layered over the generic authenticated transport.
@@ -178,8 +220,8 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         "List-Unsubscribe", "List-Unsubscribe-Post", "Precedence", "Auto-Submitted"
     ]
 
-    private let transport: GmailAPITransport
-    private let userID: String
+    let transport: GmailAPITransport
+    let userID: String
 
     /// Creates a client for `userID`; `me` addresses the authenticated mailbox.
     public init(transport: GmailAPITransport, userID: String = "me") {
@@ -405,6 +447,17 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         ))
     }
 
+    /// Permanently deletes up to 1,000 messages in one request.
+    public func batchDeleteMessages(messageIDs: [String]) async throws {
+        guard !messageIDs.isEmpty, messageIDs.count <= 1000 else { throw GmailAPIError.invalidRequest }
+        try messageIDs.forEach(validateID)
+        try await transport.send(GmailAPIRequest(
+            method: .post,
+            path: "/users/\(Self.pathComponent(userID))/messages/batchDelete",
+            body: Self.encode(GmailBatchDelete(ids: messageIDs))
+        ))
+    }
+
     /// Creates a user label.
     public func createLabel(_ label: GmailLabelWrite) async throws -> GmailLabel {
         guard label.name?.isEmpty == false else { throw GmailAPIError.invalidRequest }
@@ -525,6 +578,56 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         return response.sendAs
     }
 
+    /// Reads the vacation responder.
+    public func getVacationSettings() async throws -> GmailVacationSettings {
+        try await transport.send(
+            GmailAPIRequest(method: .get, path: "/users/\(Self.pathComponent(userID))/settings/vacation"),
+            decoding: GmailVacationSettings.self
+        )
+    }
+
+    /// Replaces the vacation responder; Gmail treats omitted fields as cleared.
+    public func updateVacationSettings(_ settings: GmailVacationSettings) async throws -> GmailVacationSettings {
+        try await transport.send(
+            GmailAPIRequest(
+                method: .put,
+                path: "/users/\(Self.pathComponent(userID))/settings/vacation",
+                body: Self.encode(settings)
+            ),
+            decoding: GmailVacationSettings.self
+        )
+    }
+
+    /// Lists Gmail filters.
+    public func listFilters() async throws -> [GmailFilter] {
+        let response: GmailFilterListResponse = try await transport.send(
+            GmailAPIRequest(method: .get, path: "/users/\(Self.pathComponent(userID))/settings/filters"),
+            decoding: GmailFilterListResponse.self
+        )
+        return response.filter ?? []
+    }
+
+    /// Creates a Gmail filter.
+    public func createFilter(_ filter: GmailFilter) async throws -> GmailFilter {
+        try await transport.send(
+            GmailAPIRequest(
+                method: .post,
+                path: "/users/\(Self.pathComponent(userID))/settings/filters",
+                body: Self.encode(filter)
+            ),
+            decoding: GmailFilter.self
+        )
+    }
+
+    /// Deletes a Gmail filter.
+    public func deleteFilter(id: String) async throws {
+        try validateID(id)
+        try await transport.send(GmailAPIRequest(
+            method: .delete,
+            path: "/users/\(Self.pathComponent(userID))/settings/filters/\(Self.pathComponent(id))"
+        ))
+    }
+
     /// Registers or renews a Gmail push watch (`POST /users/me/watch`) for opt-in zero-content wake relays.
     public func watchMailbox(topicName: String, labelIDs: [String] = ["INBOX"]) async throws -> GmailWatchResponse {
         let sanitizedTopic = topicName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -623,6 +726,10 @@ private struct GmailLabelMutation: Encodable {
     }
 }
 
+private struct GmailBatchDelete: Encodable {
+    let ids: [String]
+}
+
 private struct GmailBatchLabelMutation: Encodable {
     let ids: [String]
     let addLabelIDs: [String]
@@ -708,6 +815,21 @@ extension GmailAPIClient: GmailAPITransporting {
             labelIDs: labelID.map { [$0] } ?? [],
             query: query,
             includeSpamTrash: includeSpamTrash
+        )
+    }
+
+    /// Loads many messages through Gmail batch requests where possible.
+    public func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        try await getMessages(
+            ids: messageIDs,
+            format: format,
+            metadataHeaders: metadataHeaders,
+            maxConcurrentRequests: maxConcurrentRequests
         )
     }
 

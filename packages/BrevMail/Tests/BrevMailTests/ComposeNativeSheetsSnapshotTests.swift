@@ -44,6 +44,7 @@ struct ComposeNativeSheetsSnapshotTests {
         // A real window gives navigation bars and the searchable drawer their
         // normal appearance; a detached hosting view renders them washed out.
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        host.overrideUserInterfaceStyle = theme.mode == .dark ? .dark : .light
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }

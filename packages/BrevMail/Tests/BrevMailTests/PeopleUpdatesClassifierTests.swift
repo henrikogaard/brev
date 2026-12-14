@@ -29,7 +29,8 @@ struct PeopleUpdatesClassifierTests {
         subject: String = "Coffee tomorrow?",
         snippet: String = "Are you free at 10?",
         minutesAgo: Double = 0,
-        isRead: Bool = false
+        isRead: Bool = false,
+        labels: [String] = []
     ) -> MessageHeader {
         MessageHeader(
             id: id,
@@ -39,7 +40,8 @@ struct PeopleUpdatesClassifierTests {
             subject: subject,
             snippet: snippet,
             date: now.addingTimeInterval(-minutesAgo * 60),
-            isRead: isRead
+            isRead: isRead,
+            labels: labels
         )
     }
 
@@ -50,6 +52,38 @@ struct PeopleUpdatesClassifierTests {
             InboxSenderCategoryOverrideStore(defaults: defaults),
             { defaults.removePersistentDomain(forName: suite) }
         )
+    }
+
+    @Test("Gmail Social, Promotions, Updates and Forums categories route to Updates", arguments: [
+        "\\CATEGORY_SOCIAL", "\\CATEGORY_PROMOTIONS", "\\CATEGORY_UPDATES", "CATEGORY_FORUMS"
+    ])
+    func providerCategoriesRouteToUpdates(label: String) {
+        let (store, cleanup) = Self.isolatedOverrideStore()
+        defer { cleanup() }
+        let message = Self.header(id: "g1", labels: ["\\Inbox", label])
+        let result = PeopleUpdatesClassifier.classify(header: message, senderOverrideStore: store)
+        #expect(result.bucket == .updates)
+        let normalized = label.hasPrefix("\\") ? String(label.dropFirst()) : label
+        #expect(result.signal == .providerCategory(normalized))
+    }
+
+    @Test("Gmail Primary adds no signal, and a sender override still wins over a provider category")
+    func providerPrimaryFallsThroughAndOverrideWins() {
+        let (store, cleanup) = Self.isolatedOverrideStore()
+        defer { cleanup() }
+        let person = Self.header(id: "g2", labels: ["\\Inbox", "\\CATEGORY_PERSONAL"])
+        #expect(PeopleUpdatesClassifier.classify(header: person, senderOverrideStore: store).signal == .directPerson)
+        let code = Self.header(
+            id: "g3", fromEmail: "no-reply@bank.example", subject: "Your code",
+            labels: ["CATEGORY_PERSONAL"]
+        )
+        #expect(PeopleUpdatesClassifier.classify(header: code, senderOverrideStore: store).bucket == .updates)
+
+        let promo = Self.header(id: "g4", fromEmail: "friend@example.com", labels: ["CATEGORY_PROMOTIONS"])
+        store.set(.people, forSenderEmail: "friend@example.com")
+        let overridden = PeopleUpdatesClassifier.classify(header: promo, senderOverrideStore: store)
+        #expect(overridden.bucket == .people)
+        #expect(overridden.signal == .senderOverride(.people))
     }
 
     @Test("Classifier routes List-Unsubscribe, bulk precedence, no-reply, and transactional mail to Updates")

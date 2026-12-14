@@ -18,6 +18,20 @@ import Testing
 
 @Suite("MessageListPresentation")
 struct MessageListPresentationTests {
+    @Test("Reader focus and bulk selection highlight the correct message")
+    func rowHighlight() {
+        let policy = MessageListRowPresentationPolicy.self
+        #expect(policy.isHighlighted(isSelected: true, isInSelectionMode: false, isChecked: false))
+        #expect(!policy.isHighlighted(isSelected: false, isInSelectionMode: false, isChecked: true))
+        #if os(iOS)
+        #expect(!policy.isHighlighted(isSelected: true, isInSelectionMode: true, isChecked: false))
+        #expect(policy.isHighlighted(isSelected: false, isInSelectionMode: true, isChecked: true))
+        #else
+        #expect(policy.isHighlighted(isSelected: true, isInSelectionMode: true, isChecked: false))
+        #expect(!policy.isHighlighted(isSelected: false, isInSelectionMode: true, isChecked: true))
+        #endif
+    }
+
     @Test("message list selection chrome keeps calm inset pills on iOS without shifting macOS snapshots")
     func rowSelectionChromeMatchesPlatformGeometry() {
         let iosPhone = MessageListRowSelectionChrome.resolve(platform: .iPhone)

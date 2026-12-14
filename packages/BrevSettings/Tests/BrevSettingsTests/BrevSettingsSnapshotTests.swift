@@ -131,8 +131,8 @@ struct BrevSettingsSnapshotTests {
     @MainActor
     func davConnectSheetRendersSubmissionError() throws {
         let view = PIMSourceConnectSheet(
-            title: "Add DAV Source",
-            submitTitle: "Connect",
+            title: PIMSourceSetupCopy.davTitle,
+            submitTitle: PIMSourceSetupCopy.connectAndSync,
             showsEndpointFields: true,
             isSubmitting: false,
             connectError: "The server rejected these credentials. Check the username and password.",
@@ -149,7 +149,8 @@ struct BrevSettingsSnapshotTests {
         assertSnapshot(
             of: host,
             as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
-            named: "submission-error"
+            named: "submission-error",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
 

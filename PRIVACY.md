@@ -31,7 +31,8 @@ account:
 | Email domain, and sometimes full email address during account setup | Your mail provider's DNS and provider-local autoconfig hosts | To discover IMAP/SMTP (and, where advertised, ManageSieve) server settings after you choose to add an account |
 | IMAP account credentials and mail requests | Your selected mail provider's IMAP server | To authenticate, list folders, sync, search, read, view or export original message source, copy, and manage mail after you add an account. If you opt an existing remote draft into a no-reply reminder and explicitly send it, Brev first updates that draft with the composed MIME using your account's existing authenticated IMAP draft-save request before SMTP submission so its canonical Message-ID matches the reminder; this adds no endpoint or background request |
 | SMTP submission credentials and message payloads | Your selected mail provider's SMTP submission server | To send mail after you add an account |
-| Google OAuth token and Gmail mail requests | `gmail.googleapis.com` | For a Gmail API account: to load Gmail labels, messages, threads, bodies, raw source and attachments; run Gmail search; synchronize mailbox history; find and save drafts; apply label/read/star/archive/trash actions; and send mail after you add the account. If you opt an existing remote draft into a no-reply reminder and explicitly send it, Brev first updates that draft with the composed MIME using the existing authenticated draft-save request so its canonical Message-ID matches the reminder; this adds no endpoint or background request |
+| Google OAuth token and Gmail mail requests | `gmail.googleapis.com` | For a Gmail API account: to load Gmail labels, messages, threads, bodies, raw source and attachments; run Gmail search; synchronize mailbox history; find and save drafts; apply label/read/star/archive/trash actions; create, rename and delete labels; permanently delete everything in Trash or Spam when you choose Empty Trash or Empty Spam; and send mail after you add the account. Message details are fetched in groups of up to 25 through Gmail's batch endpoint (`/batch/gmail/v1`) on the same host. If you opt an existing remote draft into a no-reply reminder and explicitly send it, Brev first updates that draft with the composed MIME using the existing authenticated draft-save request so its canonical Message-ID matches the reminder; this adds no endpoint or background request |
+| Gmail vacation responder and filter settings | `gmail.googleapis.com` | Only for a Gmail API account, when you open or save Settings → Auto-Reply or server rules, or choose Block Sender. Brev reads and changes your Gmail vacation responder (text, dates) and filters (criteria, actions, and the blocked sender's address). Block Sender also moves that sender's current Inbox mail to Spam. Reads use your existing mail permission; the first change asks you to grant Google's extra Gmail settings permission (`gmail.settings.basic`), and nothing is requested until you confirm that prompt |
 | JMAP Bearer / API token and RFC 8620/8621 mail requests | Your selected JMAP server over strict HTTPS (e.g., `api.fastmail.com` or your self-hosted Stalwart/Cyrus server) | For a JMAP account: to discover the JMAP session (`/.well-known/jmap` or explicit HTTPS session URL), sync mailboxes and messages via batched JSON and state deltas, stream live `EventSource` state updates, search, download/upload blobs, and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
 | Microsoft OAuth token and Microsoft Graph mail requests | `graph.microsoft.com` | For a Microsoft 365 (Graph) account: to load profile metadata, mail folders, messages, conversations, bodies, raw RFC 822 source (`$value`) and attachments; run Graph `$search`; synchronize folder and message deltas; manage Exchange categories and explicitly added shared mailboxes; save drafts; and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
 | Update check | `henrikogaard.github.io` (appcast and release notes), `github.com` / `objects.githubusercontent.com` (DMG download) | Direct-download macOS builds of either release ring only; checks the signed Sparkle appcast using Settings -> About & Updates -> Updates cadence |
@@ -458,15 +459,12 @@ calendar, contacts, and tasks caches may be kept disconnected if you choose
 that option when removing the account; files you exported remain where you
 saved them.
 
-When you enable Calendar, Contacts, or Tasks on a Google account in
-Settings → Accounts & Connections → Calendar & Contacts, Brev runs the same user-initiated Google
-authorization again, requesting the additional read-only scope for that
-feature. The newly granted token replaces the stored one only when it
-belongs to the same Google account and still covers mail access plus the
-requested feature scopes; a declined or partial grant changes nothing.
-Enablement only extends the grant; a source syncs when you choose
-"Sync Now" and, while its sync is enabled, automatically on the mail
-fetch interval configured in Settings → Fetch Schedule.
+When you choose Calendar, Contacts, or Tasks for a Gmail API account during
+setup or in Settings → Accounts & Connections → Calendar & Contacts, Brev
+asks Google for read access to that service. Brev replaces your token only
+if the new grant belongs to the same account and covers mail, previously
+granted services and the new service. Cancelling or declining leaves your
+existing connections unchanged. Editing requires a separate choice.
 
 Enabling Editing on a calendar source in Settings → Accounts & Connections → Calendar & Contacts
 lets Brev write events to that source: `PUT`/`DELETE` to the collection
@@ -610,15 +608,15 @@ surface in local-only mode where Brev offers a choice.
 
 If enabled: for OAuth-based accounts with a built-in CardDAV profile,
 Brev can start a CardDAV contacts sync after you add or restore the
-account. For manually configured CardDAV sources, sync starts only when
-you trigger it. Brev sends your account bearer token or configured
-credentials and a CardDAV `REPORT` query to the provider principal URL
-to read your address book.
+account. This provides fallback address suggestions. Brev sends the
+account bearer token and a CardDAV `REPORT` query to the provider
+principal URL. Separately connected CardDAV sources follow the
+Calendar, contacts, and tasks source settings below.
 
 **How to disable:** Don't add an OAuth account with a built-in CardDAV
 profile, don't configure a CardDAV source, or remove the account/source.
-Password and app-password IMAP accounts do not start CardDAV contact
-sync.
+Signing in to IMAP with a password or app password alone does not
+enable CardDAV sync.
 
 ### Calendar invite responses (CalDAV)
 
@@ -632,20 +630,30 @@ configured target and an explicit invite action.
 **How to disable:** Don't configure a CalDAV target. Without one,
 accepting an invite stays local. Defaults to off.
 
-### Calendar, contacts, and tasks sources (CalDAV/CardDAV setup)
+### Calendar, contacts, and tasks sources (Google and DAV)
 
-If enabled: when you connect a calendar, contacts, or tasks source in Settings,
-Brev first tries standards discovery — an unauthenticated HTTPS
-`GET` to your address domain's `/.well-known/caldav` or
-`/.well-known/carddav` — then validates the credential you entered by
+You can keep mail only, or connect individual services during account setup
+or in Settings → Accounts & Connections → Calendar & Contacts. Connecting
+a new source starts a read-only sync and stores a copy on this device.
+Background sync follows your mail fetch schedule. A manual schedule has no
+periodic refresh. Existing sources keep their sync and editing settings.
+
+For CalDAV or CardDAV, you enter a separate credential for each source.
+Brev does not copy your mail password. Sources added during onboarding are
+linked to that mail account for removal. When you choose discovery, Brev
+sends an unauthenticated HTTPS `GET` to your address domain's
+`/.well-known/caldav` or `/.well-known/carddav`. Brev validates the credential by
 sending it with a `PROPFIND current-user-principal` request to the
 discovered or manually entered endpoint. Credentials are only ever sent
-to the endpoint you chose: discovery redirects are followed hop-by-hop
-and a credential-bearing request is never forwarded to a different host.
-Credentials are stored only in Keychain; the source record keeps a
-reference, never the secret. Setup traffic happens only during explicit
-connect or reconnect — there is no background sync until you enable it
-for the source.
+to the endpoint you chose. Brev follows discovery redirects hop by hop
+and never forwards a request with credentials to a different host.
+Brev keeps credentials in Keychain and only a reference in the
+source record. Discovery and validation require an explicit connection,
+reconnection or collection refresh.
+
+If the first listing fails and nothing is cached, Brev retries it at the
+next manual or enabled background sync. Hiding all collections does not
+trigger a new listing.
 
 When you connect a source or choose "Refresh Collections" on it, Brev
 lists the calendars, address books, or task lists the source exposes: for DAV
@@ -710,10 +718,11 @@ scope. Every mutation carries a version precondition so a stale edit
 never silently overwrites a newer server change; a task that changed
 remotely surfaces as a conflict instead.
 
-**How to disable:** Don't connect a calendar, contacts, or tasks source.
-Removing a source deletes its credential, sync cursors and unsent
-drafts, and optionally its cached content; it never deletes data on the
-provider. Defaults to off.
+To pause automatic reads, turn off Background sync for that source in
+Settings → Accounts & Connections → Calendar & Contacts. You can still
+use Sync Now. Removing a source deletes its DAV credential, sync cursors
+and unsent drafts. You decide whether to keep its local cache. Removal
+leaves the provider's data and any shared Google mail credential intact.
 
 ### Google Drive attachments
 

@@ -31,7 +31,8 @@ public struct ContactsRootView: View {
 
     @State private var model: ContactsBrowsingModel
     /// Contact authoring; nil keeps the surface read-only.
-    private let editing: ContactsEditingModel?
+    @State private var editing: ContactsEditingModel?
+    @Environment(\.brevWorkspace) private var workspace
     /// Dismisses the hosting surface (iOS presents the view in a full-screen
     /// cover); nil hides the Done affordance.
     private let onDismiss: (() -> Void)?
@@ -74,7 +75,7 @@ public struct ContactsRootView: View {
         onOpenSettings: ((SettingsSection) -> Void)? = nil
     ) {
         _model = State(initialValue: model)
-        self.editing = editing
+        _editing = State(initialValue: editing)
         self.onDismiss = onDismiss
         self.onOpenSettings = onOpenSettings
     }
@@ -121,10 +122,13 @@ public struct ContactsRootView: View {
                     await model.load()
                 }
             }
-            .onChange(of: model.selectedContactID) { _, newValue in
+            .onChange(of: model.selectedContactID, initial: true) { _, newValue in
                 if newValue != nil {
                     preferredCompactColumn = .detail
                 }
+            }
+            .onChange(of: editorRequest != nil) { _, editing in
+                workspace?.route.isEditing = editing
             }
             .sheet(item: $editorRequest) { request in
                 if let editing {

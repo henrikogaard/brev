@@ -57,7 +57,9 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             }
         } else {
             NavigationStack {
-                list().toolbar { done }
+                list()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { done }
             }
         }
     }

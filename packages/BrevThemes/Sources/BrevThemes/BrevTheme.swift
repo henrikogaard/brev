@@ -230,11 +230,7 @@ public extension BrevTheme {
 
     /// Foreground color with the strongest contrast against the accent.
     var onAccent: BrevColor {
-        let black = BrevColor("#000000")
-        let white = BrevColor("#FFFFFF")
-        return accent.contrastRatio(against: black) >= accent.contrastRatio(against: white)
-            ? black
-            : white
+        accent.contrastingForeground
     }
 }
 

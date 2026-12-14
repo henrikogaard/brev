@@ -2408,6 +2408,17 @@
         }
       }
     },
+    "Brev saves a read-only copy on this device and syncs now and in the background.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagrer en skrivebeskyttet kopi på denne enheten og synkroniserer nå og i bakgrunnen."
+          }
+        }
+      }
+    },
     "Brev sends text only when you invoke it, directly to the provider you choose. Brev does not proxy requests, sell credits, or meter usage.": {
       "extractionState": "manual",
       "localizations": {
@@ -3074,6 +3085,17 @@
         }
       }
     },
+    "Choose what to sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg hva du vil synkronisere"
+          }
+        }
+      }
+    },
     "Choose when Brev looks for a new version.": {
       "extractionState": "manual",
       "localizations": {
@@ -3652,6 +3674,17 @@
         }
       }
     },
+    "Connect and sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til og synkroniser"
+          }
+        }
+      }
+    },
     "Connect optional Google or DAV sources; available actions depend on the source.": {
       "extractionState": "manual",
       "localizations": {
@@ -3659,6 +3692,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Koble til valgfrie Google- eller DAV-kilder; tilgjengelige handlinger avhenger av kilden."
+          }
+        }
+      }
+    },
+    "Connecting saves a copy on this device and syncs now and in the background. You can pause sync or allow editing separately in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagrer en kopi på denne enheten og synkroniserer nå og i bakgrunnen. Du kan sette synkroniseringen på pause eller tillate redigering i Innstillinger."
           }
         }
       }
@@ -6392,6 +6436,17 @@
         }
       }
     },
+    "Google asks for read access to each service you choose.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google ber om lesetilgang til hver tjeneste du velger."
+          }
+        }
+      }
+    },
     "Gravatar avatars": {
       "extractionState": "manual",
       "localizations": {
@@ -6588,6 +6643,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hvis du kan lese dette, fungerer varsler."
+          }
+        }
+      }
+    },
+    "If your provider supports CalDAV or CardDAV, sign in separately for each service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hvis leverandøren din støtter CalDAV eller CardDAV, logger du på hver tjeneste separat."
           }
         }
       }
@@ -8048,6 +8114,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "E-postimport støttes ikke av denne kontoen ennå."
+          }
+        }
+      }
+    },
+    "Mail is connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post er tilkoblet"
+          }
+        }
+      }
+    },
+    "Mail only": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare e-post"
           }
         }
       }
@@ -10694,6 +10782,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Direkte nedlastede macOS-bygg inneholder ikke Apple Push-rettigheter. Bruk JMAP WebPush eller iOS for vekking når appen er lukket."
+          }
+        }
+      }
+    },
+    "Sync paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synkronisering satt på pause"
           }
         }
       }
@@ -16021,13 +16120,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add DAV Source"
+            "value": "DAV"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Legg til DAV-kilde"
+            "value": "DAV"
           }
         }
       }
@@ -16512,6 +16611,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "ja"
+          }
+        }
+      }
+    },
+    "Couldn't grant access": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke gi tilgang"
+          }
+        }
+      }
+    },
+    "Granting access isn't available here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilgang kan ikke gis her."
+          }
+        }
+      }
+    },
+    "OK": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
           }
         }
       }

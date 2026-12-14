@@ -179,6 +179,46 @@ enum MailboxChatComposerPolicy {
     }
 }
 
+/// The inline prompt and the mailbox chat sheet share one per-message opt-in.
+struct AttachmentReadingToggle: View {
+    @Environment(\.brevTheme) private var theme
+    @Binding var isIncluded: Bool
+    let compact: Bool
+
+    var body: some View {
+        Button {
+            isIncluded.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isIncluded ? "paperclip.circle.fill" : "paperclip")
+                if !compact {
+                    Text("Include indexed attachments", bundle: .module)
+                        .brevFont(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                #if os(macOS)
+                if compact, isIncluded {
+                    Text("Attachments", bundle: .module)
+                        .brevFont(.caption)
+                }
+                #endif
+            }
+            .foregroundStyle(isIncluded ? theme.accent.color : theme.textSecondary.color)
+            .padding(.horizontal, compact && !isIncluded ? 4 : BrevSpacing.xs)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(isIncluded ? theme.accent.color.opacity(0.14) : Color.clear))
+            #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Include indexed attachments for next message", bundle: .module))
+        .accessibilityAddTraits(isIncluded ? .isSelected : [])
+        .help(String(localized: "Include locally indexed attachments for this message only", bundle: .module))
+    }
+}
+
 struct MailboxChatPanel: View {
     @Environment(\.brevTheme) private var theme
 
@@ -503,7 +543,8 @@ struct MailboxChatPanel: View {
                 } else if disabledReason == nil {
                     if canIncludeAttachmentsForNextMessage {
                         HStack(spacing: BrevSpacing.xs) {
-                            attachmentReadingToggle
+                            AttachmentReadingToggle(isIncluded: $includeAttachmentsForNextMessage, compact: false)
+                                .disabled(isComposerDisabled)
                             Spacer(minLength: 0)
                             sendButton
                         }
@@ -535,30 +576,6 @@ struct MailboxChatPanel: View {
         .disabled(isSendDisabled)
         .accessibilityLabel(String(localized: "Send", bundle: .module))
         .help(String(localized: "Send", bundle: .module))
-    }
-
-    private var attachmentReadingToggle: some View {
-        Button {
-            includeAttachmentsForNextMessage.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: includeAttachmentsForNextMessage ? "paperclip.circle.fill" : "paperclip")
-                Text("Include indexed attachments", bundle: .module)
-                    .brevFont(.caption)
-            }
-            .foregroundStyle(includeAttachmentsForNextMessage ? theme.accent.color : theme.textSecondary.color)
-            .padding(.horizontal, BrevSpacing.xs)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(includeAttachmentsForNextMessage ? theme.accent.color.opacity(0.14) : Color.clear)
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(isComposerDisabled)
-        .accessibilityLabel(String(localized: "Include indexed attachments for next message", bundle: .module))
-        .accessibilityAddTraits(includeAttachmentsForNextMessage ? .isSelected : [])
-        .help(String(localized: "Include locally indexed attachments for this message only", bundle: .module))
     }
 
     private var attachmentConsentAccountID: String? {

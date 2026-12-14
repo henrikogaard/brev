@@ -317,8 +317,7 @@ public struct IMAPAccountSetupSheet: View {
             }
 
             #if os(iOS)
-            findSettingsButton(style: showsAccountDetails ? .secondary : .primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            findSettingsButton(style: showsAccountDetails ? .secondary : .primary, expands: true)
             #endif
 
             if showsAccountDetails {
@@ -530,12 +529,13 @@ public struct IMAPAccountSetupSheet: View {
         }
     }
 
-    private func findSettingsButton(style: BrevButtonStyle = .secondary) -> some View {
+    private func findSettingsButton(style: BrevButtonStyle = .secondary, expands: Bool = false) -> some View {
         BrevButton(
             verbatim: isDiscovering
                 ? String(localized: "Finding...", bundle: .module)
                 : String(localized: "Find settings", bundle: .module),
-            style: style
+            style: style,
+            expands: expands
         ) {
             discover(asPath: .discovered)
         }

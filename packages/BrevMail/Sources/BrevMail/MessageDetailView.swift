@@ -131,6 +131,7 @@ public struct MessageDetailView: View {
     /// When present, the view is shown in a standalone window and renders an
     /// in-content action bar; destructive actions invoke this to close the window.
     private let closeWindow: (() -> Void)?
+    private var composeFromPlaceholder: (() -> Void)?
     /// Shared-calendar RSVP reconciliation (#10); nil keeps the
     /// mail-only confirmation.
     private let inviteReconciler: CalendarInviteReconciler?
@@ -303,6 +304,7 @@ public struct MessageDetailView: View {
         contactActions: MailSenderContactActions? = nil,
         driveFeature: GoogleDriveFeature? = nil,
         quickReplyFooter: ReaderQuickReplyFooter?,
+        composeFromPlaceholder: (() -> Void)? = nil,
         preloadedBody: MessageBody? = nil
     ) {
         self.backend = backend
@@ -319,6 +321,7 @@ public struct MessageDetailView: View {
         self.driveFeature = driveFeature
         readerFooter = nil
         self.quickReplyFooter = quickReplyFooter
+        self.composeFromPlaceholder = composeFromPlaceholder
         self.preloadedBody = preloadedBody
         if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
@@ -329,7 +332,9 @@ public struct MessageDetailView: View {
     }
 
     public var body: some View {
-        readerObservedContent
+        // On iPhone the newly visible reader can be built during a size-class
+        // change. Resolve the sheets and the observed reader in separate frames.
+        MailRootRenderStage { readerObservedContent }
             .focusedSceneValue(\.mailPrintExportActions, printExportActions)
             .sheet(item: $attachmentController.pendingDriveSave, onDismiss: {
                 attachmentController.pendingDriveSave?.payload.clear()
@@ -408,13 +413,13 @@ public struct MessageDetailView: View {
                 if showsWindowActionBar {
                     VStack(spacing: 0) {
                         windowActionBar(for: header)
-                        content(for: header)
+                        messageContent(for: header)
                         #if os(macOS)
                         detachedReplyButton(for: header)
                         #endif
                     }
                 } else {
-                    content(for: header)
+                    messageContent(for: header)
                 }
             } else {
                 placeholder
@@ -519,23 +524,40 @@ public struct MessageDetailView: View {
 
     @ViewBuilder
     private var placeholder: some View {
-        VStack(spacing: BrevSpacing.md) {
-            Image(systemName: "envelope.open")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(theme.textTertiary.color)
+        ViewThatFits(in: .vertical) {
+            placeholderContent.fixedSize(horizontal: false, vertical: true)
+            ScrollView { placeholderContent }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var placeholderContent: some View {
+        VStack(spacing: BrevSpacing.lg) {
+            WorkspacePlaceholderIcon(symbol: "envelope.open")
             VStack(spacing: BrevSpacing.xs) {
                 Text("No message selected", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevFont(.headline, desktopSize: 20)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
                 Text("Choose a conversation from the list to read it here.", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .brevFont(.callout, desktopSize: 14)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            if let composeFromPlaceholder {
+                Button(action: composeFromPlaceholder) {
+                    Label {
+                        Text("New Message", bundle: .module)
+                    } icon: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .tint(theme.semanticAccent.color)
             }
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: 320)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(BrevSpacing.xl)
     }
 
@@ -723,6 +745,12 @@ public struct MessageDetailView: View {
         #else
         mailboxListDensity.metadataSpacing
         #endif
+    }
+
+    // Keep the full message's generic view type out of both branches of the
+    // reader, including a first unfold with no selected message.
+    private func messageContent(for header: MessageHeader) -> some View {
+        MailRootRenderStage { content(for: header) }
     }
 
     @ViewBuilder
@@ -943,18 +971,16 @@ public struct MessageDetailView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let quickReplyFooter {
                     quickReplyFooter
-                    #if os(macOS)
-                    // The bar already supplies one standard horizontal inset.
-                    .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
-                    .frame(maxWidth: readerLayout.maximumContentWidth)
-                    .padding(.horizontal, readerLayout.outerHorizontalPadding)
-                    .frame(maxWidth: .infinity)
-                    #endif
-                    .padding(.leading, readerHingeInsets.leading)
-                    .padding(.trailing, readerHingeInsets.trailing)
-                    .background {
-                        ReaderQuickReplyBottomFade()
-                    }
+                        // The bar already supplies one standard horizontal inset.
+                        .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
+                        .frame(maxWidth: readerLayout.maximumContentWidth)
+                        .padding(.horizontal, readerLayout.outerHorizontalPadding)
+                        .frame(maxWidth: .infinity)
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
+                        .background {
+                            ReaderQuickReplyBottomFade()
+                        }
                 } else if let readerFooter {
                     readerFooter
                         .padding(.leading, readerHingeInsets.leading)
@@ -1540,6 +1566,7 @@ public struct MessageDetailView: View {
         let scale = scaledBodyMetric / 100
         let isLargeText = dynamicTypeSize.isAccessibilitySize
         let shortDate = MessageReaderHeaderPresentation.shortDate(for: header.date, now: referenceDate ?? Date())
+        let hasRecipients = !header.to.isEmpty || !header.cc.isEmpty
         let recipientSummary = recipientLine(header.to.isEmpty ? header.cc : header.to)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             // The name and "to" rows each keep a 44 pt frame for hit targets,
@@ -1571,7 +1598,7 @@ public struct MessageDetailView: View {
                             .foregroundStyle(theme.textTertiary.color)
                             .accessibilityHidden(true)
                     }
-                    if !header.to.isEmpty || !header.cc.isEmpty {
+                    if hasRecipients {
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                 isRecipientsExpanded.toggle()
@@ -1601,7 +1628,7 @@ public struct MessageDetailView: View {
                         ))
                     }
                 }
-                .padding(.vertical, isLargeText ? 0 : -Self.phoneHeaderRowOverlap)
+                .padding(.vertical, isLargeText || !hasRecipients ? 0 : -Self.phoneHeaderRowOverlap)
             }
             if isRecipientsExpanded {
                 recipientDetail(header: header)
@@ -1650,7 +1677,11 @@ public struct MessageDetailView: View {
                     .fixedSize()
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: isLargeText ? .leading : .bottomLeading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: 44,
+            alignment: isLargeText || (header.to.isEmpty && header.cc.isEmpty) ? .leading : .bottomLeading
+        )
         .contentShape(Rectangle())
         // One VoiceOver stop for sender and date, reading the full
         // date rather than the abbreviated visual one.

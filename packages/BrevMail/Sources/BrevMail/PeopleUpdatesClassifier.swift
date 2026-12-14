@@ -67,6 +67,7 @@ struct PeopleUpdatesHeaderSignals: Equatable, Sendable {
 /// Explainable reason why a message was placed in People or Updates.
 enum PeopleUpdatesSignal: Equatable, Sendable {
     case senderOverride(PeopleUpdatesBucket)
+    case providerCategory(String)
     case listUnsubscribeHeader
     case bulkPrecedence
     case automatedSenderAddress
@@ -389,6 +390,15 @@ enum PeopleUpdatesClassifier {
             return PeopleUpdatesClassificationResult(
                 bucket: override,
                 signal: .senderOverride(override)
+            )
+        }
+
+        // Gmail's own tab wins over heuristics; Primary adds no signal so
+        // no-reply and keyword rules still apply to Primary mail.
+        if let category = ProviderInboxCategory.category(in: header), category != .personal {
+            return PeopleUpdatesClassificationResult(
+                bucket: .updates,
+                signal: .providerCategory(category.rawValue)
             )
         }
 

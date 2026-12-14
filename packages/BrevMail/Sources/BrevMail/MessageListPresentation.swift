@@ -84,6 +84,15 @@ struct MessageListFolderStatsFooterPresentation: Equatable, Sendable {
 
 /// Platform-aware row density and typography rules for `MessageListRow` (#398).
 enum MessageListRowPresentationPolicy {
+    /// A checked row and the message open in the reader are independent selections.
+    static func isHighlighted(isSelected: Bool, isInSelectionMode: Bool, isChecked: Bool) -> Bool {
+        #if os(iOS)
+        isInSelectionMode ? isChecked : isSelected
+        #else
+        isSelected
+        #endif
+    }
+
     /// Keeps every row at a uniform 1-line subject rhythm (Sender · Subject ·
     /// Snippet) across iPhone, iPad, and macOS while letting accessibility
     /// Dynamic Type sizes expand freely.

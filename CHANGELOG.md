@@ -4,6 +4,26 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: new-mail alerts and the macOS drop-down panel now appear only for unread Inbox arrivals; sent mail, drafts, spam and trash no longer alert.
+- Gmail accounts gained several features and fixes:
+  - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.
+  - Empty Trash and Empty Spam, which permanently delete those messages in Gmail.
+  - Auto-Reply, server rules (Gmail filters) and Block Sender. Block Sender adds a Gmail filter that sends the sender's new mail to Spam and moves their current Inbox mail there too. Gmail filters have no name or on/off switch, so the rule editor hides those fields. The first time you save one, Brev asks you to grant Google's extra Gmail settings permission.
+  - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Receipts in Gmail's Updates tab stay in Transactions, and mail in Gmail's Primary tab still follows Brev's own rules.
+  - S/MIME signed and encrypted sending, using the same local certificates as IMAP accounts. Encrypted mail with Bcc recipients is refused for Gmail.
+  - Faster first sync and catch-up: message details are fetched in batches of 25.
+  - Report Junk and Not Junk use Gmail's Spam label directly.
+  - Fixed: Bcc recipients did not receive Gmail messages that were sent without a saved Gmail draft, or that were scheduled.
+  - Fixed: Send Now on a scheduled Gmail message could wait for the next delivery check when another check was already running.
+
+- On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
+- New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.
+
+- Switch between Mail, Calendar, Contacts and Tasks in the main window. The four icons have tooltips on Mac and adapt to the available space on iPhone and iPad. The Mac Window menu still opens separate windows.
+- Choose which services to connect after adding a mailbox. New connections sync immediately and follow the mail fetch schedule. Older settings and editing permissions stay unchanged.
+- On iPhone, open Search from the inbox toolbar, see more of each conversation and select individual messages in an expanded thread with aligned checkmarks.
+- Start a new message from the empty reader on iPad and unfolded iPhone Duo. Switching sections on Duo keeps setup and navigation controls clear of the fold.
+
 - Added cache-only Attachment Q&A and offline hybrid on-device semantic search (Slice 8 of the expanded mailbox agent harness):
   - Extended `LocalAttachmentTextIndexing` (`BrevBackend`), `SQLiteSyncStore` / `InMemorySyncStore` (`BrevSyncEngine`), `IMAPSMTPBackend`, and `GmailAPIBackend` with cache-only attachment text read and search queries (`indexedAttachmentTexts`, `searchIndexedAttachments`), keeping Trash and Spam permanently excluded and never downloading unindexed attachments.
   - Added `read_attachment_text` across `MailboxToolRuntime`, `MailboxAgentRunner` (wrapped in `<<<UNTRUSTED_EMAIL_CONTENT>>>` with filename citations), and macOS `LocalMCPBroker` (with audit logging, mid-flight consent checks, OTP/link redaction, and a 16 KiB per-attachment cap).
@@ -49,6 +69,8 @@ All notable changes to Brev are documented here.
 - Search in Mac mail, Find, Move, Settings, attachments and the command palette now shares a field style. Settings keeps the selected category visible during search, avoids repeated names and keeps phone results above the search field.
 - Rules and Signatures have shorter guidance. Adding an account takes less space when only one provider route is available. Smart Views explain how to populate empty lists. Subscriptions and All Attachments use the available width. The Assistant avoids duplicate provider names and uses singular labels for a single message.
 - Reply and Quick Reply now follow a selected message within a conversation. Brev keeps unsent text with its intended recipient and warns if the selected message has no usable reply address. Narrow Mac windows show the inspector over the reader when requested and restore the wider layout when space permits.
+- Fixed a crash when unfolding iPhone Duo to show the mail reader. Browsing folders now stays in Mailboxes through a fold and reopen.
+- Mailboxes on iPhone and iPad shows more folders above Calendar, Contacts and Tasks. Folder colours match Favorites, account dots distinguish mailboxes, and the selected row uses the same highlight as the inbox.
 - On iPhone Duo, Search and Quick Reply keep focus while the keyboard opens and the display folds or rotates. Calendar, Contacts and Tasks keep setup and Done accessible without a connected account. Mailbox rows and disclosure buttons have separate 44 pt touch targets.
 - Preview an attachment from the draft before sending. Use the image button on Mac or the paperclip menu on iPhone to insert an image into rich text. Files can still be attached separately, including the same image.
 - Detached Mac readers now offer Reply at the bottom. Quick Reply, inline editing and compose windows use the paper plane for Send. Schedule Send shows a given time only once.

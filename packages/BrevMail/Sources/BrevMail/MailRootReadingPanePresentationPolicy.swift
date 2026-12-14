@@ -53,7 +53,9 @@ enum MailRootSizeClassTransitionPolicy {
         selectedMessageID: MessageHeader.ID?,
         hasSelectedMessageDestination: Bool,
         readingPanePresentation: MailRootReadingPanePresentation,
-        currentSplitViewVisibility: NavigationSplitViewVisibility = .automatic
+        currentSplitViewVisibility: NavigationSplitViewVisibility = .automatic,
+        wasUsingHingePanes: Bool = false,
+        showingMailboxes: Bool = false
     ) -> MailRootSizeClassTransitionOutcome? {
         guard let newSizeClass, oldSizeClass != newSizeClass else { return nil }
 
@@ -81,6 +83,16 @@ enum MailRootSizeClassTransitionPolicy {
             )
 
         case .compact:
+            // On iPad the remembered cover route can predate a newer selection
+            // in the regular split view. Only the hinge stack owns that route.
+            if wasUsingHingePanes && showingMailboxes {
+                return MailRootSizeClassTransitionOutcome(
+                    selectedMessageIDToPreserve: nil,
+                    compactReaderHeader: nil,
+                    preferredCompactColumn: .sidebar,
+                    splitViewVisibility: nil
+                )
+            }
             // Bottom-stack layouts render `bottomReadingPane` directly instead of
             // `splitDetailPane`; leaving `compactReaderHeader` nil keeps its reader
             // mounted rather than collapsing `backgroundReadingPaneContent` to clear.

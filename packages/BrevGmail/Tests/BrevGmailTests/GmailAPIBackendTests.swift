@@ -758,6 +758,7 @@ struct GmailAPIBackendTests {
         #expect(await transport.fullMessageRequestCount() == 0)
         #expect(await transport.maximumConcurrentRequests() > 1)
         #expect(await transport.maximumConcurrentRequests() <= 4)
+        #expect(await transport.batchCallSizes == [8])
     }
 
     @Test("cached folder rows remain readable when the remote listing fails")
@@ -813,6 +814,22 @@ struct GmailAPIBackendTests {
         #expect(mailBackend.capabilities.contains(.labels))
         #expect(mailBackend.capabilities.contains(.historyDeltaSync))
         #expect(try await mailBackend.currentMailbox().displayName == "Henrik Workspace")
+    }
+
+    @Test("message headers carry Gmail inbox category labels")
+    func headersCarryInboxCategoryLabels() async throws {
+        let message = Self.message(id: "m-cat", threadID: "t-cat", labels: ["INBOX", "CATEGORY_PROMOTIONS"])
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            pages: [GmailMessagePage(messages: [GmailMessageReference(id: "m-cat", threadID: "t-cat")])],
+            messages: [message]
+        )
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: InMemoryGmailAccountStore())
+        let mailBackend: any MailBackend = backend
+        try await mailBackend.connect()
+        let folder = try #require(try await mailBackend.folders().first)
+        let page = try await mailBackend.messages(in: folder, pageToken: nil)
+        #expect(page.headers[0].labels.contains("\\CATEGORY_PROMOTIONS"))
     }
 
     @Test("lists each account-wide Gmail message once and preserves thread identity")
@@ -1830,6 +1847,20 @@ private actor StubGmailTransport: GmailAPITransporting {
     ) async throws -> GmailMessagePage {
         self.includeSpamTrash = includeSpamTrash
         return try await listMessages(labelID: labelID, query: query, pageToken: pageToken, maxResults: maxResults)
+    }
+
+    private(set) var batchCallSizes: [Int] = []
+
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        batchCallSizes.append(messageIDs.count)
+        return try await gmailFetchIndividually(ids: messageIDs, maxConcurrent: maxConcurrentRequests) { id in
+            try await self.getMessage(messageID: id, format: format)
+        }
     }
 
     func getMessage(messageID: String, format: GmailMessageFormat) async throws -> GmailMessage {

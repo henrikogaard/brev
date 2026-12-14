@@ -64,18 +64,47 @@ public enum GmailScheduledSendError: Error, LocalizedError {
 }
 
 /// Concurrent refresh/poller requests join the same delivery pass.
+///
+/// A request that arrives while a pass is running gets one more pass after it:
+/// the running pass may have read the queue before the caller's change (for
+/// example "Send now" rescheduling a message into the past).
 actor GmailScheduledDeliveryDriver {
     private var task: Task<Void, Never>?
-    private var taskID: UUID?
+    private var followUpRequested = false
+
+    /// Whether a delivery pass is in flight.
+    var isRunning: Bool { task != nil }
+
+    /// Whether a joined request is waiting for a follow-up pass.
+    var hasPendingFollowUp: Bool { followUpRequested }
 
     func run(_ operation: @escaping @Sendable () async -> Void) async {
-        if let task { await task.value; return }
-        let id = UUID()
-        let work = Task { await operation() }
-        taskID = id
+        if let task {
+            followUpRequested = true
+            await task.value
+            return
+        }
+        // `task` is assigned in this actor turn, before the work can reach
+        // `finishPass`, so a pass never clears a task it does not own.
+        let work = Task {
+            repeat {
+                await operation()
+            } while await self.finishPass(cancelled: Task.isCancelled)
+        }
         task = work
         await work.value
-        if taskID == id { task = nil; taskID = nil }
+    }
+
+    /// Ends a pass. Returns true when a joined request needs another pass; otherwise
+    /// clears the running task in the same actor turn so later requests start fresh.
+    private func finishPass(cancelled: Bool) -> Bool {
+        if !cancelled, followUpRequested {
+            followUpRequested = false
+            return true
+        }
+        followUpRequested = false
+        task = nil
+        return false
     }
 
     func cancel() { task?.cancel() }

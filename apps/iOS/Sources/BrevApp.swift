@@ -39,12 +39,10 @@ struct BrevApp: App {
     @State private var session: AppSession
     @State private var showSettings = false
     /// The Settings pane to open first, and whether compact Settings pushes it
-    /// immediately. Set by the PIM covers' empty-state button (audit P1).
+    /// immediately. Set by the organizers' empty-state button (audit P1).
     @State private var settingsInitialSection: SettingsSection = .accounts
     @State private var settingsPushesInitialSection = false
-    @State private var showCalendar = false
-    @State private var showContacts = false
-    @State private var showTasks = false
+    @State private var pendingOrganizerLink: PIMDeepLink?
     @State private var networkMonitor = NetworkReachabilityMonitor()
     @State private var pendingComposePrefill: ComposePrefill?
     @State private var pendingNotificationRoute: NotificationMailRoute?
@@ -55,13 +53,13 @@ struct BrevApp: App {
     @State private var isShowingAddAccountSheet = false
     @State private var showRestoreErrorAlert = false
     /// Hoisted so brev://event deep links can reveal a record in the
-    /// shared instance (#10); the Calendar cover renders this model.
+    /// shared instance (#10); the Calendar view renders this model.
     @State private var calendarBrowsingModel: CalendarBrowsingModel
     /// Hoisted so brev://contact deep links can reveal a record in the
-    /// shared instance (#10); the Contacts cover renders this model.
+    /// shared instance (#10); the Contacts view renders this model.
     @State private var contactsBrowsingModel: ContactsBrowsingModel
     /// Hoisted so brev://task deep links can reveal a record in the
-    /// shared instance (#12); the Tasks cover renders this model.
+    /// shared instance (#12); the Tasks view renders this model.
     @State private var tasksBrowsingModel: TasksBrowsingModel
     private let browserLinkOpener = BrowserLinkOpener()
 
@@ -98,19 +96,10 @@ struct BrevApp: App {
         )
     }
 
-    /// Closes the Calendar, Contacts or Tasks cover and opens Settings on the
-    /// pane that connects sources. Settings is a sheet on the same view as the
-    /// covers, so it waits for the cover's dismissal to finish.
-    private func openSettingsFromPIMCover(_ section: SettingsSection) {
+    private func openOrganizerSettings(_ section: SettingsSection) {
         settingsInitialSection = section
         settingsPushesInitialSection = true
-        showCalendar = false
-        showContacts = false
-        showTasks = false
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(600))
-            showSettings = true
-        }
+        showSettings = true
     }
 
     /// Settings open as a sheet over the mailbox, so the list selection and
@@ -165,6 +154,7 @@ struct BrevApp: App {
         .environment(\.openURL, browserOpenURLAction)
         .brevRootAppearance(session: session)
         .sheet(isPresented: $isShowingAddAccountSheet) { addAccountSheet }
+        .accountSourceOnboarding(session: session, isAvailable: !isShowingAddAccountSheet)
     }
 
     private var addAccountSheet: some View {
@@ -205,15 +195,6 @@ struct BrevApp: App {
                                 return
                             }
                             isShowingAddAccountSheet = true
-                        },
-                        onOpenCalendar: {
-                            showCalendar = true
-                        },
-                        onOpenContacts: {
-                            showContacts = true
-                        },
-                        onOpenTasks: {
-                            showTasks = true
                         },
                         onSettingsMailboxContextChange: { settingsMailboxContext = $0 },
                         signatureContextProvider: { account in
@@ -277,6 +258,11 @@ struct BrevApp: App {
                                 await session.selectActiveAIProvider(providerID, forAccountID: accountID)
                             }
                         }
+                    )
+                    .brevWorkspace(
+                        session: session, calendar: calendarBrowsingModel, contacts: contactsBrowsingModel,
+                        tasks: tasksBrowsingModel,
+                        pendingLink: $pendingOrganizerLink, onOpenSettings: openOrganizerSettings
                     )
                     .environment(\.openURL, browserOpenURLAction)
                     .networkMonitor(networkMonitor)
@@ -359,6 +345,9 @@ struct BrevApp: App {
             )) {
                 addAccountSheet
             }
+            .accountSourceOnboarding(
+                session: session, isAvailable: !isShowingAddAccountSheet && !showSettings && readerCommandHandoff == nil
+            )
             .sheet(
                 isPresented: Binding(
                     get: {
@@ -385,52 +374,6 @@ struct BrevApp: App {
                     }
                 )
                 .brevRootAppearance(session: session)
-            }
-            .fullScreenCover(isPresented: $showCalendar) {
-                // No NavigationStack wrapper: the root view is itself a
-                // NavigationSplitView, which renders nothing when nested
-                // inside a stack on iOS.
-                CalendarRootView(
-                    model: calendarBrowsingModel,
-                    editing: CalendarEditingModel(
-                        writeService: session.pimEventWriteService,
-                        coordinator: session.pimSourceCoordinator,
-                        collectionService: session.pimCollectionService,
-                        driveFeature: session.googleDriveFeature
-                    ),
-                    onDismiss: { showCalendar = false },
-                    onOpenSettings: openSettingsFromPIMCover
-                )
-                .brevRootAppearance(session: session)
-                .environment(\.openURL, browserOpenURLAction)
-            }
-            .fullScreenCover(isPresented: $showContacts) {
-                ContactsRootView(
-                    model: contactsBrowsingModel,
-                    editing: ContactsEditingModel(
-                        writeService: session.pimContactWriteService,
-                        coordinator: session.pimSourceCoordinator,
-                        collectionService: session.pimCollectionService
-                    ),
-                    onDismiss: { showContacts = false },
-                    onOpenSettings: openSettingsFromPIMCover
-                )
-                .brevRootAppearance(session: session)
-                .environment(\.openURL, browserOpenURLAction)
-            }
-            .fullScreenCover(isPresented: $showTasks) {
-                TasksRootView(
-                    model: tasksBrowsingModel,
-                    editing: TasksEditingModel(
-                        writeService: session.pimTaskWriteService,
-                        coordinator: session.pimSourceCoordinator,
-                        collectionService: session.pimCollectionService
-                    ),
-                    onDismiss: { showTasks = false },
-                    onOpenSettings: openSettingsFromPIMCover
-                )
-                .brevRootAppearance(session: session)
-                .environment(\.openURL, browserOpenURLAction)
             }
             .task {
                 await RetiredSecurityMaterialMigration.run()
@@ -474,6 +417,9 @@ struct BrevApp: App {
                 presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
             }
             .onChange(of: session.pendingInitialMailboxSelectionAccountID) { _, _ in
+                presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
+            }
+            .onChange(of: session.pendingSourceSetupAccountID) { _, _ in
                 presentPrivacyOnboardingIfNeeded(hasReaderCommandHandoff: readerCommandHandoff != nil)
             }
             .onChange(of: session.isSigningIn) { _, _ in
@@ -547,7 +493,7 @@ struct BrevApp: App {
                 )
                 .environment(\.openURL, browserOpenURLAction)
                 // A detached scene is its own root, so it resolves the persisted
-                // theme and color scheme itself like the main and PIM scenes.
+                // theme and color scheme itself like the main scene.
                 .brevRootAppearance(session: session)
             }
         }
@@ -619,21 +565,7 @@ struct BrevApp: App {
             pendingNotificationRoute = route
         }
         if let link = PIMDeepLinkPolicy.link(from: url) {
-            // The cover presents first so the reveal lands on a live
-            // surface; the models are shared, so a link delivered while
-            // the cover is closed still selects the record for when it
-            // opens.
-            switch link {
-            case .event(let id):
-                showCalendar = true
-                Task { await calendarBrowsingModel.revealEvent(id: id) }
-            case .contact(let id):
-                showContacts = true
-                Task { await contactsBrowsingModel.revealContact(id: id) }
-            case .task(let id):
-                showTasks = true
-                Task { await tasksBrowsingModel.revealTask(id: id) }
-            }
+            pendingOrganizerLink = link
         }
     }
 
@@ -663,11 +595,9 @@ struct BrevApp: App {
             isRestoringSession: session.isRestoringSession,
             hasPendingInitialMailboxSelection: session.pendingInitialMailboxSelectionAccountID != nil,
             hasOtherModalPresented: isShowingAddAccountSheet
+                || session.pendingSourceSetupAccountID != nil
                 || showSettings
-                || showRestoreErrorAlert
-                || showCalendar
-                || showContacts
-                || showTasks,
+                || showRestoreErrorAlert,
             hasExistingCustomizedSettings: PrivacyOnboardingChoices.hasExistingCustomizedSettings()
         )
         if shouldPresent {
@@ -988,7 +918,8 @@ extension AppSession {
             tokenStore: KeychainTokenStore(),
             localSearchIndexFactory: { accountID in
                 makeLocalSearchIndex(accountID: accountID)
-            }
+            },
+            outboundMessagePreparer: OutboundMessagePreparerFactory.makeStandard()
         )
         let microsoftGraphConnector = MicrosoftGraphAccountConnector.standard(
             applicationSupportURL: applicationSupportURL,
@@ -1048,6 +979,20 @@ extension AppSession {
                     try await gmailConnector.enablePIMFeature(
                         accountID: accountID,
                         additionalScopes: [GoogleDriveClient.scope],
+                        authorize: { scopes in
+                            try await GoogleOAuthFlow().signIn(
+                                presentationContext: oauthPresentationAnchor(),
+                                additionalScopes: scopes
+                            )
+                        }
+                    )
+                },
+                // Gmail auto-reply, filters and Block Sender need the settings
+                // scope, which is requested only after the user confirms the prompt.
+                googleMailSettingsEnablementCoordinator: { accountID in
+                    try await gmailConnector.enablePIMFeature(
+                        accountID: accountID,
+                        additionalScopes: [gmailSettingsBasicScope],
                         authorize: { scopes in
                             try await GoogleOAuthFlow().signIn(
                                 presentationContext: oauthPresentationAnchor(),

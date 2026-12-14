@@ -34,6 +34,7 @@ struct PIMRootViewSnapshotTests {
     ) {
         let theme = BrevTheme.brevPaper
         let host = UIHostingController(rootView: view.brevTheme(theme))
+        host.overrideUserInterfaceStyle = .light
         host.view.backgroundColor = .clear
         assertSnapshot(
             of: host,

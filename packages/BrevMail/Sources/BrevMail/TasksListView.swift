@@ -138,7 +138,7 @@ public struct TaskRowView: View {
 
     #if os(iOS)
     private var nativeRow: some View {
-        HStack(spacing: BrevSpacing.xs) {
+        HStack(alignment: stacksDetails ? .top : .center, spacing: BrevSpacing.xs) {
             Button {
                 onToggleCompleted?(task)
             } label: {

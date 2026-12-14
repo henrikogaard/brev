@@ -167,6 +167,10 @@ private struct VacationResponderPane: View {
     @State private var isSaving = false
     @State private var isResettingCounter = false
     @State private var lastLoadedAccountID: String?
+    @State private var permissionRequirement: AccountPermissionRequiredError?
+    @State private var pendingAction: PendingAction?
+
+    private enum PendingAction { case save, disable }
 
     init(backend: any MailBackend, service: any AutoReplyManaging) {
         self.backend = backend
@@ -261,6 +265,13 @@ private struct VacationResponderPane: View {
             }
         }
         .task(id: backend.account.id) { await load() }
+        .accountPermissionPrompt($permissionRequirement) {
+            switch pendingAction {
+            case .save: await save(afterGrant: true)
+            case .disable: await disable(afterGrant: true)
+            case nil: break
+            }
+        }
     }
 
     private var isVacationBusy: Bool {
@@ -419,7 +430,7 @@ private struct VacationResponderPane: View {
         }
     }
 
-    private func save() async {
+    private func save(afterGrant: Bool = false) async {
         guard draft.canSave else { return }
         isSaving = true
         defer { isSaving = false }
@@ -433,11 +444,16 @@ private struct VacationResponderPane: View {
             saveMessage = String(localized: "Vacation responder saved.", bundle: .module)
             loadError = nil
         } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                pendingAction = .save
+                permissionRequirement = requirement
+                return
+            }
             loadError = String(localized: "Couldn't save vacation responder: \(error.localizedDescription)", bundle: .module)
         }
     }
 
-    private func disable() async {
+    private func disable(afterGrant: Bool = false) async {
         guard let id = draft.id else { return }
         do {
             try await service.deleteVacationResponder(id: id, sourceID: currentSourceID)
@@ -445,6 +461,11 @@ private struct VacationResponderPane: View {
             draft = .empty
             saveMessage = String(localized: "Vacation responder disabled.", bundle: .module)
         } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                pendingAction = .disable
+                permissionRequirement = requirement
+                return
+            }
             loadError = String(localized: "Couldn't disable vacation responder: \(error.localizedDescription)", bundle: .module)
         }
     }

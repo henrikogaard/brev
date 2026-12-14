@@ -69,6 +69,10 @@ public final class AppSession {
     /// an explicit Microsoft IMAP/XOAUTH2 retry through the injected fallback coordinator.
     public private(set) var canUseMicrosoftIMAPFallback = false
     public private(set) var pendingInitialMailboxSelectionAccountID: BrevAccount.ID?
+    private(set) var pendingSourceSetup: AccountSourceSetup?
+    /// The optional source step must finish before the privacy walkthrough starts.
+    public var pendingSourceSetupAccountID: BrevAccount.ID? { pendingSourceSetup?.id }
+
     /// Set to the email address of an IMAP/SMTP account that failed to restore
     /// due to an authentication error. Used by `LoginView` to surface an
     /// "Update password" affordance pre-filled with the account's email.
@@ -303,6 +307,7 @@ public final class AppSession {
     private let restoreCoordinator: RestoreCoordinator?
     private let demoLoginCoordinator: DemoLoginCoordinator?
     private let googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator?
+    private let googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)?
     private let cardDAVContactSyncStarter: CardDAVContactSyncStarter
     private let signOutCoordinator: SignOutCoordinator
     private let accountDataCleanup: AccountDataCleanup
@@ -545,6 +550,7 @@ public final class AppSession {
         pimOfflineWriteReplayer: PIMOfflineWriteReplayer? = nil,
         googleDriveFeature: GoogleDriveFeature? = nil,
         googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator? = nil,
+        googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)? = nil,
         aiProviderAssignmentCleanup: @escaping AIProviderAssignmentCleanup = { accountID in
             try? AIProviderAccountAssignmentStore().removeAccount(accountID)
         },
@@ -574,6 +580,7 @@ public final class AppSession {
         self.pimOfflineWriteReplayer = pimOfflineWriteReplayer
         self.googleDriveFeature = googleDriveFeature
         self.googlePIMEnablementCoordinator = googlePIMEnablementCoordinator
+        self.googleMailSettingsEnablementCoordinator = googleMailSettingsEnablementCoordinator
         self.themeDefaults = themeDefaults
         self.notificationCenter = notificationCenter
         self.theme = theme ?? ThemePreferences.load(defaults: themeDefaults)
@@ -1259,15 +1266,34 @@ public final class AppSession {
         backend: any MailBackend
     ) async {
         let settings = NotificationSettings.load()
-        guard settings.newMailPanelEnabled, let messageID = messageIDs.first else { return }
-        let preview: MessageHeader?
-        if backend.extendedCapabilities.contains(.cachedMessageHeaders) {
-            preview = await backend
-                .extensionService(CachedMessageHeaderProviding.self)?
-                .cachedMessageHeader(messageID: messageID, folderID: folderID)
-        } else {
-            preview = nil
+        guard settings.newMailPanelEnabled, !messageIDs.isEmpty else { return }
+        // Same gate as alerts: only unread Inbox arrivals, never sent mail,
+        // drafts, spam or trash.
+        let folders = await (try? backend.folders()) ?? []
+        let inboxFolderID = folders.first(where: { $0.role == .inbox })?.id
+        guard NewMailNotificationPolicy.isEligibleLiveArrival(
+            folderID: folderID,
+            inboxFolderID: inboxFolderID,
+            preview: nil
+        ) else { return }
+        let cachedProvider = backend.extendedCapabilities.contains(.cachedMessageHeaders)
+            ? backend.extensionService(CachedMessageHeaderProviding.self)
+            : nil
+        var candidate: (id: String, preview: MessageHeader?)?
+        for id in messageIDs {
+            let header = await cachedProvider?.cachedMessageHeader(messageID: id, folderID: folderID)
+            if NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inboxFolderID,
+                preview: header
+            ) {
+                candidate = (id, header)
+                break
+            }
         }
+        guard let candidate else { return }
+        let messageID = candidate.id
+        let preview = candidate.preview
         let route = NotificationMailRoute(
             accountID: backend.account.id,
             folderID: folderID,
@@ -1282,12 +1308,7 @@ public final class AppSession {
             receivedAt: preview?.date ?? Date()
         ) else { return }
 
-        let canArchive: Bool
-        if let folders = try? await backend.folders() {
-            canArchive = NotificationActionExecutor.archiveDestinationFolder(in: folders) != nil
-        } else {
-            canArchive = false
-        }
+        let canArchive = NotificationActionExecutor.archiveDestinationFolder(in: folders) != nil
         let executor = notificationActionExecutor
         newMailPanelController.present(
             payload: payload,
@@ -1321,6 +1342,10 @@ public final class AppSession {
         // remote state so optimistic local changes commit cleanly first.
         _ = await pimOfflineWriteReplayer?.replayPendingWrites(for: source.id)
         do {
+            if source.status == .failed {
+                try await pimCollectionService?.retryMissingDiscovery(for: source.id)
+                guard try await pimSourceCoordinator?.source(id: source.id)?.syncEnabled == true else { return nil }
+            }
             switch source.kind {
             case .calendar:
                 guard let pimEventSyncService else { return nil }
@@ -2669,6 +2694,7 @@ public final class AppSession {
             )
         }
         try await googlePIMEnablementCoordinator(accountID, kind, false)
+        try Task.checkCancellation()
         let storedEmailAddress = await accountStore.accounts.first { $0.id == accountID }?.emailAddress
         let displayName = backends[accountID]?.account.emailAddress
             ?? storedEmailAddress
@@ -2676,7 +2702,8 @@ public final class AppSession {
         return try await pimSourceCoordinator.connectGoogleSource(
             kind: kind,
             accountID: accountID,
-            displayName: displayName
+            displayName: displayName,
+            syncEnabled: true
         )
     }
 
@@ -2715,6 +2742,27 @@ public final class AppSession {
             true,
             for: source.id
         )
+    }
+
+    /// Grants an additional account permission after the user confirmed the
+    /// prompt that `AccountPermissionRequiredError` triggered.
+    ///
+    /// Runs the provider's incremental-consent flow, which swaps the stored
+    /// token and scopes; the live backend reads both per request, so the
+    /// caller can retry the action right after this returns.
+    public func grantAccountPermission(
+        accountID: BrevAccount.ID,
+        kind: AccountPermissionRequiredError.Kind
+    ) async throws {
+        switch kind {
+        case .mailSettings:
+            guard let googleMailSettingsEnablementCoordinator else {
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Mail settings authorization is unavailable in this session.", bundle: .module)
+                )
+            }
+            try await googleMailSettingsEnablementCoordinator(accountID)
+        }
     }
 
     /// Re-authorizes an already-connected Google PIM source (#7).
@@ -2832,6 +2880,7 @@ public final class AppSession {
             aiBackend = nil
         }
         finishInitialMailboxSelection(for: account.id)
+        finishSourceSetup(for: account.id)
         if shouldRunSignOutCoordinator {
             do {
                 try await signOutCoordinator(account)
@@ -2892,6 +2941,18 @@ public final class AppSession {
     public func finishInitialMailboxSelection(for accountID: BrevAccount.ID) {
         guard pendingInitialMailboxSelectionAccountID == accountID else { return }
         pendingInitialMailboxSelectionAccountID = nil
+        guard let account = backends[accountID]?.account else { return }
+        pendingSourceSetup = AccountSourceSetup(
+            session: self,
+            account: account,
+            canAuthorizeGoogle: googlePIMEnablementCoordinator != nil
+        )
+    }
+
+    /// Finishes or skips source setup without changing any source preferences.
+    public func finishSourceSetup(for accountID: BrevAccount.ID) {
+        guard pendingSourceSetupAccountID == accountID else { return }
+        pendingSourceSetup = nil
     }
 
     private func install(_ result: LoginResult, makeCurrent: Bool = true) async {

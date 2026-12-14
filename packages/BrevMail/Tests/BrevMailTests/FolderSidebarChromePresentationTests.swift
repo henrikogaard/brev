@@ -33,7 +33,21 @@ struct FolderSidebarChromePresentationTests {
         }
     }
 
-    @Test("iOS sidebar recedes headers, icons, and counts behind folder names while keeping list accents crisp")
+    @Test("Folder and Smart View identities survive selection across themes")
+    func mailboxIdentityColors() {
+        for theme in [BrevTheme.brevMonoDark, .brevMonoLight, .brevForest, .brevSlate] {
+            for selected in [false, true] {
+                #expect(FolderSidebarIconTint.folderColor(for: .drafts, isSelected: selected, in: theme)
+                    == theme.categoryColor(.teal).color)
+                #expect(FolderSidebarIconTint.smartViewColor(for: "flagged", isSelected: selected, in: theme)
+                    == theme.categoryColor(.yellow).color)
+                #expect(FolderSidebarIconTint.folderColor(for: .custom, isSelected: selected, in: theme)
+                    == (selected ? theme.textPrimary.color : theme.textSecondary.color))
+            }
+        }
+    }
+
+    @Test("iOS sidebar keeps its headers and counts secondary and shares selection with the message list")
     func iOSRowIconColors() {
         for theme in [BrevTheme.brevMonoDark, .brevMonoGrey, .brevMonoLight] {
             #expect(MailAccentHierarchyPolicy.isAchromatic(theme.accent))
@@ -52,7 +66,8 @@ struct FolderSidebarChromePresentationTests {
                 MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: true, in: theme)
                     == theme.textPrimary.color
             )
-            #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.selection.color)
+            #expect(MailAccentHierarchyPolicy.iOSSidebarSelectionFill(in: theme) == theme.info.color
+                .opacity(theme.mode == .dark ? 0.20 : 0.13))
             #expect(MailAccentHierarchyPolicy.iOSUnreadIndicatorColor(in: theme) == theme.info.color)
             #expect(
                 MailAccentHierarchyPolicy.iOSMessageListSelectionFill(in: theme, fallback: theme.selection.color)
@@ -86,8 +101,8 @@ struct FolderSidebarChromePresentationTests {
         #expect(FolderSidebarIOSPresentation.showsInlineFavoritesEditButton)
         #expect(FolderSidebarIOSPresentation.selectionCornerRadius == FolderSidebarSelectionPresentation.cornerRadius)
         #expect(FolderSidebarIOSPresentation.selectionHorizontalInset == BrevSpacing.sm)
-        #expect(FolderSidebarIOSPresentation.selectionVerticalInset == 0)
-        #expect(FolderSidebarIOSPresentation.sectionHeaderLeadingInset == BrevSpacing.md)
+        #expect(FolderSidebarIOSPresentation.selectionVerticalInset == BrevSpacing.xxs)
+        #expect(FolderSidebarIOSPresentation.sectionHeaderLeadingInset == BrevSpacing.lg)
         #expect(
             FolderSidebarIOSPresentation.folderRowLeadingInset
                 > FolderSidebarIOSPresentation.sectionHeaderLeadingInset
@@ -98,7 +113,7 @@ struct FolderSidebarChromePresentationTests {
             #expect(metrics.sourceHeaderMinimumHeight >= 44)
             #expect(metrics.disclosureHitSize >= 44)
         }
-        #expect(FolderSidebarIOSPresentation.sectionSpacing == 16)
+        #expect(FolderSidebarIOSPresentation.sectionSpacing == BrevSpacing.xs)
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: false))
         #expect(!FolderSidebarIOSPresentation.showsTrailingNavigationChevron(hasChildren: true))
         #expect(!FolderSidebarIOSPresentation.showsExpandableDisclosureControl(hasChildren: false))
@@ -143,7 +158,7 @@ struct FolderSidebarChromePresentationTests {
         let macMetrics = FolderSidebarPresentation.layoutMetrics(for: .macOS)
         #expect(macMetrics.folderRowMinimumHeight == 32)
         #expect(macMetrics.sourceHeaderMinimumHeight == 26)
-        #expect(macMetrics.sectionSpacing == FolderSidebarIOSPresentation.sectionSpacing)
+        #expect(macMetrics.sectionSpacing == BrevSpacing.lg)
 
         let account = BrevAccount.preview
         let mailbox = Mailbox(id: "primary", email: account.emailAddress, displayName: account.displayName)
