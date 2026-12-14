@@ -266,6 +266,8 @@ public struct FolderSidebar: View {
         return copy
     }
 
+    @Environment(\.brevWorkspace) private var workspace
+
     public var body: some View {
         sidebarContent
             .scrollContentBackground(.hidden)
@@ -540,6 +542,9 @@ public struct FolderSidebar: View {
                     proxy.scrollTo(item)
                 }
             }
+            if let workspace {
+                BrevSectionSwitcher(selection: workspace.selection)
+            }
             if let footer {
                 sidebarFooter(footer)
             }
@@ -679,7 +684,9 @@ public struct FolderSidebar: View {
             .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
             .brevIOSSoftScrollEdge()
 
-            if FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
+            if let workspace {
+                BrevSectionSwitcher(selection: workspace.selection)
+            } else if FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
                 FolderSidebarUtilityDock(
                     onOpenCalendar: onOpenCalendar,
                     onOpenContacts: onOpenContacts,

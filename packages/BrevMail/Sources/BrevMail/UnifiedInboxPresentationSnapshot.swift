@@ -173,6 +173,18 @@ struct UnifiedInboxPresentationSnapshot {
         )
     }
 
+    func visibleBulkRowIDs(expandedThreadKeys: Set<String>) -> Set<UnifiedInboxItem.ID> {
+        Set(displayedRows(expandedThreadKeys: expandedThreadKeys).lazy.map(\.id))
+    }
+
+    private func displayedRows(expandedThreadKeys: Set<String>) -> [UnifiedInboxItem] {
+        let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
+        let expanded = expandedThreadKeys.filter { (threadCounts[$0] ?? 1) > 1 }
+        return UnifiedInboxListView.keyboardNavigableSequence(
+            parents: parents, itemsByThreadKey: itemsByThreadKey, expandedThreadKeys: expanded
+        )
+    }
+
     #if os(macOS)
     // One cache belongs to one immutable presentation. Any new filter,
     // grouping, sort or item buffer creates a new presentation automatically.
@@ -186,11 +198,7 @@ struct UnifiedInboxPresentationSnapshot {
     @MainActor
     func keyboardOrder(expandedThreadKeys: Set<String>) -> UnifiedInboxKeyboardOrder {
         if let order = keyboard.order, keyboard.keys == expandedThreadKeys { return order }
-        let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
-        let expanded = expandedThreadKeys.filter { (threadCounts[$0] ?? 1) > 1 }
-        let order = UnifiedInboxKeyboardOrder(items: UnifiedInboxListView.keyboardNavigableSequence(
-            parents: parents, itemsByThreadKey: itemsByThreadKey, expandedThreadKeys: expanded
-        ))
+        let order = UnifiedInboxKeyboardOrder(items: displayedRows(expandedThreadKeys: expandedThreadKeys))
         keyboard.keys = expandedThreadKeys
         keyboard.order = order
         return order

@@ -51,6 +51,9 @@ struct UnifiedInboxPresentationSnapshotTests {
         #expect(row(foreign, expanded: [key]) == foreign.id)
         #expect(row(otherMailbox) == nil)
         #expect(row(otherThread) == nil)
+        #expect(snapshot.visibleBulkRowIDs(expandedThreadKeys: []) == [foreign.id, parent.id])
+        let visible: Set<UnifiedInboxItem.ID> = grouped ? [foreign.id, parent.id, child.id] : [foreign.id, parent.id]
+        #expect(snapshot.visibleBulkRowIDs(expandedThreadKeys: [key]) == visible)
         #expect(snapshot.selectedRowID(selectedMessageID: nil, selectedSourceID: parent.sourceID,
                                        expandedThreadIDs: []) == nil)
         #expect(snapshot.selectedRowID(selectedMessageID: child.header.id, selectedSourceID: nil,
@@ -79,6 +82,12 @@ struct UnifiedInboxPresentationSnapshotTests {
         #expect(row(visible: [second], source: [first, second]) == second.id)
         #expect(row(visible: [first], source: [second, first]) == first.id)
         #expect(row(visible: [second], source: [first, second], collapsed: ["Pinned"]) == nil)
+        let hidden = UnifiedInboxPresentationSnapshot(
+            visibleItems: [second], pinnedMessageIDs: [second.pinID], groupByDate: true,
+            collapsedDateSectionIDs: ["Pinned"], referenceDate: now,
+            threadCounts: [key: 2], sourceItems: [first, second]
+        )
+        #expect(hidden.visibleBulkRowIDs(expandedThreadKeys: [key]).isEmpty)
         #expect(row(visible: [second], source: [second]) == nil)
         #expect(row(visible: [second, first], source: [first, second]) == first.id)
         #expect(row(visible: [second], source: [first, second], count: 1, expanded: [key]) == second.id)

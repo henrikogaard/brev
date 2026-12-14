@@ -102,15 +102,15 @@ public actor PIMSourceCoordinator {
     /// Connects a standards-based DAV source: validates the endpoint and
     /// credential, stages the credential in Keychain, then persists the
     /// record as ready. A failed attempt creates no record and stores no
-    /// credential. Background sync stays off — enablement is a separate
-    /// explicit opt-in.
+    /// credential. Pass syncEnabled only after a disclosed sync opt-in.
     @discardableResult
     public func connectDAVSource(
         kind: PIMSourceKind,
         endpoint: PIMDAVEndpoint,
         displayName: String,
         credential: CalDAVCredential,
-        linkedAccountID: String? = nil
+        linkedAccountID: String? = nil,
+        syncEnabled: Bool = false
     ) async throws -> PIMSource {
         // Tasks ride the CalDAV family: a .tasks source connects through
         // the calendar home set and VTODO-capable collections (#12).
@@ -121,6 +121,7 @@ public actor PIMSourceCoordinator {
             credential: credential
         )
 
+        try Task.checkCancellation()
         let timestamp = now()
         var source = PIMSource(
             id: "pim-\(UUID().uuidString.lowercased())",
@@ -132,7 +133,7 @@ public actor PIMSourceCoordinator {
             principalURL: validation.principalURL,
             credentialAccount: nil,
             enabledCapabilities: [.read],
-            syncEnabled: false,
+            syncEnabled: syncEnabled,
             status: .ready,
             createdAt: timestamp,
             updatedAt: timestamp
@@ -144,6 +145,7 @@ public actor PIMSourceCoordinator {
         // orphaned secret remains.
         try await credentials.setCredential(credential, for: credentialAccount)
         do {
+            try Task.checkCancellation()
             source.credentialAccount = credentialAccount
             try await store.save(source)
         } catch {
@@ -171,7 +173,8 @@ public actor PIMSourceCoordinator {
     public func connectGoogleSource(
         kind: PIMSourceKind,
         accountID: String,
-        displayName: String
+        displayName: String,
+        syncEnabled: Bool = false
     ) async throws -> PIMSource {
         if let existing = try await googleSource(accountID: accountID, kind: kind) {
             return existing
@@ -185,7 +188,7 @@ public actor PIMSourceCoordinator {
             displayName: displayName,
             credentialAccount: nil,
             enabledCapabilities: [.read],
-            syncEnabled: false,
+            syncEnabled: syncEnabled,
             status: .ready,
             createdAt: timestamp,
             updatedAt: timestamp
@@ -234,8 +237,7 @@ public actor PIMSourceCoordinator {
 
     // MARK: - Status transitions
 
-    /// Explicit background-sync opt-in or pause. Connecting alone never
-    /// enables sync; disabling pauses without disconnecting the source.
+    /// Changes background sync without disconnecting the source.
     @discardableResult
     public func setSyncEnabled(
         _ enabled: Bool,

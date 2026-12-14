@@ -358,6 +358,7 @@ public final class ContactsBrowsingModel {
         syncingSourceIDs.insert(sourceID)
         defer { syncingSourceIDs.remove(sourceID) }
         do {
+            try await collectionService?.retryMissingDiscovery(for: sourceID)
             let summary = try await contactSyncService.syncNow(
                 sourceID: sourceID
             )

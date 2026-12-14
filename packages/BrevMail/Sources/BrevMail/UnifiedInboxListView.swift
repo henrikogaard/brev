@@ -475,7 +475,7 @@ struct UnifiedInboxListView: View {
         #if os(iOS)
             .toolbar {
                 if isInSelectionMode {
-                    selectionToolbar(visibleItems: presentationSnapshot.visibleItems)
+                    selectionToolbar(visibleIDs: presentationSnapshot.visibleBulkRowIDs(expandedThreadKeys: expandedThreadKeys))
                 }
             }
         #endif
@@ -1670,10 +1670,9 @@ struct UnifiedInboxListView: View {
     /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
     /// bottom bar while the list is in selection mode (audit L1).
     @ToolbarContentBuilder
-    private func selectionToolbar(visibleItems: [UnifiedInboxItem]) -> some ToolbarContent {
+    private func selectionToolbar(visibleIDs allVisible: Set<UnifiedInboxItem.ID>) -> some ToolbarContent {
         if isInSelectionMode {
             let selected = selectedItems
-            let allVisible = Set(visibleItems.map(\.id))
             let moveSourceID = singleMoveSourceID(for: selected)
             MailSelectionToolbar(
                 selectionCount: selectedItemIDs.count,
@@ -1886,6 +1885,7 @@ struct UnifiedInboxListView: View {
                     position: position,
                     showAvatar: showSenderAvatars,
                     isInSelectionMode: isInSelectionMode,
+                    isChecked: selectedItemIDs.contains(child.id),
                     onSelect: {
                         if !isInSelectionMode {
                             if child.folder.role == .drafts,
@@ -3683,9 +3683,11 @@ struct UnifiedInboxListView: View {
         return (snapshot.keyboardOrder(expandedThreadKeys: expandedThreadKeys), row)
     }
 
+    #endif
+
     /// Parents in displayed order with expanded thread children spliced
-    /// in after their parent — the sequence arrow-key selection walks.
-    static func keyboardNavigableSequence(
+    /// in after their parent. Keyboard navigation and Select All share this order.
+    nonisolated static func keyboardNavigableSequence(
         parents: [UnifiedInboxItem],
         itemsByThreadKey: [String: [UnifiedInboxItem]],
         expandedThreadKeys: Set<String>
@@ -3703,6 +3705,7 @@ struct UnifiedInboxListView: View {
         return flattened
     }
 
+    #if os(macOS)
     /// Moves selection to the next/previous row in displayed order —
     /// across sources, matching the merged timeline. The bulk set is
     /// preserved (MessageListView's contract) so Return can keep toggling

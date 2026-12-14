@@ -28,15 +28,16 @@ struct ReaderColumnMinimumHeightTests {
         NSHostingController(rootView: view).sizeThatFits(in: .zero).height
     }
 
-    @Test("the empty reader's hint wraps one character per line at zero width")
-    func emptyReaderHintIsTallAtZeroWidth() {
-        // The precondition for #407. If this stops holding, the placeholder
-        // changed; the guard below is still what keeps the column safe.
-        let reader = MessageDetailView(backend: MockBackend(), header: nil)
-        #expect(minimumHeight(of: reader) > 300)
+    @Test("the column can shrink even when its content requires 800 points")
+    func tallContentDoesNotSetColumnMinimum() {
+        // Recreate the height seen in #407 without depending on how the
+        // current placeholder wraps or switches to scrolling at zero width.
+        let tallContent = Color.clear.frame(height: 800)
+        #expect(minimumHeight(of: tallContent) == 800)
+        #expect(minimumHeight(of: tallContent.brevMailPaneFlexibleHeight()) <= 1)
     }
 
-    @Test("the reader column reports no minimum height to AppKit")
+    @Test("the empty reader column reports no minimum height to AppKit")
     func readerColumnHasNoMinimumHeight() {
         let reader = MessageDetailView(backend: MockBackend(), header: nil)
             .brevMailPaneFlexibleHeight()

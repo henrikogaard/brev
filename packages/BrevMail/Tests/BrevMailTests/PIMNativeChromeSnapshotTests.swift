@@ -12,6 +12,7 @@
 
 #if canImport(UIKit)
 import BrevCalendar
+import BrevDesign
 @testable import BrevMail
 import BrevThemes
 import SnapshotTesting
@@ -181,6 +182,19 @@ struct PIMNativeChromeSnapshotTests {
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
             testName: testName,
             line: line
+        )
+    }
+
+    @Test("Main navigation shows the active section and all four destinations", arguments: Variant.allCases)
+    func workspace(variant: Variant) {
+        Self.snapshot(
+            VStack(spacing: BrevSpacing.lg) {
+                BrevSectionSwitcher(selection: .constant(.calendar))
+                    .frame(width: 320)
+                BrevSectionSwitcher(selection: .constant(.mail), inToolbar: true)
+            }
+            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
+            variant: variant, named: "switcher"
         )
     }
 

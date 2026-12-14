@@ -17,6 +17,23 @@ import Testing
 
 @Suite("MailPaneHingeLayoutPolicy")
 struct MailPaneHingeLayoutPolicyTests {
+    @Test("Organizer setup keeps its call to action above or beside a fold and centers on an ordinary iPad")
+    func organizerPlacement() {
+        let landscape = HingeDivisionObservation(
+            containerSize: CGSize(width: 951, height: 669),
+            divisionRect: CGRect(x: 455.5, y: 0, width: 40, height: 669)
+        )
+        let portrait = HingeDivisionObservation(
+            containerSize: CGSize(width: 669, height: 906),
+            divisionRect: CGRect(x: 0, y: 431.5, width: 669, height: 40)
+        )
+        #expect(landscape.organizerSetupInsets.trailing == 495.5)
+        #expect(landscape.organizerSetupInsets.bottom == 0)
+        #expect(portrait.organizerSetupInsets.bottom == 474.5)
+        #expect(portrait.organizerSetupInsets.trailing == 0)
+        #expect(HingeDivisionObservation.empty.organizerSetupInsets == EdgeInsets())
+    }
+
     @Test("the keyboard can shrink the reader below 240 points without removing the portrait split")
     func portraitKeyboardKeepsSplit() throws {
         let safeArea = CGRect(x: 0, y: 24, width: 669, height: 906)

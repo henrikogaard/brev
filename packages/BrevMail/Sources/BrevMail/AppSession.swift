@@ -69,6 +69,10 @@ public final class AppSession {
     /// an explicit Microsoft IMAP/XOAUTH2 retry through the injected fallback coordinator.
     public private(set) var canUseMicrosoftIMAPFallback = false
     public private(set) var pendingInitialMailboxSelectionAccountID: BrevAccount.ID?
+    private(set) var pendingSourceSetup: AccountSourceSetup?
+    /// The optional source step must finish before the privacy walkthrough starts.
+    public var pendingSourceSetupAccountID: BrevAccount.ID? { pendingSourceSetup?.id }
+
     /// Set to the email address of an IMAP/SMTP account that failed to restore
     /// due to an authentication error. Used by `LoginView` to surface an
     /// "Update password" affordance pre-filled with the account's email.
@@ -1338,6 +1342,10 @@ public final class AppSession {
         // remote state so optimistic local changes commit cleanly first.
         _ = await pimOfflineWriteReplayer?.replayPendingWrites(for: source.id)
         do {
+            if source.status == .failed {
+                try await pimCollectionService?.retryMissingDiscovery(for: source.id)
+                guard try await pimSourceCoordinator?.source(id: source.id)?.syncEnabled == true else { return nil }
+            }
             switch source.kind {
             case .calendar:
                 guard let pimEventSyncService else { return nil }
@@ -2683,6 +2691,7 @@ public final class AppSession {
             )
         }
         try await googlePIMEnablementCoordinator(accountID, kind, false)
+        try Task.checkCancellation()
         let storedEmailAddress = await accountStore.accounts.first { $0.id == accountID }?.emailAddress
         let displayName = backends[accountID]?.account.emailAddress
             ?? storedEmailAddress
@@ -2690,7 +2699,8 @@ public final class AppSession {
         return try await pimSourceCoordinator.connectGoogleSource(
             kind: kind,
             accountID: accountID,
-            displayName: displayName
+            displayName: displayName,
+            syncEnabled: true
         )
     }
 
@@ -2867,6 +2877,7 @@ public final class AppSession {
             aiBackend = nil
         }
         finishInitialMailboxSelection(for: account.id)
+        finishSourceSetup(for: account.id)
         if shouldRunSignOutCoordinator {
             do {
                 try await signOutCoordinator(account)
@@ -2927,6 +2938,18 @@ public final class AppSession {
     public func finishInitialMailboxSelection(for accountID: BrevAccount.ID) {
         guard pendingInitialMailboxSelectionAccountID == accountID else { return }
         pendingInitialMailboxSelectionAccountID = nil
+        guard let account = backends[accountID]?.account else { return }
+        pendingSourceSetup = AccountSourceSetup(
+            session: self,
+            account: account,
+            canAuthorizeGoogle: googlePIMEnablementCoordinator != nil
+        )
+    }
+
+    /// Finishes or skips source setup without changing any source preferences.
+    public func finishSourceSetup(for accountID: BrevAccount.ID) {
+        guard pendingSourceSetupAccountID == accountID else { return }
+        pendingSourceSetup = nil
     }
 
     private func install(_ result: LoginResult, makeCurrent: Bool = true) async {

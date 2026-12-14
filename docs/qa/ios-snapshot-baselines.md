@@ -281,3 +281,45 @@ walkthrough cannot recolour them. Both system appearances were exercised.
 The iOS 27.0 CI runtime was unavailable. Kept 24 Mail and 12 Settings
 references unchanged where the 27.2 output also differed on the base and
 matched it byte for byte. See the [simulator results](results/2026-12-14-ios-adaptive-polish.md).
+
+### Inbox space, workspace navigation and source setup (2026-12-14)
+
+Reviewed 12 updated and eight new images on iPhone 18 Pro with Xcode
+27.2 (27B52), iOS 27.2 and en / en_US. Recompared without recording.
+
+- Reader cards and conversations use tighter spacing. Expanded child
+  selection uses a check column shared with the parent. The two new nested
+  selection references cover light and dark mode.
+- Three switcher and three setup references cover light, dark and AX3.
+  The DAV error reference includes the on-device and sync disclosure and
+  the full Connect and sync action.
+- Kept the unrelated Quick Reply bar (two appearances) and undo toast
+  references unchanged. These three iOS 27.2 renders match the earlier
+  control images byte for byte. The pinned iOS 27.0 runtime was unavailable.
+
+### Section switcher, empty panes and account setup (2026-12-14)
+
+Reviewed and compared 22 references without recording on the iPhone 18 Pro
+simulator with Xcode 27.2 (27B52), iOS 27.2 and en / en_US.
+
+- Three switcher images include the labelled and toolbar layouts. Light,
+  dark and AX3 cover the selected section and the icon-only fallback.
+- Three no-source images and six compact and wide organizer covers show
+  the new icon treatment, the connection action and Done where applicable.
+  Two idle reader images retain the reading hint. On a running iPad with a
+  connected demo mailbox, New Message opened the existing composer.
+- Three onboarding images show read-only sync consent above the service
+  rows and provider guidance below them. The DAV submission error also
+  runs in the Settings comparison lane.
+- Five stale references matched earlier control renders byte for byte.
+  The accessibility row uses the semantic unread dot and current subject
+  weight. The two date headings keep their different disclosure behavior.
+  Quick Reply uses the paper plane from 42e805ee in both appearances.
+  Native glass on Quick Reply and Undo is not captured by the offscreen
+  renderer on 27.2. The tests still compare the full controls and text
+  without a tolerance change. The iOS 27.0 runtime was unavailable.
+
+The Duo simulator check used both orientations and both screens. With an
+open search, the query survived folding and reopening. The portrait setup
+action stayed above the fold and the landscape switcher remained in the
+first pane when switching between sections.

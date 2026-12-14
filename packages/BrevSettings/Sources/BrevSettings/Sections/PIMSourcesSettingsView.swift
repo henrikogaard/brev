@@ -74,7 +74,7 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
         syncEnabled = source.syncEnabled
 
         let connected: Set<PIMSourceStatus> = [.ready, .syncing, .permissionLimited]
-        canToggleSync = connected.contains(source.status)
+        canToggleSync = connected.contains(source.status) || (source.status == .failed && source.syncEnabled)
         canDisconnect = connected.contains(source.status)
         canReconnect = [.disconnected, .authenticationRequired, .failed].contains(source.status)
         canRemove = source.status != .connecting
@@ -234,8 +234,8 @@ struct PIMSourcesSettingsView: View {
 
     private func connectForm(isPushed: Bool) -> some View {
         PIMSourceConnectSheet(
-            title: String(localized: "addDavSource.action", bundle: .module),
-            submitTitle: String(localized: "Connect", bundle: .module),
+            title: PIMSourceSetupCopy.davTitle,
+            submitTitle: PIMSourceSetupCopy.connectAndSync,
             showsEndpointFields: true,
             isSubmitting: model.isConnecting,
             connectError: model.lastError,
@@ -581,7 +581,11 @@ struct PIMSourcesSettingsView: View {
                         Text(String(localized: "Google", bundle: .module))
                             .brevFont(.caption)
                             .foregroundStyle(theme.textSecondary.color)
-                        HStack(spacing: BrevSpacing.xs) {
+                        Text(verbatim: PIMSourceSetupCopy.syncConsent)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SettingsButtonRow {
                             ForEach(missingKinds, id: \.self) { kind in
                                 SettingsButton(googleKindButtonTitle(kind)) {
                                     Task {
@@ -591,7 +595,7 @@ struct PIMSourcesSettingsView: View {
                                         )
                                     }
                                 }
-                                .disabled(model.pendingGoogleAccountID == account.id)
+                                .disabled(model.pendingGoogleAccountID != nil || model.isLoading)
                             }
                             if model.pendingGoogleAccountID == account.id {
                                 ProgressView()
@@ -705,8 +709,10 @@ struct PIMSourceConnectSheet: View {
     /// Returns true when the action succeeded and the sheet should close.
     let onSubmit: (PIMDAVConnectForm) async -> Bool
 
-    @State private var form = PIMDAVConnectForm()
+    private let hasPresetKind: Bool
+    @State private var form: PIMDAVConnectForm
     @State private var didAttemptSubmit = false
+    @State private var submission: Task<Void, Never>?
 
     init(
         title: String,
@@ -715,6 +721,7 @@ struct PIMSourceConnectSheet: View {
         isSubmitting: Bool,
         connectError: String?,
         isPushed: Bool = false,
+        initialForm: PIMDAVConnectForm? = nil,
         /// Seeds the post-submit state; only tests and previews pass true.
         didAttemptSubmit: Bool = false,
         onSubmit: @escaping (PIMDAVConnectForm) async -> Bool
@@ -726,6 +733,8 @@ struct PIMSourceConnectSheet: View {
         self.connectError = connectError
         self.isPushed = isPushed
         self.onSubmit = onSubmit
+        hasPresetKind = initialForm != nil
+        _form = State(initialValue: initialForm ?? PIMDAVConnectForm())
         _didAttemptSubmit = State(initialValue: didAttemptSubmit)
     }
 
@@ -742,9 +751,16 @@ struct PIMSourceConnectSheet: View {
 
     private var formContent: some View {
         SwiftUI.Form(content: {
+            issueCallouts
             if showsEndpointFields {
-                Section(String(localized: "Source", bundle: .module)) {
-                    kindPicker
+                Section {
+                    if !hasPresetKind { kindPicker }
+                    Text(verbatim: PIMSourceSetupCopy.syncConsent)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Text("Source", bundle: .module)
                 }
                 Section(
                     header: Text(String(localized: "Server", bundle: .module)),
@@ -769,12 +785,12 @@ struct PIMSourceConnectSheet: View {
                     displayNameField
                 }
             }
-            issueCallouts
         })
         #if os(macOS)
         .formStyle(.grouped)
         #endif
         .navigationTitle(title)
+        .onDisappear { submission?.cancel() }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -789,8 +805,9 @@ struct PIMSourceConnectSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(submitTitle) {
                         didAttemptSubmit = true
-                        Task {
-                            if await onSubmit(form) {
+                        submission = Task {
+                            defer { submission = nil }
+                            if await onSubmit(form), !Task.isCancelled {
                                 dismiss()
                             }
                         }
@@ -801,7 +818,7 @@ struct PIMSourceConnectSheet: View {
     }
 
     private var canSubmit: Bool {
-        guard !isSubmitting else { return false }
+        guard !isSubmitting, submission == nil else { return false }
         return showsEndpointFields ? form.isValid : form.resolvedCredential() != nil
     }
 
@@ -928,7 +945,10 @@ struct PIMSourceConnectSheet: View {
     }
 
     private var visibleIssues: [PIMDAVConnectForm.Issue] {
-        guard didAttemptSubmit || hasAnyInput else { return [] }
+        // A preset account already supplies an address. Show validation as
+        // soon as a credential is entered, even if Connect is still disabled.
+        guard didAttemptSubmit || (hasPresetKind ? !form.password.isEmpty || !form.bearerToken.isEmpty : hasAnyInput)
+        else { return [] }
         return showsEndpointFields
             ? form.issues
             : form.issues.filter {

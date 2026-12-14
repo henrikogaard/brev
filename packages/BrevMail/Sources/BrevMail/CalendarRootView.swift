@@ -34,7 +34,8 @@ public struct CalendarRootView: View {
 
     @State private var model: CalendarBrowsingModel
     /// Event authoring; nil keeps the surface read-only.
-    private let editing: CalendarEditingModel?
+    @State private var editing: CalendarEditingModel?
+    @Environment(\.brevWorkspace) private var workspace
     /// Dismisses the hosting surface (iOS presents the view in a full-screen
     /// cover); nil hides the Done affordance.
     private let onDismiss: (() -> Void)?
@@ -102,7 +103,7 @@ public struct CalendarRootView: View {
         onOpenSettings: ((SettingsSection) -> Void)? = nil
     ) {
         _model = State(initialValue: model)
-        self.editing = editing
+        _editing = State(initialValue: editing)
         self.onDismiss = onDismiss
         self.onOpenSettings = onOpenSettings
     }
@@ -154,7 +155,7 @@ public struct CalendarRootView: View {
             .task(id: driveSaveEligibilityInput) {
                 await resolveDriveSaveTargets()
             }
-            .onChange(of: model.selectedOccurrenceID) { _, newValue in
+            .onChange(of: model.selectedOccurrenceID, initial: true) { _, newValue in
                 if newValue != nil {
                     preferredCompactColumn = .detail
                 }
@@ -173,6 +174,9 @@ public struct CalendarRootView: View {
                     eventSaveRequest = nil
                     return
                 }
+            }
+            .onChange(of: editorRequest != nil || eventSaveRequest != nil) { _, editing in
+                workspace?.route.isEditing = editing
             }
             .sheet(item: $editorRequest) { request in
                 if let editing {

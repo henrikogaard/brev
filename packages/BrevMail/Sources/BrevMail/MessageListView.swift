@@ -407,7 +407,7 @@ public struct MessageListView: View {
         #if os(iOS)
             .toolbar {
                 if navigation.isInSelectionMode {
-                    selectionToolbar(visibleHeaders: renderedSelectableHeaders(in: presentationSnapshot))
+                    selectionToolbar(visibleIDs: visibleBulkRowIDs)
                 }
             }
         #endif
@@ -1026,9 +1026,8 @@ public struct MessageListView: View {
     /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
     /// bottom bar while the list is in selection mode (audit L1).
     @ToolbarContentBuilder
-    private func selectionToolbar(visibleHeaders: [MessageHeader]) -> some ToolbarContent {
+    private func selectionToolbar(visibleIDs allVisible: Set<MessageHeader.ID>) -> some ToolbarContent {
         if navigation.isInSelectionMode {
-            let allVisible = Set(visibleHeaders.map(\.id))
             MailSelectionToolbar(
                 selectionCount: navigation.bulkSelection.count,
                 allSelected: !allVisible.isEmpty && allVisible.isSubset(of: navigation.bulkSelection),
@@ -2354,6 +2353,7 @@ public struct MessageListView: View {
                     position: position,
                     showAvatar: showSenderAvatars,
                     isInSelectionMode: navigation.isInSelectionMode,
+                    isChecked: navigation.bulkSelection.contains(child.id),
                     onSelect: {
                         if !navigation.isInSelectionMode {
                             if folder?.role == .drafts, composeActions.openDraft(child, sourceID: sourceID) {
@@ -2836,24 +2836,27 @@ public struct MessageListView: View {
         }
     }
 
+    private var visibleBulkRowIDs: Set<MessageHeader.ID> {
+        PeopleUpdatesListLayoutPolicy.visibleBulkRowIDs(
+            in: presentationSnapshot,
+            showsPeopleUpdatesBar: showsPeopleUpdatesBar,
+            activeTab: activePeopleUpdatesTab,
+            groupByDate: groupByDate,
+            sourceID: sourceID,
+            expandedUpdateBundleIDs: expandedUpdateBundleIDs,
+            allowsInlineThreading: allowsInlineThreadDisclosure,
+            groupsThreads: groupByThread && backend.groupsMessagesIntoThreads,
+            expandedThreadIDs: expandedThreadIDs
+        )
+    }
+
     private func toggleDateSection(_ sectionID: MessageListDateSection.ID) {
         if collapsedDateSectionIDs.contains(sectionID) {
             collapsedDateSectionIDs.remove(sectionID)
         } else {
             collapsedDateSectionIDs.insert(sectionID)
             guard !navigation.bulkSelection.isEmpty else { return }
-            let visibleIDs = PeopleUpdatesListLayoutPolicy.visibleBulkRowIDs(
-                in: presentationSnapshot,
-                showsPeopleUpdatesBar: showsPeopleUpdatesBar,
-                activeTab: activePeopleUpdatesTab,
-                groupByDate: groupByDate,
-                sourceID: sourceID,
-                expandedUpdateBundleIDs: expandedUpdateBundleIDs,
-                allowsInlineThreading: allowsInlineThreadDisclosure,
-                groupsThreads: groupByThread && backend.groupsMessagesIntoThreads,
-                expandedThreadIDs: expandedThreadIDs
-            )
-            navigation.bulkSelection.formIntersection(visibleIDs)
+            navigation.bulkSelection.formIntersection(visibleBulkRowIDs)
         }
     }
 
@@ -5314,21 +5317,22 @@ private struct MessageListBottomBarFade: View {
     @Environment(\.brevTheme) private var theme
 
     var body: some View {
-        Color.clear
-            .frame(height: MessageListPresentation.bottomBarScrollInset)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.clear, location: 0.0),
-                        .init(color: theme.bgPrimary.color.opacity(0.08), location: 0.55),
-                        .init(color: theme.bgPrimary.color.opacity(0.55), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea(edges: .bottom)
+        BrevWindowSurfaceBackground(role: .content)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, theme.textPrimary.color],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: BrevSpacing.md)
+                    theme.textPrimary.color
+                }
             }
+            // Feather above the controls without reducing the scroll viewport.
+            .frame(height: MessageListPresentation.bottomBarScrollInset + BrevSpacing.md)
+            .frame(height: MessageListPresentation.bottomBarScrollInset, alignment: .bottom)
+            .ignoresSafeArea(.container, edges: .bottom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -5344,7 +5348,6 @@ struct MessageListRow: View {
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
-    @Environment(\.mailListHasUnfoldedReader) private var hasUnfoldedReader
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
@@ -5404,37 +5407,11 @@ struct MessageListRow: View {
     @ScaledMetric(relativeTo: .body) private var phoneTextScale: CGFloat = 1
     @ScaledMetric(relativeTo: .caption) private var phoneMetadataScale: CGFloat = 1
     @ScaledMetric(relativeTo: .body) private var unreadDotSize: CGFloat = 8
-    @ScaledMetric(relativeTo: .body) private var scaledSelectionCircleSize: CGFloat = 22
-    @ScaledMetric(relativeTo: .body) private var scaledSelectionTargetSize: CGFloat = 44
     #else
     private var unreadDotSize: CGFloat {
         max(7, textSize.listTitlePointSize * 0.6)
     }
     #endif
-
-    private var selectionCircleSize: CGFloat {
-        #if os(iOS)
-        scaledSelectionCircleSize
-        #else
-        Self.macOSSelectionControlWidth
-        #endif
-    }
-
-    private var selectionTargetSize: CGFloat {
-        #if os(iOS)
-        BrevHitTarget.resolved(scaled: scaledSelectionTargetSize)
-        #else
-        0
-        #endif
-    }
-
-    private var selectionCheckColor: Color {
-        #if os(iOS)
-        MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color
-        #else
-        selectionPalette.text.color
-        #endif
-    }
 
     private var rowAvatarSize: CGFloat {
         #if os(iOS)
@@ -5524,7 +5501,9 @@ struct MessageListRow: View {
     ) {
         self.header = header
         self.threadCount = threadCount
-        self.isSelected = isSelected
+        self.isSelected = MessageListRowPresentationPolicy.isHighlighted(
+            isSelected: isSelected, isInSelectionMode: isInSelectionMode, isChecked: isChecked
+        )
         self.isFocusedPane = isFocusedPane
         self.isChecked = isChecked
         self.isInSelectionMode = isInSelectionMode
@@ -5577,11 +5556,14 @@ struct MessageListRow: View {
         HStack(alignment: .top, spacing: BrevSpacing.sm) {
             if isInSelectionMode {
                 Button(action: onToggleCheck) {
+                    #if os(iOS)
+                    MailRowSelectionIndicator(isChecked: isChecked)
+                    #else
                     Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(isChecked ? selectionCheckColor : theme.textTertiary.color)
-                        .font(.system(size: selectionCircleSize))
-                        .frame(minWidth: selectionTargetSize, minHeight: selectionTargetSize)
+                        .foregroundStyle(isChecked ? selectionPalette.text.color : theme.textTertiary.color)
+                        .font(.system(size: Self.macOSSelectionControlWidth))
                         .contentShape(Rectangle())
+                    #endif
                 }
                 .buttonStyle(.plain)
                 .accessibilityHidden(true)
@@ -5681,12 +5663,6 @@ struct MessageListRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            #if os(iOS)
-            if hasUnfoldedReader, threadCount > 1, !isInSelectionMode {
-                threadControls
-                    .accessibilityHidden(true)
-            }
-            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
@@ -5781,10 +5757,14 @@ struct MessageListRow: View {
             isCompactWidth,
             value: compactAccessibilityStatusValue
         )
+        #if os(iOS)
+        .accessibilityAction { onActivate() }
+        #else
         .accessibilityAction(named: "Open", onActivate)
+        #endif
         .accessibilityThreadToggleAction(
             isThreadExpanded: isThreadExpanded,
-            isThread: threadCount > 1,
+            isThread: showsThreadDisclosure,
             action: onToggleThread
         )
     }
@@ -6080,7 +6060,7 @@ struct MessageListRow: View {
             density: density,
             platform: .iPhone,
             unreadDotSize: unreadDotSize,
-            selectionControlWidth: selectionTargetSize
+            selectionControlWidth: BrevHitTarget.minimum
         )
         #else
         ThreadInlineChildRowPresentation.railX(
@@ -6123,6 +6103,9 @@ struct MessageListRow: View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.xs) {
             senderName()
             if threadCount > 1 {
+                #if os(iOS)
+                threadBadge
+                #else
                 if isThreadExpanded {
                     Text(verbatim: "\(threadCount)")
                         .font(fontFamily.font(size: max(11, metadataPointSize - 1), weight: .semibold))
@@ -6148,6 +6131,7 @@ struct MessageListRow: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel(String(localized: "\(threadCount) messages", bundle: .module))
                 }
+                #endif
             }
         }
         .frame(
@@ -6191,11 +6175,51 @@ struct MessageListRow: View {
             .truncationMode(.tail)
     }
 
+    private var showsThreadDisclosure: Bool {
+        #if os(iOS)
+        threadCount > 1 && !isInSelectionMode
+        #else
+        threadCount > 1
+        #endif
+    }
+
+    #if os(iOS)
+    /// Keep the subject and preview at full width. The hit area extends below
+    /// the badge without increasing the height of the sender line.
+    private var threadBadge: some View {
+        HStack(spacing: BrevSpacing.xs) {
+            Text(verbatim: "\(threadCount)").monospacedDigit()
+            if showsThreadDisclosure {
+                Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
+                    .imageScale(.small)
+            }
+        }
+        .font(fontFamily.font(size: metadataPointSize, weight: .semibold))
+        .foregroundStyle(isSelected ? selectionPalette.text.color : theme.textSecondary.color)
+        .padding(.horizontal, BrevSpacing.sm)
+        .padding(.vertical, BrevSpacing.xxs)
+        .background(theme.textPrimary.color.opacity(0.07), in: Capsule())
+        .fixedSize()
+        .frame(minWidth: showsThreadDisclosure ? BrevHitTarget.minimum : nil)
+        .background {
+            if showsThreadDisclosure {
+                GeometryReader { proxy in
+                    let rect = proxy.frame(in: .named(Self.rowCoordinateSpace))
+                    Color.clear.preference(
+                        key: MessageListThreadTogglePreference.self,
+                        value: CGRect(x: rect.minX, y: 0, width: rect.width, height: max(rect.maxY, BrevHitTarget.minimum))
+                    )
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(String(localized: "\(threadCount) messages", bundle: .module))
+    }
+    #else
     @ViewBuilder
     private var threadControls: some View {
         MessageListRowThreadControlView(
             isThreadExpanded: isThreadExpanded,
-            hasUnfoldedReader: hasUnfoldedReader,
             usesAccessibilityLayout: usesAccessibilityLayout,
             fontFamily: fontFamily,
             metadataPointSize: metadataPointSize,
@@ -6203,6 +6227,8 @@ struct MessageListRow: View {
             coordinateSpaceName: Self.rowCoordinateSpace
         )
     }
+
+    #endif
 
     private func metadataDateLabel(_ dateLabel: String, spokenDateLabel: String) -> some View {
         Text(dateLabel)
@@ -6625,9 +6651,9 @@ private struct MessageListRowAccountDotView: View {
     }
 }
 
+#if os(macOS)
 private struct MessageListRowThreadControlView: View {
     let isThreadExpanded: Bool
-    let hasUnfoldedReader: Bool
     let usesAccessibilityLayout: Bool
     let fontFamily: MailboxFontFamily
     let metadataPointSize: CGFloat
@@ -6635,7 +6661,7 @@ private struct MessageListRowThreadControlView: View {
     let coordinateSpaceName: String
 
     var body: some View {
-        let side: CGFloat = usesAccessibilityLayout || hasUnfoldedReader ? 44 : 18
+        let side: CGFloat = usesAccessibilityLayout ? 44 : 18
         Image(systemName: isThreadExpanded ? "chevron.down" : "chevron.right")
             .font(fontFamily.font(size: metadataPointSize, weight: .medium))
             .foregroundStyle(foregroundColor)
@@ -6652,7 +6678,6 @@ private struct MessageListRowThreadControlView: View {
     }
 }
 
-#if os(macOS)
 /// The Shift-range ends and the click-scroll guard of the macOS message list. They live in
 /// a class instead of `@State` values because every selection step moves the range ends,
 /// and a `@State` write re-ran the whole list body (#269).

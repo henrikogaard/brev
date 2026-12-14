@@ -10963,3 +10963,49 @@ buttons, and package-aware localization.
 - Xcode 27.2 built BrevIOS. Focused checks passed (76 Mail tests, two launch and unfold stack tests, five Settings tests and 29 theme tests). Checked 52 changed or new references, including theme-specific snapshots, accessibility layouts and attachment states. SwiftFormat, strict lint, snapshot metadata and diff checks passed.
 - Broader comparisons on iOS 27.2 still differed from checked-in images in 24 Mail and 12 Settings cases. The rendered files matched the unmodified base byte for byte. No 27.0 runtime on the mini. Physical Duo, live providers, external keyboard and spoken accessibility remain unverified. See [surface results](docs/qa/results/2026-12-14-ios-adaptive-polish.md) for the test matrix and limits.
 - Review the UI separately from build 108. Changelog and snapshot notes updated. No changes to architecture, privacy, external calls, setup, release procedure or repository workflow.
+
+## 2026-12-14 — Agent — Mail workspace, source setup and iPhone inbox
+
+- Integrated Mail, Calendar, Contacts and Tasks in one window. Added optional source setup after new mailbox selection. New connections sync immediately and on the mail schedule. Existing pauses and write consent are preserved. A failed first listing can recover without replacing hidden collections.
+- Moved compact iPhone Search into the toolbar, aligned expanded selection controls and tightened thread spacing. At default type the first message moved up about 53 pt and the four-message reader recovered about 52 pt.
+- Built isolated macOS and iOS demo apps on macmini-devbox with Xcode 27.2. Verified section switching on Mac, iPhone, unfolded Duo and iPad. Checked Duo search across hinge transitions, Calendar to Settings, Mac sidebar visibility and docked reply retention. Mac window capture was unavailable, so checked the running app with Accessibility and rendered the switcher at both widths in two themes.
+- Passed 306 Mail, 39 Settings, 22 Calendar and 8 Gmail tests plus both Release phone-stack checks. Compared 20 reviewed images without recording. Passed formatting, strict lint, privacy audit, baseline script and diff checks.
+- Three other 27.2 comparisons (Quick Reply light/dark and undo toast) matched prior control output and still differ from the checked-in references. Left those references intact. The iOS 27.0 CI runtime was unavailable. Used fixtures only, with no real provider authorization, physical phone or live mail.
+- Updated README, changelog, design, privacy ledger and snapshot metadata. No change to release steps or contributor workflow. Review against main, then verify live provider consent and a physical Duo before release.
+
+## 2026-12-14 — Agent — PR #454, adaptive switcher and older SDK builds
+
+- Continued `feature/ios-inbox-detail` from `0b14e231`. Gated iOS 26 search toolbar APIs for the Xcode 16.4 build and snapshot jobs. Kept the search drawer fallback and existing search state.
+- Replaced cramped Mac labels with four equal buttons, localized help and a theme-aware selection. The same switcher adapts to iOS toolbars, wide panes, large text and the Duo fold. Improved the inbox backdrop, optional service setup and empty views. The wide idle reader reuses New Message.
+- Reproduced a removed observer clearing the replacement section's hinge. The regression failed before the fix and passed after it. Verified switching in the isolated Mac app, a docked reply alongside Calendar, Norwegian iPhone, Duo and iPad layouts, search across folding, both Duo orientations and compose from the iPad reader.
+- Xcode 27.2 on macmini-devbox built both apps. Passed 107 Mail and 39 Settings tests plus three Release runs for the launch, fold and observer cases. Reviewed 22 updated references and compared them without recording. Passed strict lint, formatting, privacy audit, baseline validation and diff checks.
+- Updated README, changelog, UI guidance and snapshot notes. The existing DAV failure fixture now runs in the Settings comparison lane. No change to permissions, external services, privacy boundaries or release steps. Used SwiftUI renders and Accessibility for Mac because SSH window capture was unavailable. No live providers, physical device, spoken VoiceOver or system transparency toggle. The mini lacked Xcode 16.4 and iOS 27.0. Verify the two older-SDK jobs on the pushed head.
+
+## 2026-12-14 — Agent — PR #454 changelog conflict
+
+- Moved the four workspace release notes below the existing mobile entries so the new Inbox alert note from #453 can stay at the top of Unreleased.
+- Verified a clean integration tree against `origin/main` at `87280ca4`, all five new notes present exactly once, and no lost changes in either shared Swift file. Diff checks passed. No app build or new snapshots for this documentation-only update. CI will check the combined branch.
+
+## 2026-12-14 — Agent — PR #454 BrevCrypto CI failure
+
+- The P-256 interoperability test on `c1ea37b6` stopped before signing when the in-memory PKCS#12 import returned success with no identity. On macmini-devbox, all 12 generated keys with a leading zero byte in the private scalar reproduced that result twice. All 36 controls imported successfully.
+- Generate a fresh full-width P-256 scalar for the test in an owner-only temporary directory. Kept the actual import, Apple CMSDecoder and OpenSSL verification, and negative assertions. No production or user-facing changes.
+- On macOS 27.0 with Xcode 27.2, forcing a leading zero on the first candidate reproduced the failure without the guard and passed with it. The unmodified patch passed the three focused cases and all 30 BrevCrypto tests. Strict lint, formatting and diff checks passed. The hosted macOS 15 run remains for CI. No UI rerun for this test-only fix.
+
+## 2026-12-14 — Agent — PR #454 BrevAI CI failure
+
+- Reproduced signal 13 from the run on `7c9f7481` by sending a stale hello after the host had shut down the previous test connection. The app and bridge already set `SO_NOSIGPIPE` on their sockets.
+- All five simulated client setups now share one checked socket initializer with that option. The reconnect test exercises both an immediate write and a write after shutdown, checks that the latter fails, and verifies that the replacement hello reaches the host. It waits for observed state instead of fixed sleeps.
+- On macmini-devbox with macOS 27.0 and Xcode 27.2, the new case reproduced signal 13 before the fix. Both cases, six focused bridge tests and all 139 BrevAI tests passed afterward. Strict lint, formatting and diff checks passed. Hosted macOS 15 verification remains with CI. No UI run, changelog or design changes for this test-only fix.
+
+## 2026-12-14 — Agent — PR #454 BrevMail reader height check
+
+- CI on `4ebefd8c` measured zero for the unguarded empty reader. Its adaptive placeholder can scroll at zero height, so the old test's assumption that the hint always wraps to more than 300 points no longer holds.
+- Recreated the 800-point content height from #407 with a fixed-height test view. The test measures that height before the column modifier and at most one point afterward. Retained the separate AppKit measurement of the real empty reader with the modifier.
+- On macmini-devbox with macOS 27.0 and Xcode 27.2, the original assertion failed and both updated ReaderColumnMinimumHeightTests passed. Strict lint, formatting and diff checks passed. The full BrevMail job on macOS 15 remains with CI. No app or snapshot changes for this test-only correction.
+
+## 2026-12-14 — Agent — PR #454 selection profiler startup
+
+- The hosted run on `42aadfcd` verified the target PID but received no recording notification within 120 seconds. A previous successful run took 115 seconds to acknowledge startup. The failed run produced no selection measurements.
+- Gave the shell and Swift workload one 240-second startup budget. Preserved the 75-second recording, 45-minute job limit, process checks, notification requirement and all six selection scenarios. Missing or invalid startup configuration fails before PID publication.
+- On macmini-devbox (macOS 27.0, Xcode 27.2), the simulated 130-poll startup timed out on the old harness and passed after the change. The full system Bash harness passed, including timeout, failure and cleanup cases. All four isolated Release handshake tests, strict lint, formatting, Bash syntax and diff checks passed. GitHub CI will verify the full optimized BrevMail capture on macOS 15. No app, privacy, UI or release changes.
