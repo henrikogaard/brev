@@ -10610,6 +10610,16 @@ public struct BrevMailRootView: View {
         backend: any MailBackend
     ) async {
         guard !messageIDs.isEmpty else { return }
+        // Alert only for Inbox arrivals; sent mail, drafts, spam and trash
+        // arrive as `.messagesAdded` in their own folders and must stay silent.
+        guard let inboxFolderID = await (try? backend.folders())?
+            .first(where: { $0.role == .inbox })?.id,
+            NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inboxFolderID,
+                preview: nil
+            )
+        else { return }
         let settings = NotificationSettings.load()
         let decision = NewMailNotificationPolicy.decision(
             settings: settings,
@@ -10621,7 +10631,6 @@ public struct BrevMailRootView: View {
         let wantsDropDownPanel = false
         #endif
         guard decision.shouldDeliver || wantsDropDownPanel else { return }
-        guard let messageID = messageIDs.first else { return }
         let folderName = folderDisplayName(folderID: folderID, backend: backend)
         // Populate the preview from the locally cached header. The header
         // cache is warmed by the same refresh that produced this
@@ -10631,14 +10640,25 @@ public struct BrevMailRootView: View {
         // capability-gated extension service (ADR-0028) rather than a
         // concrete backend type.
         let supportsCachedHeaders = backend.extendedCapabilities.contains(.cachedMessageHeaders)
-        let preview: MessageHeader?
-        if supportsCachedHeaders {
-            preview = await backend
-                .extensionService(CachedMessageHeaderProviding.self)?
-                .cachedMessageHeader(messageID: messageID, folderID: folderID)
-        } else {
-            preview = nil
+        let cachedProvider = supportsCachedHeaders
+            ? backend.extensionService(CachedMessageHeaderProviding.self)
+            : nil
+        // Alert for the first message that is still unread, not blindly the first ID.
+        var candidate: (id: String, preview: MessageHeader?)?
+        for id in messageIDs {
+            let header = await cachedProvider?.cachedMessageHeader(messageID: id, folderID: folderID)
+            if NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inboxFolderID,
+                preview: header
+            ) {
+                candidate = (id, header)
+                break
+            }
         }
+        guard let candidate else { return }
+        let messageID = candidate.id
+        let preview = candidate.preview
 
         let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
         let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)

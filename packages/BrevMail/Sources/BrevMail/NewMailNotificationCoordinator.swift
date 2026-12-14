@@ -336,7 +336,11 @@ public final class NewMailNotificationCoordinator {
         guard !messageIDs.isEmpty else { return }
         guard let folders = try? await backend.folders(),
               let inbox = folders.first(where: { $0.role == .inbox }),
-              inbox.id == folderID
+              NewMailNotificationPolicy.isEligibleLiveArrival(
+                  folderID: folderID,
+                  inboxFolderID: inbox.id,
+                  preview: nil
+              )
         else {
             return
         }
@@ -367,7 +371,11 @@ public final class NewMailNotificationCoordinator {
                 messageID: messageID,
                 folderID: folderID
             )
-            if preview?.isRead == true {
+            guard NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inbox.id,
+                preview: preview
+            ) else {
                 continue
             }
             guard NewMailNotificationPolicy.matchesAlertFilter(

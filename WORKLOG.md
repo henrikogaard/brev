@@ -10929,3 +10929,10 @@ buttons, and package-aware localization.
 - Xcode 27.2 built BrevIOS. Focused checks passed (76 Mail tests, two launch and unfold stack tests, five Settings tests and 29 theme tests). Checked 52 changed or new references, including theme-specific snapshots, accessibility layouts and attachment states. SwiftFormat, strict lint, snapshot metadata and diff checks passed.
 - Broader comparisons on iOS 27.2 still differed from checked-in images in 24 Mail and 12 Settings cases. The rendered files matched the unmodified base byte for byte. No 27.0 runtime on the mini. Physical Duo, live providers, external keyboard and spoken accessibility remain unverified. See [surface results](docs/qa/results/2026-12-14-ios-adaptive-polish.md) for the test matrix and limits.
 - Review the UI separately from build 108. Changelog and snapshot notes updated. No changes to architecture, privacy, external calls, setup, release procedure or repository workflow.
+
+## 2026-12-14 — Agent — fix/new-mail-alerts-inbox-only
+
+- Goal: stop the main-window new-mail alert and drop-down panel firing for non-Inbox `.messagesAdded` events (sent, drafts, spam, trash) and for already-read messages.
+- Change: added `NewMailNotificationPolicy.isEligibleLiveArrival` and used it in both `NewMailNotificationCoordinator.deliverLiveArrivals` (behaviour unchanged) and `BrevMailRootView.postNewMailNotification`, which now returns early outside the Inbox and alerts for the first unread message instead of `messageIDs.first`. `AppSession.presentDropDownPanelIfEligible` (background-checking path) has no Inbox gate of its own and was left unchanged per scope.
+- Verification: `swift test --package-path packages/BrevMail --filter NewMailNotification` (24 tests passed); `scripts/format.sh` and `scripts/lint.sh` OK.
+- Skipped: UI tests and app launch (not requested).
