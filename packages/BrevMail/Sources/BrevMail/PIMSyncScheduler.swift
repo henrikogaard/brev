@@ -16,13 +16,9 @@ import Observation
 
 /// Periodically syncs PIM sources the user opted into background sync.
 ///
-/// Connecting a calendar/contacts/tasks source never enables sync on its
-/// own — `PIMSource.syncEnabled` is the explicit opt-in the Settings
-/// toggle flips (ADR-0006). Until now that flag only kicked a single
-/// immediate pass; this scheduler is the loop that keeps enabled sources
-/// fresh on the same cadence the user configured for mail fetch
-/// (`FetchScheduleSettings.interval`), so a remote edit lands without a
-/// manual Sync Now.
+/// Setup and the Settings toggle record consent in `PIMSource.syncEnabled`
+/// and start an immediate pass. The scheduler keeps those sources fresh on
+/// the user's mail fetch cadence (`FetchScheduleSettings.interval`).
 ///
 /// The scheduler never talks to a provider itself: each tick lists the
 /// sources through `sourcesProvider` and runs `syncSource` on each

@@ -281,3 +281,18 @@ walkthrough cannot recolour them. Both system appearances were exercised.
 The iOS 27.0 CI runtime was unavailable. Kept 24 Mail and 12 Settings
 references unchanged where the 27.2 output also differed on the base and
 matched it byte for byte. See the [simulator results](results/2026-12-14-ios-adaptive-polish.md).
+
+### Inbox space, workspace navigation and source setup (2026-12-14)
+
+Reviewed 12 updated and eight new images on iPhone 18 Pro with Xcode
+27.2 (27B52), iOS 27.2 and en / en_US. Recompared without recording.
+
+- Reader cards and conversations use tighter spacing. Expanded child
+  selection uses a check column shared with the parent. The two new nested
+  selection references cover light and dark mode.
+- Three switcher and three setup references cover light, dark and AX3.
+  The DAV error reference includes the on-device and sync disclosure and
+  the full Connect and sync action.
+- Kept the unrelated Quick Reply bar (two appearances) and undo toast
+  references unchanged. These three iOS 27.2 renders match the earlier
+  control images byte for byte. The pinned iOS 27.0 runtime was unavailable.

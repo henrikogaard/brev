@@ -261,6 +261,28 @@ struct PIMCollectionServiceTests {
 
     // MARK: - Tests
 
+    @Test("Sync retries a failed first listing but respects a hidden collection")
+    func syncDiscoveryRecovery() async throws {
+        let source = Self.source(status: .failed)
+        let transport = ScriptedResultTransport(result: .success([
+            Self.discovered("/cal/a/", name: "A")
+        ]))
+        let (service, coordinator) = try await makeService(source: source, davTransport: transport)
+        try await service.retryMissingDiscovery(for: source.id)
+        let cached = try await service.collections(for: source.id)
+        let calendar = try #require(cached.first)
+        #expect(calendar.displayName == "A")
+        #expect(try await coordinator.source(id: source.id)?.status == .ready)
+
+        try await service.setVisible(false, collectionID: calendar.id, sourceID: source.id)
+        _ = try await coordinator.markStatus(.failed, for: source.id)
+        transport.result = .success([Self.discovered("/cal/b/", name: "B")])
+        try await service.retryMissingDiscovery(for: source.id)
+        let retained = try await service.collections(for: source.id)
+        #expect(retained.map(\.id) == [calendar.id])
+        #expect(retained.first?.isVisible == false)
+    }
+
     @Test("Refresh persists discovered collections")
     func refreshPersists() async throws {
         let source = Self.source()

@@ -134,6 +134,15 @@ public final class PIMSourceSettingsModel {
     public func canSyncNow(sourceID: PIMSource.ID) -> Bool {
         guard let kind = sources.first(where: { $0.id == sourceID })?.kind
         else { return false }
+        return canSync(kind)
+    }
+
+    /// Kinds for which a new connection can run its first read in this session.
+    public var supportedSyncKinds: [PIMSourceKind] {
+        PIMSourceKind.allCases.filter { canSync($0) }
+    }
+
+    private func canSync(_ kind: PIMSourceKind) -> Bool {
         switch kind {
         case .calendar: return eventSyncService != nil
         case .contacts: return contactSyncService != nil
@@ -234,6 +243,7 @@ public final class PIMSourceSettingsModel {
         lastError = nil
         defer { pendingSourceID = nil }
         do {
+            try await collectionService?.retryMissingDiscovery(for: sourceID)
             let firstFailure: String?
             switch kind {
             case .calendar:
@@ -301,15 +311,30 @@ public final class PIMSourceSettingsModel {
         }
     }
 
-    /// Best-effort discovery right after a connect or feature enablement —
-    /// the user's action already opted in, so this adds no new consent
-    /// boundary. Failures surface inline without failing the connect.
-    private func discoverAfterConnect(sourceID: PIMSource.ID) async {
-        guard let collectionService else { return }
+    /// A connection is already stored. Discovery or item failures must be
+    /// retryable on that same source without authorizing or registering again.
+    func initialSync(sourceID: PIMSource.ID) async {
+        pendingSourceID = sourceID
+        lastError = nil
+        defer { pendingSourceID = nil }
         do {
-            _ = try await collectionService.refreshCollections(for: sourceID)
+            try Task.checkCancellation()
+            guard let current = try await coordinator.source(id: sourceID),
+                  current.syncEnabled, current.status == .ready || current.status == .failed else {
+                await load()
+                return
+            }
+            if let collectionService {
+                try await collectionService.refreshCollections(for: sourceID)
+            }
+            await load()
+            // Respect a pause or removal while discovery was in flight.
+            guard !Task.isCancelled, let source = sources.first(where: { $0.id == sourceID }),
+                  source.syncEnabled, source.status == .ready, canSync(source.kind) else { return }
+            await syncNow(sourceID: sourceID)
         } catch {
             lastError = Self.errorText(for: error)
+            await load()
         }
     }
 
@@ -319,21 +344,30 @@ public final class PIMSourceSettingsModel {
     /// was stored so the sheet can dismiss; on failure the form stays open
     /// and the actionable error is shown inline.
     @discardableResult
-    public func connectDAV(_ form: PIMDAVConnectForm) async -> Bool {
-        guard let request = form.makeRequest() else { return false }
+    public func connectDAV(_ form: PIMDAVConnectForm, linkedAccountID: BrevAccount.ID? = nil) async -> Bool {
+        guard !isConnecting, let request = form.makeRequest() else { return false }
         isConnecting = true
         lastError = nil
         defer { isConnecting = false }
         do {
+            if let linkedAccountID,
+               try await coordinator.linkedSources(accountID: linkedAccountID).contains(where: { $0.kind == request.kind }) {
+                await load()
+                return true
+            }
+            try Task.checkCancellation()
             let source = try await coordinator.connectDAVSource(
                 kind: request.kind,
                 endpoint: request.endpoint,
                 displayName: request.displayName,
-                credential: request.credential
+                credential: request.credential,
+                linkedAccountID: linkedAccountID,
+                syncEnabled: true
             )
-            await discoverAfterConnect(sourceID: source.id)
-            await load()
+            await initialSync(sourceID: source.id)
             return true
+        } catch is CancellationError {
+            return false
         } catch {
             lastError = Self.errorText(for: error)
             return false
@@ -412,20 +446,26 @@ public final class PIMSourceSettingsModel {
         accountID: BrevAccount.ID,
         kind: PIMSourceKind
     ) async -> Bool {
-        guard let googleFeatureHandler else { return false }
+        guard pendingGoogleAccountID == nil, let googleFeatureHandler else { return false }
         pendingGoogleAccountID = accountID
         lastError = nil
         defer { pendingGoogleAccountID = nil }
         do {
-            try await googleFeatureHandler(accountID, kind)
-            if let source = try await coordinator.googleSource(
-                accountID: accountID,
-                kind: kind
-            ) {
-                await discoverAfterConnect(sourceID: source.id)
+            if try await coordinator.googleSource(accountID: accountID, kind: kind) != nil {
+                await load()
+                return true
             }
-            await load()
+            try Task.checkCancellation()
+            try await googleFeatureHandler(accountID, kind)
+            guard let source = try await coordinator.googleSource(accountID: accountID, kind: kind) else {
+                return false
+            }
+            await initialSync(sourceID: source.id)
             return true
+        } catch is CancellationError {
+            return false
+        } catch GoogleOAuthFlowError.userCancelled {
+            return false
         } catch {
             lastError = Self.errorText(for: error)
             return false
@@ -439,7 +479,7 @@ public final class PIMSourceSettingsModel {
         await perform(sourceID) {
             try await $0.setSyncEnabled(enabled, for: sourceID)
         }
-        if enabled {
+        if enabled, lastError == nil {
             // Enabling sync is the user's gesture — kick one immediate
             // pass so the cache fills without waiting for scheduling.
             await syncNow(sourceID: sourceID)

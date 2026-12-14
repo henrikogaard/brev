@@ -10299,6 +10299,17 @@
         }
       }
     },
+    "Mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post"
+          }
+        }
+      }
+    },
     "Mailbox": {
       "extractionState": "manual",
       "localizations": {

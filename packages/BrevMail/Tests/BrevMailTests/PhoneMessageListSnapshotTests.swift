@@ -43,16 +43,17 @@ struct PhoneMessageListSnapshotTests {
         isRead: Bool,
         isChecked: Bool = false,
         isInSelectionMode: Bool = false,
+        expanded: Bool = false,
         sourceContext: String? = nil
     ) -> some View {
         MessageListRow(
             header: Self.header(isRead: isRead),
-            threadCount: 1,
-            isSelected: false,
+            threadCount: expanded ? 3 : 1,
+            isSelected: expanded,
             isChecked: isChecked,
             isInSelectionMode: isInSelectionMode,
             isPinned: false,
-            isThreadExpanded: false,
+            isThreadExpanded: expanded,
             showAvatar: true,
             previewLineCount: 1,
             isCompactWidth: true,
@@ -117,6 +118,33 @@ struct PhoneMessageListSnapshotTests {
             of: host(view, width: 390, height: 230, dark: false),
             as: .image(size: CGSize(width: 390, height: 230), traits: .init(displayScale: 2)),
             named: "selection-rows",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Nested selection distinguishes a checked reply from the open parent", arguments: [false, true])
+    func expandedSelection(dark: Bool) {
+        let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
+        let reply = Self.header(isRead: false)
+        let view = VStack(spacing: 0) {
+            row(isRead: true, isInSelectionMode: true, expanded: true)
+            ThreadInlineChildRow(
+                header: reply, isSelected: false, position: .init(isFirst: true, isLast: false),
+                isInSelectionMode: true, isChecked: true, onSelect: {}, referenceDate: reply.date
+            )
+            ThreadInlineChildRow(
+                header: Self.header(isRead: true), isSelected: false, position: .init(isFirst: false, isLast: true),
+                isInSelectionMode: true, isChecked: false, onSelect: {}, referenceDate: reply.date
+            )
+        }
+        .frame(width: 320, height: 260)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        assertSnapshot(
+            of: host(view, width: 320, height: 260, dark: dark),
+            as: .image(size: CGSize(width: 320, height: 260), traits: .init(displayScale: 2)),
+            named: dark ? "nested-selection-dark" : "nested-selection-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

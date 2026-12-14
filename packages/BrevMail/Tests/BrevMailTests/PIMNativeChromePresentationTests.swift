@@ -24,6 +24,26 @@ import Testing
 /// compiling it, so plural and `nb` forms are checked in the catalog source.
 @Suite("PIM native chrome presentation")
 struct PIMNativeChromePresentationTests {
+    @Test("The main switcher includes Mail and every organizer in the same order")
+    func workspaceDestinations() {
+        #expect(BrevSection.allCases == [.mail, .calendar, .contacts, .tasks])
+        #expect(BrevSection(link: .event(id: "event")) == .calendar)
+        #expect(BrevSection(link: .contact(id: "person")) == .contacts)
+        #expect(BrevSection(link: .task(id: "task")) == .tasks)
+    }
+
+    @Test("An incoming section change waits until the open editor closes")
+    @MainActor
+    func editorDefersNavigation() {
+        let route = BrevWorkspaceRoute()
+        route.open(.contacts)
+        route.isEditing = true
+        route.open(.mail)
+        #expect(route.section == .contacts)
+        route.isEditing = false
+        #expect(route.section == .mail)
+    }
+
     private static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

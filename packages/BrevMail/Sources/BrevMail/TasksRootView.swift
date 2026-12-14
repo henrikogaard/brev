@@ -32,7 +32,8 @@ public struct TasksRootView: View {
 
     @State private var model: TasksBrowsingModel
     /// Task authoring; nil keeps the surface read-only.
-    private let editing: TasksEditingModel?
+    @State private var editing: TasksEditingModel?
+    @Environment(\.brevWorkspace) private var workspace
     /// Dismisses the hosting surface (iOS presents the view in a full-screen
     /// cover); nil hides the Done affordance.
     private let onDismiss: (() -> Void)?
@@ -77,7 +78,7 @@ public struct TasksRootView: View {
         onOpenSettings: ((SettingsSection) -> Void)? = nil
     ) {
         _model = State(initialValue: model)
-        self.editing = editing
+        _editing = State(initialValue: editing)
         self.onDismiss = onDismiss
         self.onOpenSettings = onOpenSettings
     }
@@ -124,10 +125,13 @@ public struct TasksRootView: View {
                     await model.load()
                 }
             }
-            .onChange(of: model.selectedTaskID) { _, newValue in
+            .onChange(of: model.selectedTaskID, initial: true) { _, newValue in
                 if newValue != nil {
                     preferredCompactColumn = .detail
                 }
+            }
+            .onChange(of: editorRequest != nil) { _, editing in
+                workspace?.route.isEditing = editing
             }
             .sheet(item: $editorRequest) { request in
                 if let editing {

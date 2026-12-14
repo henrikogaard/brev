@@ -203,6 +203,25 @@ private struct ThreadInlineConnectorShape: Shape {
     }
 }
 
+#if os(iOS)
+/// The whole row toggles. Keep the check column aligned across parent and child rows.
+struct MailRowSelectionIndicator: View {
+    @Environment(\.brevTheme) private var theme
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 22
+    let isChecked: Bool
+
+    var body: some View {
+        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(isChecked ? MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color : theme.textTertiary
+                .color)
+            .font(.system(size: min(size, BrevHitTarget.minimum - BrevSpacing.sm)))
+            .frame(width: BrevHitTarget.minimum, height: BrevHitTarget.minimum)
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+    }
+}
+#endif
+
 /// An indented child row shown inside the message list when a thread is expanded inline.
 ///
 /// Tapping the row calls `onSelect`. Each child sits inside a recessed nested
@@ -231,7 +250,6 @@ struct ThreadInlineChildRow: View {
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
     @ScaledMetric(relativeTo: .caption) private var metadataScale: CGFloat = 1
     @ScaledMetric(relativeTo: .body) private var parentUnreadDotSize: CGFloat = 8
-    @ScaledMetric(relativeTo: .body) private var scaledSelectionTargetSize: CGFloat = 44
     #endif
 
     @State private var hoverState = MessageListRowHoverState()
@@ -257,7 +275,7 @@ struct ThreadInlineChildRow: View {
             density: density,
             platform: .iPhone,
             unreadDotSize: parentUnreadDotSize,
-            selectionControlWidth: BrevHitTarget.resolved(scaled: scaledSelectionTargetSize)
+            selectionControlWidth: BrevHitTarget.minimum
         )
         #else
         ThreadInlineChildRowPresentation.railX(
@@ -279,7 +297,7 @@ struct ThreadInlineChildRow: View {
             density: density,
             platform: .iPhone,
             unreadDotSize: parentUnreadDotSize,
-            selectionControlWidth: BrevHitTarget.resolved(scaled: scaledSelectionTargetSize)
+            selectionControlWidth: BrevHitTarget.minimum
         )
         #else
         ThreadInlineChildRowPresentation.cardLeadingInset(
@@ -337,7 +355,7 @@ struct ThreadInlineChildRow: View {
     }
 
     private var senderColor: Color {
-        if isSelected {
+        if isHighlighted {
             return selectionPalette.text.color
         }
         return header.isRead ? theme.textSecondary.color : theme.textPrimary.color
@@ -379,6 +397,22 @@ struct ThreadInlineChildRow: View {
     var position: InlineThreadChildPosition = .only
     var showAvatar = true
     var isInSelectionMode = false
+    var isChecked = false
+
+    private var minimumRowHeight: CGFloat? {
+        #if os(iOS)
+        BrevHitTarget.minimum
+        #else
+        nil
+        #endif
+    }
+
+    private var isHighlighted: Bool {
+        MessageListRowPresentationPolicy.isHighlighted(
+            isSelected: isSelected, isInSelectionMode: isInSelectionMode, isChecked: isChecked
+        )
+    }
+
     let onSelect: () -> Void
     /// Mailbox typography preferences, matching `MessageListRow` so expanded
     /// thread children honor the same font family, text size, and density.
@@ -438,14 +472,14 @@ struct ThreadInlineChildRow: View {
 
                     Text(dateLabel)
                         .font(fontFamily.font(size: datePointSize))
-                        .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
+                        .foregroundStyle(isHighlighted ? selectionPalette.detail.color : theme.textTertiary.color)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Text(MessageListPresentation.previewText(from: header.snippet, subject: header.subject))
                     .font(fontFamily.font(size: previewPointSize))
-                    .foregroundStyle(isSelected ? selectionPalette.detail.color : theme.textTertiary.color)
+                    .foregroundStyle(isHighlighted ? selectionPalette.detail.color : theme.textTertiary.color)
                     .lineLimit(usesAccessibilityLayout ? 2 : 1)
                     .truncationMode(.tail)
             }
@@ -456,11 +490,12 @@ struct ThreadInlineChildRow: View {
         .padding(.trailing, BrevSpacing.md)
         .padding(.top, topOpeningSpacing)
         .padding(.bottom, bottomClosingSpacing)
+        .frame(minHeight: minimumRowHeight)
         .background {
             ZStack {
                 ThreadInlineChildRowCardBackground(
                     hoverState: hoverState,
-                    isSelected: isSelected,
+                    isSelected: isHighlighted,
                     position: position,
                     leadingInset: cardLeadingInset,
                     trailingInset: trailingInset,
@@ -492,6 +527,15 @@ struct ThreadInlineChildRow: View {
                 .accessibilityHidden(true)
             }
         }
+        #if os(iOS)
+        .overlay(alignment: .leading) {
+            if isInSelectionMode {
+                MailRowSelectionIndicator(isChecked: isChecked)
+                    .padding(.leading, BrevSpacing.md)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
         #if os(macOS)
         .overlay(alignment: .bottom) {
             if position.isLast {
@@ -516,7 +560,7 @@ struct ThreadInlineChildRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         .accessibilityAction { onSelect() }
     }
 

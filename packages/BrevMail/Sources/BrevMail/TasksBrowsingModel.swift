@@ -339,6 +339,7 @@ public final class TasksBrowsingModel {
         syncingSourceIDs.insert(sourceID)
         defer { syncingSourceIDs.remove(sourceID) }
         do {
+            try await collectionService?.retryMissingDiscovery(for: sourceID)
             let summary = try await taskSyncService.syncNow(
                 sourceID: sourceID
             )

@@ -402,13 +402,14 @@ public struct GmailAccountConnector: Sendable {
             .union(configuration.grantedScopes)
             .union(additionalScopes)
         let result = try await authorize(requested)
+        try Task.checkCancellation()
 
         guard result.subject == configuration.subject else {
             throw GmailAccountConnectorError.grantIdentityMismatch
         }
-        // The swap is only safe when mail keeps working and every enabled
-        // feature scope came back granted.
-        let required = additionalScopes.union([GoogleOAuthFlow.gmailScope])
+        // Keep previously authorized services when a second consent screen
+        // returns a partial grant. Google can spell the identity scopes differently.
+        let required = requested.subtracting(["openid", "email"])
         guard required.isSubset(of: result.grantedScopes) else {
             throw GmailAccountConnectorError.grantScopesMissing
         }

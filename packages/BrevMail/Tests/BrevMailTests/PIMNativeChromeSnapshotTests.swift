@@ -184,6 +184,16 @@ struct PIMNativeChromeSnapshotTests {
         )
     }
 
+    @Test("Main navigation shows the active section and all four destinations", arguments: Variant.allCases)
+    func workspace(variant: Variant) {
+        Self.snapshot(
+            BrevSectionSwitcher(selection: .constant(.calendar))
+                .frame(width: 320)
+                .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
+            variant: variant, named: "switcher"
+        )
+    }
+
     // MARK: - Calendar grids (P3)
 
     @Test("the compact month grid shows event dots and a today marker", arguments: Variant.allCases)

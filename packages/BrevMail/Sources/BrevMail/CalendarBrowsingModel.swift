@@ -544,6 +544,7 @@ public final class CalendarBrowsingModel {
         syncingSourceIDs.insert(sourceID)
         defer { syncingSourceIDs.remove(sourceID) }
         do {
+            try await collectionService?.retryMissingDiscovery(for: sourceID)
             let summary = try await eventSyncService.syncNow(
                 sourceID: sourceID
             )

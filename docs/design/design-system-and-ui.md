@@ -20,6 +20,9 @@ All visual colors flow through `@Environment(\.brevTheme)` (`BrevTheme` in `pack
 
 ## Multi-Source Workspace & Platform Ergonomics
 
+- The main window switches between Mail, Calendar, Contacts and Tasks. The four destinations share one order, icon set and active selection. If Mailboxes is hidden, the Mac shows the switcher below the message list. On iOS the inbox shares its bottom toolbar with Compose and Search. Selection mode reserves that space for bulk actions.
+- On compact iPhones the search button opens the native field on demand. Expanded conversations keep a common selection column and at least a 44 pt row target. The unfolded Duo keeps its active search field and query in the list pane.
+
 - Mac mail and the command palette use the 40 pt `BrevSearchField` from BrevDesign. Find, Move, Settings and All Attachments use its compact 32 pt size. Both sizes keep AppKit editing, the native clear control and a matching rounded focus ring. iPhone Settings keeps its search field in a bottom safe area separate from scrolling results.
 
 - **Multi-source mail workspace:** Unified Inbox and per-account navigation over multiple heterogeneous backends, with source-owned operations, local Profiles (filtering visible accounts without signing out), Favourites above collapsible accounts, capability-gated sidebar folder context actions (create/rename/delete/empty trash), and provider-agnostic colored flags (`orange`, `red`, `purple`, `blue`, `yellow`, `green`, `gray`).

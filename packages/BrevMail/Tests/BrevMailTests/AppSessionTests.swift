@@ -2277,6 +2277,61 @@ struct AppSessionTests {
         return defaults
     }
 
+    @Test("source setup follows mailbox setup once, and skipping it never authorizes services")
+    func sourceSetupRequiresNewAccount() async throws {
+        let account = BrevAccount(
+            id: "test", displayName: "Test", emailAddress: "test@example.org",
+            backendIdentifier: BrevAccount.gmailAPIBackendIdentifier
+        )
+        let backend = MockBackend(account: account)
+        let local = FilePIMSourceLocalDataStore(rootURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString))
+        let credentials = InMemoryPIMCredentialStore()
+        let coordinator = PIMSourceCoordinator(store: InMemoryPIMSourceStore(), credentials: credentials, localData: local)
+        let collections = JSONPIMCollectionStore(localDataStore: local)
+        var requests: [PIMSourceKind] = []
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: backend, account: account) },
+            pimSourceCoordinator: coordinator,
+            pimCollectionService: PIMCollectionService(coordinator: coordinator, store: collections, credentials: credentials),
+            pimEventSyncService: PIMEventSyncService(
+                coordinator: coordinator,
+                collectionStore: collections,
+                eventStore: JSONPIMEventStore(localDataStore: local),
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: local),
+                credentials: credentials
+            ),
+            googlePIMEnablementCoordinator: { id, kind, write in
+                #expect(id == account.id)
+                #expect(!write)
+                requests.append(kind)
+            }
+        )
+
+        await session.signIn()
+        #expect(session.pendingSourceSetupAccountID == nil)
+        session.finishInitialMailboxSelection(for: account.id)
+        #expect(session.pendingSourceSetupAccountID == account.id)
+        session.finishSourceSetup(for: account.id)
+        #expect(session.pendingSourceSetupAccountID == nil)
+        #expect(requests.isEmpty)
+        #expect(try await coordinator.allSources().isEmpty)
+
+        await session.signIn()
+        session.finishInitialMailboxSelection(for: account.id)
+        #expect(session.pendingSourceSetupAccountID == nil)
+        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
+        #expect(source.syncEnabled)
+        #expect(source.enabledCapabilities == [.read])
+        try await coordinator.setSyncEnabled(false, for: source.id)
+        let existing = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
+        #expect(existing.id == source.id)
+        #expect(!existing.syncEnabled)
+        #expect(requests == [.calendar])
+    }
+
     @Test("linkedPIMSources returns only sources attached to the account")
     func linkedPIMSourcesFiltersByAccount() async throws {
         let backend = MockBackend()

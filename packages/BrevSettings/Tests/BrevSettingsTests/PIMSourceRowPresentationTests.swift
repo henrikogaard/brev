@@ -75,6 +75,12 @@ struct PIMSourceRowPresentationTests {
         }
     }
 
+    @Test("a failed first sync can still be paused")
+    func failedSyncCanBePaused() {
+        let row = PIMSourceRowPresentation(source: Self.source(status: .failed, syncEnabled: true))
+        #expect(row.canToggleSync)
+    }
+
     @Test("unconnected states cannot toggle sync")
     func unconnectedStatesCannotToggleSync() {
         for status: PIMSourceStatus in [.disconnected, .connecting, .authenticationRequired, .failed] {

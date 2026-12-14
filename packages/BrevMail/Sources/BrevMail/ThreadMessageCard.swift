@@ -429,7 +429,7 @@ struct ThreadMessageCard: View {
         .frame(minHeight: 44, alignment: .topLeading)
         .padding(.leading, BrevSpacing.sm)
         .padding(.trailing, showsOverflowMenu ? BrevSpacing.xxs : BrevSpacing.sm)
-        .padding(.vertical, BrevSpacing.sm)
+        .padding(.vertical, BrevSpacing.xs)
     }
 
     private var phoneChevronIndicator: some View {

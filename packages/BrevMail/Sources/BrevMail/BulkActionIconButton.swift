@@ -108,6 +108,15 @@ struct MailSelectionToolbar<MarkMenu: View>: ToolbarContent {
             )
             .disabled(isDisabled || (!allSelected && !canSelectAll))
         }
+        ToolbarItem(placement: .principal) {
+            Text(String(localized: "\(selectionCount) selected", bundle: .module))
+                .font(.headline)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityLabel(String(localized: "\(selectionCount) messages selected", bundle: .module))
+                .accessibilityAddTraits(.isHeader)
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Button(String(localized: "Cancel", bundle: .module), action: onCancel)
         }
