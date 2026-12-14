@@ -1259,15 +1259,34 @@ public final class AppSession {
         backend: any MailBackend
     ) async {
         let settings = NotificationSettings.load()
-        guard settings.newMailPanelEnabled, let messageID = messageIDs.first else { return }
-        let preview: MessageHeader?
-        if backend.extendedCapabilities.contains(.cachedMessageHeaders) {
-            preview = await backend
-                .extensionService(CachedMessageHeaderProviding.self)?
-                .cachedMessageHeader(messageID: messageID, folderID: folderID)
-        } else {
-            preview = nil
+        guard settings.newMailPanelEnabled, !messageIDs.isEmpty else { return }
+        // Same gate as alerts: only unread Inbox arrivals, never sent mail,
+        // drafts, spam or trash.
+        let folders = await (try? backend.folders()) ?? []
+        let inboxFolderID = folders.first(where: { $0.role == .inbox })?.id
+        guard NewMailNotificationPolicy.isEligibleLiveArrival(
+            folderID: folderID,
+            inboxFolderID: inboxFolderID,
+            preview: nil
+        ) else { return }
+        let cachedProvider = backend.extendedCapabilities.contains(.cachedMessageHeaders)
+            ? backend.extensionService(CachedMessageHeaderProviding.self)
+            : nil
+        var candidate: (id: String, preview: MessageHeader?)?
+        for id in messageIDs {
+            let header = await cachedProvider?.cachedMessageHeader(messageID: id, folderID: folderID)
+            if NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inboxFolderID,
+                preview: header
+            ) {
+                candidate = (id, header)
+                break
+            }
         }
+        guard let candidate else { return }
+        let messageID = candidate.id
+        let preview = candidate.preview
         let route = NotificationMailRoute(
             accountID: backend.account.id,
             folderID: folderID,
@@ -1282,12 +1301,7 @@ public final class AppSession {
             receivedAt: preview?.date ?? Date()
         ) else { return }
 
-        let canArchive: Bool
-        if let folders = try? await backend.folders() {
-            canArchive = NotificationActionExecutor.archiveDestinationFolder(in: folders) != nil
-        } else {
-            canArchive = false
-        }
+        let canArchive = NotificationActionExecutor.archiveDestinationFolder(in: folders) != nil
         let executor = notificationActionExecutor
         newMailPanelController.present(
             payload: payload,
