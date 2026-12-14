@@ -91,4 +91,67 @@ struct GmailScheduledSendStoreTests {
             now: now
         ) == nil)
     }
+
+    @Test("a delivery request that joins a running pass gets one more pass afterwards")
+    func joinedRequestRunsFollowUpPass() async {
+        let driver = GmailScheduledDeliveryDriver()
+        let probe = DeliveryPassProbe()
+
+        let first = Task { await driver.run { await probe.pass() } }
+        await probe.waitForFirstPassStart()
+        // Joins while the first pass is in flight, e.g. "Send now" after a reschedule.
+        let joined = Task { await driver.run { await probe.pass() } }
+        while !(await driver.hasPendingFollowUp) {
+            await Task.yield()
+        }
+        await probe.releaseFirstPass()
+        await first.value
+        await joined.value
+
+        #expect(await probe.passCount == 2)
+        #expect(await driver.isRunning == false)
+    }
+
+    @Test("an idle driver runs a single pass per request")
+    func idleRequestRunsOnePass() async {
+        let driver = GmailScheduledDeliveryDriver()
+        let probe = DeliveryPassProbe(blocksFirstPass: false)
+
+        await driver.run { await probe.pass() }
+        await driver.run { await probe.pass() }
+
+        #expect(await probe.passCount == 2)
+        #expect(await driver.isRunning == false)
+    }
+}
+
+private actor DeliveryPassProbe {
+    private(set) var passCount = 0
+    private let blocksFirstPass: Bool
+    private var started: CheckedContinuation<Void, Never>?
+    private var hasStarted = false
+    private var release: CheckedContinuation<Void, Never>?
+
+    init(blocksFirstPass: Bool = true) {
+        self.blocksFirstPass = blocksFirstPass
+    }
+
+    func pass() async {
+        passCount += 1
+        guard blocksFirstPass, passCount == 1 else { return }
+        hasStarted = true
+        started?.resume()
+        started = nil
+        await withCheckedContinuation { release = $0 }
+    }
+
+    func waitForFirstPassStart() async {
+        if hasStarted { return }
+        await withCheckedContinuation { started = $0 }
+    }
+
+    func releaseFirstPass() {
+        release?.resume()
+        release = nil
+    }
 }
