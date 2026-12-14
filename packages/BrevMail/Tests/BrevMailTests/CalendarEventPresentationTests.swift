@@ -61,6 +61,17 @@ struct CalendarEventPresentationTests {
         )
     }
 
+    @Test("The time printed on an event matches its lane in the display calendar")
+    func gridTimeZone() throws {
+        var calendar = Self.utcCalendar
+        calendar.locale = Locale(identifier: "en_GB")
+        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 10)))
+        let event = Self.occurrence(Self.event(start: start, end: start.addingTimeInterval(5400)))
+        #expect(CalendarEventPresentation.agendaTimeText(for: event, calendar: calendar) == "10:00 – 11:30")
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        #expect(CalendarEventPresentation.agendaTimeText(for: event, calendar: calendar) == "12:00 – 13:30")
+    }
+
     // MARK: - Day bucketing
 
     @Test("all-day events bucket by their literal UTC date, not local")
@@ -126,8 +137,7 @@ struct CalendarEventPresentationTests {
 
     @Test("timed rows join start and end times in the same day")
     func agendaTimedRange() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let calendar = Calendar.current
         let start = calendar.date(
             from: DateComponents(
                 year: 2026, month: 6, day: 15, hour: 9

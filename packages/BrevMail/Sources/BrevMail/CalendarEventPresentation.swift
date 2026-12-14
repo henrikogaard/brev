@@ -65,13 +65,14 @@ public enum CalendarEventPresentation {
         guard let start = occurrence.start else {
             return String(localized: "No time", bundle: .module)
         }
-        let startText = start.formatted(.dateTime.hour().minute())
+        let style = CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar)
+        let startText = start.formatted(style)
         guard let end = occurrence.end,
               calendar.isDate(start, inSameDayAs: end)
         else {
             return startText
         }
-        return "\(startText) – \(end.formatted(.dateTime.hour().minute()))"
+        return "\(startText) – \(end.formatted(style))"
     }
 
     /// VoiceOver label for a grid occurrence block or chip: title, time
@@ -104,7 +105,7 @@ public enum CalendarEventPresentation {
            calendar.isDate(day, inSameDayAs: tomorrow) {
             return String(localized: "Tomorrow", bundle: .module)
         }
-        return day.formatted(.dateTime.weekday(.wide).month().day())
+        return day.formatted(CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day(), calendar: calendar))
     }
 
     /// Long-form range for the detail header, e.g.

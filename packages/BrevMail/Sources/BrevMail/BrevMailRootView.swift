@@ -1443,20 +1443,48 @@ public struct BrevMailRootView: View {
 
     // Keep the session, draft and refresh tasks above the switch. Only the
     // visible Mail panes should publish mail-specific keyboard commands.
-    @ViewBuilder
     private var mailRootStatusLayout: some View {
-        if let workspace, workspace.selection.wrappedValue != .mail {
-            workspace.organizer(workspace.selection.wrappedValue)
+        #if os(macOS)
+        workspacePanes.overlay(alignment: .bottomLeading) {
+            if let workspace = switcherWorkspace {
+                BrevSectionSwitcher(selection: workspace.selection)
+            }
+        }
+        #else
+        workspacePanes.workspaceDock(
+            selection: switcherWorkspace?.selection,
+            trailingInset: rootHingeObservation.organizerSetupInsets.trailing
+        )
+        #endif
+    }
+
+    // The dock belongs to the window, outside navigation and column toolbars.
+    // The compact message list still shares its toolbar with Compose.
+    private var switcherWorkspace: BrevWorkspace? {
+        guard let workspace else { return nil }
+        guard workspace.route.section == .mail else { return workspace }
+        guard triageSession == nil else { return nil }
+        #if os(macOS)
+        return navigation.isReadingFocused ? nil : mailWorkspace
+        #else
+        if unfoldedDivision != nil {
+            return showsUnfoldedList || unfoldedEditor != nil ? nil : workspace
+        }
+        if horizontalSizeClass == .compact {
+            return preferredCompactColumn == .sidebar ? workspace : nil
+        }
+        return splitViewVisibility == .all ? workspace : nil
+        #endif
+    }
+
+    @ViewBuilder
+    private var workspacePanes: some View {
+        // Read the observable route here. The switcher's binding updates its
+        // selection, but does not invalidate a parent that only holds the binding.
+        if let workspace, workspace.route.section != .mail {
+            workspace.organizer(workspace.route.section)
             #if os(iOS)
                 .environment(\.organizerSetupInsets, rootHingeObservation.organizerSetupInsets)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    BrevSectionSwitcher(selection: workspace.selection)
-                        .padding(.trailing, rootHingeObservation.organizerSetupInsets.trailing)
-                }
-            #else
-                .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
-                    BrevSectionSwitcher(selection: workspace.selection)
-                }
             #endif
         } else {
             mailRootCommandContextContent
@@ -2149,6 +2177,9 @@ public struct BrevMailRootView: View {
                         .brevMailFallbackToolbar { toolbarDetailChrome }
                 } else {
                     assistantDestinationPane
+                    #if os(macOS)
+                    .padding(.bottom, switcherInset(in: .assistant))
+                    #endif
                     #if os(macOS) && compiler(>=6.2)
                     .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
                     #endif
@@ -2167,6 +2198,7 @@ public struct BrevMailRootView: View {
                 } detail: {
                     splitDetailPane
                     #if os(macOS)
+                    .padding(.bottom, switcherInset(in: .reader))
                     .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
                     .background(ReaderListCollapse(focused: navigation.isReadingFocused))
                     #endif
@@ -2186,6 +2218,9 @@ public struct BrevMailRootView: View {
                     sidebarPane
                 } detail: {
                     bottomReadingPane
+                    #if os(macOS)
+                    .padding(.bottom, switcherInset(in: .list))
+                    #endif
                 }
             }
         }
@@ -2493,6 +2528,8 @@ public struct BrevMailRootView: View {
                 onOpenSettings: onOpenSettings
             )
         )
+        #else
+        .mailboxStatus(showsSidebarActions ? sidebarSyncStatus.title : nil)
         #endif
         // Before the toolbar modifiers, so window chrome stays System (ADR-0086).
         .brevFontSection(.sidebar)
@@ -2526,6 +2563,7 @@ public struct BrevMailRootView: View {
         .brevDesktopSizing()
         .brevMailFallbackToolbar { toolbarSidebar }
         #if os(macOS)
+            .padding(.bottom, switcherInset(in: .sidebar))
             .modifier(MacSystemSidebarToggleRemoval())
             .brevMacSidebarScrollEdgeChrome()
         #else
@@ -3789,11 +3827,7 @@ public struct BrevMailRootView: View {
         // Each list owns its header inset and blur, keeping the footer outside
         // the scroll viewport and the controls above the passing rows.
         #if os(macOS)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isMailSidebarHidden, let mailWorkspace {
-                    BrevSectionSwitcher(selection: mailWorkspace.selection)
-                }
-            }
+            .padding(.bottom, mailSplitColumnCount == 3 || showsStandaloneBrowser ? switcherInset(in: .list) : 0)
             .onPreferenceChange(SmartViewRowsAvailable.self) { hasSelectableSmartViewRows = $0 }
             // Edit > Search Mail has to open the collapsed bar, not just
             // ask an unrendered field for focus.
@@ -3898,12 +3932,12 @@ public struct BrevMailRootView: View {
     }
 
     #if os(iOS)
-    private var sidebarBottomStatusLabel: some View {
-        Text(verbatim: sidebarSyncStatus.title)
-            .brevFont(.caption)
-            .foregroundStyle(theme.textSecondary.color)
-            .lineLimit(1)
-            .accessibilityLabel(sidebarSyncStatus.title)
+    private var showsSidebarActions: Bool {
+        MailRootSettingsToolbarPolicy.showsSidebarActions(
+            platform: toolbarPlatform,
+            hasContent: !profiles.isEmpty || !sourceSections.isEmpty,
+            isCompactWidth: horizontalSizeClass == .compact
+        )
     }
     #endif
 
@@ -3931,35 +3965,17 @@ public struct BrevMailRootView: View {
         }
         #endif
         #if os(iOS)
-        if MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
-            platform: toolbarPlatform,
-            hasContent: !profiles.isEmpty || !sourceSections.isEmpty,
-            isCompactWidth: horizontalSizeClass == .compact
-        ) {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    sidebarBottomStatusLabel
+        if showsSidebarActions {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: presentNewMessage) {
+                    Image(systemName: "square.and.pencil")
+                        .foregroundStyle(theme.accent.color)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-            } else {
-                ToolbarItem(placement: .bottomBar) { Spacer() }
-                ToolbarItem(placement: .bottomBar) {
-                    sidebarBottomStatusLabel
-                }
-                ToolbarItem(placement: .bottomBar) { Spacer() }
-            }
-            #else
-            ToolbarItem(placement: .bottomBar) { Spacer() }
-            ToolbarItem(placement: .bottomBar) {
-                sidebarBottomStatusLabel
-            }
-            ToolbarItem(placement: .bottomBar) { Spacer() }
-            #endif
-            ToolbarItem(placement: .bottomBar) {
-                composeToolbarButton
+                .disabled(!canPresentCompose())
+                .accessibilityLabel(String(localized: "Compose", bundle: .module))
+                .help(String(localized: "Compose", bundle: .module))
             }
         }
         #endif
@@ -4090,6 +4106,10 @@ public struct BrevMailRootView: View {
 
     private var isMailSidebarHidden: Bool {
         MailRootSidebarTogglePolicy.isSidebarHidden(splitViewVisibility, columnCount: mailSplitColumnCount)
+    }
+
+    private func switcherInset(in pane: MailRootSidebarToggleHost) -> CGFloat {
+        sidebarToggleHost == pane && switcherWorkspace != nil ? BrevSectionSwitcher.desktopHeight : 0
     }
 
     private var sidebarToggleHost: MailRootSidebarToggleHost {
@@ -4266,7 +4286,7 @@ public struct BrevMailRootView: View {
         }
         // Share the existing toolbar rather than shortening the message list.
         if !navigation.isInSelectionMode {
-            if let workspace, horizontalSizeClass == .compact || unfoldedDivision != nil || splitViewVisibility != .all {
+            if let workspace, switcherWorkspace == nil {
                 ToolbarItem(placement: .bottomBar) {
                     BrevSectionSwitcher(selection: workspace.selection, inToolbar: true)
                 }

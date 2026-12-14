@@ -87,6 +87,7 @@ public struct TasksRootView: View {
         PIMNavigation(
             columnVisibility: $columnVisibility,
             preferredCompactColumn: $preferredCompactColumn,
+            layout: .tasks,
             hasSources: model.hasSources,
             onDismiss: onDismiss
         ) {
@@ -222,10 +223,9 @@ public struct TasksRootView: View {
             toolbarContent
             #endif
         }
-        // The sidebar renders ~90pt wide in a small aux window on macOS,
-        // which wraps empty-state copy mid-word. Give the column a floor
-        // wide enough for the copy and the source list.
+        #if os(iOS)
         .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 360)
+        #endif
     }
 
     @ViewBuilder

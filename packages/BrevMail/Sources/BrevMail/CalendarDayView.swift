@@ -57,7 +57,7 @@ public struct CalendarDayView: View {
                     selectedOccurrenceID: $selectedOccurrenceID
                 )
             }
-            ScrollView {
+            CalendarTimeGrid(minimumHourHeight: hourHeight) { hourHeight in
                 CalendarDayColumn(
                     placements: placements,
                     collectionFor: collectionFor,
@@ -70,6 +70,24 @@ public struct CalendarDayView: View {
         .accessibilityLabel(
             String(localized: "Day view", bundle: .module)
         )
+    }
+}
+
+/// The ruler and timed events must use the same scale as the window grows.
+struct CalendarTimeGrid<Content: View>: View {
+    let minimumHourHeight: CGFloat
+    @ViewBuilder let content: (CGFloat) -> Content
+
+    var body: some View {
+        #if os(macOS)
+        GeometryReader { viewport in
+            ScrollView {
+                content(max(minimumHourHeight, viewport.size.height / 24))
+            }
+        }
+        #else
+        ScrollView { content(minimumHourHeight) }
+        #endif
     }
 }
 
@@ -128,7 +146,7 @@ struct CalendarEventChip: View {
                     event.summary
                         ?? CalendarEventPresentation.untitledTitle()
                 )
-                .brevFont(.caption)
+                .brevFont(.caption, desktopSize: 12)
                 .foregroundStyle(theme.textPrimary.color)
                 .strikethrough(event.status == .cancelled)
                 .lineLimit(1)
@@ -144,20 +162,17 @@ struct CalendarEventChip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        #if os(iOS)
-            // The color bar is a greedy rectangle; without this an all-day chip
-            // fills the day view's whole height on iPhone.
-            .fixedSize(horizontal: false, vertical: true)
-        #endif
-            .accessibilityLabel(
-                CalendarEventPresentation.accessibilityLabel(
-                    for: occurrence,
-                    calendar: calendar
-                )
+        // The color bar must follow the label, even in a tall month cell.
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(
+            CalendarEventPresentation.accessibilityLabel(
+                for: occurrence,
+                calendar: calendar
             )
-            .accessibilityAddTraits(
-                isSelected ? .isSelected : []
-            )
+        )
+        .accessibilityAddTraits(
+            isSelected ? .isSelected : []
+        )
     }
 
     /// The collection's provider color, or the theme accent when the
@@ -201,7 +216,7 @@ struct CalendarDayColumn: View {
     private var hourRuler: some View {
         VStack(spacing: 0) {
             ForEach(hours, id: \.self) { hour in
-                Text(hourText(hour))
+                Text(verbatim: CalendarGridLayout.hourLabel(hour, calendar: calendar))
                     .brevFont(.caption)
                     .foregroundStyle(theme.textTertiary.color)
                     .frame(height: hourHeight, alignment: .top)
@@ -311,12 +326,5 @@ struct CalendarDayColumn: View {
             return theme.accent.color
         }
         return BrevColor(hex).color
-    }
-
-    private func hourText(_ hour: Int) -> String {
-        var components = DateComponents()
-        components.hour = hour
-        let date = calendar.date(from: components) ?? Date()
-        return date.formatted(.dateTime.hour())
     }
 }

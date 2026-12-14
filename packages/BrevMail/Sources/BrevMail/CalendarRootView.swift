@@ -112,6 +112,7 @@ public struct CalendarRootView: View {
         PIMNavigation(
             columnVisibility: $columnVisibility,
             preferredCompactColumn: $preferredCompactColumn,
+            layout: model.viewMode == .agenda ? .agenda : .calendarGrid,
             hasSources: model.hasSources,
             onDismiss: onDismiss
         ) {
@@ -284,10 +285,9 @@ public struct CalendarRootView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar { toolbarContent }
-        // The calendar grid lives in this column — it needs real width on
-        // macOS or day/week/month cells collapse to chips. iOS compact
-        // ignores the width and stacks columns as before.
-        .navigationSplitViewColumnWidth(min: 300, ideal: 460, max: 760)
+        #if os(iOS)
+            .navigationSplitViewColumnWidth(min: 300, ideal: 460, max: 760)
+        #endif
     }
 
     @ViewBuilder
@@ -399,7 +399,7 @@ public struct CalendarRootView: View {
                 String(localized: "No event selected", bundle: .module),
                 systemImage: "calendar",
                 description: Text(String(
-                    localized: "Pick an event from the agenda.",
+                    localized: "Select an event to see its details.",
                     bundle: .module
                 ))
             )
@@ -873,89 +873,112 @@ public struct CalendarRootView: View {
     /// the controls inline keeps them visible in every mode and layout on
     /// both platforms.
     private var navigationHeader: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Picker(
-                String(localized: "Layout", bundle: .module),
-                selection: Bindable(model).viewMode
-            ) {
-                ForEach(
-                    CalendarBrowsingModel.ViewMode.allCases,
-                    id: \.self
-                ) { mode in
-                    Text(mode.title).tag(mode)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: BrevSpacing.md) {
+                layoutPicker.pickerStyle(.segmented).fixedSize()
+                if model.showsDateNavigation {
+                    dateControls
+                    rangeTitle.fixedSize()
                 }
+                Spacer(minLength: 0)
+                calendarActions
             }
-            // Menu style stays compact at any column width — the segmented
-            // variant needs ~320pt the sidebar cannot guarantee. fixedSize
-            // keeps the selected-mode label ("Month") on one line where
-            // narrow columns would otherwise wrap it mid-word.
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityLabel(
-                String(localized: "Calendar layout", bundle: .module)
-            )
-
-            if model.showsDateNavigation {
-                HStack(spacing: BrevSpacing.xxs) {
-                    Button {
-                        model.goToPrevious()
-                    } label: {
-                        Image(systemName: "chevron.left")
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                HStack(spacing: BrevSpacing.sm) {
+                    layoutPicker.pickerStyle(.menu).fixedSize()
+                    Spacer(minLength: 0)
+                    calendarActions
+                }
+                if model.showsDateNavigation {
+                    HStack(spacing: BrevSpacing.sm) {
+                        dateControls
+                        rangeTitle
                     }
-                    .accessibilityLabel(
-                        String(localized: "Previous", bundle: .module)
-                    )
-                    Button {
-                        model.goToToday()
-                    } label: {
-                        Text(String(localized: "Today", bundle: .module))
-                    }
-                    Button {
-                        model.goToNext()
-                    } label: {
-                        Image(systemName: "chevron.right")
-                    }
-                    .accessibilityLabel(
-                        String(localized: "Next", bundle: .module)
-                    )
-                }
-                Text(model.rangeTitle)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-
-            if let editing,
-               editing.canAuthor, editing.defaultTarget != nil {
-                Button {
-                    Task { await presentNewEvent() }
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel(
-                    String(localized: "newEvent.lower", bundle: .module)
-                )
-            }
-            Button {
-                Task { await syncNowWithReplay() }
-            } label: {
-                if model.syncingSourceIDs.isEmpty {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
                 }
             }
-            .disabled(!model.canSyncAny)
-            .accessibilityLabel(
-                String(localized: "Sync calendars now", bundle: .module)
-            )
         }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
+        .padding(.vertical, BrevSpacing.sm)
+    }
+
+    private var rangeTitle: some View {
+        Text(model.rangeTitle)
+            .brevFont(.subheadline, desktopSize: 15)
+            .fontWeight(.semibold)
+            .foregroundStyle(theme.textPrimary.color)
+            .lineLimit(2)
+    }
+
+    private var dateControls: some View {
+        HStack(spacing: BrevSpacing.xxs) {
+            Button {
+                model.goToPrevious()
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .accessibilityLabel(
+                String(localized: "Previous", bundle: .module)
+            )
+            Button {
+                model.goToToday()
+            } label: {
+                Text(String(localized: "Today", bundle: .module))
+            }
+            Button {
+                model.goToNext()
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .accessibilityLabel(
+                String(localized: "Next", bundle: .module)
+            )
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var calendarActions: some View {
+        if let editing,
+           editing.canAuthor, editing.defaultTarget != nil {
+            Button {
+                Task { await presentNewEvent() }
+            } label: {
+                Image(systemName: "plus")
+            }
+            .accessibilityLabel(
+                String(localized: "newEvent.lower", bundle: .module)
+            )
+        }
+        Button {
+            Task { await syncNowWithReplay() }
+        } label: {
+            if model.syncingSourceIDs.isEmpty {
+                Image(systemName: "arrow.triangle.2.circlepath")
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        .disabled(!model.canSyncAny)
+        .accessibilityLabel(
+            String(localized: "Sync calendars now", bundle: .module)
+        )
+    }
+
+    private var layoutPicker: some View {
+        Picker(
+            String(localized: "Layout", bundle: .module),
+            selection: Bindable(model).viewMode
+        ) {
+            ForEach(
+                CalendarBrowsingModel.ViewMode.allCases,
+                id: \.self
+            ) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+        .labelsHidden()
+        .accessibilityLabel(String(localized: "Calendar layout", bundle: .module))
     }
     #endif
 }

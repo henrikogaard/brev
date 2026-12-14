@@ -129,13 +129,13 @@ public struct CalendarEventRowView: View {
                         for: occurrence,
                         calendar: calendar
                     ))
-                    .brevFont(.caption)
+                    .brevFont(.caption, desktopSize: 12)
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(minWidth: 96, alignment: .leading)
 
                     Text(event.summary
                         ?? CalendarEventPresentation.untitledTitle())
-                        .brevFont(.subheadline)
+                        .brevFont(.subheadline, desktopSize: 14)
                         .foregroundStyle(theme.textPrimary.color)
                         .strikethrough(event.status == .cancelled)
                         .lineLimit(2)
@@ -148,13 +148,13 @@ public struct CalendarEventRowView: View {
                         } icon: {
                             Image(systemName: "mappin")
                         }
-                        .brevFont(.caption)
+                        .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                     }
                     if event.conferenceURL != nil {
                         Image(systemName: "video")
-                            .brevFont(.caption)
+                            .brevFont(.caption, desktopSize: 12)
                             .foregroundStyle(theme.accent.color)
                             .accessibilityLabel(
                                 String(
@@ -165,7 +165,7 @@ public struct CalendarEventRowView: View {
                     }
                     if let collection {
                         Text(collection.displayName)
-                            .brevFont(.caption)
+                            .brevFont(.caption, desktopSize: 12)
                             .foregroundStyle(theme.textTertiary.color)
                             .lineLimit(1)
                     }
@@ -173,7 +173,11 @@ public struct CalendarEventRowView: View {
             }
         }
         .padding(.vertical, BrevSpacing.xxs)
-        .accessibilityElement(children: .combine)
+        #if os(macOS)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 44, alignment: .leading)
+        #endif
+            .accessibilityElement(children: .combine)
     }
 
     /// The collection's provider color, or the theme accent when the

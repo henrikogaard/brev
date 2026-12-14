@@ -364,6 +364,14 @@ public final class AppSession {
         return googleOAuthLoginCoordinator != nil || imapOAuthBrowserCoordinator != nil
     }
 
+    /// Advertise all three services only when an available sign-in route can offer them.
+    var offersOrganizerSetup: Bool {
+        guard pimSourceCoordinator != nil, pimCollectionService != nil,
+              pimEventSyncService != nil, pimContactSyncService != nil, pimTaskSyncService != nil else { return false }
+        return canUseIMAPAccountSetup || canUseJMAPAccountSetup
+            || (canStartNativeGoogleSignIn && googlePIMEnablementCoordinator != nil)
+    }
+
     /// Whether Google sign-in will provision the native Gmail API backend
     /// instead of the standards-based IMAP OAuth route.
     public var canStartNativeGoogleSignIn: Bool {

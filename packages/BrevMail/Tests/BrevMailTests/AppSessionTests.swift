@@ -13,7 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevCalendar
-import BrevMail
+@testable import BrevMail
 import Foundation
 import Testing
 
@@ -2277,11 +2277,54 @@ struct AppSessionTests {
         return defaults
     }
 
-    @Test("source setup follows mailbox setup once, and skipping it never authorizes services")
-    func sourceSetupRequiresNewAccount() async throws {
+    @Test("source setup follows mailbox setup once, and skipping it never authorizes services", arguments: [
+        BrevAccount.gmailAPIBackendIdentifier, BrevAccount.imapSMTPBackendIdentifier, BrevAccount.jmapBackendIdentifier,
+    ])
+    func sourceSetupRequiresNewAccount(provider: String) async throws {
+        let session = Self.organizerSession(provider: provider)
+        let coordinator = try #require(session.pimSourceCoordinator)
+        #expect(session.offersOrganizerSetup)
+        await session.signIn()
+        let account = try #require(session.backend?.account)
+        #expect(session.pendingSourceSetupAccountID == nil)
+        session.finishInitialMailboxSelection(for: account.id)
+        let setup = try #require(session.pendingSourceSetup)
+        #expect(setup.id == account.id)
+        #expect(setup.kinds == [.calendar, .contacts, .tasks])
+        #expect(setup.model.canEnableGoogleFeatures == (provider == BrevAccount.gmailAPIBackendIdentifier))
+        session.finishSourceSetup(for: account.id)
+        #expect(session.pendingSourceSetupAccountID == nil)
+        #expect(try await coordinator.allSources().isEmpty)
+
+        await session.signIn()
+        session.finishInitialMailboxSelection(for: account.id)
+        #expect(session.pendingSourceSetupAccountID == nil)
+    }
+
+    @Test("Connecting a Google calendar enables sync once and respects subsequent changes")
+    func sourceSetupHonorsSyncChoice() async throws {
+        var requests: [PIMSourceKind] = []
+        let session = Self.organizerSession(provider: BrevAccount.gmailAPIBackendIdentifier) { requests.append($0) }
+        let coordinator = try #require(session.pimSourceCoordinator)
+        await session.signIn()
+        let account = try #require(session.backend?.account)
+        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
+        #expect(source.syncEnabled)
+        #expect(source.enabledCapabilities == [.read])
+        try await coordinator.setSyncEnabled(false, for: source.id)
+        let existing = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
+        #expect(existing.id == source.id)
+        #expect(!existing.syncEnabled)
+        #expect(requests == [.calendar])
+    }
+
+    static func organizerSession(
+        provider: String,
+        authorize: @escaping (PIMSourceKind) -> Void = { _ in Issue.record("Unexpected authorization") }
+    ) -> AppSession {
         let account = BrevAccount(
             id: "test", displayName: "Test", emailAddress: "test@example.org",
-            backendIdentifier: BrevAccount.gmailAPIBackendIdentifier
+            backendIdentifier: provider
         )
         let backend = MockBackend(account: account)
         let local = FilePIMSourceLocalDataStore(rootURL: FileManager.default.temporaryDirectory
@@ -2289,11 +2332,11 @@ struct AppSessionTests {
         let credentials = InMemoryPIMCredentialStore()
         let coordinator = PIMSourceCoordinator(store: InMemoryPIMSourceStore(), credentials: credentials, localData: local)
         let collections = JSONPIMCollectionStore(localDataStore: local)
-        var requests: [PIMSourceKind] = []
-        let session = AppSession(
+        return AppSession(
             accountStore: InMemoryAccountStore(),
             tokenStore: InMemoryTokenStore(),
             loginCoordinator: { AppSession.LoginResult(backend: backend, account: account) },
+            imapAccountSetupCoordinator: { _ in fatalError("fixture") },
             pimSourceCoordinator: coordinator,
             pimCollectionService: PIMCollectionService(coordinator: coordinator, store: collections, credentials: credentials),
             pimEventSyncService: PIMEventSyncService(
@@ -2303,33 +2346,22 @@ struct AppSessionTests {
                 cursorStore: JSONPIMSyncCursorStore(localDataStore: local),
                 credentials: credentials
             ),
+            pimContactSyncService: PIMContactSyncService(
+                coordinator: coordinator, collectionStore: collections,
+                contactStore: JSONPIMContactStore(localDataStore: local),
+                cursorStore: JSONPIMContactSyncCursorStore(localDataStore: local), credentials: credentials
+            ),
+            pimTaskSyncService: PIMTaskSyncService(
+                coordinator: coordinator, collectionStore: collections,
+                taskStore: JSONPIMTaskStore(localDataStore: local),
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: local), credentials: credentials
+            ),
             googlePIMEnablementCoordinator: { id, kind, write in
                 #expect(id == account.id)
                 #expect(!write)
-                requests.append(kind)
+                authorize(kind)
             }
         )
-
-        await session.signIn()
-        #expect(session.pendingSourceSetupAccountID == nil)
-        session.finishInitialMailboxSelection(for: account.id)
-        #expect(session.pendingSourceSetupAccountID == account.id)
-        session.finishSourceSetup(for: account.id)
-        #expect(session.pendingSourceSetupAccountID == nil)
-        #expect(requests.isEmpty)
-        #expect(try await coordinator.allSources().isEmpty)
-
-        await session.signIn()
-        session.finishInitialMailboxSelection(for: account.id)
-        #expect(session.pendingSourceSetupAccountID == nil)
-        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
-        #expect(source.syncEnabled)
-        #expect(source.enabledCapabilities == [.read])
-        try await coordinator.setSyncEnabled(false, for: source.id)
-        let existing = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
-        #expect(existing.id == source.id)
-        #expect(!existing.syncEnabled)
-        #expect(requests == [.calendar])
     }
 
     @Test("linkedPIMSources returns only sources attached to the account")

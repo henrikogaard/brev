@@ -266,6 +266,16 @@ public struct FolderSidebar: View {
         return copy
     }
 
+    #if os(iOS)
+    private var syncSubtitle: String?
+
+    func mailboxStatus(_ title: String?) -> Self {
+        var copy = self
+        copy.syncSubtitle = title
+        return copy
+    }
+    #endif
+
     @Environment(\.brevWorkspace) private var workspace
 
     public var body: some View {
@@ -542,9 +552,6 @@ public struct FolderSidebar: View {
                     proxy.scrollTo(item)
                 }
             }
-            if let workspace {
-                BrevSectionSwitcher(selection: workspace.selection)
-            }
             if let footer {
                 sidebarFooter(footer)
             }
@@ -684,9 +691,7 @@ public struct FolderSidebar: View {
             .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
             .brevIOSSoftScrollEdge()
 
-            if let workspace {
-                BrevSectionSwitcher(selection: workspace.selection)
-            } else if FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
+            if workspace == nil, FolderSidebarIOSPresentation.usesCompactUtilityDock, hasUtilityDockActions {
                 FolderSidebarUtilityDock(
                     onOpenCalendar: onOpenCalendar,
                     onOpenContacts: onOpenContacts,
@@ -1329,16 +1334,24 @@ public struct FolderSidebar: View {
             }
         } label: {
             #if os(iOS)
-            HStack(spacing: BrevSpacing.xxs) {
-                Text(verbatim: profileHeaderTitle)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textPrimary.color)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.textSecondary.color)
-                    .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                HStack(spacing: BrevSpacing.xxs) {
+                    Text(verbatim: profileHeaderTitle)
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.textSecondary.color)
+                        .accessibilityHidden(true)
+                }
+                if let syncSubtitle {
+                    Text(verbatim: syncSubtitle)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(1)
+                }
             }
             .padding(.horizontal, BrevSpacing.xs)
             .frame(minHeight: sidebarMetrics.profilePickerMinimumHeight)
@@ -1376,8 +1389,12 @@ public struct FolderSidebar: View {
         #endif
         .menuOrder(.fixed)
         .accessibilityLabel(String(localized: "Profile", bundle: .module))
-        .accessibilityValue(activeProfileName)
-        .help(String(localized: "Choose which mailboxes are visible", bundle: .module))
+        #if os(iOS)
+            .accessibilityValue([activeProfileName, syncSubtitle].compactMap { $0 }.joined(separator: ", "))
+        #else
+            .accessibilityValue(activeProfileName)
+        #endif
+            .help(String(localized: "Choose which mailboxes are visible", bundle: .module))
     }
 
     private var favoriteCandidates: [MailboxFavorite] {

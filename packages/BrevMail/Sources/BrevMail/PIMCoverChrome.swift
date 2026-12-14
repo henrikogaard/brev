@@ -32,12 +32,41 @@ struct PIMDoneButton: View {
     }
 }
 
+/// Grids need seven readable days. Lists share more of the window with
+/// the selected record. Keep native split-view resizing within both ranges.
+enum PIMColumnLayout {
+    case calendarGrid, agenda, contacts, tasks
+
+    #if os(macOS)
+    func widths(in width: CGFloat) -> MailPaneColumnWidth {
+        switch self {
+        case .calendarGrid:
+            let detail = min(480, max(340, width * 0.30))
+            return MailPaneColumnWidth(
+                minimum: max(300, width - max(440, width * 0.34)),
+                ideal: max(300, width - detail),
+                maximum: max(300, width - 320)
+            )
+        case .agenda, .contacts, .tasks:
+            let proportion: CGFloat = self == .contacts ? 0.34 : 0.43
+            let minimum: CGFloat = self == .contacts ? 240 : 300
+            return MailPaneColumnWidth(
+                minimum: max(minimum, width * (proportion - 0.05)),
+                ideal: max(minimum, width * proportion),
+                maximum: max(minimum, min(width - 360, width * 0.55))
+            )
+        }
+    }
+    #endif
+}
+
 /// A disconnected cover needs one full-width setup page with its notices and
 /// Settings action. Once connected, Done belongs to the detail toolbar and
 /// also to the list when it is the only page visible on a compact display.
 struct PIMNavigation<ListColumn: View, Detail: View>: View {
     @Binding var columnVisibility: NavigationSplitViewVisibility
     @Binding var preferredCompactColumn: NavigationSplitViewColumn
+    let layout: PIMColumnLayout
     let hasSources: Bool
     let onDismiss: (() -> Void)?
     @ViewBuilder let list: () -> ListColumn
@@ -73,9 +102,20 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
         }
     }
     #else
+    @Environment(\.brevWorkspace) private var workspace
+
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn,
-                            sidebar: list, detail: detail)
+        GeometryReader { proxy in
+            let inset = workspace == nil ? 0 : BrevSectionSwitcher.desktopHeight
+            NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
+                list()
+                    .padding(.bottom, inset)
+                    .brevMailPaneColumnWidth(layout.widths(in: proxy.size.width))
+            } detail: {
+                detail()
+                    .padding(.bottom, columnVisibility == .detailOnly ? inset : 0)
+            }
+        }
     }
     #endif
 }

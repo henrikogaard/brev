@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- The switcher stays in place as you move between Mailboxes, Calendar, Contacts and Tasks on Mac, iPhone and iPad. On Mac it leaves the last row visible. On iPhone, Mailboxes puts Compose and sync status in the title bar to leave more room for folders.
+- Calendar uses more of a large Mac window for the grid and shows more events on busy days. Contacts and Tasks place related fields side by side where space permits. Calendar time labels now follow the time zone used to position events.
+- On iPhone and iPad, account setup explains when you can connect Calendar, Contacts and Tasks before you sign in.
+
 - Fixed: new-mail alerts and the macOS drop-down panel now appear only for unread Inbox arrivals; sent mail, drafts, spam and trash no longer alert.
 - Gmail accounts gained several features and fixes:
   - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.

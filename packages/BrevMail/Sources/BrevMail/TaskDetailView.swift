@@ -67,11 +67,30 @@ public struct TaskDetailView: View {
                     )
                 }
                 BrevDivider()
-                fields
+                #if os(macOS)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: BrevSpacing.xxl) {
+                        taskDates
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                        taskDates
+                    }
+                }
+                #else
+                taskDates
+                #endif
+                notes
                 provenance
             }
-            .padding(BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+                .padding(BrevSpacing.xl)
+            #else
+                .padding(BrevSpacing.md)
+            #endif
         }
         .background(theme.bgPrimary.color)
     }
@@ -125,7 +144,7 @@ public struct TaskDetailView: View {
     }
 
     @ViewBuilder
-    private var fields: some View {
+    private var taskDates: some View {
         field(String(localized: "Status", bundle: .module)) {
             Text(statusText)
                 .brevFont(.body)
@@ -154,6 +173,10 @@ public struct TaskDetailView: View {
                 .foregroundStyle(theme.textPrimary.color)
             }
         }
+    }
+
+    @ViewBuilder
+    private var notes: some View {
         if let notes = task.notes,
            !notes.trimmingCharacters(in: .whitespacesAndNewlines)
            .isEmpty {

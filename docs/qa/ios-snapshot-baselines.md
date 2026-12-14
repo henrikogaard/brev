@@ -323,3 +323,14 @@ The Duo simulator check used both orientations and both screens. With an
 open search, the query survived folding and reopening. The portrait setup
 action stayed above the fold and the landscape switcher remained in the
 first pane when switching between sections.
+
+### Stable workspace switcher and service setup (2026-12-14)
+
+Compared on an iPhone 17 Pro simulator with Xcode 27.2, iOS 27.2 and
+English (US). Four fixed iPhone 13 Pro viewports show the same bottom
+edge for Mailboxes, Calendar, Contacts and Tasks. The selected label
+keeps the same font weight, and the Mailboxes title bar carries Compose
+and sync status. The provider picker explains the optional setup step.
+The existing source setup references still match in light, dark and AX3.
+The day grid prints times in the fixture’s UTC calendar so the labels
+agree with the hour ruler.

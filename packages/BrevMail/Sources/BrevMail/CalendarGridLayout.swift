@@ -289,15 +289,22 @@ public enum CalendarGridLayout {
         return placements
     }
 
-    // MARK: - Range titles
+    // MARK: - Display calendar
 
-    /// Applies the caller's calendar (incl. time zone) to a title format;
-    /// `Date.formatted(_:)` otherwise renders in the system zone.
-    private static func titleStyle(
+    /// The ruler shows wall-clock slots, even on a day with a DST transition.
+    static func hourLabel(_ hour: Int, calendar: Calendar) -> String {
+        var style = displayStyle(.dateTime.hour(), calendar: calendar)
+        style.timeZone = .gmt
+        return Date(timeIntervalSinceReferenceDate: TimeInterval(hour * 3600)).formatted(style)
+    }
+
+    /// Format in the same calendar and time zone used to place events.
+    static func displayStyle(
         _ style: Date.FormatStyle,
         calendar: Calendar
     ) -> Date.FormatStyle {
         var styled = style
+        styled.locale = calendar.locale ?? .current
         styled.calendar = calendar
         styled.timeZone = calendar.timeZone
         return styled
@@ -316,10 +323,10 @@ public enum CalendarGridLayout {
             to: interval.end
         ) ?? interval.end
         let startText = interval.start.formatted(
-            titleStyle(style, calendar: calendar)
+            displayStyle(style, calendar: calendar)
         )
         let endText = last.formatted(
-            titleStyle(style, calendar: calendar)
+            displayStyle(style, calendar: calendar)
         )
         return "\(startText) – \(endText)"
     }
@@ -330,7 +337,7 @@ public enum CalendarGridLayout {
         calendar: Calendar
     ) -> String {
         day.formatted(
-            titleStyle(
+            displayStyle(
                 .dateTime.weekday(.wide).month(.wide).day(),
                 calendar: calendar
             )
@@ -347,13 +354,13 @@ public enum CalendarGridLayout {
             return dayTitle(for: day, calendar: calendar)
         }
         let startText = first.formatted(
-            titleStyle(
+            displayStyle(
                 .dateTime.month(.abbreviated).day(),
                 calendar: calendar
             )
         )
         let endText = last.formatted(
-            titleStyle(
+            displayStyle(
                 .dateTime.month(.abbreviated).day().year(),
                 calendar: calendar
             )
@@ -367,7 +374,7 @@ public enum CalendarGridLayout {
         calendar: Calendar
     ) -> String {
         day.formatted(
-            titleStyle(
+            displayStyle(
                 .dateTime.month(.wide).year(),
                 calendar: calendar
             )

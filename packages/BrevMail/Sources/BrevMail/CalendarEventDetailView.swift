@@ -149,8 +149,12 @@ public struct CalendarEventDetailView: View {
                 }
                 provenanceFooter
             }
-            .padding(BrevSpacing.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            #endif
+                .padding(BrevSpacing.xl)
         }
         .background(theme.bgPrimary.color)
         .accessibilityElement(children: .contain)

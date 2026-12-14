@@ -50,7 +50,7 @@ public struct ContactsListView: View {
                     }
                 } header: {
                     Text(section.letter)
-                        .brevFont(.subheadline)
+                        .brevFont(.subheadline, desktopSize: 14)
                         .foregroundStyle(theme.textSecondary.color)
                 }
             }
@@ -83,21 +83,24 @@ public struct ContactRowView: View {
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(contact.displayName)
-                    .brevFont(.subheadline)
+                    .brevFont(.subheadline, desktopSize: 14)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 if let subtitle = ContactPresentation.subtitle(
                     for: contact
                 ) {
                     Text(subtitle)
-                        .brevFont(.caption)
+                        .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 }
             }
         }
         .padding(.vertical, BrevSpacing.xxs)
-        .accessibilityElement(children: .combine)
+        #if os(macOS)
+            .frame(minHeight: 44, alignment: .leading)
+        #endif
+            .accessibilityElement(children: .combine)
     }
 }
 

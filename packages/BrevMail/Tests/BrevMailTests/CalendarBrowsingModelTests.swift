@@ -14,6 +14,11 @@ import BrevCalendar
 @testable import BrevMail
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+import BrevThemes
+import SwiftUI
+#endif
 
 /// Browsing-model coverage for the Calendar surface (ADR-0072 #6):
 /// cache-only loading, hidden-collection filtering, local search, day
@@ -287,6 +292,67 @@ struct CalendarBrowsingModelTests {
             }()
         )
     }
+
+    #if os(macOS)
+    @Test("Switching from agenda to month expands the calendar and leaves event details visible")
+    func calendarWindowLayout() async throws {
+        let events = (0 ..< 16).map { index in
+            Self.event(
+                id: "e\(index)", sourceID: "s", collectionID: "c",
+                summary: index.isMultiple(of: 3) ? "Project review" : "Team meeting",
+                start: Self.fixedNow.addingTimeInterval(Double(index - 8) * 86400)
+            )
+        }
+        let model = try await makeModel(
+            sources: [Self.source(id: "s")],
+            collections: ["s": [Self.collection(id: "c", sourceID: "s")]],
+            events: ["s|c": events]
+        )
+        await model.load()
+        model.selectedOccurrenceID = "e8"
+        let route = BrevWorkspaceRoute()
+        let workspace = BrevWorkspace(route: route, selection: .constant(.calendar)) { _ in AnyView(EmptyView()) }
+        let view = CalendarRootView(model: model)
+            .environment(\.brevWorkspace, workspace)
+            .overlay(alignment: .bottomLeading) {
+                BrevSectionSwitcher(selection: workspace.selection)
+            }
+            .brevTheme(.brevMonoDark)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1800, height: 900))
+        window.setFrameOrigin(NSPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        func split(in view: NSView) -> NSSplitView? {
+            if let split = view as? NSSplitView { return split }
+            return view.subviews.lazy.compactMap { split(in: $0) }.first
+        }
+        window.layoutIfNeeded()
+        let splitView = try #require(split(in: host.view))
+        let first = try #require(splitView.arrangedSubviews.first)
+        let width = host.view.frame.width
+        let agenda = first.frame.width
+        model.viewMode = .month
+        let timeout = ContinuousClock.now + .seconds(3)
+        repeat {
+            try await Task.sleep(for: .milliseconds(25))
+            window.layoutIfNeeded()
+        } while first.frame.width <= agenda && ContinuousClock.now < timeout
+        #expect(first.frame.width > agenda)
+        #expect(first.frame.width >= width * 0.60)
+        #expect(width - first.frame.width >= 320)
+        #expect(model.selectedOccurrenceID == "e8")
+        window.setContentSize(NSSize(width: 820, height: 560))
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(host.view.frame.width <= 820)
+        #expect(first.frame.width >= 300)
+        #expect(first.frame.width < 510)
+    }
+    #endif
 
     // MARK: - Loading
 
