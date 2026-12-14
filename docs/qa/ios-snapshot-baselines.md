@@ -15,6 +15,8 @@ with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
 ## Required iOS 27 lane
 
+The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro simulator in English (US). The day grid starts near the first event, with the provider stripe and themed text. The dark month marker uses contrasting text. Task detail checks a long title with wrapping actions in light, dark and accessibility 3.
+
 | Test | Reference | Verification |
 | --- | --- | --- |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |

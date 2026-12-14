@@ -72,6 +72,19 @@ struct CalendarGridLayoutTests {
         )
     }
 
+    @Test("day view opens one hour before the selection or first event, without losing midnight")
+    func initialHour() {
+        let events = [Self.event(id: "late", start: Self.day(2, 2, hour: 16), end: Self.day(2, 2, hour: 17)),
+                      Self.event(id: "early", start: Self.day(2, 2, hour: 9), end: Self.day(2, 2, hour: 10))]
+        let lanes = CalendarGridLayout.timedLanes(events, onDay: Self.day(2, 2), calendar: Self.utc)
+        #expect(CalendarGridLayout.initialHour(in: lanes, selected: "late") == 15)
+        #expect(CalendarGridLayout.initialHour(in: lanes, selected: nil) == 8)
+        let early = Self.event(id: "overnight", start: Self.day(2, 2), end: Self.day(2, 2, hour: 2))
+        let midnight = CalendarGridLayout.timedLanes([early], onDay: Self.day(2, 2), calendar: Self.utc)
+        #expect(CalendarGridLayout.initialHour(in: midnight, selected: nil) == 0)
+        #expect(CalendarGridLayout.initialHour(in: [], selected: nil) == 0)
+    }
+
     // MARK: - Day coverage
 
     @Test("a timed event covers only the days its interval intersects")

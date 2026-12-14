@@ -50,8 +50,9 @@ public struct TaskDetailView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 header
+                PIMDetailActions(onEdit: onEdit, onDelete: onDelete, link: PIMDeepLinkPolicy.url(forTaskID: task.id))
                 if isPendingSync {
                     PIMPendingSyncBadge()
                 }
@@ -96,7 +97,7 @@ public struct TaskDetailView: View {
     }
 
     private var header: some View {
-        HStack(spacing: BrevSpacing.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
             Image(
                 systemName: task.isCompleted
                     ? "checkmark.circle.fill" : "circle"
@@ -112,34 +113,7 @@ public struct TaskDetailView: View {
             .brevFont(.title)
             .foregroundStyle(theme.textPrimary.color)
             .strikethrough(task.isCompleted)
-            Spacer()
-            if let url = PIMDeepLinkPolicy.url(forTaskID: task.id) {
-                BrevIconButton(
-                    systemName: "link",
-                    accessibilityLabel: "copyLink.lower",
-                    bundle: .module
-                ) {
-                    PIMDeepLinkCopy.copy(url)
-                }
-            }
-            if let onEdit {
-                BrevIconButton(
-                    systemName: "pencil",
-                    accessibilityLabel: "editTask.lower",
-                    bundle: .module
-                ) {
-                    onEdit()
-                }
-            }
-            if let onDelete {
-                BrevIconButton(
-                    systemName: "trash",
-                    accessibilityLabel: "Delete task",
-                    bundle: .module
-                ) {
-                    onDelete()
-                }
-            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

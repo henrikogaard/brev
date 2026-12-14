@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Calendar opens Day near the selected or first meeting. Timed events keep their calendar color on a narrow stripe with readable text alongside.
+- Calendar, Contacts and Tasks now share labeled actions that wrap on narrow screens. Mac asks before deleting a task. Contact initials follow the chosen accent on both platforms.
+
 - The switcher stays in place as you move between Mailboxes, Calendar, Contacts and Tasks on Mac, iPhone and iPad. On Mac it leaves the last row visible. On iPhone, Mailboxes puts Compose and sync status in the title bar to leave more room for folders.
 - Calendar uses more of a large Mac window for the grid and shows more events on busy days. Contacts and Tasks place related fields side by side where space permits. Calendar time labels now follow the time zone used to position events.
 - On iPhone and iPad, account setup explains when you can connect Calendar, Contacts and Tasks before you sign in.

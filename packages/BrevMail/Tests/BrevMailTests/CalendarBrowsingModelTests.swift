@@ -294,6 +294,17 @@ struct CalendarBrowsingModelTests {
     }
 
     #if os(macOS)
+    @Test("the seven-day grid keeps at least 60% at 1024 pt and above while leaving room for details")
+    func calendarAtSmallDesktopWidth() {
+        for width: CGFloat in [1024, 1280, 1800] {
+            let grid = PIMColumnLayout.calendarGrid.widths(in: width)
+            #expect(grid.minimum >= width * 0.60)
+            #expect(grid.minimum <= grid.ideal)
+            #expect(grid.ideal <= grid.maximum)
+            #expect(grid.maximum <= width - 320)
+        }
+    }
+
     @Test("Switching from agenda to month expands the calendar and leaves event details visible")
     func calendarWindowLayout() async throws {
         let events = (0 ..< 16).map { index in

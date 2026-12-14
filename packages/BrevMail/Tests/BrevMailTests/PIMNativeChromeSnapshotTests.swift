@@ -304,6 +304,15 @@ struct PIMNativeChromeSnapshotTests {
         Self.snapshot(rows, variant: variant, named: "task-rows")
     }
 
+    @Test("Task actions wrap below a long title", arguments: Variant.allCases)
+    func taskDetail(variant: Variant) {
+        Self.snapshot(TaskDetailView(
+            task: Self.task("t1", "Confirm the revised launch date with Harbour Logistics",
+                            due: Self.date(day: 15, hour: 12), notes: "Check the delivery window."),
+            onEdit: {}, onDelete: {}
+        ), variant: variant, named: "task-detail")
+    }
+
     @Test("contact initials and full names stay legible", arguments: Variant.allCases)
     func contactRow(variant: Variant) {
         let contact = PIMContact(

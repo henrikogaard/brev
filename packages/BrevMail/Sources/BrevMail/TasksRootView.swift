@@ -47,7 +47,7 @@ public struct TasksRootView: View {
         .sidebar
     /// The sheet request: a new task, or an edit of the cached one.
     @State private var editorRequest: EditorRequest?
-    /// iOS asks before deleting a task; macOS deletes straight away.
+    /// Keep the original target while confirming a deletion on either platform.
     @State private var taskPendingDeletion: PIMTask?
 
     /// Identifiable sheet payload for the task editor.
@@ -140,7 +140,6 @@ public struct TasksRootView: View {
                         .pimEditorSheetAppearance(theme)
                 }
             }
-        #if os(iOS)
             .alert(
                 String(localized: "Delete this task?", bundle: .module),
                 isPresented: Binding(
@@ -158,7 +157,6 @@ public struct TasksRootView: View {
                     taskPendingDeletion = nil
                 }
             }
-        #endif
     }
 
     /// Search is available only while a source can provide tasks.
@@ -339,11 +337,7 @@ public struct TasksRootView: View {
     private func deleteAction(for task: PIMTask) -> (() -> Void)? {
         guard let editing, editing.canEdit(task) else { return nil }
         return {
-            #if os(iOS)
             taskPendingDeletion = task
-            #else
-            Task { await delete(task) }
-            #endif
         }
     }
 

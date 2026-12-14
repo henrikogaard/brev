@@ -113,7 +113,6 @@ struct ContactMonogram: View {
     var body: some View {
         Text(ContactPresentation.initials(for: contact))
             .brevFont(diameter > 32 ? .title : .subheadline)
-        #if os(iOS)
             .fontWeight(.semibold)
             .lineLimit(1)
             .minimumScaleFactor(0.4)
@@ -121,11 +120,6 @@ struct ContactMonogram: View {
             .foregroundStyle(theme.accentTextOnTint(opacity: 0.14).color)
             .frame(width: diameter, height: diameter)
             .background(Circle().fill(theme.accent.color.opacity(0.14)))
-        #else
-            .foregroundStyle(theme.bgPrimary.color)
-            .frame(width: diameter, height: diameter)
-            .background(Circle().fill(theme.accentMuted.color))
-        #endif
             .accessibilityHidden(true)
     }
 }

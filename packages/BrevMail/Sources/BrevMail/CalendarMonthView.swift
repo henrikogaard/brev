@@ -189,7 +189,7 @@ public struct CalendarMonthView: View {
     }
 
     private func dayNumberColor(_ cell: CalendarGridLayout.MonthDay) -> Color {
-        if isToday(cell.day) { return theme.bgPrimary.color }
+        if isToday(cell.day) { return theme.onAccent.color }
         return cell.inMonth ? theme.textPrimary.color : theme.textTertiary.color
     }
 

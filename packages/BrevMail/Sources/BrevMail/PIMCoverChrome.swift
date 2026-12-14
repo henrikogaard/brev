@@ -43,7 +43,7 @@ enum PIMColumnLayout {
         case .calendarGrid:
             let detail = min(480, max(340, width * 0.30))
             return MailPaneColumnWidth(
-                minimum: max(300, width - max(440, width * 0.34)),
+                minimum: max(300, width - max(400, width * 0.34)),
                 ideal: max(300, width - detail),
                 maximum: max(300, width - 320)
             )

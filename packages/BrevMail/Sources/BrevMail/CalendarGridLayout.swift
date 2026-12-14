@@ -76,6 +76,12 @@ public enum CalendarGridLayout {
         }
     }
 
+    /// Start near the selected meeting, retaining an hour of context where possible.
+    static func initialHour(in placements: [LanePlacement], selected: PIMEventOccurrence.ID?) -> Int {
+        let start = placements.first { $0.id == selected }?.startMinute ?? placements.map(\.startMinute).min() ?? 0
+        return max(0, Int(start / 60) - 1)
+    }
+
     // MARK: - Day coverage
 
     /// Whether an occurrence should render on the given day

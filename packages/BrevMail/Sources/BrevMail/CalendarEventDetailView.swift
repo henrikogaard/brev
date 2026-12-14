@@ -207,69 +207,13 @@ public struct CalendarEventDetailView: View {
 
     // MARK: - Actions
 
-    /// Edit/Delete affordances for writable sources. Both stay plain
-    /// buttons so the row reads as inline text actions, not chrome.
     private var actionRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.lg) {
-                actionButtons
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                actionButtons
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    private var actionButtons: some View {
-        Group {
-            if let onEdit {
-                Button {
-                    onEdit()
-                } label: {
-                    Label(
-                        String(localized: "Edit", bundle: .module),
-                        systemImage: "pencil"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
-                }
-                .buttonStyle(.plain)
-            }
-            if onDelete != nil {
-                Button(role: .destructive) {
-                    showsDeleteConfirmation = true
-                } label: {
-                    Label(
-                        String(localized: "Delete", bundle: .module),
-                        systemImage: "trash"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.danger.color)
-                }
-                .buttonStyle(.plain)
-            }
-            if let deepLinkURL {
-                Button {
-                    PIMDeepLinkCopy.copy(deepLinkURL)
-                } label: {
-                    Label(
-                        String(localized: "Copy Link", bundle: .module),
-                        systemImage: "link"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(
-                    String(
-                        localized: "Copies a link that reopens this event in Brev",
-                        bundle: .module
-                    )
-                )
-            }
-        }
+        PIMDetailActions(
+            onEdit: onEdit,
+            onDelete: onDelete == nil ? nil : { showsDeleteConfirmation = true },
+            link: deepLinkURL,
+            linkHint: String(localized: "Copies a link that reopens this event in Brev", bundle: .module)
+        )
     }
 
     /// The brev:// link that reopens this cached event (#10).
@@ -443,7 +387,7 @@ public struct CalendarEventDetailView: View {
                 RoundedRectangle(cornerRadius: BrevRadius.md)
                     .fill(theme.accent.color)
             )
-            .foregroundStyle(theme.bgPrimary.color)
+            .foregroundStyle(theme.onAccent.color)
         }
         .buttonStyle(.plain)
         .accessibilityHint(

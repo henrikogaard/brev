@@ -57,7 +57,9 @@ public struct CalendarDayView: View {
                     selectedOccurrenceID: $selectedOccurrenceID
                 )
             }
-            CalendarTimeGrid(minimumHourHeight: hourHeight) { hourHeight in
+            CalendarTimeGrid(minimumHourHeight: hourHeight, initialHour: CalendarGridLayout.initialHour(
+                in: placements, selected: selectedOccurrenceID
+            )) { hourHeight in
                 CalendarDayColumn(
                     placements: placements,
                     collectionFor: collectionFor,
@@ -66,6 +68,7 @@ public struct CalendarDayView: View {
                     showsHourLabels: true
                 )
             }
+            .id(day)
         }
         .accessibilityLabel(
             String(localized: "Day view", bundle: .module)
@@ -76,18 +79,18 @@ public struct CalendarDayView: View {
 /// The ruler and timed events must use the same scale as the window grows.
 struct CalendarTimeGrid<Content: View>: View {
     let minimumHourHeight: CGFloat
+    var initialHour = 0
     @ViewBuilder let content: (CGFloat) -> Content
 
     var body: some View {
-        #if os(macOS)
         GeometryReader { viewport in
-            ScrollView {
-                content(max(minimumHourHeight, viewport.size.height / 24))
-            }
+            let height = max(minimumHourHeight, viewport.size.height / 24)
+            let overflow = max(0, height * 24 - viewport.size.height)
+            // Use an initial anchor so scrolling remains under the user's control after sync.
+            let offset = min(1, CGFloat(initialHour) * height / max(1, overflow))
+            ScrollView { content(height) }
+                .defaultScrollAnchor(UnitPoint(x: 0.5, y: offset))
         }
-        #else
-        ScrollView { content(minimumHourHeight) }
-        #endif
     }
 }
 
@@ -202,6 +205,7 @@ struct CalendarDayColumn: View {
     /// Width of the hour ruler; scales with the hour labels.
     @ScaledMetric(relativeTo: .caption) private var rulerWidth: CGFloat = 48
 
+    @ScaledMetric(relativeTo: .caption) private var lineHeight: CGFloat = 16
     private let hours = 0 ..< 24
 
     var body: some View {
@@ -263,6 +267,9 @@ struct CalendarDayColumn: View {
         )
         let occurrence = placement.occurrence
         let event = occurrence.event
+        let tint = blockColor(for: event)
+        let selected = selectedOccurrenceID == occurrence.id
+        let lines = max(1, Int((height - 2 * BrevSpacing.xxs) / lineHeight))
         return Button {
             selectedOccurrenceID = occurrence.id
         } label: {
@@ -272,40 +279,37 @@ struct CalendarDayColumn: View {
                         ?? CalendarEventPresentation.untitledTitle()
                 )
                 .brevFont(.caption)
-                .foregroundStyle(theme.bgPrimary.color)
+                .foregroundStyle(theme.textPrimary.color)
                 .strikethrough(event.status == .cancelled)
-                .lineLimit(2)
-                if height >= 36 {
+                .lineLimit(lines >= 3 ? 2 : 1)
+                if lines >= 2 {
                     Text(CalendarEventPresentation.agendaTimeText(
                         for: occurrence,
                         calendar: calendar
                     ))
                     .brevFont(.caption)
-                    .foregroundStyle(theme.bgPrimary.color.opacity(0.85))
+                    .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
                 }
             }
-            .padding(.horizontal, BrevSpacing.xs)
+            .padding(.leading, BrevSpacing.sm)
+            .padding(.trailing, BrevSpacing.xxs)
             .padding(.vertical, BrevSpacing.xxs)
             .frame(
-                width: laneWidth - 2,
+                width: max(1, laneWidth - 2),
                 height: height,
                 alignment: .topLeading
             )
-            .background(
-                RoundedRectangle(cornerRadius: BrevRadius.sm)
-                    .fill(blockColor(for: event))
-                    .opacity(
-                        selectedOccurrenceID == occurrence.id ? 1 : 0.85
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: BrevRadius.sm)
-                    .stroke(
-                        theme.accent.color,
-                        lineWidth: selectedOccurrenceID == occurrence.id ? 2 : 0
-                    )
-            )
+            .background(tint.opacity(0.16))
+            .background(theme.bgPrimary.color)
+            .overlay(alignment: .leading) { tint.frame(width: 3) }
+            .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: BrevRadius.sm)
+                        .strokeBorder(theme.semanticAccent.color, lineWidth: 2)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -111,7 +111,7 @@ public struct CalendarWeekView: View {
                             .brevFont(.subheadline)
                             .foregroundStyle(
                                 isToday(day)
-                                    ? theme.bgPrimary.color
+                                    ? theme.onAccent.color
                                     : theme.textPrimary.color
                             )
                             .lineLimit(1)

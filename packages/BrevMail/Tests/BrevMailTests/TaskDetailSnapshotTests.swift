@@ -88,6 +88,18 @@ struct TaskDetailSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("writable tasks use the same actions as events and contacts", arguments: [BrevTheme.brevMonoLight, .brevMonoDark])
+    func writableTask(theme: BrevTheme) {
+        let view = TaskDetailView(task: Self.task(), collection: Self.collection(), onEdit: {}, onDelete: {})
+            .frame(width: 350, height: 420)
+            .brevTheme(theme)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 350, height: 420)), as: .image,
+                       named: theme.id,
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("task detail explains why editing is hidden", arguments: ["light", "dark"])
     func taskDetailReadOnlyHint(mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight

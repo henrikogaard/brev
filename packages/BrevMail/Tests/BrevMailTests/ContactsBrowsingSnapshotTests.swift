@@ -261,17 +261,20 @@ struct ContactsBrowsingSnapshotTests {
             draft: draft,
             source: nil
         )
+        .tint(theme.semanticAccent.color)
+        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        .environment(\.colorScheme, theme.mode.colorScheme)
         .frame(width: size.width, height: size.height)
         .environment(\.locale, Locale(identifier: "en_US"))
         .brevTheme(theme)
-        .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(origin: .zero, size: size)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: size),
+            of: organizerImage(of: host, size: size),
+            as: .image,
             named: "editor-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
