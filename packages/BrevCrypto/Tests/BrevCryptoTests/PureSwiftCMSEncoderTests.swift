@@ -12,6 +12,7 @@
 
 @testable import BrevBackend
 @testable import BrevCrypto
+import CryptoKit
 import Foundation
 @preconcurrency import Security
 import Testing
@@ -153,7 +154,11 @@ struct PureSwiftCMSEncoderTests {
     private func generateIdentity(email: String, kind: KeyKind) throws -> EphemeralIdentity {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("brev-cms-test-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         let keyURL = dir.appendingPathComponent("key.pem")
         let certURL = dir.appendingPathComponent("cert.pem")
         let p12URL = dir.appendingPathComponent("id.p12")
@@ -168,11 +173,15 @@ struct PureSwiftCMSEncoderTests {
                 "-subj", "/CN=Brev Test/emailAddress=\(email)"
             ])
         case .ecdsaP256:
-            let paramURL = dir.appendingPathComponent("ecparam.pem")
-            try runOpenSSL(["ecparam", "-name", "prime256v1", "-out", paramURL.path])
+            // In-memory SecPKCS12Import can succeed with no identity when the
+            // P-256 scalar starts with a zero byte. Generate a full-width fixture.
+            var key: P256.Signing.PrivateKey
+            repeat {
+                key = P256.Signing.PrivateKey()
+            } while key.rawRepresentation.first == 0
+            try key.pemRepresentation.write(to: keyURL, atomically: true, encoding: .utf8)
             try runOpenSSL([
-                "req", "-x509", "-newkey", "ec:\(paramURL.path)", "-nodes",
-                "-keyout", keyURL.path,
+                "req", "-x509", "-new", "-key", keyURL.path,
                 "-out", certURL.path,
                 "-days", "7",
                 "-subj", "/CN=Brev EC Test/emailAddress=\(email)"

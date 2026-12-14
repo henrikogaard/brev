@@ -10951,3 +10951,9 @@ buttons, and package-aware localization.
 
 - Moved the four workspace release notes below the existing mobile entries so the new Inbox alert note from #453 can stay at the top of Unreleased.
 - Verified a clean integration tree against `origin/main` at `87280ca4`, all five new notes present exactly once, and no lost changes in either shared Swift file. Diff checks passed. No app build or new snapshots for this documentation-only update. CI will check the combined branch.
+
+## 2026-12-14 — Agent — PR #454 BrevCrypto CI failure
+
+- The P-256 interoperability test on `c1ea37b6` stopped before signing when the in-memory PKCS#12 import returned success with no identity. On macmini-devbox, all 12 generated keys with a leading zero byte in the private scalar reproduced that result twice. All 36 controls imported successfully.
+- Generate a fresh full-width P-256 scalar for the test in an owner-only temporary directory. Kept the actual import, Apple CMSDecoder and OpenSSL verification, and negative assertions. No production or user-facing changes.
+- On macOS 27.0 with Xcode 27.2, forcing a leading zero on the first candidate reproduced the failure without the guard and passed with it. The unmodified patch passed the three focused cases and all 30 BrevCrypto tests. Strict lint, formatting and diff checks passed. The hosted macOS 15 run remains for CI. No UI rerun for this test-only fix.
