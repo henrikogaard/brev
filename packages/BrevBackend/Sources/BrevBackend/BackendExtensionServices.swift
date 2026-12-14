@@ -32,11 +32,30 @@ public protocol AutoReplyManaging: BackendExtensionService {
     func resetVacationResponderCounter(id: String, sourceID: MailSourceID) async throws
 }
 
+/// Rule fields a provider stores, so the UI hides the ones it would drop.
+public struct ServerRuleFeatures: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+
+    /// Creates a feature set from its raw bits.
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// Rules keep a user-chosen name.
+    public static let names = ServerRuleFeatures(rawValue: 1 << 0)
+    /// Rules can be turned off without being deleted.
+    public static let disabling = ServerRuleFeatures(rawValue: 1 << 1)
+}
+
 public protocol ServerRuleManaging: BackendExtensionService {
+    /// Which rule fields this provider stores. Defaults to names and on/off state.
+    var ruleFeatures: ServerRuleFeatures { get }
     func serverRules(for sourceID: MailSourceID) async throws -> [ServerRule]
     func saveServerRule(_ rule: ServerRule, sourceID: MailSourceID) async throws -> ServerRule
     func deleteServerRule(id: String, sourceID: MailSourceID) async throws
     func reorderServerRules(ids: [String], sourceID: MailSourceID) async throws
+}
+
+public extension ServerRuleManaging {
+    var ruleFeatures: ServerRuleFeatures { [.names, .disabling] }
 }
 
 /// Syncs Brev's local rules to a Brev-owned server-side Sieve script.

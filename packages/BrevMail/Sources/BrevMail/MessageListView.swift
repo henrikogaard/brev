@@ -88,6 +88,9 @@ public struct MessageListView: View {
     private let triageStore: OnDeviceThreadTriageStore?
 
     @State private var loadedFolderHeaders: [MessageHeader] = []
+    /// Set when blocking a sender needs an extra account permission (Gmail settings).
+    @State private var blockSenderPermission: AccountPermissionRequiredError?
+    @State private var blockSenderRetryHeader: MessageHeader?
     @State private var headers: [MessageHeader] = []
     @State private var isLoading = false
     @State private var isLoadingMore = false
@@ -531,6 +534,11 @@ public struct MessageListView: View {
                         swipeMoreActionButtons(for: header)
                     }
                 )
+            }
+            .accountPermissionPrompt($blockSenderPermission) {
+                guard let header = blockSenderRetryHeader else { return }
+                blockSenderRetryHeader = nil
+                await blockSender(email: header.from.email, header: header, afterGrant: true)
             }
     }
 
@@ -3885,7 +3893,7 @@ public struct MessageListView: View {
     ///
     /// Requires prior user confirmation (the alert uses `.destructive`
     /// role). On success the message is removed from the current view.
-    private func blockSender(email: String, header: MessageHeader) async {
+    private func blockSender(email: String, header: MessageHeader, afterGrant: Bool = false) async {
         guard canStartMutation() else { return }
         let request = startMutationRequest()
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
@@ -3913,6 +3921,10 @@ public struct MessageListView: View {
             guard canApplyMutationResponse(request) else {
                 finishMutation(request)
                 return
+            }
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                blockSenderRetryHeader = header
+                blockSenderPermission = requirement
             }
             handleMutationFailure(error, rollback: rollback)
             finishMutation(request)

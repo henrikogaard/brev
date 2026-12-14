@@ -501,6 +501,9 @@ public struct GmailAccountConnector: Sendable {
             store: store,
             client: client,
             grantedScopes: grantedScopes,
+            grantedScopesProvider: { [configurationStore] in
+                await configurationStore.configuration(for: accountID)?.grantedScopes ?? []
+            },
             syncReconciler: reconciler,
             offlineMutationQueue: mutationStores?.queue,
             offlineMutationConflictStore: mutationStores?.conflicts,

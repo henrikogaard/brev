@@ -8,6 +8,7 @@ All notable changes to Brev are documented here.
 - Gmail accounts gained several features and fixes:
   - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.
   - Empty Trash and Empty Spam, which permanently delete those messages in Gmail.
+  - Auto-Reply, server rules (Gmail filters) and Block Sender. Block Sender adds a Gmail filter that sends the sender's new mail to Spam and moves their current Inbox mail there too. Gmail filters have no name or on/off switch, so the rule editor hides those fields. The first time you save one, Brev asks you to grant Google's extra Gmail settings permission.
   - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Receipts in Gmail's Updates tab stay in Transactions, and mail in Gmail's Primary tab still follows Brev's own rules.
   - S/MIME signed and encrypted sending, using the same local certificates as IMAP accounts. Encrypted mail with Bcc recipients is refused for Gmail.
   - Faster first sync and catch-up: message details are fetched in batches of 25.

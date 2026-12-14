@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-14 — Agent — feat/gmail-settings-api (Gmail stack, layer 2 of 2)
+
+- Goal: Gmail accounts get working Auto-Reply, server rules (Gmail filters) and Block Sender. Stacked on `feat/gmail-labels-sync-smime`.
+- Changed:
+  - New `GmailSettingsService` maps the vacation responder onto `AutoReplyManaging` (one `gmail-vacation` responder, read-modify-write) and filters onto `ServerRuleManaging` (edit = create new, then delete old), plus `blockSender` (a `from:` filter adding SPAM, removing INBOX). `GmailAPIBackend` advertises `.autoReply/.serverRules/.blockSender`.
+  - Writes need `gmail.settings.basic`. A missing grant or a 403 insufficient-scope response raises the new provider-neutral `AccountPermissionRequiredError`; the Auto-Reply pane, server rules pane, rule editor and Block Sender handlers show a Grant access prompt that runs the new `googleMailSettingsEnablementCoordinator` (both apps, via `GmailAccountConnector.enablePIMFeature`) and retries once. The backend reads the stored grant per call, so the new scope applies without a restart.
+  - Docs: `PRIVACY.md`, ledger row, `providers.md` (settings API and incremental scope), `CHANGELOG.md`.
+- Verification (same code tree as the full branch, run before the split): `swift test` BrevGmail 313 passed, BrevBackend 1307 passed; BrevMail AppSession/MessageList/UnifiedInbox/classifier/sidebar/command/new-mail suites 658 run with 1 failure; BrevSettings 604 run with 3 failures. All four failures are pixel snapshots of untouched views that fail the same way without these changes on this macOS 27 host. `tuist generate` left the committed projects unchanged; `xcodebuild` built BrevMacOS and BrevIOS successfully. `scripts/format.sh` no changes; `scripts/lint.sh` OK.
+- Skipped: live Gmail checks (no disposable fixture, #284), UI tests.
+- Review fixes (opus review of both layers): Block Sender also moves the sender's current Inbox mail to Spam and refuses addresses with Gmail search syntax; an unchanged filter save compares after Brev's mapping; a failed delete of the old filter removes the new one again; new `ServerRuleFeatures` lets the editor and list hide the name and on/off fields Gmail filters lack. Layer 1 fixes: nested-label rename keeps the nearest existing parent, subfolders only under user labels, a failed child rename no longer strands the rest, scheduled S/MIME signs as the primary send-as, and Gmail Updates no longer hides Transactions.
+- Next: Henrik enables `gmail.settings.basic` on the Google Cloud OAuth consent screen; then live-check the Grant access flow, vacation save, filter create/delete and Block Sender (including whether Gmail accepts a filter that adds `SPAM`).
+
 ## 2026-12-14 — Agent — feat/gmail-labels-sync-smime (Gmail stack, layer 1 of 2)
 
 - Goal: close the Gmail gaps from the 2026-12-14 assessment that need no new OAuth scope: label management, Empty Trash/Spam, Junk, Gmail inbox categories, batched detail fetches and S/MIME sending. Layer 2 (`feat/gmail-settings-api`) adds auto-reply, filters and Block Sender.

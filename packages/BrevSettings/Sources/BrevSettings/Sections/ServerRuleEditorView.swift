@@ -33,6 +33,7 @@ public struct ServerRuleEditorView: View {
     @State private var isSaving = false
     @State private var saveError: String?
     @State private var hasFetchedFolders = false
+    @State private var permissionRequirement: AccountPermissionRequiredError?
 
     private let backend: any MailBackend
     private let onSave: (ServerRule) -> Void
@@ -53,7 +54,7 @@ public struct ServerRuleEditorView: View {
     public var body: some View {
         NavigationStack {
             Form {
-                identitySection
+                if !ruleFeatures.isEmpty { identitySection }
                 conditionsSection
                 actionsSection
                 if let saveError {
@@ -84,21 +85,31 @@ public struct ServerRuleEditorView: View {
                     )) {
                         Task { await save() }
                     }
-                    .disabled(!draft.canSave || isSaving)
+                    .disabled(!draft.canSave(requiringName: ruleFeatures.contains(.names)) || isSaving)
                 }
             }
             .task { await loadFoldersIfNeeded() }
+            .accountPermissionPrompt($permissionRequirement) { await save(afterGrant: true) }
         }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 560)
         #endif
     }
 
+    /// Fields the account stores; the editor hides the rest instead of dropping them on save.
+    private var ruleFeatures: ServerRuleFeatures {
+        backend.extensionService(ServerRuleManaging.self)?.ruleFeatures ?? [.names, .disabling]
+    }
+
     private var identitySection: some View {
         Section(String(localized: "Rule", bundle: .module)) {
-            TextField(String(localized: "Rule name", bundle: .module), text: $draft.name)
-                .textFieldStyle(.roundedBorder)
-            Toggle(String(localized: "Enabled", bundle: .module), isOn: $draft.isEnabled)
+            if ruleFeatures.contains(.names) {
+                TextField(String(localized: "Rule name", bundle: .module), text: $draft.name)
+                    .textFieldStyle(.roundedBorder)
+            }
+            if ruleFeatures.contains(.disabling) {
+                Toggle(String(localized: "Enabled", bundle: .module), isOn: $draft.isEnabled)
+            }
         }
     }
 
@@ -271,8 +282,8 @@ public struct ServerRuleEditorView: View {
         }
     }
 
-    private func save() async {
-        guard draft.canSave else { return }
+    private func save(afterGrant: Bool = false) async {
+        guard draft.canSave(requiringName: ruleFeatures.contains(.names)) else { return }
         guard let service = backend.extensionService(ServerRuleManaging.self) else {
             saveError = String(localized: "Server rules are not supported by this account.", bundle: .module)
             return
@@ -286,6 +297,10 @@ public struct ServerRuleEditorView: View {
             onSave(saved)
             onClose()
         } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                permissionRequirement = requirement
+                return
+            }
             saveError = String(localized: "Couldn't save rule: \(error.localizedDescription)", bundle: .module)
         }
     }
@@ -472,11 +487,10 @@ public struct ServerRuleEditorDraft: Identifiable, Equatable {
 
     private static let unpersistedID = "draft.newRule"
 
-    var canSave: Bool {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return false }
-        guard !actions.isEmpty else { return false }
-        return true
+    /// Whether the draft can be saved; the name counts only when the provider stores it.
+    func canSave(requiringName: Bool) -> Bool {
+        if requiringName, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        return !actions.isEmpty
     }
 
     init(

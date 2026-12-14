@@ -53,6 +53,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private let store: any GmailAccountStore
     private let client: (any GmailAPIClientProtocol)?
     private let grantedScopes: Set<String>
+    /// Reads the account's current grant so a scope added after launch
+    /// (incremental consent) counts without restarting the app.
+    private let grantedScopesProvider: (@Sendable () async -> Set<String>)?
     private let syncReconciler: GmailSyncReconciler?
     private let liveSyncConfiguration: GmailLiveSyncConfiguration
     private var liveSyncTask: Task<Void, Never>?
@@ -347,6 +350,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         store: any GmailAccountStore,
         client: (any GmailAPIClientProtocol)? = nil,
         grantedScopes: Set<String> = [],
+        grantedScopesProvider: (@Sendable () async -> Set<String>)? = nil,
         syncReconciler: GmailSyncReconciler? = nil,
         draftStaging: (any GmailDraftStagingStore)? = nil,
         offlineMutationQueue: (any OfflineMutationQueue)? = nil,
@@ -364,6 +368,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         self.store = store
         self.client = client
         self.grantedScopes = grantedScopes
+        self.grantedScopesProvider = grantedScopesProvider
         self.syncReconciler = syncReconciler
         self.liveSyncConfiguration = liveSyncConfiguration
         self.draftStaging = draftStaging ?? (store as? any GmailDraftStagingStore) ?? InMemoryGmailDraftStagingStore()
@@ -457,7 +462,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 .serverSideThreading,
                 .junkAPI
             ]
-            if client != nil { result.formUnion([.folderCreate, .folderRename, .folderDelete, .folderFlush]) }
+            if client != nil {
+                // Settings reads work with the mail scope; writes ask for consent on first use.
+                result.formUnion([
+                    .folderCreate, .folderRename, .folderDelete, .folderFlush,
+                    .autoReply, .serverRules, .blockSender
+                ])
+            }
             if !labelCatalog.isEmpty { result.insert(.labels) }
             if profile?.historyID != nil { result.insert(.historyDeltaSync) }
             if sendAsProbeCompleted, sendAsAliases != nil {
@@ -3508,6 +3519,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
              ObjectIdentifier(PushWatchManaging.self):
             guard client != nil else { return nil }
             return self as? Service
+        case ObjectIdentifier(AutoReplyManaging.self), ObjectIdentifier(ServerRuleManaging.self):
+            return settingsService() as? Service
         case ObjectIdentifier(ProviderLabelCatalogManaging.self):
             return self as? Service
         case ObjectIdentifier(ServerSearchSyntaxProviding.self):
@@ -3521,6 +3534,49 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             return self as? Service
         default:
             return nil
+        }
+    }
+
+    private func settingsService() -> GmailSettingsService? {
+        guard let client, lock.withLock({ isConnected }) else { return nil }
+        return GmailSettingsService(accountID: account.id, client: client) { [weak self] in
+            await self?.currentGrantedScopes() ?? []
+        }
+    }
+
+    /// The scopes the account holds right now: the stored grant, re-read per
+    /// call, plus the grant this backend was created with.
+    private func currentGrantedScopes() async -> Set<String> {
+        let stored = await grantedScopesProvider?() ?? []
+        return grantedScopes.union(stored)
+    }
+
+    /// Blocks `email` with a Gmail filter that skips the inbox and files into Spam,
+    /// then moves the sender's current Inbox mail to Spam, because a Gmail filter
+    /// applies only to new mail.
+    public func blockSender(email: String) async throws {
+        guard let service = settingsService(), let client else { throw unsupported() }
+        try await service.blockSender(email: email)
+        let address = try GmailSettingsService.blockableAddress(email)
+        var messageIDs: [String] = []
+        var pageToken: String?
+        repeat {
+            let page = try await client.listMessages(
+                maxResults: 500, pageToken: pageToken, labelIDs: ["INBOX"], query: "from:\(address)", includeSpamTrash: false
+            )
+            messageIDs += page.messages.map(\.id)
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        // Cached messages update the local store too; the rest change only on the server.
+        var cached: [String] = []
+        var uncached: [String] = []
+        for id in messageIDs {
+            if try await store.message(accountID: account.id, messageID: id) != nil { cached.append(id) }
+            else { uncached.append(id) }
+        }
+        try await setJunk(true, for: cached)
+        for chunk in uncached.chunked(maxCount: 1000) {
+            try await client.batchModifyMessageLabels(messageIDs: chunk, addLabelIDs: ["SPAM"], removeLabelIDs: ["INBOX"])
         }
     }
 

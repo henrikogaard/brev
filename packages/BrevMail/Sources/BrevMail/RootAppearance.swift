@@ -66,6 +66,9 @@ private struct BrevRootAppearanceModifier: ViewModifier {
 
         content
             .environment(\.brevTheme, theme)
+            .environment(\.accountPermissionGrant, AccountPermissionGrantAction { [session] accountID, kind in
+                try await session.grantAccountPermission(accountID: accountID, kind: kind)
+            })
             .preferredColorScheme(followsSystem ? nil : theme.mode.colorScheme)
             .tint(theme.accent.color)
             .task(id: colorScheme) {

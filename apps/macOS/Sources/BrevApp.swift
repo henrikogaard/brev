@@ -1107,6 +1107,20 @@ extension AppSession {
                         }
                     )
                 },
+                // Gmail auto-reply, filters and Block Sender need the settings
+                // scope, which is requested only after the user confirms the prompt.
+                googleMailSettingsEnablementCoordinator: { accountID in
+                    try await gmailConnector.enablePIMFeature(
+                        accountID: accountID,
+                        additionalScopes: [gmailSettingsBasicScope],
+                        authorize: { scopes in
+                            try await GoogleOAuthFlow().signIn(
+                                presentationContext: oauthPresentationAnchor(),
+                                additionalScopes: scopes
+                            )
+                        }
+                    )
+                },
                 googleDriveConfigurationProvider: { accountID in
                     await gmailConfigurationStore.configuration(for: accountID)
                 },

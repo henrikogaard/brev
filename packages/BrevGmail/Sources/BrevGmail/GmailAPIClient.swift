@@ -129,6 +129,16 @@ public protocol GmailAPIClientProtocol: Sendable {
     func sendMessage(rawMIME: String, threadID: String?) async throws -> GmailMessage
     /// Lists configured send-as identities and signature/default metadata.
     func listSendAs() async throws -> [GmailSendAs]
+    /// Reads the vacation responder (`GET users/me/settings/vacation`).
+    func getVacationSettings() async throws -> GmailVacationSettings
+    /// Replaces the vacation responder (`PUT users/me/settings/vacation`).
+    func updateVacationSettings(_ settings: GmailVacationSettings) async throws -> GmailVacationSettings
+    /// Lists Gmail filters.
+    func listFilters() async throws -> [GmailFilter]
+    /// Creates a Gmail filter.
+    func createFilter(_ filter: GmailFilter) async throws -> GmailFilter
+    /// Deletes a Gmail filter.
+    func deleteFilter(id: String) async throws
     /// Registers or renews a Gmail push watch (`POST /users/me/watch`) against a user-owned Pub/Sub topic.
     func watchMailbox(topicName: String, labelIDs: [String]) async throws -> GmailWatchResponse
     /// Cancels an active Gmail push watch (`POST /users/me/stop`).
@@ -186,6 +196,14 @@ public extension GmailAPIClientProtocol {
     func sendDraft(id: String) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
     func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
     func listSendAs() async throws -> [GmailSendAs] { throw GmailAPIError.invalidRequest }
+    func getVacationSettings() async throws -> GmailVacationSettings { throw GmailAPIError.invalidRequest }
+    func updateVacationSettings(_ settings: GmailVacationSettings) async throws -> GmailVacationSettings {
+        throw GmailAPIError.invalidRequest
+    }
+
+    func listFilters() async throws -> [GmailFilter] { throw GmailAPIError.invalidRequest }
+    func createFilter(_ filter: GmailFilter) async throws -> GmailFilter { throw GmailAPIError.invalidRequest }
+    func deleteFilter(id: String) async throws { throw GmailAPIError.invalidRequest }
 }
 
 /// Typed Gmail REST operations layered over the generic authenticated transport.
@@ -558,6 +576,56 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
             decoding: GmailSendAsListResponse.self
         )
         return response.sendAs
+    }
+
+    /// Reads the vacation responder.
+    public func getVacationSettings() async throws -> GmailVacationSettings {
+        try await transport.send(
+            GmailAPIRequest(method: .get, path: "/users/\(Self.pathComponent(userID))/settings/vacation"),
+            decoding: GmailVacationSettings.self
+        )
+    }
+
+    /// Replaces the vacation responder; Gmail treats omitted fields as cleared.
+    public func updateVacationSettings(_ settings: GmailVacationSettings) async throws -> GmailVacationSettings {
+        try await transport.send(
+            GmailAPIRequest(
+                method: .put,
+                path: "/users/\(Self.pathComponent(userID))/settings/vacation",
+                body: Self.encode(settings)
+            ),
+            decoding: GmailVacationSettings.self
+        )
+    }
+
+    /// Lists Gmail filters.
+    public func listFilters() async throws -> [GmailFilter] {
+        let response: GmailFilterListResponse = try await transport.send(
+            GmailAPIRequest(method: .get, path: "/users/\(Self.pathComponent(userID))/settings/filters"),
+            decoding: GmailFilterListResponse.self
+        )
+        return response.filter ?? []
+    }
+
+    /// Creates a Gmail filter.
+    public func createFilter(_ filter: GmailFilter) async throws -> GmailFilter {
+        try await transport.send(
+            GmailAPIRequest(
+                method: .post,
+                path: "/users/\(Self.pathComponent(userID))/settings/filters",
+                body: Self.encode(filter)
+            ),
+            decoding: GmailFilter.self
+        )
+    }
+
+    /// Deletes a Gmail filter.
+    public func deleteFilter(id: String) async throws {
+        try validateID(id)
+        try await transport.send(GmailAPIRequest(
+            method: .delete,
+            path: "/users/\(Self.pathComponent(userID))/settings/filters/\(Self.pathComponent(id))"
+        ))
     }
 
     /// Registers or renews a Gmail push watch (`POST /users/me/watch`) for opt-in zero-content wake relays.
