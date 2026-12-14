@@ -116,7 +116,11 @@ is_test_descendant() {
 "${clean_env[@]}" swift build -c release --package-path "$ROOT/packages/BrevMail" --build-tests \
   -Xswiftc -enable-testing > "$OUT/build.log" 2>&1
 notification="eu.brevmail.brev.profile.$("${clean_env[@]}" uuidgen)"
+# Cold Time Profiler launches on hosted Macs can take over two minutes.
+# Give both sides the same startup budget, separate from the 75s recording.
+tracer_start_seconds=240
 "${clean_env[@]}" BREV_PROFILE_NAVIGATION=1 BREV_PROFILE_HANDSHAKE_DIR="$OUT" \
+  BREV_PROFILE_TRACER_START_SECONDS="$tracer_start_seconds" \
   BREV_PROFILE_TRACING_NOTIFICATION="$notification" swift test -c release --skip-build --package-path "$ROOT/packages/BrevMail" \
   --filter NavigationSelectionProfileTests > "$OUT/test.log" 2>&1 &
 test_pid=$!
@@ -141,12 +145,11 @@ done
 [[ -n "$profile_pid" ]] || { echo 'Timed out waiting for workload PID' >&2; exit 124; }
 is_test_descendant "$profile_pid" || { echo 'Synthetic test process ownership changed before attachment' >&2; exit 1; }
 echo "Verified profiling target pid=$profile_pid is a descendant of test pid=$test_pid."
-# Startup has a separate handshake budget; recording covers the 25s workload.
 "${clean_env[@]}" xcrun xctrace record --template 'Time Profiler' --attach "$profile_pid" --time-limit 75s \
   --notify-tracing-started "$notification" --output "$OUT/navigation.trace" > "$OUT/tracer.log" 2>&1 &
 tracer_pid=$!
 tracer_identity="$(process_identity "$tracer_pid")" || tracer_identity=""
-for attempt in {1..120}; do
+for ((attempt = 0; attempt < tracer_start_seconds; attempt++)); do
   [[ ! -f "$OUT/workload.ready" ]] || break
   if ! kill -0 "$tracer_pid" 2>/dev/null; then
     wait_for_job tracer

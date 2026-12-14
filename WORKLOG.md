@@ -10969,3 +10969,9 @@ buttons, and package-aware localization.
 - CI on `4ebefd8c` measured zero for the unguarded empty reader. Its adaptive placeholder can scroll at zero height, so the old test's assumption that the hint always wraps to more than 300 points no longer holds.
 - Recreated the 800-point content height from #407 with a fixed-height test view. The test measures that height before the column modifier and at most one point afterward. Retained the separate AppKit measurement of the real empty reader with the modifier.
 - On macmini-devbox with macOS 27.0 and Xcode 27.2, the original assertion failed and both updated ReaderColumnMinimumHeightTests passed. Strict lint, formatting and diff checks passed. The full BrevMail job on macOS 15 remains with CI. No app or snapshot changes for this test-only correction.
+
+## 2026-12-14 — Agent — PR #454 selection profiler startup
+
+- The hosted run on `42aadfcd` verified the target PID but received no recording notification within 120 seconds. A previous successful run took 115 seconds to acknowledge startup. The failed run produced no selection measurements.
+- Gave the shell and Swift workload one 240-second startup budget. Preserved the 75-second recording, 45-minute job limit, process checks, notification requirement and all six selection scenarios. Missing or invalid startup configuration fails before PID publication.
+- On macmini-devbox (macOS 27.0, Xcode 27.2), the simulated 130-poll startup timed out on the old harness and passed after the change. The full system Bash harness passed, including timeout, failure and cleanup cases. All four isolated Release handshake tests, strict lint, formatting, Bash syntax and diff checks passed. GitHub CI will verify the full optimized BrevMail capture on macOS 15. No app, privacy, UI or release changes.

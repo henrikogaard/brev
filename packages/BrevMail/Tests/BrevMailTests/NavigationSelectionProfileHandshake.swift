@@ -29,8 +29,10 @@ enum NavigationSelectionProfileHandshake {
         guard let directory = environment["BREV_PROFILE_HANDSHAKE_DIR"],
               !directory.isEmpty,
               let notification = environment["BREV_PROFILE_TRACING_NOTIFICATION"],
-              !notification.isEmpty else { throw Failure.missingConfiguration }
-        try await awaitTracer(directory: directory, notification: notification, timeout: .seconds(120))
+              !notification.isEmpty,
+              let seconds = Int(environment["BREV_PROFILE_TRACER_START_SECONDS"] ?? ""),
+              seconds > 0 else { throw Failure.missingConfiguration }
+        try await awaitTracer(directory: directory, notification: notification, timeout: .seconds(seconds))
     }
 
     /// - Parameters:

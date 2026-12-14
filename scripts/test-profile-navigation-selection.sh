@@ -14,6 +14,18 @@ STUB
 
 cat > "$TMP/intercept-signals.sh" <<'STUB'
 # Loaded only by the harness shell; env -i removes BASH_ENV from its children.
+if [[ "$(cat "$(dirname "$BASH_ENV")/case")" == cold-tracer ]]; then
+  polls=0
+  sleep() {
+    # Release the tracer only after the harness polls past the old deadline.
+    if [[ "$1" == 1 && -n "$tracer_pid" ]]; then
+      polls=$((polls + 1))
+      if [[ "$polls" -lt 130 ]]; then return 0; fi
+      if [[ "$polls" -eq 130 ]]; then touch "$OUT/cold-start"; fi
+    fi
+    command sleep "$@"
+  }
+fi
 kill() {
   local fixture_root target scenario
   fixture_root="$(dirname "$BASH_ENV")"
@@ -55,6 +67,7 @@ if [[ "$HOME" == "$fixture_root/home" && "$TMPDIR" == "$fixture_root/tmp" &&
 fi
 if [[ "$command_name $1" == 'swift test' && "${BREV_PROFILE_NAVIGATION:-}" == 1 ]]; then
   echo 'workload enabled' >> "$env_log"
+  echo "startup budget ${BREV_PROFILE_TRACER_START_SECONDS:-missing}" >> "$env_log"
 fi
 STUB
 
@@ -205,6 +218,13 @@ done
 [[ "$target" == "$(cat "$fixture_root/workload-pid")" ]] || exit 33
 [[ "$PROFILE_TEST_CASE" != tracer-early-success ]] || exit 0
 [[ "$PROFILE_TEST_CASE" != tracer-timeout && "$PROFILE_TEST_CASE" != interrupted ]] || { wait "$child"; exit; }
+if [[ "$PROFILE_TEST_CASE" == cold-tracer ]]; then
+  for attempt in {1..1000}; do
+    [[ ! -f "$directory/cold-start" ]] || break
+    /bin/sleep 0.01
+  done
+  [[ -f "$directory/cold-start" ]] || exit 35
+fi
 /bin/sleep 0.2
 touch "$directory/tracer.started"
 for attempt in {1..1000}; do
@@ -279,6 +299,7 @@ check grep -qx 'swift test allowed' "$TMP/success.env"
 check grep -qx 'xcrun xctrace allowed' "$TMP/success.env"
 check test "$(grep -c '^xcrun xctrace allowed$' "$TMP/success.env")" -eq 2
 check grep -qx 'workload enabled' "$TMP/success.env"
+check grep -qx 'startup budget 240' "$TMP/success.env"
 check test "$(LC_ALL=C ls -ld "$TMP/success output" | cut -c1-10)" = drwx------
 check test "$(LC_ALL=C ls -l "$TMP/success output/build.log" | cut -c1-10)" = -rw-------
 limit="$(sed -n 's/.*--time-limit \([0-9]*\)s .*/\1/p' "$PROFILE_TEST_CALLS")"
@@ -290,6 +311,9 @@ check test "$(grep -c '^pgrep ' "$PROFILE_TEST_CALLS" || true)" -eq 0
 
 run_case delayed-readiness 0
 check grep -q -- "--attach $(cat "$TMP/workload-pid") " "$PROFILE_TEST_CALLS"
+run_case cold-tracer 0
+check test -s "$TMP/cold-tracer output/workload.ready"
+check grep -q '^PERF navigation.selection' "$TMP/cold-tracer.log"
 run_case pid-timeout 124
 check test "$(grep -c '^xcrun ' "$PROFILE_TEST_CALLS" || true)" -eq 0
 run_case tracer-timeout 124
