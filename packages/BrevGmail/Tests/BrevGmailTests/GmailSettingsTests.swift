@@ -322,6 +322,62 @@ struct GmailSettingsTests {
         #expect(await executor.requests().map { $0.httpMethod ?? "" } == ["GET", "POST", "GET"])
     }
 
+    @Test("saving a listed rule unchanged is a no-op even with Gmail-only criteria or reordered labels")
+    func saveUnchangedCanonicalIsNoOp() async throws {
+        let executor = SettingsExecutor { _ in
+            (
+                200,
+                #"{"filter":[{"id":"f1","criteria":{"from":"a@x.com","negatedQuery":"spam","size":100,"sizeComparison":"larger","excludeChats":true},"action":{"addLabelIds":["Label_1","STARRED","Label_2"],"removeLabelIds":["UNREAD"]}}]}"#
+            )
+        }
+        let service = Self.service(executor)
+        let rule = try #require(try await service.serverRules(for: Self.source).first)
+        let saved = try await service.saveServerRule(rule, sourceID: Self.source)
+        #expect(saved.id == "f1")
+        #expect(await executor.requests().map { $0.httpMethod ?? "" } == ["GET", "GET"])
+    }
+
+    @Test("when the old filter cannot be deleted, the new one is removed again and the save fails")
+    func saveRollsBackWhenDeleteFails() async throws {
+        let executor = SettingsExecutor { request in
+            let path = request.url?.path ?? ""
+            switch request.httpMethod {
+            case "GET": return (
+                    200,
+                    #"{"filter":[{"id":"old","criteria":{"from":"a@x.com"},"action":{"removeLabelIds":["INBOX"]}}]}"#
+                )
+            case "POST": return (200, #"{"id":"new","criteria":{"from":"b@x.com"},"action":{"removeLabelIds":["INBOX"]}}"#)
+            default: return path.hasSuffix("/old") ? (500, "{}") : (204, "")
+            }
+        }
+        await #expect(throws: (any Error).self) {
+            try await Self.service(executor).saveServerRule(
+                ServerRule(id: "old", name: "n", isEnabled: true, conditions: [.senderContains("b@x.com")], actions: [.archive]),
+                sourceID: Self.source
+            )
+        }
+        let requests = await executor.requests()
+        // The transport retries the 5xx delete itself before the service rolls back.
+        #expect(requests.map { "\($0.httpMethod ?? "") \($0.url?.lastPathComponent ?? "")" } == [
+            "GET filters", "POST filters", "DELETE old", "DELETE old", "DELETE old", "DELETE new"
+        ])
+    }
+
+    @Test("sender addresses that would change a Gmail search are refused before any request")
+    func blockSenderRejectsSearchSyntax() async {
+        let executor = SettingsExecutor { _ in (200, "{}") }
+        let service = Self.service(executor)
+        for address in ["a@x.com OR from:b@y.com", "{a@x.com", "a(b)@x.com", "\"a\"@x.com", "no-at-sign", "a@b@c", "@x.com"] {
+            await #expect(throws: GmailSettingsError.invalidSenderAddress) { try await service.blockSender(email: address) }
+        }
+        #expect(await executor.requests().isEmpty)
+    }
+
+    @Test("Gmail filters have neither names nor an on/off state")
+    func gmailRuleFeatures() {
+        #expect(Self.service(SettingsExecutor { _ in (200, "{}") }).ruleFeatures.isEmpty)
+    }
+
     @Test("disabled rules, empty rules and reordering are refused")
     func refusals() async {
         let service = Self.service(SettingsExecutor { _ in (200, "{}") })
@@ -461,6 +517,45 @@ struct GmailSettingsTests {
         try await backend.blockSender(email: "a@x.com", sourceID: Self.source)
     }
 
+    @Test("blocking through the backend also moves the sender's current Inbox mail to Spam")
+    func backendBlockMovesInboxMail() async throws {
+        let executor = SettingsExecutor { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/profile") { return (200, #"{"emailAddress":"me@x.com","historyId":"1"}"#) }
+            if path.hasSuffix("/labels") { return (200, #"{"labels":[{"id":"INBOX","name":"INBOX","type":"system"}]}"#) }
+            if path.hasSuffix("/filters") { return (200, request.httpMethod == "GET" ? "{}" : #"{"id":"b1"}"#) }
+            if path.hasSuffix("/messages"), request.url?.query?.contains("from") == true {
+                return (200, #"{"messages":[{"id":"m1","threadId":"t1"}]}"#)
+            }
+            return (200, "{}")
+        }
+        let transport = GmailAPITransport(accessTokenProvider: StubToken(), httpExecutor: executor)
+        let backend = GmailAPIBackend(
+            account: BrevAccount(
+                id: Self.accountID, displayName: "Me", emailAddress: "me@x.com",
+                backendIdentifier: BrevAccount.gmailAPIBackendIdentifier,
+                backendDisplayName: BrevAccount.gmailAPIBackendDisplayName
+            ),
+            transport: transport, store: InMemoryGmailAccountStore(),
+            client: GmailAPIClient(transport: transport),
+            grantedScopes: Self.settingsScopes
+        )
+        try await backend.connect()
+        try await backend.blockSender(email: "spam@x.com")
+
+        let requests = await executor.requests()
+        let search = try #require(requests.first { $0.url?.query?.contains("from") == true })
+        let searchURL = try #require(search.url)
+        let query = try #require(URLComponents(url: searchURL, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(query.first { $0.name == "q" }?.value == "from:spam@x.com")
+        #expect(query.first { $0.name == "labelIds" }?.value == "INBOX")
+        let modify = try #require(requests.first { $0.url?.path.hasSuffix("/messages/batchModify") == true })
+        let body = try Self.json(modify)
+        #expect(body["ids"] as? [String] == ["m1"])
+        #expect(body["addLabelIds"] as? [String] == ["SPAM"])
+        #expect(body["removeLabelIds"] as? [String] == ["INBOX"])
+    }
+
     @Test("after incremental consent the restored backend uses the new grant and token without a restart")
     func connectorPicksUpNewGrant() async throws {
         let executor = SettingsExecutor { request in
@@ -508,9 +603,9 @@ struct GmailSettingsTests {
             }
         )
         try await backend.blockSender(email: "a@x.com")
-        let last = try #require(await executor.requests().last)
-        #expect(last.httpMethod == "POST")
-        #expect(last.value(forHTTPHeaderField: "Authorization") == "Bearer new")
+        let created = try #require(await executor.requests()
+            .last { $0.httpMethod == "POST" && $0.url?.path.hasSuffix("/filters") == true })
+        #expect(created.value(forHTTPHeaderField: "Authorization") == "Bearer new")
     }
 
     // MARK: Helpers

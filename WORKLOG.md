@@ -9,7 +9,8 @@
   - Docs: `PRIVACY.md`, ledger row, `providers.md` (settings API and incremental scope), `CHANGELOG.md`.
 - Verification (same code tree as the full branch, run before the split): `swift test` BrevGmail 313 passed, BrevBackend 1307 passed; BrevMail AppSession/MessageList/UnifiedInbox/classifier/sidebar/command/new-mail suites 658 run with 1 failure; BrevSettings 604 run with 3 failures. All four failures are pixel snapshots of untouched views that fail the same way without these changes on this macOS 27 host. `tuist generate` left the committed projects unchanged; `xcodebuild` built BrevMacOS and BrevIOS successfully. `scripts/format.sh` no changes; `scripts/lint.sh` OK.
 - Skipped: live Gmail checks (no disposable fixture, #284), UI tests.
-- Next: Henrik enables `gmail.settings.basic` on the Google Cloud OAuth consent screen; then live-check the Grant access flow, vacation save, filter create/delete and Block Sender.
+- Review fixes (opus review of both layers): Block Sender also moves the sender's current Inbox mail to Spam and refuses addresses with Gmail search syntax; an unchanged filter save compares after Brev's mapping; a failed delete of the old filter removes the new one again; new `ServerRuleFeatures` lets the editor and list hide the name and on/off fields Gmail filters lack. Layer 1 fixes: nested-label rename keeps the nearest existing parent, subfolders only under user labels, a failed child rename no longer strands the rest, scheduled S/MIME signs as the primary send-as, and Gmail Updates no longer hides Transactions.
+- Next: Henrik enables `gmail.settings.basic` on the Google Cloud OAuth consent screen; then live-check the Grant access flow, vacation save, filter create/delete and Block Sender (including whether Gmail accepts a filter that adds `SPAM`).
 
 ## 2026-12-14 — Agent — feat/gmail-labels-sync-smime (Gmail stack, layer 1 of 2)
 

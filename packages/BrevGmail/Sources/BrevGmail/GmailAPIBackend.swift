@@ -3551,10 +3551,33 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return grantedScopes.union(stored)
     }
 
-    /// Blocks `email` with a Gmail filter that skips the inbox and files into Spam.
+    /// Blocks `email` with a Gmail filter that skips the inbox and files into Spam,
+    /// then moves the sender's current Inbox mail to Spam, because a Gmail filter
+    /// applies only to new mail.
     public func blockSender(email: String) async throws {
-        guard let service = settingsService() else { throw unsupported() }
+        guard let service = settingsService(), let client else { throw unsupported() }
         try await service.blockSender(email: email)
+        let address = try GmailSettingsService.blockableAddress(email)
+        var messageIDs: [String] = []
+        var pageToken: String?
+        repeat {
+            let page = try await client.listMessages(
+                maxResults: 500, pageToken: pageToken, labelIDs: ["INBOX"], query: "from:\(address)", includeSpamTrash: false
+            )
+            messageIDs += page.messages.map(\.id)
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        // Cached messages update the local store too; the rest change only on the server.
+        var cached: [String] = []
+        var uncached: [String] = []
+        for id in messageIDs {
+            if try await store.message(accountID: account.id, messageID: id) != nil { cached.append(id) }
+            else { uncached.append(id) }
+        }
+        try await setJunk(true, for: cached)
+        for chunk in uncached.chunked(maxCount: 1000) {
+            try await client.batchModifyMessageLabels(messageIDs: chunk, addLabelIDs: ["SPAM"], removeLabelIDs: ["INBOX"])
+        }
     }
 
     public func refreshMailbox(for sourceID: MailSourceID) async throws {

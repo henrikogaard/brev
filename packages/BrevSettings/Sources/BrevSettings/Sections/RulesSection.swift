@@ -283,6 +283,8 @@ private struct ServerRulesPane: View {
                     SettingsList(rules) { rule in
                         ServerRuleRow(
                             rule: rule,
+                            showsEnabledToggle: backend.extensionService(ServerRuleManaging.self)?.ruleFeatures
+                                .contains(.disabling) ?? true,
                             onToggle: { isEnabled in toggle(rule: rule, isEnabled: isEnabled) },
                             onEdit: { editorDraft = ServerRuleEditorDraft(rule: rule) },
                             onDelete: { pendingDeleteID = rule.id }
@@ -446,6 +448,8 @@ private struct ServerRulesPane: View {
 private struct ServerRuleRow: View {
     @Environment(\.brevTheme) private var theme
     let rule: ServerRule
+    /// False when the provider's rules cannot be turned off (Gmail filters).
+    let showsEnabledToggle: Bool
     let onToggle: (Bool) -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
@@ -453,13 +457,15 @@ private struct ServerRuleRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.sm) {
-                SettingsSwitch(
-                    label: rule.name,
-                    isOn: Binding(
-                        get: { rule.isEnabled },
-                        set: { onToggle($0) }
+                if showsEnabledToggle {
+                    SettingsSwitch(
+                        label: rule.name,
+                        isOn: Binding(
+                            get: { rule.isEnabled },
+                            set: { onToggle($0) }
+                        )
                     )
-                )
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rule.name)

@@ -98,6 +98,9 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     // MARK: ServerRuleManaging
 
+    /// Gmail filters have no name and no on/off state; Brev names them after their conditions.
+    var ruleFeatures: ServerRuleFeatures { [] }
+
     func serverRules(for sourceID: MailSourceID) async throws -> [ServerRule] {
         try await mapped { try await client.listFilters().map(Self.rule(from:)) }
     }
@@ -109,10 +112,24 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
         return try await mapped {
             let existing = try await client.listFilters()
             let previous = existing.first { $0.id == rule.id }
-            // Gmail rejects a duplicate filter, so an unchanged rule is a no-op.
-            if let previous, previous.hasSameContent(as: filter) { return Self.rule(from: previous) }
+            // Gmail rejects a duplicate filter, so an unchanged rule is a no-op. Compare
+            // after Brev's own mapping: Gmail-only criteria fold into the query and label
+            // order changes, so the raw filters differ after a round trip.
+            if let previous, let canonical = try? Self.filter(from: Self.rule(from: previous)),
+               canonical.hasSameContent(as: filter) {
+                return Self.rule(from: previous)
+            }
             let created = try await client.createFilter(filter)
-            if previous != nil { try await client.deleteFilter(id: rule.id) }
+            if previous != nil {
+                do {
+                    try await client.deleteFilter(id: rule.id)
+                } catch {
+                    // Remove the new filter again so the server keeps only the old rule,
+                    // matching what the list still shows, and a retry stays safe.
+                    if let createdID = created.id { try? await client.deleteFilter(id: createdID) }
+                    throw error
+                }
+            }
             return Self.rule(from: created)
         }
     }
@@ -130,10 +147,7 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     /// Creates Gmail's own "Block" filter: matching mail skips the inbox and goes to Spam.
     func blockSender(email: String) async throws {
-        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !address.isEmpty, !address.contains(where: \.isWhitespace) else {
-            throw GmailSettingsError.invalidSenderAddress
-        }
+        let address = try Self.blockableAddress(email)
         try await requireSettingsScope()
         let filter = GmailFilter(
             criteria: GmailFilterCriteria(from: address),
@@ -143,6 +157,18 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
             if try await client.listFilters().contains(where: { $0.hasSameContent(as: filter) }) { return }
             _ = try await client.createFilter(filter)
         }
+    }
+
+    /// The trimmed sender address, or an error when it could change the meaning of a
+    /// Gmail search. The address comes from incoming mail, so it is untrusted.
+    static func blockableAddress(_ email: String) throws -> String {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searchSyntax = CharacterSet(charactersIn: "\"(){}[]:,;<>\\").union(.whitespacesAndNewlines)
+        guard address.split(separator: "@", omittingEmptySubsequences: false).count == 2,
+              !address.hasPrefix("@"), !address.hasSuffix("@"),
+              address.rangeOfCharacter(from: searchSyntax) == nil
+        else { throw GmailSettingsError.invalidSenderAddress }
+        return address
     }
 
     // MARK: Consent

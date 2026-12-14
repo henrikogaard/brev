@@ -54,7 +54,7 @@ public struct ServerRuleEditorView: View {
     public var body: some View {
         NavigationStack {
             Form {
-                identitySection
+                if !ruleFeatures.isEmpty { identitySection }
                 conditionsSection
                 actionsSection
                 if let saveError {
@@ -85,7 +85,7 @@ public struct ServerRuleEditorView: View {
                     )) {
                         Task { await save() }
                     }
-                    .disabled(!draft.canSave || isSaving)
+                    .disabled(!draft.canSave(requiringName: ruleFeatures.contains(.names)) || isSaving)
                 }
             }
             .task { await loadFoldersIfNeeded() }
@@ -96,11 +96,20 @@ public struct ServerRuleEditorView: View {
         #endif
     }
 
+    /// Fields the account stores; the editor hides the rest instead of dropping them on save.
+    private var ruleFeatures: ServerRuleFeatures {
+        backend.extensionService(ServerRuleManaging.self)?.ruleFeatures ?? [.names, .disabling]
+    }
+
     private var identitySection: some View {
         Section(String(localized: "Rule", bundle: .module)) {
-            TextField(String(localized: "Rule name", bundle: .module), text: $draft.name)
-                .textFieldStyle(.roundedBorder)
-            Toggle(String(localized: "Enabled", bundle: .module), isOn: $draft.isEnabled)
+            if ruleFeatures.contains(.names) {
+                TextField(String(localized: "Rule name", bundle: .module), text: $draft.name)
+                    .textFieldStyle(.roundedBorder)
+            }
+            if ruleFeatures.contains(.disabling) {
+                Toggle(String(localized: "Enabled", bundle: .module), isOn: $draft.isEnabled)
+            }
         }
     }
 
@@ -274,7 +283,7 @@ public struct ServerRuleEditorView: View {
     }
 
     private func save(afterGrant: Bool = false) async {
-        guard draft.canSave else { return }
+        guard draft.canSave(requiringName: ruleFeatures.contains(.names)) else { return }
         guard let service = backend.extensionService(ServerRuleManaging.self) else {
             saveError = String(localized: "Server rules are not supported by this account.", bundle: .module)
             return
@@ -478,11 +487,10 @@ public struct ServerRuleEditorDraft: Identifiable, Equatable {
 
     private static let unpersistedID = "draft.newRule"
 
-    var canSave: Bool {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return false }
-        guard !actions.isEmpty else { return false }
-        return true
+    /// Whether the draft can be saved; the name counts only when the provider stores it.
+    func canSave(requiringName: Bool) -> Bool {
+        if requiringName, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        return !actions.isEmpty
     }
 
     init(
