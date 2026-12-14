@@ -10963,3 +10963,9 @@ buttons, and package-aware localization.
 - Reproduced signal 13 from the run on `7c9f7481` by sending a stale hello after the host had shut down the previous test connection. The app and bridge already set `SO_NOSIGPIPE` on their sockets.
 - All five simulated client setups now share one checked socket initializer with that option. The reconnect test exercises both an immediate write and a write after shutdown, checks that the latter fails, and verifies that the replacement hello reaches the host. It waits for observed state instead of fixed sleeps.
 - On macmini-devbox with macOS 27.0 and Xcode 27.2, the new case reproduced signal 13 before the fix. Both cases, six focused bridge tests and all 139 BrevAI tests passed afterward. Strict lint, formatting and diff checks passed. Hosted macOS 15 verification remains with CI. No UI run, changelog or design changes for this test-only fix.
+
+## 2026-12-14 — Agent — PR #454 BrevMail reader height check
+
+- CI on `4ebefd8c` measured zero for the unguarded empty reader. Its adaptive placeholder can scroll at zero height, so the old test's assumption that the hint always wraps to more than 300 points no longer holds.
+- Recreated the 800-point content height from #407 with a fixed-height test view. The test measures that height before the column modifier and at most one point afterward. Retained the separate AppKit measurement of the real empty reader with the modifier.
+- On macmini-devbox with macOS 27.0 and Xcode 27.2, the original assertion failed and both updated ReaderColumnMinimumHeightTests passed. Strict lint, formatting and diff checks passed. The full BrevMail job on macOS 15 remains with CI. No app or snapshot changes for this test-only correction.
