@@ -35,6 +35,22 @@ struct GmailAPIWriteClientTests {
         #expect(Self.decodeBase64URL(raw) == "Subject: Test\r\n\r\nHello")
     }
 
+    @Test("batchDelete posts the ID list and enforces the 1000 limit")
+    func batchDeletesMessages() async throws {
+        let executor = WriteRecordingExecutor(body: "")
+        let client = Self.client(executor: executor)
+        try await client.batchDeleteMessages(messageIDs: ["a", "b"])
+        let request = try #require(await executor.requests().first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/gmail/v1/users/me/messages/batchDelete")
+        let body = try #require(request.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["ids"] as? [String] == ["a", "b"])
+        await #expect(throws: GmailAPIError.invalidRequest) {
+            try await client.batchDeleteMessages(messageIDs: Array(repeating: "m", count: 1001))
+        }
+    }
+
     @Test("batch and label writes validate Gmail limits")
     func validatesLimits() async throws {
         let client = Self.client(executor: WriteRecordingExecutor(body: "{}"))

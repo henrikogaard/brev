@@ -1026,7 +1026,8 @@ extension AppSession {
                     databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID),
                     cipher: .deviceKeychain()
                 )
-            }
+            },
+            outboundMessagePreparer: OutboundMessagePreparerFactory.makeStandard()
         )
         let microsoftGraphConnector = MicrosoftGraphAccountConnector.standard(
             applicationSupportURL: applicationSupportURL,

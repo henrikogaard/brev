@@ -374,6 +374,17 @@
         }
       }
     },
+    "Gmail can't send encrypted mail with Bcc recipients without revealing them. Remove the Bcc recipients or turn off encryption.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail kan ikke sende kryptert e-post med Bcc-mottakere uten å avsløre dem. Fjern Bcc-mottakerne eller slå av kryptering."
+          }
+        }
+      }
+    },
     "This scheduled message is no longer in Outbox.": {
       "extractionState": "manual",
       "localizations": {

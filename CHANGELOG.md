@@ -5,6 +5,16 @@ All notable changes to Brev are documented here.
 ## [Unreleased]
 
 - Fixed: new-mail alerts and the macOS drop-down panel now appear only for unread Inbox arrivals; sent mail, drafts, spam and trash no longer alert.
+- Gmail accounts gained several features and fixes:
+  - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.
+  - Empty Trash and Empty Spam, which permanently delete those messages in Gmail.
+  - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Receipts in Gmail's Updates tab stay in Transactions, and mail in Gmail's Primary tab still follows Brev's own rules.
+  - S/MIME signed and encrypted sending, using the same local certificates as IMAP accounts. Encrypted mail with Bcc recipients is refused for Gmail.
+  - Faster first sync and catch-up: message details are fetched in batches of 25.
+  - Report Junk and Not Junk use Gmail's Spam label directly.
+  - Fixed: Bcc recipients did not receive Gmail messages that were sent without a saved Gmail draft, or that were scheduled.
+  - Fixed: Send Now on a scheduled Gmail message could wait for the next delivery check when another check was already running.
+
 - On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
 - New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.
 
