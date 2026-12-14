@@ -463,6 +463,9 @@ public struct BrevMailRootView: View {
     @State private var workflowSnoozeReconciliationCoordinator =
         LocalMessageWorkflowSnoozeReconciliationCoordinator()
     @State private var pendingReaderBlockSenderTarget: DetachedReaderActionTarget?
+    /// Set when blocking a sender needs an extra account permission (Gmail settings).
+    @State private var readerBlockSenderPermission: AccountPermissionRequiredError?
+    @State private var readerBlockSenderRetryTarget: DetachedReaderActionTarget?
     /// Last "open in new window" request — a double-click and a context-menu
     /// invocation can both fire within a fraction of a second; repeats for the
     /// same message inside the guard window are swallowed so only one
@@ -1347,6 +1350,11 @@ public struct BrevMailRootView: View {
                         bundle: .module
                     ))
                 }
+            }
+            .accountPermissionPrompt($readerBlockSenderPermission) {
+                guard let target = readerBlockSenderRetryTarget else { return }
+                readerBlockSenderRetryTarget = nil
+                await confirmReaderBlockSender(target: target, afterGrant: true)
             }
             .confirmationDialog(
                 String(localized: "importMail.action", bundle: .module),
@@ -8374,6 +8382,10 @@ public struct BrevMailRootView: View {
 
     private func confirmReaderBlockSender() async {
         guard let target = pendingReaderBlockSenderTarget else { return }
+        await confirmReaderBlockSender(target: target, afterGrant: false)
+    }
+
+    private func confirmReaderBlockSender(target: DetachedReaderActionTarget, afterGrant: Bool) async {
         guard canStartCommandMutation() else {
             rootStatus = MailRootStatus(message: String(
                 localized: "Another mail action is still running. Wait for it to finish and try again.",
@@ -8402,6 +8414,10 @@ public struct BrevMailRootView: View {
             await loadFolders()
         } catch {
             guard canApplyCommandMutationResponse(request) else { return }
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                readerBlockSenderRetryTarget = target
+                readerBlockSenderPermission = requirement
+            }
             rootStatus = MessageCommandPresentation.mutationErrorStatus(for: error)
         }
     }

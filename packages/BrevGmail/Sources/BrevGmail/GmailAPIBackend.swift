@@ -53,6 +53,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private let store: any GmailAccountStore
     private let client: (any GmailAPIClientProtocol)?
     private let grantedScopes: Set<String>
+    /// Reads the account's current grant so a scope added after launch
+    /// (incremental consent) counts without restarting the app.
+    private let grantedScopesProvider: (@Sendable () async -> Set<String>)?
     private let syncReconciler: GmailSyncReconciler?
     private let liveSyncConfiguration: GmailLiveSyncConfiguration
     private var liveSyncTask: Task<Void, Never>?
@@ -347,6 +350,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         store: any GmailAccountStore,
         client: (any GmailAPIClientProtocol)? = nil,
         grantedScopes: Set<String> = [],
+        grantedScopesProvider: (@Sendable () async -> Set<String>)? = nil,
         syncReconciler: GmailSyncReconciler? = nil,
         draftStaging: (any GmailDraftStagingStore)? = nil,
         offlineMutationQueue: (any OfflineMutationQueue)? = nil,
@@ -364,6 +368,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         self.store = store
         self.client = client
         self.grantedScopes = grantedScopes
+        self.grantedScopesProvider = grantedScopesProvider
         self.syncReconciler = syncReconciler
         self.liveSyncConfiguration = liveSyncConfiguration
         self.draftStaging = draftStaging ?? (store as? any GmailDraftStagingStore) ?? InMemoryGmailDraftStagingStore()
@@ -460,6 +465,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             if client != nil { result.formUnion([.folderCreate, .folderRename, .folderDelete, .folderFlush]) }
             if !labelCatalog.isEmpty { result.insert(.labels) }
             if profile?.historyID != nil { result.insert(.historyDeltaSync) }
+            // Settings reads work with the mail scope; writes ask for consent on first use.
+            if client != nil { result.formUnion([.autoReply, .serverRules, .blockSender, .junkAPI]) }
             if sendAsProbeCompleted, sendAsAliases != nil {
                 result.insert(.aliases)
                 if sendAsAliases?.contains(where: {
@@ -3508,6 +3515,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
              ObjectIdentifier(PushWatchManaging.self):
             guard client != nil else { return nil }
             return self as? Service
+        case ObjectIdentifier(AutoReplyManaging.self), ObjectIdentifier(ServerRuleManaging.self):
+            return settingsService() as? Service
         case ObjectIdentifier(ProviderLabelCatalogManaging.self):
             return self as? Service
         case ObjectIdentifier(ServerSearchSyntaxProviding.self):
@@ -3522,6 +3531,26 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         default:
             return nil
         }
+    }
+
+    private func settingsService() -> GmailSettingsService? {
+        guard let client, lock.withLock({ isConnected }) else { return nil }
+        return GmailSettingsService(accountID: account.id, client: client) { [weak self] in
+            await self?.currentGrantedScopes() ?? []
+        }
+    }
+
+    /// The scopes the account holds right now: the stored grant, re-read per
+    /// call, plus the grant this backend was created with.
+    private func currentGrantedScopes() async -> Set<String> {
+        let stored = await grantedScopesProvider?() ?? []
+        return grantedScopes.union(stored)
+    }
+
+    /// Blocks `email` with a Gmail filter that skips the inbox and files into Spam.
+    public func blockSender(email: String) async throws {
+        guard let service = settingsService() else { throw unsupported() }
+        try await service.blockSender(email: email)
     }
 
     public func refreshMailbox(for sourceID: MailSourceID) async throws {

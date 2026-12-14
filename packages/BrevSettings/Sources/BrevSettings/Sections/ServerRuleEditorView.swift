@@ -33,6 +33,7 @@ public struct ServerRuleEditorView: View {
     @State private var isSaving = false
     @State private var saveError: String?
     @State private var hasFetchedFolders = false
+    @State private var permissionRequirement: AccountPermissionRequiredError?
 
     private let backend: any MailBackend
     private let onSave: (ServerRule) -> Void
@@ -88,6 +89,7 @@ public struct ServerRuleEditorView: View {
                 }
             }
             .task { await loadFoldersIfNeeded() }
+            .accountPermissionPrompt($permissionRequirement) { await save(afterGrant: true) }
         }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 560)
@@ -271,7 +273,7 @@ public struct ServerRuleEditorView: View {
         }
     }
 
-    private func save() async {
+    private func save(afterGrant: Bool = false) async {
         guard draft.canSave else { return }
         guard let service = backend.extensionService(ServerRuleManaging.self) else {
             saveError = String(localized: "Server rules are not supported by this account.", bundle: .module)
@@ -286,6 +288,10 @@ public struct ServerRuleEditorView: View {
             onSave(saved)
             onClose()
         } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                permissionRequirement = requirement
+                return
+            }
             saveError = String(localized: "Couldn't save rule: \(error.localizedDescription)", bundle: .module)
         }
     }

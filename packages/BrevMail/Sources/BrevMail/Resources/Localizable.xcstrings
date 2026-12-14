@@ -20281,6 +20281,17 @@
           }
         }
       }
+    },
+    "Mail settings authorization is unavailable in this session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisering for e-postinnstillinger er ikke tilgjengelig i denne økten."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

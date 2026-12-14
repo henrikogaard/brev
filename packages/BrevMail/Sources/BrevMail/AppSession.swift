@@ -303,6 +303,7 @@ public final class AppSession {
     private let restoreCoordinator: RestoreCoordinator?
     private let demoLoginCoordinator: DemoLoginCoordinator?
     private let googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator?
+    private let googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)?
     private let cardDAVContactSyncStarter: CardDAVContactSyncStarter
     private let signOutCoordinator: SignOutCoordinator
     private let accountDataCleanup: AccountDataCleanup
@@ -545,6 +546,7 @@ public final class AppSession {
         pimOfflineWriteReplayer: PIMOfflineWriteReplayer? = nil,
         googleDriveFeature: GoogleDriveFeature? = nil,
         googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator? = nil,
+        googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)? = nil,
         aiProviderAssignmentCleanup: @escaping AIProviderAssignmentCleanup = { accountID in
             try? AIProviderAccountAssignmentStore().removeAccount(accountID)
         },
@@ -574,6 +576,7 @@ public final class AppSession {
         self.pimOfflineWriteReplayer = pimOfflineWriteReplayer
         self.googleDriveFeature = googleDriveFeature
         self.googlePIMEnablementCoordinator = googlePIMEnablementCoordinator
+        self.googleMailSettingsEnablementCoordinator = googleMailSettingsEnablementCoordinator
         self.themeDefaults = themeDefaults
         self.notificationCenter = notificationCenter
         self.theme = theme ?? ThemePreferences.load(defaults: themeDefaults)
@@ -2726,6 +2729,27 @@ public final class AppSession {
             true,
             for: source.id
         )
+    }
+
+    /// Grants an additional account permission after the user confirmed the
+    /// prompt that `AccountPermissionRequiredError` triggered.
+    ///
+    /// Runs the provider's incremental-consent flow, which swaps the stored
+    /// token and scopes; the live backend reads both per request, so the
+    /// caller can retry the action right after this returns.
+    public func grantAccountPermission(
+        accountID: BrevAccount.ID,
+        kind: AccountPermissionRequiredError.Kind
+    ) async throws {
+        switch kind {
+        case .mailSettings:
+            guard let googleMailSettingsEnablementCoordinator else {
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Mail settings authorization is unavailable in this session.", bundle: .module)
+                )
+            }
+            try await googleMailSettingsEnablementCoordinator(accountID)
+        }
     }
 
     /// Re-authorizes an already-connected Google PIM source (#7).

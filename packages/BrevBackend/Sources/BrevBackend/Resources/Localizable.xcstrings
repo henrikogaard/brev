@@ -1933,6 +1933,39 @@
           }
         }
       }
+    },
+    "Brev needs your permission to change mail settings for this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev trenger tillatelse til å endre e-postinnstillinger for denne kontoen."
+          }
+        }
+      }
+    },
+    "Allow Brev to change mail settings?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vil du la Brev endre e-postinnstillinger?"
+          }
+        }
+      }
+    },
+    "Grant access": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gi tilgang"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

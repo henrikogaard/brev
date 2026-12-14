@@ -159,6 +159,13 @@ private struct ServerRulesPane: View {
     @State private var editorDraft: ServerRuleEditorDraft?
     @State private var pendingDeleteID: ServerRule.ID?
     @State private var statusMessage: String?
+    @State private var permissionRequirement: AccountPermissionRequiredError?
+    @State private var pendingAction: PendingRuleAction?
+
+    private enum PendingRuleAction {
+        case toggle(ServerRule, isEnabled: Bool)
+        case delete(ServerRule.ID)
+    }
 
     var body: some View {
         SettingsGroupStack {
@@ -172,11 +179,20 @@ private struct ServerRulesPane: View {
             #endif
         }
         .task(id: backend.account.id) { await reload() }
+        .accountPermissionPrompt($permissionRequirement) {
+            switch pendingAction {
+            case .toggle(let rule, let isEnabled): await toggleNow(rule: rule, isEnabled: isEnabled, afterGrant: true)
+            case .delete(let ruleID): await deleteNow(ruleID: ruleID, afterGrant: true)
+            case nil: break
+            }
+        }
         .sheet(item: $editorDraft) { draft in
             ServerRuleEditorView(
                 draft: draft,
                 backend: backend,
                 onSave: { saved in
+                    // Providers without in-place edits answer with a new ID.
+                    rules.removeAll { $0.id == draft.id && $0.id != saved.id }
                     upsertRule(saved)
                     statusMessage = String(localized: "Saved \"\(saved.name)\".", bundle: .module)
                 },
@@ -370,20 +386,28 @@ private struct ServerRulesPane: View {
     }
 
     private func toggle(rule: ServerRule, isEnabled: Bool) {
+        Task { await toggleNow(rule: rule, isEnabled: isEnabled) }
+    }
+
+    private func toggleNow(rule: ServerRule, isEnabled: Bool, afterGrant: Bool = false) async {
         guard let service = backend.extensionService(ServerRuleManaging.self),
               isServerRulesSupported else { return }
         var updated = rule
         updated.isEnabled = isEnabled
-        Task {
-            do {
-                let saved = try await service.saveServerRule(updated, sourceID: currentSourceID)
-                upsertRule(saved)
-                statusMessage = isEnabled
-                    ? String(localized: "Enabled \"\(saved.name)\".", bundle: .module)
-                    : String(localized: "Disabled \"\(saved.name)\".", bundle: .module)
-            } catch {
-                loadError = String(localized: "Couldn't update rule: \(error.localizedDescription)", bundle: .module)
+        do {
+            let saved = try await service.saveServerRule(updated, sourceID: currentSourceID)
+            rules.removeAll { $0.id == rule.id && $0.id != saved.id }
+            upsertRule(saved)
+            statusMessage = isEnabled
+                ? String(localized: "Enabled \"\(saved.name)\".", bundle: .module)
+                : String(localized: "Disabled \"\(saved.name)\".", bundle: .module)
+        } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                pendingAction = .toggle(rule, isEnabled: isEnabled)
+                permissionRequirement = requirement
+                return
             }
+            loadError = String(localized: "Couldn't update rule: \(error.localizedDescription)", bundle: .module)
         }
     }
 
@@ -396,21 +420,25 @@ private struct ServerRulesPane: View {
     }
 
     private func confirmDelete(ruleID: ServerRule.ID) {
+        pendingDeleteID = nil
+        Task { await deleteNow(ruleID: ruleID) }
+    }
+
+    private func deleteNow(ruleID: ServerRule.ID, afterGrant: Bool = false) async {
         guard let service = backend.extensionService(ServerRuleManaging.self),
-              isServerRulesSupported else {
-            pendingDeleteID = nil
-            return
-        }
+              isServerRulesSupported else { return }
         let name = rules.first(where: { $0.id == ruleID })?.name ?? String(localized: "rule.lower", bundle: .module)
-        Task {
-            do {
-                try await service.deleteServerRule(id: ruleID, sourceID: currentSourceID)
-                rules.removeAll { $0.id == ruleID }
-                statusMessage = String(localized: "Deleted \"\(name)\".", bundle: .module)
-            } catch {
-                loadError = String(localized: "Couldn't delete rule: \(error.localizedDescription)", bundle: .module)
+        do {
+            try await service.deleteServerRule(id: ruleID, sourceID: currentSourceID)
+            rules.removeAll { $0.id == ruleID }
+            statusMessage = String(localized: "Deleted \"\(name)\".", bundle: .module)
+        } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                pendingAction = .delete(ruleID)
+                permissionRequirement = requirement
+                return
             }
-            pendingDeleteID = nil
+            loadError = String(localized: "Couldn't delete rule: \(error.localizedDescription)", bundle: .module)
         }
     }
 }
