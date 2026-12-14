@@ -28,6 +28,9 @@ if [[ -z "$app" || ! -d "$app" ]]; then
   echo "usage: $0 <isolated mock test app bundle>" >&2
   exit 2
 fi
+# `ps` lists the running app by its absolute path; a relative path would never
+# match, so every launch would read as a quit and stay open.
+app="$(cd "$app" && pwd -P)"
 
 plist="$app/Contents/Info.plist"
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"

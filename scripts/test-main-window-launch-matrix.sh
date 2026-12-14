@@ -51,4 +51,20 @@ fake_app "$TMP/Brev Mock.app" "eu.brevmail.brev.test.mock.00000000-0000-0000-000
 expect_refusal "an unknown AI Sidebar state" "unknown AI Sidebar state" \
   env BREV_MATRIX_AI_SIDEBAR=sideways "$SCRIPT" "$TMP/Brev Mock.app"
 
+# A relative bundle path must still match the running executable, which `ps`
+# lists by its absolute path. Otherwise every launch reads as a quit and the
+# launched apps are never closed. A blank language list keeps a broken match
+# from launching anything. The copy of `sleep` is re-signed because macOS kills
+# a copied platform binary.
+physical_tmp="$(cd "$TMP" && pwd -P)"
+cp /bin/sleep "$physical_tmp/Brev Mock.app/Contents/MacOS/Brev"
+codesign --force --sign - "$physical_tmp/Brev Mock.app/Contents/MacOS/Brev" >/dev/null 2>&1
+"$physical_tmp/Brev Mock.app/Contents/MacOS/Brev" 30 &
+sleeper=$!
+trap 'kill "$sleeper" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+expect_refusal "a relative path to a bundle that is already running" "already running" \
+  env BREV_MATRIX_LANGUAGES=" " bash -c 'cd "$1" && "$2" "Brev Mock.app"' _ "$physical_tmp" "$SCRIPT"
+kill "$sleeper"
+wait "$sleeper" 2>/dev/null || true
+
 echo "test-main-window-launch-matrix.sh: OK"
