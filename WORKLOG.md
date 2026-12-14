@@ -10956,6 +10956,18 @@ buttons, and package-aware localization.
 - Verification run on macOS 27.2.1: `scripts/lint.sh`, `scripts/privacy-audit.sh`, linear ancestry + zero-merge check, and targeted regression suites across `BrevSyncEngine`, `BrevGmail`, `BrevBackend`, `BrevAI`, and `BrevMail`.
 - Skipped verification: Full iOS Simulator test execution and macOS 26 CI snapshot host verification run in GitHub Actions CI across all 8 PRs.
 
+## 2026-12-13 — Agent — BrevAI reconnect test failure on PR #450
+
+- The BrevAI job on 396987e7 exited with signal 13. Reproduced that exit on b4f82de7 by writing to the old test socket after the replacement handshake. The test arrived on main independently of the phone changes.
+- Set SO_NOSIGPIPE on both simulated peers, as the shipping bridge already does. Wait for each hello, check complete writes, keep the race during handover, then require EPIPE on the superseded connection while the new peer remains active.
+- On macOS 27.2.1 with Swift 6.4.2, the regression passed 50 repetitions and all 139 BrevAI tests passed. Repository lint, formatting and whitespace checks passed. Hosted runner verification is left to CI. No product, visual, privacy or release behavior changed, so no app build, snapshot or changelog update was needed.
+
+## 2026-12-13 — Agent — PR #451 macOS bridge routing
+
+- BrevMail CI on bd515b34 lost local routes after activation in two tests. One test continued through its hosted fixture and received HTTP 401. Both tests now require the fake ACP backend before sending and use a reserved test endpoint for the other provider.
+- Skip idle and duplicate bridge callbacks, refresh the saved selection after listener startup, and keep restoring the selected agent after replacement or reconnection. Added disconnect and reconnect checks and matched the real bridge's per-socket broken pipe handling in the mail test peer.
+- The idle callback regression failed before the fix. On macOS 27.2.1 with Swift 6.4.2, all three routing tests passed 20 repetitions each, 72 focused BrevMail tests passed, and repository lint, formatting and whitespace checks passed. Full hosted test concurrency remains with CI. No live providers or UI tests were needed for this macOS session change. Updated the changelog. No new network calls, permission changes or storage changes.
+
 ## 2026-12-14 — Agent — iOS adaptive polish and PR #450
 
 - Merged #450 after 24 successful checks. Built internal-only 0.3.0 (108) from `df24f8c5` with approved notes. Confirmed internal testing and no external group distribution. The following UI changes are separate.
@@ -11009,3 +11021,15 @@ buttons, and package-aware localization.
 - The hosted run on `42aadfcd` verified the target PID but received no recording notification within 120 seconds. A previous successful run took 115 seconds to acknowledge startup. The failed run produced no selection measurements.
 - Gave the shell and Swift workload one 240-second startup budget. Preserved the 75-second recording, 45-minute job limit, process checks, notification requirement and all six selection scenarios. Missing or invalid startup configuration fails before PID publication.
 - On macmini-devbox (macOS 27.0, Xcode 27.2), the simulated 130-poll startup timed out on the old harness and passed after the change. The full system Bash harness passed, including timeout, failure and cleanup cases. All four isolated Release handshake tests, strict lint, formatting, Bash syntax and diff checks passed. GitHub CI will verify the full optimized BrevMail capture on macOS 15. No app, privacy, UI or release changes.
+
+## 2026-12-14 — Agent — PR #454 merge and PR #451 conflict resolution
+
+- Merged #454 at `69f077d0` after all 25 checks passed on `b4885418`. Verified the tip is contained in main and the worktree was clean, with no open PR using the branch. Removed the completed `feature/ios-inbox-detail` worktree and its local and remote branches at that tip.
+- Combined #451 with that main revision. Kept both worklog histories, the shared test socket, both reconnect timings and the explicit broken-pipe and current-peer assertions. The AppSession and routing test patch matches the one on `78e17d3d`.
+- On macmini-devbox with macOS 27.0 and Xcode 27.2, both reconnect cases, all 139 BrevAI tests, three routing tests and 91 related BrevMail tests passed. Strict lint, formatting, privacy audit and diff checks passed. No live providers or UI run for this conflict resolution. The existing changelog entry still describes the Mac fix. Merge #451 after fresh hosted checks pass.
+
+## 2026-12-14 — Agent — PR #451 Release unfold check
+
+- On `a30b4932`, the hosted iOS 26.2 Release test missed the portrait reader after WebKit took 158 seconds to start. The test repeatedly wrote a synthetic hinge to the root callback while the simulator independently published a window without a fold.
+- Supply the division at the individual observer's window lookup. The test now uses the normal safe-area conversion and asynchronous publication on each layout pass. Kept the 1 MiB stack guard, both orientations and refold. Check the visible reader frame and compact size class, allowing UIKit to finish a blocked turn. The app still reads the system division.
+- On macmini-devbox with Xcode 27.2 and a dedicated iPhone 17 Pro simulator on iOS 27.2, the original test passed. All 20 updated Release launch, hinge and compose checks passed, then the fold sequence passed three more times. Strict lint, formatting, privacy audit and diff checks passed. The hosted iOS 26.2 runtime and a physical Duo were unavailable locally. No change to app behavior, privacy or release documentation. Merge after hosted checks pass.

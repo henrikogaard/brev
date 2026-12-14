@@ -772,6 +772,14 @@ struct ACPClientAndBridgeTests {
         try await host.start()
         defer { Task { await host.stop() } }
 
+        func writeFrame(_ frame: String, to fd: Int32) throws {
+            try frame.utf8CString.withUnsafeBufferPointer { ptr in
+                let count = write(fd, ptr.baseAddress, frame.utf8.count)
+                guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                try #require(count == frame.utf8.count)
+            }
+        }
+
         func waitForHello(_ pid: Int32?) async throws {
             for _ in 0 ..< 100 {
                 if await host.connectedBridgeHello?.bridgePID == pid { return }
@@ -783,34 +791,30 @@ struct ACPClientAndBridgeTests {
         let peer1 = try TestPeerSocket(connectingTo: socketURL)
         defer { peer1.close() }
         let hello1 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"1.0\",\"bridgePID\":101,\"protocolVersion\":1}}\n"
-        let written1 = hello1.utf8CString.withUnsafeBufferPointer { ptr in
-            write(peer1.fd, ptr.baseAddress, hello1.utf8.count)
-        }
-        try #require(written1 == hello1.utf8.count)
+        try writeFrame(hello1, to: peer1.fd)
         try await waitForHello(101)
 
-        // Exercise both a racing write and one after the host has shut down the old socket.
         let peer2 = try TestPeerSocket(connectingTo: socketURL)
         defer { peer2.close() }
+        let staleHello = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"stale\",\"bridgePID\":999,\"protocolVersion\":1}}\n"
         if afterDisconnect {
             try await waitForHello(nil)
+            #expect(throws: POSIXError(.EPIPE)) { try writeFrame(staleHello, to: peer1.fd) }
+        } else {
+            // The old peer can still accept bytes until the host replaces it.
+            do {
+                try writeFrame(staleHello, to: peer1.fd)
+            } catch let error as POSIXError where error.code == .EPIPE {}
         }
-        let staleHello = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"stale\",\"bridgePID\":999,\"protocolVersion\":1}}\n"
-        let staleWrite = staleHello.utf8CString.withUnsafeBufferPointer { ptr in
-            write(peer1.fd, ptr.baseAddress, staleHello.utf8.count)
-        }
-        if afterDisconnect {
-            #expect(staleWrite == -1)
-        }
-        peer1.close()
 
         let hello2 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"2.0\",\"bridgePID\":202,\"protocolVersion\":1}}\n"
-        let written2 = hello2.utf8CString.withUnsafeBufferPointer { ptr in
-            write(peer2.fd, ptr.baseAddress, hello2.utf8.count)
-        }
-        try #require(written2 == hello2.utf8.count)
+        try writeFrame(hello2, to: peer2.fd)
         try await waitForHello(202)
-        #expect(await host.isBridgeConnected == true)
+
+        // Keep the old descriptor open to test the host's shutdown, not a local close.
+        #expect(throws: POSIXError(.EPIPE)) { try writeFrame(staleHello, to: peer1.fd) }
+        #expect(await host.isBridgeConnected)
+        #expect(await host.connectedBridgeHello?.bridgePID == 202)
         await host.stop()
     }
 

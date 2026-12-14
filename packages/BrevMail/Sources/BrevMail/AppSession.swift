@@ -1397,25 +1397,18 @@ public final class AppSession {
         #if os(macOS)
         if !acpBridgeHandlersRegistered {
             acpBridgeHandlersRegistered = true
-            await acpBridgeHost.setConnectionHandlers(
-                onConnected: { [weak self] in
-                    await MainActor.run {
-                        guard let self else { return }
-                        Task { await self.reloadConfiguredAIBackends() }
-                    }
-                },
-                onDisconnected: { [weak self] in
-                    await MainActor.run {
-                        guard let self else { return }
-                        Task { await self.reloadConfiguredAIBackends() }
-                    }
-                }
-            )
+            let connectionChanged: @Sendable () async -> Void = { [weak self] in
+                await self?.acpBridgeConnectionDidChange()
+            }
+            await acpBridgeHost.setConnectionHandlers(onConnected: connectionChanged, onDisconnected: connectionChanged)
         }
-        let localACPSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
-        if localACPSettings.isBridgeListenerEnabled {
+        if LocalACPAgentSettings.load(from: aiSettingsDefaults).isBridgeListenerEnabled {
             // Restore bridge listener automatically on app startup without requiring Settings to open first.
             try? await acpBridgeHost.start()
+        }
+        // Starting the listener can suspend while Settings activates a new agent.
+        let localACPSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        if localACPSettings.isBridgeListenerEnabled {
             if let persistedHarnessID = localACPSettings.activeHarnessID,
                !persistedHarnessID.isEmpty {
                 let participatingAccountIDs = backends.keys.filter {
@@ -1531,6 +1524,16 @@ public final class AppSession {
     }
 
     #if os(macOS)
+    func acpBridgeConnectionDidChange() async {
+        // A first connection can race with manual activation. Only restore a saved agent
+        // or retire a live one when its underlying connection actually changed.
+        let generation = await acpBridgeHost.activeBridgeConnectionGeneration
+        guard generation != activeACPBridgeConnectionGeneration,
+              activeACPBackend != nil || LocalACPAgentSettings.load(from: aiSettingsDefaults).activeHarnessID != nil
+        else { return }
+        await reloadConfiguredAIBackends()
+    }
+
     /// Builds the macOS Settings controller bridging `ACPBridgeHost`, detected local CLI harnesses,
     /// ACP authentication (`authenticate`), and direct loopback server attach (`127.0.0.1`).
     public func localCLIAgentsController() -> LocalCLIAgentsSettingsController {
