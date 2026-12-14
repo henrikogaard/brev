@@ -896,7 +896,7 @@ private actor FailingDraftStaging: GmailDraftStagingStore {
     func clear(accountID: String) {}
 }
 
-private actor DraftBackendTransport: GmailAPITransporting {
+actor DraftBackendTransport: GmailAPITransporting {
     private let sendAs: [GmailSendAs]
     private let sendAsError: GmailAPIError?
     private var createdMIME: String?
@@ -1070,4 +1070,198 @@ private actor DraftBackendTransport: GmailAPITransporting {
     func createdThreadID() -> String? { createdThread }
     func updatedThreadID() -> String? { updatedThread }
     func sentThreadID() -> String? { sentThread }
+}
+
+// MARK: - S/MIME protected sends
+
+/// Fake engine that wraps the plaintext MIME so tests can tell prepared bytes from the original.
+private actor FakeOutboundPreparer: OutboundMessagePreparing {
+    private(set) var requests: [OutboundMessageSecurityRequest] = []
+    private(set) var inputs: [Data] = []
+    private let failure: (any Error & Sendable)?
+
+    init(failure: (any Error & Sendable)? = nil) { self.failure = failure }
+
+    func prepare(mimeData: Data, request: OutboundMessageSecurityRequest) async throws -> Data {
+        requests.append(request)
+        inputs.append(mimeData)
+        if let failure { throw failure }
+        return Data("X-Prepared: \(request.mode)\r\n\r\nPREPARED-OUTPUT".utf8)
+    }
+
+    func prepareCount() -> Int { requests.count }
+    func lastRequest() -> OutboundMessageSecurityRequest? { requests.last }
+    func lastInput() -> Data? { inputs.last }
+}
+
+private struct PrepareFailure: Error, Sendable {}
+
+@Suite("Gmail API S/MIME sending")
+struct GmailAPISMIMESendTests {
+    private static let account = BrevAccount(
+        id: "gmail-api:subject",
+        displayName: "Primary",
+        emailAddress: "primary@example.com",
+        backendIdentifier: "gmail-api",
+        backendDisplayName: "Gmail"
+    )
+
+    private static func backend(
+        transport: DraftBackendTransport,
+        preparer: (any OutboundMessagePreparing)?,
+        store: any GmailAccountStore = InMemoryGmailAccountStore()
+    ) -> GmailAPIBackend {
+        GmailAPIBackend(
+            account: account,
+            transport: transport,
+            store: store,
+            draftStaging: InMemoryGmailDraftStagingStore(),
+            outboundMessagePreparer: preparer
+        )
+    }
+
+    @Test("outbound S/MIME is advertised only when an engine is injected")
+    func capabilityTracksEngine() async throws {
+        let with = Self.backend(transport: DraftBackendTransport(), preparer: FakeOutboundPreparer())
+        let without = Self.backend(transport: DraftBackendTransport(), preparer: nil)
+        #expect(with.extendedCapabilities.contains(.outboundSMIME))
+        #expect(!without.extendedCapabilities.contains(.outboundSMIME))
+    }
+
+    @Test("signed send uses messages.send with the prepared MIME and keeps the thread")
+    func signedSendUsesPreparedMIME() async throws {
+        let transport = DraftBackendTransport()
+        let preparer = FakeOutboundPreparer()
+        let backend = Self.backend(transport: transport, preparer: preparer)
+        try await backend.connect()
+        let draft = Draft(id: "signed", threadID: "thread-1", to: [.init(email: "to@example.org")],
+                          bcc: [.init(email: "hidden@example.org")],
+                          subject: "Signed", htmlBody: "<p>Body</p>", securityMode: .sign)
+        let result = try await backend.send(draft: draft)
+        #expect(result.sentMessageID == "sent-message-1")
+        let sent = try #require(await transport.sentRawMIME())
+        #expect(sent.hasSuffix("PREPARED-OUTPUT"))
+        #expect(await transport.sentThreadID() == "thread-1")
+        #expect(await transport.sentDraftID() == nil)
+        let request = try #require(await preparer.lastRequest())
+        #expect(request.mode == .sign)
+        #expect(request.senderEmail == "primary@example.com")
+        #expect(request.to == ["to@example.org"])
+        #expect(request.bcc == ["hidden@example.org"])
+        let input = try String(decoding: #require(await preparer.lastInput()), as: UTF8.self)
+        #expect(input.contains("Bcc:"))
+        #expect(input.contains("Body"))
+        #expect(await preparer.prepareCount() == 1)
+        await backend.disconnect()
+    }
+
+    @Test("protected send with a remote draft never calls drafts.send and deletes the draft")
+    func protectedSendWithRemoteDraft() async throws {
+        let transport = DraftBackendTransport()
+        let backend = Self.backend(transport: transport, preparer: FakeOutboundPreparer())
+        try await backend.connect()
+        let draft = Draft(id: "local", remoteID: "remote-1", to: [.init(email: "to@example.org")],
+                          subject: "Enc", securityMode: .encrypt)
+        _ = try await backend.send(draft: draft)
+        #expect(await transport.sentDraftID() == nil)
+        #expect(await transport.rawSendCount() == 1)
+        #expect(await transport.deletedDraftIDs() == ["remote-1"])
+        await backend.disconnect()
+    }
+
+    @Test("engine failure sends nothing and keeps the remote draft")
+    func engineFailureSendsNothing() async throws {
+        let transport = DraftBackendTransport()
+        let backend = Self.backend(transport: transport, preparer: FakeOutboundPreparer(failure: PrepareFailure()))
+        try await backend.connect()
+        let draft = Draft(id: "local", remoteID: "remote-1", to: [.init(email: "to@example.org")],
+                          subject: "Enc", securityMode: .signAndEncrypt)
+        await #expect(throws: PrepareFailure.self) { _ = try await backend.send(draft: draft) }
+        #expect(await transport.rawSendCount() == 0)
+        #expect(await transport.sentDraftID() == nil)
+        #expect(await transport.deletedDraftIDs().isEmpty)
+        await backend.disconnect()
+    }
+
+    @Test("without an engine protected sends still throw the unavailable error")
+    func noEngineStillFails() async throws {
+        let transport = DraftBackendTransport()
+        let backend = Self.backend(transport: transport, preparer: nil)
+        try await backend.connect()
+        let draft = Draft(id: "x", to: [.init(email: "to@example.org")], subject: "S", securityMode: .sign)
+        await #expect(throws: OutboundCryptoEngineUnavailableError.self) { _ = try await backend.send(draft: draft) }
+        #expect(await transport.rawSendCount() == 0)
+        await backend.disconnect()
+    }
+
+    @Test("encrypted mail with Bcc recipients is refused before anything is prepared or sent")
+    func encryptedBccRefused() async throws {
+        let transport = DraftBackendTransport()
+        let preparer = FakeOutboundPreparer()
+        let backend = Self.backend(transport: transport, preparer: preparer)
+        try await backend.connect()
+        let draft = Draft(id: "x", to: [.init(email: "to@example.org")], bcc: [.init(email: "b@example.org")],
+                          subject: "S", securityMode: .encrypt)
+        await #expect(throws: GmailProtectedSendError.encryptedBccUnsupported) { _ = try await backend.send(draft: draft) }
+        #expect(await preparer.prepareCount() == 0)
+        #expect(await transport.rawSendCount() == 0)
+        await backend.disconnect()
+    }
+
+    @Test("unprotected send is unchanged and never touches the engine")
+    func unprotectedSendUnchanged() async throws {
+        let transport = DraftBackendTransport()
+        let preparer = FakeOutboundPreparer()
+        let backend = Self.backend(transport: transport, preparer: preparer)
+        try await backend.connect()
+        _ = try await backend.send(draft: Draft(id: "a", remoteID: "r", to: [.init(email: "to@example.org")], subject: "S"))
+        #expect(await transport.sentDraftID() == "r")
+        _ = try await backend.send(draft: Draft(
+            id: "b",
+            to: [.init(email: "to@example.org")],
+            subject: "S",
+            htmlBody: "<p>Plain</p>"
+        ))
+        #expect(try #require(await transport.sentRawMIME()).contains("Plain"))
+        #expect(await preparer.prepareCount() == 0)
+        await backend.disconnect()
+    }
+
+    @Test("scheduled protected mail stores plaintext and is prepared once at delivery")
+    func scheduledProtectedPreparedAtDelivery() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-smime-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport()
+        let preparer = FakeOutboundPreparer()
+        let backend = try Self.backend(transport: transport, preparer: preparer,
+                                       store: SQLiteGmailAccountStore(databaseURL: url))
+        try await backend.connect()
+        let draft = Draft(id: "sched", to: [.init(email: "to@example.org")], subject: "Later",
+                          htmlBody: "<p>Secret</p>", scheduledFor: .distantPast, securityMode: .sign)
+        _ = try await backend.send(draft: draft)
+        #expect(await preparer.prepareCount() == 0)
+        #expect(await transport.rawSendCount() == 0)
+        await backend.deliverDueScheduledSends()
+        await backend.deliverDueScheduledSends()
+        #expect(await preparer.prepareCount() == 1)
+        #expect(await transport.rawSendCount() == 1)
+        #expect(try #require(await transport.sentRawMIME()).hasSuffix("PREPARED-OUTPUT"))
+        await backend.disconnect()
+    }
+
+    @Test("scheduled protected delivery with a failing engine never sends plaintext")
+    func scheduledEngineFailureNeverSendsPlaintext() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-smime-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport()
+        let backend = try Self.backend(transport: transport, preparer: FakeOutboundPreparer(failure: PrepareFailure()),
+                                       store: SQLiteGmailAccountStore(databaseURL: url))
+        try await backend.connect()
+        let draft = Draft(id: "sched", to: [.init(email: "to@example.org")], subject: "Later",
+                          htmlBody: "<p>Secret</p>", scheduledFor: .distantPast, securityMode: .encrypt)
+        _ = try await backend.send(draft: draft)
+        await backend.deliverDueScheduledSends()
+        #expect(await transport.rawSendCount() == 0)
+        await backend.disconnect()
+    }
 }

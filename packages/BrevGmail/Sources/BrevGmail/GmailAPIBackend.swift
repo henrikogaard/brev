@@ -337,6 +337,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// In-memory only, capped and time-expired — never persisted.
     private let freshDeliveryRegistry: GmailFreshDeliveryRegistry
     private let signInTrustNow: @Sendable () -> Date
+    /// S/MIME engine; `nil` means protected sends are rejected and `.outboundSMIME` is not advertised.
+    private let outboundMessagePreparer: (any OutboundMessagePreparing)?
 
     /// Creates a Gmail API backend with injected REST and canonical-store seams.
     public init(
@@ -353,8 +355,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         localSearchIndex: (any MailLocalSearchIndex)? = nil,
         attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
         liveSyncConfiguration: GmailLiveSyncConfiguration = .disabled,
-        signInTrustNow: @escaping @Sendable () -> Date = { Date() }
+        signInTrustNow: @escaping @Sendable () -> Date = { Date() },
+        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil
     ) {
+        self.outboundMessagePreparer = outboundMessagePreparer
         self.account = account
         self.transport = transport
         self.store = store
@@ -494,6 +498,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             }
             if attachmentIndexer != nil {
                 result.insert(.localAttachmentIndex)
+            }
+            if outboundMessagePreparer != nil {
+                result.insert(.outboundSMIME)
             }
             return result
         }
@@ -2727,7 +2734,21 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try await draftOperations.check(lease)
         let sent: GmailMessage
         do {
-            if let remoteID = draft.remoteID {
+            if draft.securityMode != .none {
+                // `drafts.send` would deliver the unprotected stored draft, so protected
+                // mail is prepared locally and sent raw; the stale remote draft is removed after.
+                let prepared = try await preparedProtectedMIME(for: draft)
+                try await draftOperations.check(lease)
+                sent = try await transport.sendMessage(
+                    rawMIME: String(decoding: prepared, as: UTF8.self),
+                    threadID: draft.threadID
+                )
+                if let remoteID = draft.remoteID {
+                    do { try await transport.deleteDraft(id: remoteID) }
+                    catch GmailAPIError.httpFailure(statusCode: 404) {}
+                    catch { recordSyncFailure(error) }
+                }
+            } else if let remoteID = draft.remoteID {
                 sent = try await transport.sendDraft(id: remoteID)
             } else {
                 let MIME = try await MIMEMessageBuilder(
@@ -2757,8 +2778,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func schedule(draft: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws -> SendResult {
         guard let scheduledStore else { throw unsupported() }
         try await draftOperations.withStaging(lease) { try await self.draftStaging.setDraft(draft, accountID: self.account.id) }
+        // Protected drafts store plaintext MIME and are prepared at delivery time, as on IMAP.
         let mime = try await MIMEMessageBuilder(draft: draft, from: sender(for: draft),
-                                                attachments: stagedMIMEAttachments(for: draft)).build()
+                                                attachments: stagedMIMEAttachments(for: draft),
+                                                includeBccHeader: draft.securityMode != .none).build()
         try await draftOperations.withStaging(lease) {
             try await scheduledStore.enqueueScheduledSend(draft, rawMIME: mime, accountID: self.account.id)
         }
@@ -2905,7 +2928,17 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                         try await self.draftOperations.check(lease)
                         do {
                             try self.validateSendDraft(attempt.draft)
-                            let source = try GmailScheduledMIME.source(attempt.rawMIME, sentAt: Date())
+                            var source = try GmailScheduledMIME.source(attempt.rawMIME, sentAt: Date())
+                            if attempt.draft.securityMode != .none {
+                                source = try await String(
+                                    decoding: self.prepareProtected(
+                                        mime: Data(source.utf8),
+                                        draft: attempt.draft,
+                                        senderEmail: attempt.draft.identityID ?? self.account.emailAddress
+                                    ),
+                                    as: UTF8.self
+                                )
+                            }
                             let result = try await self.transport.sendMessage(rawMIME: source,
                                                                               threadID: attempt.draft.threadID)
                             guard !result.id.isEmpty else { throw GmailAPIError.malformedResponse }
@@ -3514,10 +3547,45 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func validateSendDraft(_ draft: Draft) throws {
         try validateDraftID(draft)
-        guard draft.securityMode == .none else { throw OutboundCryptoEngineUnavailableError(mode: draft.securityMode) }
+        if draft.securityMode != .none {
+            guard outboundMessagePreparer != nil else {
+                throw OutboundCryptoEngineUnavailableError(mode: draft.securityMode)
+            }
+            // A single Gmail message cannot isolate Bcc recipients, so an encrypted copy
+            // would reveal them through its recipient list.
+            if draft.securityMode.requiresEncryption, !draft.bcc.isEmpty {
+                throw GmailProtectedSendError.encryptedBccUnsupported
+            }
+        }
         guard !(draft.to + draft.cc + draft.bcc).isEmpty else {
             throw DraftValidationError.missingRecipients
         }
+    }
+
+    /// Builds the draft's MIME (with Bcc header, which Gmail strips on delivery) and prepares it once.
+    private func preparedProtectedMIME(for draft: Draft) async throws -> Data {
+        let from = try await sender(for: draft)
+        let mime = try await MIMEMessageBuilder(
+            draft: draft,
+            from: from,
+            attachments: stagedMIMEAttachments(for: draft),
+            includeBccHeader: true
+        ).build()
+        return try await prepareProtected(mime: mime, draft: draft, senderEmail: from.email)
+    }
+
+    private func prepareProtected(mime: Data, draft: Draft, senderEmail: String) async throws -> Data {
+        guard let outboundMessagePreparer else {
+            throw OutboundCryptoEngineUnavailableError(mode: draft.securityMode)
+        }
+        let request = OutboundMessageSecurityRequest(
+            senderEmail: senderEmail,
+            to: draft.to.map(\.email),
+            cc: draft.cc.map(\.email),
+            bcc: draft.bcc.map(\.email),
+            mode: draft.securityMode
+        )
+        return try await outboundMessagePreparer.prepare(mimeData: mime, request: request)
     }
 
     private func stagedMIMEAttachments(for draft: Draft) async throws -> [MIMEMessageAttachment] {

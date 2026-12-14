@@ -174,6 +174,8 @@ public struct GmailAccountConnector: Sendable {
     private let attachmentIndexConsent: AttachmentIndexConsentStore?
     /// Builds the shared local index an account's attachment indexer writes to.
     private let localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)?
+    /// S/MIME engine handed to every provisioned backend; `nil` keeps protected sends rejected.
+    private let outboundMessagePreparer: (any OutboundMessagePreparing)?
 
     /// Creates a connector with injected storage, refresh, and transport seams.
     public init(
@@ -187,8 +189,10 @@ public struct GmailAccountConnector: Sendable {
         platform: GoogleOAuthPlatform,
         relatedConversationConsent: (any RelatedConversationConsenting)? = nil,
         attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
-        localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil
+        localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil,
+        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil
     ) {
+        self.outboundMessagePreparer = outboundMessagePreparer
         self.configurationStore = configurationStore
         self.tokenStore = tokenStore
         self.storeFactory = storeFactory
@@ -213,7 +217,8 @@ public struct GmailAccountConnector: Sendable {
         relatedConversationConsent: (any RelatedConversationConsenting)? = RelatedConversationConsentStore.shared,
         attachmentIndexConsent: AttachmentIndexConsentStore? = AttachmentIndexConsentStore.shared,
         localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil,
-        storeCipher: LocalStoreCipher = .defaultForDiskStore()
+        storeCipher: LocalStoreCipher = .defaultForDiskStore(),
+        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil
     ) -> GmailAccountConnector {
         let refreshCoordinator = OAuthRefreshCoordinator()
         let refresher = OAuthTokenRefresher(
@@ -250,7 +255,8 @@ public struct GmailAccountConnector: Sendable {
             platform: resolvedPlatform,
             relatedConversationConsent: relatedConversationConsent,
             attachmentIndexConsent: attachmentIndexConsent,
-            localSearchIndexFactory: localSearchIndexFactory
+            localSearchIndexFactory: localSearchIndexFactory,
+            outboundMessagePreparer: outboundMessagePreparer
         )
     }
 
@@ -501,7 +507,8 @@ public struct GmailAccountConnector: Sendable {
             relatedConversationConsent: relatedConversationConsent,
             localSearchIndex: localSearchIndexFactory?(accountID),
             attachmentIndexConsent: attachmentIndexConsent,
-            liveSyncConfiguration: liveSyncConfiguration
+            liveSyncConfiguration: liveSyncConfiguration,
+            outboundMessagePreparer: outboundMessagePreparer
         )
         try await backend.connect()
         return GmailConnectedAccount(account: account, backend: backend)

@@ -988,7 +988,8 @@ extension AppSession {
             tokenStore: KeychainTokenStore(),
             localSearchIndexFactory: { accountID in
                 makeLocalSearchIndex(accountID: accountID)
-            }
+            },
+            outboundMessagePreparer: OutboundMessagePreparerFactory.makeStandard()
         )
         let microsoftGraphConnector = MicrosoftGraphAccountConnector.standard(
             applicationSupportURL: applicationSupportURL,
