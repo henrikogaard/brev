@@ -242,12 +242,8 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
             #endif
         }
 
-        guard let requestedAccent else {
-            return theme
-        }
-        return theme
-            .withAccent(requestedAccent)
-            .withReadableAccent(increasedContrast: increasedContrast)
+        let resolved = requestedAccent.map(theme.withAccent) ?? theme.withActionAccent
+        return resolved.withReadableAccent(increasedContrast: increasedContrast)
     }
 
     mutating func selectTheme(_ theme: BrevTheme) {

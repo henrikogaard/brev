@@ -438,9 +438,10 @@ public struct SettingsView: View {
 
     private func compactPane(for section: SettingsSection) -> some View {
         scopedDetail(for: section)
-            .navigationTitle(section.title)
+            .navigationTitle(section.compactTitle)
             .onAppear { navigation.select(section) }
         #if os(iOS)
+            .navigationBarTitleDisplayMode(section == .calendarContacts ? .inline : .automatic)
             .onAppear { searchFocused = false }
             .toolbar { settingsDismissToolbar }
         #endif
