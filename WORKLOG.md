@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-14 — Agent — fix/new-mail-alerts-inbox-only
+
+- Goal: stop the main-window new-mail alert and drop-down panel firing for non-Inbox `.messagesAdded` events (sent, drafts, spam, trash) and for already-read messages.
+- Change: added `NewMailNotificationPolicy.isEligibleLiveArrival` and used it in `NewMailNotificationCoordinator.deliverLiveArrivals` (behaviour unchanged), the session drop-down panel (`AppSession.presentDropDownPanelIfEligible`, used when background mail checking is on) and `BrevMailRootView.postNewMailNotification`, which now returns early outside the Inbox and alerts for the first unread message instead of `messageIDs.first`. `AppSession.presentDropDownPanelIfEligible` (background-checking path) has no Inbox gate of its own and was left unchanged per scope.
+- Verification: `swift test --package-path packages/BrevMail --filter NewMailNotification` (24 tests passed); `--filter NewMailDropDownPanelTests` (11 passed); `scripts/format.sh` and `scripts/lint.sh` OK.
+- Skipped: UI tests and app launch (not requested).
+
 ## 2026-12-13 — Agent — Rebase PRs #438–#445 onto origin/main (d64b6e12) and align Assistant attribution & snapshots
 
 - Goal: Resolve `#438`'s conflict with `origin/main` (`d64b6e12`, after PRs `#448` and `#449` merged), cascade-rebase the full 8-PR stack cleanly onto `d64b6e12`, and preserve `#448`/`#449` UX improvements (full-list approval sheets, narrow inspector overlay, single provider-transition attribution in Assistant).
