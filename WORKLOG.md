@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-14 — Agent — feat/gmail-labels-sync-smime (Gmail stack, layer 1 of 2)
+
+- Goal: close the Gmail gaps from the 2026-12-14 assessment that need no new OAuth scope: label management, Empty Trash/Spam, Junk, Gmail inbox categories, batched detail fetches and S/MIME sending. Layer 2 (`feat/gmail-settings-api`) adds auto-reply, filters and Block Sender.
+- Changed:
+  - `GmailAPIBackend` implements folder create/rename/delete on user labels (rename cascades to `Parent/Child` labels), `flushFolder` for TRASH/SPAM via `messages.batchDelete`, and advertises `.folderCreate/.folderRename/.folderDelete/.folderFlush/.junkAPI`.
+  - `PeopleUpdatesClassifier` and `InboxClassificationPolicy` use Gmail `CATEGORY_*` labels after the user override.
+  - Detail fetches use `POST /batch/gmail/v1` (25 per request, ≤2 in flight, per-part and whole-batch fallback to `messages.get`).
+  - Gmail sends S/MIME through the injected `OutboundMessagePreparing` engine with `messages.send`; encrypted + Bcc is refused.
+  - Fixed: raw `messages.send` and scheduled sends built MIME without the Bcc header, so Gmail dropped Bcc recipients.
+  - Fixed: `GmailScheduledDeliveryDriver` let a request join a running pass that had already read the queue; a joined request now gets one follow-up pass. This also fixes the intermittent "delivery uses submitted content" test (1 failure in 7 full runs before).
+  - Docs: `PRIVACY.md`, the network-calls ledger, S/MIME section, `providers.md`, `search-and-inbox.md`, `CHANGELOG.md`.
+- Verification: `swift test --package-path packages/BrevGmail` 289 passed; BrevMail classifier, sidebar, command, compose-security and new-mail suites 209 run with 1 failure, the `mac-notification-section-panel-toggle` pixel snapshot, which fails the same way on unchanged `main` on this macOS 27 host. `scripts/format.sh` no changes; `scripts/lint.sh` OK. The macOS and iOS apps were built (`xcodebuild ... build`, both succeeded) on the full stack (layer 2), which contains this layer.
+- Skipped: live Gmail account checks (no disposable fixture, #284), UI tests.
+- Next: live-check label rename cascade, batchDelete, batch responses and `multipart/signed` delivery once a disposable Gmail account exists.
+
 ## 2026-12-14 — Agent — fix/new-mail-alerts-inbox-only
 
 - Goal: stop the main-window new-mail alert and drop-down panel firing for non-Inbox `.messagesAdded` events (sent, drafts, spam, trash) and for already-read messages.

@@ -19,7 +19,7 @@
 ## Inbox Classification & Subscriptions
 
 - **Two-way People / Updates split:** The inbox separates mail from real people (**People**) from receipts, notifications, and newsletters (**Updates**), plus an **All** tab with live unread/total counts.
-- **Deterministic local classification:** Uses local signals (`List-Unsubscribe`, `Precedence: bulk`, no-reply addresses, transactional patterns, and reply history) with remembered per-sender overrides ("Move sender to People / Updates").
+- **Deterministic local classification:** Uses local signals (`List-Unsubscribe`, `Precedence: bulk`, no-reply addresses, transactional patterns, and reply history) with remembered per-sender overrides ("Move sender to People / Updates"). For Gmail accounts, Gmail's cached `CATEGORY_SOCIAL`, `CATEGORY_PROMOTIONS`, `CATEGORY_UPDATES` and `CATEGORY_FORUMS` labels place mail in Updates (and in the matching inbox category) right after the user's override; Gmail Primary adds no signal and falls through to Brev's own rules.
 - **Updates sender bundling:** Multiple messages from the same automated sender fold into an expandable sender bundle with one-click undoable Archive.
 - **Subscriptions view:** Metadata reads are batched by source and shared across folder memberships. The file-backed IMAP adapter checks candidate IDs in a single traversal of each relevant account cache directory. The dedicated sidebar mailbox is built locally from cached `List-Unsubscribe` headers (`CachedListUnsubscribeProviding`), showing one row per newsletter sender with message count, last received date, undoable **Archive all**, and explicitly confirmed **Unsubscribe** (RFC 8058 One-Click POST, browser URL, or `mailto:` draft—never triggered automatically).
 
