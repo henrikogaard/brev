@@ -593,6 +593,34 @@ struct GmailAPIMutationTests {
         #expect(try await store.message(accountID: Self.account.id, messageID: "keep") != nil)
     }
 
+    @Test("Empty Spam clears the sidebar count, including messages that were never cached")
+    func flushRefreshesServerCounts() async throws {
+        let cached = (0 ..< 3).map { GmailMessage(id: "s\($0)", threadID: "s\($0)", labelIDs: ["SPAM", "UNREAD"], snippet: "") }
+        let uncached = (3 ..< 5).map { GmailMessage(id: "s\($0)", threadID: "s\($0)", labelIDs: ["SPAM"], snippet: "") }
+        let client = MutationClient(messages: cached + uncached)
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(
+                accountID: Self.account.id, emailAddress: Self.account.emailAddress, lastFullSyncAt: Date()
+            ),
+            labels: client.labelCatalog.map {
+                $0.id == "SPAM" ? GmailLabel(id: "SPAM", name: "Spam", type: "system", messagesTotal: 5, messagesUnread: 3) : $0
+            },
+            messages: cached
+        ))
+        let backend = GmailAPIBackend(
+            account: Self.account, transport: client, store: store, client: client,
+            grantedScopes: ["https://mail.google.com/"]
+        )
+        try await backend.connect()
+        await backend.initialSyncSettled()
+        try await backend.flushFolder(id: "SPAM")
+        let spam = try #require(try await backend.folders().first { $0.id == "SPAM" })
+        #expect(spam.totalCount == 0)
+        #expect(spam.unreadCount == 0)
+    }
+
     @Test("flushFolder rejects folders other than Trash and Spam")
     func flushRejectsOtherFolders() async throws {
         let client = MutationClient(messages: [Self.message(labels: ["INBOX"])])
@@ -688,7 +716,15 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     func profile() async throws -> GmailProfile { GmailProfile(emailAddress: "user@example.work", historyID: "h1") }
     func getProfile() async throws -> GmailProfile { try await profile() }
     func listLabels() async throws -> [GmailLabel] { labelCatalog }
-    func getLabel(id: String) async throws -> GmailLabel { try #require(labelCatalog.first { $0.id == id }) }
+    func getLabel(id: String) async throws -> GmailLabel {
+        let label = try #require(labelCatalog.first { $0.id == id })
+        let matching = messages.values.filter { $0.labelIDs.contains(id) }
+        return GmailLabel(
+            id: label.id, name: label.name, type: label.type,
+            messagesTotal: matching.count, messagesUnread: matching.filter { $0.labelIDs.contains("UNREAD") }.count
+        )
+    }
+
     func listMessages(maxResults: Int, pageToken: String?, labelIDs: [String], query: String?,
                       includeSpamTrash: Bool) async throws -> GmailMessagePage {
         listRequests.append(ListRequest(labelIDs: labelIDs, pageToken: pageToken, includeSpamTrash: includeSpamTrash))

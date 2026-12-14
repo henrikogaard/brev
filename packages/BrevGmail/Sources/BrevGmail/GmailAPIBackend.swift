@@ -3338,6 +3338,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             evictCachedBodySearchText(messageIDs: Set(chunk))
             emit(.messagesRemoved(folderID: id, messageIDs: chunk))
         }
+        // Count deltas only cover cached messages, so re-read the label's server
+        // counts; otherwise uncached deletions stay in the sidebar count.
+        if let refreshed = try? await client.getLabel(id: id) {
+            try await store.apply(GmailStoreDelta(accountID: account.id, upsertedLabels: [refreshed]))
+            updateLabelCatalog(refreshed)
+        }
     }
 
     public func flushFolder(id: Folder.ID, sourceID: MailSourceID) async throws {
