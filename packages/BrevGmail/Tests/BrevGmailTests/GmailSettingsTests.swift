@@ -241,6 +241,17 @@ struct GmailSettingsTests {
         #expect(filter.action?.forward == "f@x.com")
     }
 
+    @Test("moving to the synthetic All Mail folder archives instead of adding a label")
+    func moveToAllMailArchives() throws {
+        let rule = ServerRule(
+            id: "", name: "n", isEnabled: true,
+            conditions: [.senderContains("a@x.com")], actions: [.moveToFolder(id: "ALL_MAIL")]
+        )
+        let filter = try GmailSettingsService.filter(from: rule)
+        #expect(filter.action?.addLabelIds == nil)
+        #expect(filter.action?.removeLabelIds == ["INBOX"])
+    }
+
     @Test("a rule with an unknown provider action is rejected")
     func unknownProviderAction() {
         let rule = ServerRule(

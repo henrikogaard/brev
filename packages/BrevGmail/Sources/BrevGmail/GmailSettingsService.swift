@@ -296,7 +296,10 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
         var forward: String?
         for action in rule.actions {
             switch action {
-            case .moveToFolder(let id): append(id, to: &added); append("INBOX", to: &removed)
+            case .moveToFolder(let id):
+                // All Mail is a synthetic folder, not a Gmail label: moving there is archiving.
+                if id != "ALL_MAIL" { append(id, to: &added) }
+                append("INBOX", to: &removed)
             case .archive: append("INBOX", to: &removed)
             case .markRead: append("UNREAD", to: &removed)
             case .markUnread: append("UNREAD", to: &added)
