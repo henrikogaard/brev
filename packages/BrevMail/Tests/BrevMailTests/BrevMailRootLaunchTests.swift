@@ -79,38 +79,45 @@ final class BrevMailRootLaunchTests: XCTestCase {
         }
         host.traitOverrides.horizontalSizeClass = .compact
         settle()
-        let observation = try XCTUnwrap(hingeObserver(in: host.view, reader: false)?.onChange)
+        // Supply the fold at the window lookup so every layout pass publishes
+        // the same geometry, even when the simulator has no physical hinge.
+        let observer = try XCTUnwrap(hingeObserver(in: host.view, reader: false))
         for (width, height) in [(951.0, 669.0), (669.0, 951.0)] {
-            host.traitOverrides.horizontalSizeClass = .regular
-            window.frame.size = CGSize(width: width, height: height)
-            settle()
-            // Exercise the same root callback on CI phones without a physical hinge.
+            let size = CGSize(width: width, height: height)
             let hinge = width > height
                 ? CGRect(x: 455.5, y: 0, width: 40, height: height)
                 : CGRect(x: 0, y: 455.5, width: width, height: 40)
-            // A simulator without a hinge publishes its own empty observation
-            // as the window settles. Keep supplying the simulated region until
-            // the actual reader reaches the other half of the display.
-            let size = CGSize(width: width, height: height)
+            observer.windowDivisionProvider = { _ in hinge }
+            host.traitOverrides.horizontalSizeClass = .regular
+            window.frame.size = size
+            window.layoutIfNeeded()
+            observer.publishIfChanged()
+
+            // Allow UIKit to commit the transition even if a cold WebKit
+            // launch blocks a run-loop turn. Never re-inject the observation.
             let deadline = Date().addingTimeInterval(5)
             var readerIsAcrossHinge = false
+            var frame = CGRect.zero
+            var turns = 0
             repeat {
-                observation(.init(containerSize: size, divisionRect: hinge))
                 settle()
+                turns += 1
                 if let reader = hingeObserver(in: host.view, reader: true) {
-                    let frame = reader.convert(reader.bounds, to: window)
-                    readerIsAcrossHinge = !frame.isEmpty && (width > height
+                    frame = reader.convert(reader.bounds, to: window)
+                    readerIsAcrossHinge = window.bounds.intersects(frame) && !frame.isEmpty && (width > height
                         ? frame.minX >= hinge.midX - 1
                         : frame.minY >= hinge.midY - 1)
                 }
-            } while !readerIsAcrossHinge && Date() < deadline
-            XCTAssertTrue(readerIsAcrossHinge, "Reader missing across the hinge at \(size)")
+            } while !readerIsAcrossHinge && (turns < 3 || Date() < deadline)
+            XCTAssertTrue(readerIsAcrossHinge, "Reader \(frame) missing across \(hinge) at \(size)")
         }
+        observer.windowDivisionProvider = { _ in nil }
         host.traitOverrides.horizontalSizeClass = .compact
         window.frame.size = CGSize(width: 466, height: 678)
-        observation(.empty)
+        observer.publishIfChanged()
         settle()
-        XCTAssertNotNil(hingeObserver(in: host.view, reader: false))
+        XCTAssertTrue(hingeObserver(in: host.view, reader: false) === observer)
+        XCTAssertEqual(observer.traitCollection.horizontalSizeClass, .compact)
     }
 
     @MainActor

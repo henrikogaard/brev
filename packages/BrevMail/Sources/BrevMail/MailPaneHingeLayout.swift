@@ -490,6 +490,9 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
         var syncsSplitViewTiling = false
         var splitViewVisibility: NavigationSplitViewVisibility = .doubleColumn
         var onChange: ((HingeDivisionObservation) -> Void)?
+        // Keep the source local to the observer so a simulated fold follows
+        // the same safe-area conversion and publication path as a device.
+        var windowDivisionProvider: @MainActor (UIWindow) -> CGRect? = HingeDivisionObserverView.activeWindowDivisionRect
         private var lastPublished: HingeDivisionObservation?
         private var didOverrideSplitBehavior = false
 
@@ -530,7 +533,7 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
         func publishIfChanged() {
             guard let window, bounds.width > 0, bounds.height > 0 else { return }
             let observation: HingeDivisionObservation
-            if !syncsSplitViewTiling, let division = activeWindowDivisionRect(in: window) {
+            if !syncsSplitViewTiling, let division = windowDivisionProvider(window) {
                 observation = MailPaneHingeLayoutPolicy.workspaceObservation(
                     windowSafeArea: window.safeAreaLayoutGuide.layoutFrame, windowDivisionRect: division
                 )
@@ -565,7 +568,7 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
                 return
             }
             let windowSize = window.bounds.size
-            let windowDivision = activeWindowDivisionRect(in: window)
+            let windowDivision = windowDivisionProvider(window)
             if splitVC.displayMode != .twoBesideSecondary,
                let fraction = MailPaneHingeLayoutPolicy.splitViewSupplementaryFraction(
                    containerSize: windowSize,
@@ -602,7 +605,7 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
             return nil
         }
 
-        private func activeWindowDivisionRect(in window: UIWindow) -> CGRect? {
+        private static func activeWindowDivisionRect(in window: UIWindow) -> CGRect? {
             #if compiler(>=6.4)
             if #available(iOS 27.1, *) {
                 let regions = window.reservedRegions(kind: .division, options: .includeInactive)
