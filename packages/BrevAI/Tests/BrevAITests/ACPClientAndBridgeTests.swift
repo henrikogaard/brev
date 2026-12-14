@@ -298,8 +298,32 @@ struct ACPClientAndBridgeTests {
         private var closed = false
         private var exitContinuations: [CheckedContinuation<Void, Never>] = []
 
-        init(fd: Int32) {
-            self.fd = fd
+        init(connectingTo url: URL) throws {
+            let socketFD = socket(AF_UNIX, SOCK_STREAM, 0)
+            try #require(socketFD >= 0)
+            do {
+                // Match the real bridge. A late reply after teardown must fail the write
+                // without delivering SIGPIPE to the entire test process.
+                var noSigPipe: Int32 = 1
+                let status = setsockopt(socketFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+                try #require(status == 0)
+
+                var addr = sockaddr_un()
+                addr.sun_family = sa_family_t(AF_UNIX)
+                let path = Array(url.path.utf8) + [0]
+                try #require(path.count <= MemoryLayout.size(ofValue: addr.sun_path))
+                withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path) }
+                let result = withUnsafePointer(to: &addr) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                        connect(socketFD, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+                    }
+                }
+                try #require(result == 0)
+                fd = socketFD
+            } catch {
+                Darwin.close(socketFD)
+                throw error
+            }
         }
 
         var isShutdown: Bool {
@@ -382,33 +406,15 @@ struct ACPClientAndBridgeTests {
         #expect((st.st_mode & 0o777) == 0o600)
 
         // Simulate unsandboxed brev-agent-bridge connecting to Brev.app's socket.
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        #expect(fd >= 0)
-        let peer = TestPeerSocket(fd: fd)
+        let peer = try TestPeerSocket(connectingTo: socketURL)
         defer { peer.close() }
-
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketURL.path.utf8)
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            raw.initializeMemory(as: UInt8.self, repeating: 0)
-            for (index, byte) in pathBytes.enumerated() {
-                raw[index] = byte
-            }
-        }
-        let connectResult = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        #expect(connectResult == 0)
 
         // Send bridge/hello from simulated bridge peer.
         let helloLine =
             #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"1.0.0","bridgePID":1234,"protocolVersion":1}}"# +
             "\n"
         _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd, ptr.baseAddress, helloLine.utf8.count)
+            write(peer.fd, ptr.baseAddress, helloLine.utf8.count)
         }
 
         // Wait briefly for host to process bridge/hello.
@@ -593,23 +599,8 @@ struct ACPClientAndBridgeTests {
         try await host.start()
         defer { Task { await host.stop() } }
 
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        #expect(fd >= 0)
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketURL.path.utf8)
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            raw.initializeMemory(as: UInt8.self, repeating: 0)
-            for (index, byte) in pathBytes.enumerated() {
-                raw[index] = byte
-            }
-        }
-        let connectResult = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        #expect(connectResult == 0)
+        let peer = try TestPeerSocket(connectingTo: socketURL)
+        defer { peer.close() }
 
         // Wait until bridge attaches.
         for _ in 0 ..< 25 {
@@ -622,7 +613,7 @@ struct ACPClientAndBridgeTests {
             #"{"jsonrpc":"2.0","method":"bridge/hello","params":{"bridgeVersion":"2.0.0","bridgePID":5678,"protocolVersion":1}}"# +
             "\n"
         _ = helloLine.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd, ptr.baseAddress, helloLine.utf8.count)
+            write(peer.fd, ptr.baseAddress, helloLine.utf8.count)
         }
         for _ in 0 ..< 25 {
             if await host.connectedBridgeHello?.bridgePID == 5678 { break }
@@ -637,14 +628,12 @@ struct ACPClientAndBridgeTests {
         } catch let error as ACPError {
             guard case .remoteError(let code, let msg) = error else {
                 Issue.record("Unexpected ACPError: \(error)")
-                close(fd)
                 return
             }
             #expect(code == -32008)
             #expect(msg.contains("timed out"))
         }
         #expect(await host.isBridgeConnected == false)
-        close(fd)
         await host.stop()
     }
     #endif
@@ -770,8 +759,11 @@ struct ACPClientAndBridgeTests {
     }
 
     #if os(macOS)
-    @Test("ACPBridgeHost drops obsolete generation frames and isolates connection FD lifetime across reconnect")
-    func bridgeHostIsolatesConnectionLifetimeAcrossReconnect() async throws {
+    @Test(
+        "ACPBridgeHost drops obsolete generation frames and isolates connection FD lifetime across reconnect",
+        arguments: [false, true]
+    )
+    func bridgeHostIsolatesConnectionLifetimeAcrossReconnect(afterDisconnect: Bool) async throws {
         let shortDir = URL(fileURLWithPath: "/tmp/brev-acpr-\(UUID().uuidString.prefix(6))", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: shortDir) }
         let socketURL = shortDir.appendingPathComponent("ab.sock", isDirectory: false)
@@ -780,53 +772,45 @@ struct ACPClientAndBridgeTests {
         try await host.start()
         defer { Task { await host.stop() } }
 
-        func connectClient() -> Int32 {
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            var addr = sockaddr_un()
-            addr.sun_family = sa_family_t(AF_UNIX)
-            let pathBytes = Array(socketURL.path.utf8)
-            withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-                raw.initializeMemory(as: UInt8.self, repeating: 0)
-                for (index, byte) in pathBytes.enumerated() {
-                    raw[index] = byte
-                }
+        func waitForHello(_ pid: Int32?) async throws {
+            for _ in 0 ..< 100 {
+                if await host.connectedBridgeHello?.bridgePID == pid { return }
+                try await Task.sleep(for: .milliseconds(10))
             }
-            let result = withUnsafePointer(to: &addr) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                    connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-                }
-            }
-            #expect(result == 0)
-            return fd
+            try #require(await host.connectedBridgeHello?.bridgePID == pid)
         }
 
-        let fd1 = connectClient()
-        try await Task.sleep(for: .milliseconds(40))
+        let peer1 = try TestPeerSocket(connectingTo: socketURL)
+        defer { peer1.close() }
         let hello1 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"1.0\",\"bridgePID\":101,\"protocolVersion\":1}}\n"
-        _ = hello1.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd1, ptr.baseAddress, hello1.utf8.count)
+        let written1 = hello1.utf8CString.withUnsafeBufferPointer { ptr in
+            write(peer1.fd, ptr.baseAddress, hello1.utf8.count)
         }
-        try await Task.sleep(for: .milliseconds(40))
-        #expect(await host.connectedBridgeHello?.bridgePID == 101)
+        try #require(written1 == hello1.utf8.count)
+        try await waitForHello(101)
 
-        // Connect generation 2, immediately send a stale frame on fd1 and close fd1.
-        let fd2 = connectClient()
+        // Exercise both a racing write and one after the host has shut down the old socket.
+        let peer2 = try TestPeerSocket(connectingTo: socketURL)
+        defer { peer2.close() }
+        if afterDisconnect {
+            try await waitForHello(nil)
+        }
         let staleHello = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"stale\",\"bridgePID\":999,\"protocolVersion\":1}}\n"
-        _ = staleHello.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd1, ptr.baseAddress, staleHello.utf8.count)
+        let staleWrite = staleHello.utf8CString.withUnsafeBufferPointer { ptr in
+            write(peer1.fd, ptr.baseAddress, staleHello.utf8.count)
         }
-        close(fd1)
+        if afterDisconnect {
+            #expect(staleWrite == -1)
+        }
+        peer1.close()
 
-        try await Task.sleep(for: .milliseconds(50))
         let hello2 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"2.0\",\"bridgePID\":202,\"protocolVersion\":1}}\n"
-        _ = hello2.utf8CString.withUnsafeBufferPointer { ptr in
-            write(fd2, ptr.baseAddress, hello2.utf8.count)
+        let written2 = hello2.utf8CString.withUnsafeBufferPointer { ptr in
+            write(peer2.fd, ptr.baseAddress, hello2.utf8.count)
         }
-        try await Task.sleep(for: .milliseconds(50))
-
+        try #require(written2 == hello2.utf8.count)
+        try await waitForHello(202)
         #expect(await host.isBridgeConnected == true)
-        #expect(await host.connectedBridgeHello?.bridgePID == 202)
-        close(fd2)
         await host.stop()
     }
 
@@ -997,24 +981,8 @@ struct ACPClientAndBridgeTests {
         try await host.start()
         defer { Task { await host.stop() } }
 
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        let peer = TestPeerSocket(fd: fd)
+        let peer = try TestPeerSocket(connectingTo: socketURL)
         defer { peer.close() }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketURL.path.utf8)
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            raw.initializeMemory(as: UInt8.self, repeating: 0)
-            for (index, byte) in pathBytes.enumerated() {
-                raw[index] = byte
-            }
-        }
-        let connected = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        #expect(connected == 0)
         for _ in 0 ..< 40 where await !host.isBridgeConnected {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1111,24 +1079,8 @@ struct ACPClientAndBridgeTests {
         try await host.start()
         defer { Task { await host.stop() } }
 
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        let peer = TestPeerSocket(fd: fd)
+        let peer = try TestPeerSocket(connectingTo: socketURL)
         defer { peer.close() }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketURL.path.utf8)
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            raw.initializeMemory(as: UInt8.self, repeating: 0)
-            for (index, byte) in pathBytes.enumerated() {
-                raw[index] = byte
-            }
-        }
-        let connected = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        #expect(connected == 0)
         for _ in 0 ..< 40 where await !host.isBridgeConnected {
             try await Task.sleep(for: .milliseconds(10))
         }
