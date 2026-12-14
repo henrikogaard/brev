@@ -247,8 +247,13 @@ public struct BrevMailRootView: View {
     @State private var quickReplyDraft = ReaderReplyDraft()
     /// The reading-pane layout held while a reply is docked (#302).
     @State private var dockedReadingPanePresentation: MailRootReadingPanePresentation?
-    @State private var splitViewVisibility: NavigationSplitViewVisibility = MailRootSidebarTogglePolicy
-        .initialVisibility
+    #if os(iOS)
+    @State private var splitViewVisibility = MailRootSidebarTogglePolicy.initialVisibility(
+        for: MailWindowIdiom(UIDevice.current.userInterfaceIdiom)
+    )
+    #else
+    @State private var splitViewVisibility = MailRootSidebarTogglePolicy.initialVisibility
+    #endif
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     /// Whether the macOS AI Sidebar column is open. Persisted so relaunching
     /// restores the sidebar exactly as the user left it, in step with the
@@ -2028,7 +2033,11 @@ public struct BrevMailRootView: View {
 
     private var mailSplitView: some View {
         mailSplitViewColumns
-        #if os(macOS)
+        #if os(iOS)
+        // In portrait the automatic iPad style can launch into a full-screen
+        // empty reader. Give the message list a column while room permits.
+        .navigationSplitViewStyle(.balanced)
+        #else
         .modifier(ReaderFocusVisibility(
             visibility: $splitViewVisibility, focused: navigation.isReadingFocused, columns: mailSplitColumnCount
         ))

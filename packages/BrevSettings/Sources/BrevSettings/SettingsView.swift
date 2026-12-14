@@ -287,6 +287,8 @@ public struct SettingsView: View {
         } detail: {
             selectedDetail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(selectedPluginContribution?.displayName ?? navigation.selected.category.title)
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar { settingsDismissToolbar }
         }
         // ~640 fits the narrowest regular-width iPad split scene (~678 pt);
@@ -628,11 +630,7 @@ public struct SettingsView: View {
     }
 
     private func categoryIconColor(_ category: SettingsCategory) -> Color {
-        #if os(macOS)
         category.identityColor.map { theme.categoryColor($0).color } ?? theme.textSecondary.color
-        #else
-        theme.textSecondary.color
-        #endif
     }
 
     /// The mail sidebar's selected weight: the selection fill alone is nearly
@@ -907,9 +905,6 @@ public struct SettingsView: View {
                     VStack(alignment: .leading, spacing: BrevSpacing.md) {
                         #if os(macOS)
                         SettingsPaneTitle(title: category.title)
-                        #else
-                        Text(category.title).brevFont(.headline)
-                            .foregroundStyle(theme.textPrimary.color)
                         #endif
                         ViewThatFits(in: .horizontal) {
                             if !dynamicTypeSize.isAccessibilitySize {
@@ -1163,11 +1158,15 @@ public struct SettingsView: View {
     }
 
     private func sectionRow(_ section: SettingsSection) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
+        HStack(spacing: BrevSpacing.md) {
             if showSidebarIcons {
                 // Fixed icon column so wide SF Symbols (paintpalette, calendar.badge…)
                 // don't push labels out of vertical alignment with narrower glyphs.
-                SettingsSymbol(symbolName: section.symbolName)
+                SettingsSymbol(
+                    symbolName: section.symbolName,
+                    color: section.category.identityColor.map { theme.categoryColor($0) }
+                )
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
             Text(section.title)
                 .brevFont(.body)

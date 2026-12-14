@@ -259,3 +259,25 @@ reader keeps the action bar and shows the current margins and initials.
 Before recolouring Favorites, all four renders matched the earlier
 1d8f42b1 captures byte for byte on this runtime. The full phone suite
 passed without recording. The iOS 27.0 reference runtime was unavailable.
+
+### Adaptive Mail, Settings and organizer screens (2026-12-14)
+
+Reviewed 46 updated images against the same fixtures on `df24f8c5` and
+six new images using Xcode 27.2 (27B52), iPhone 18 Pro, iOS 27.2, en / en_US.
+The new cases cover the email-only account picker in two appearances,
+contact rows in light, dark and AX3, and both attachment controls at
+320 pt with the opt-in on and off. Recompared without recording.
+
+- Mailboxes shows account initials, highlighted folder symbols and unread
+  counts. Inbox, thread, detached reader and sender fixtures use contrasting
+  initials. Expanded messages reclaim the space below the avatar.
+- Compose keeps the clock and send actions together, with a stacked sender
+  and signature at accessibility sizes. Settings uses category colours.
+- Calendar, Contacts and Tasks use inline titles for disconnected panes and
+  an accent setup action. Long task rows align the check control at the top.
+
+Light-only hosts explicitly request light UIKit chrome so a prior dark-mode
+walkthrough cannot recolour them. Both system appearances were exercised.
+The iOS 27.0 CI runtime was unavailable. Kept 24 Mail and 12 Settings
+references unchanged where the 27.2 output also differed on the base and
+matched it byte for byte. See the [simulator results](results/2026-12-14-ios-adaptive-polish.md).

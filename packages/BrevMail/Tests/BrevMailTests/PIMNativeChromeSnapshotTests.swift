@@ -243,6 +243,18 @@ struct PIMNativeChromeSnapshotTests {
         Self.snapshot(rows, variant: variant, named: "task-rows")
     }
 
+    @Test("contact initials and full names stay legible", arguments: Variant.allCases)
+    func contactRow(variant: Variant) {
+        let contact = PIMContact(
+            id: "c1", sourceID: "s1", collectionID: "people", providerItemKey: "c1",
+            displayName: "Marte Solheim", organization: "Harbour Logistics", syncedAt: Self.today
+        )
+        let row = ContactRowView(contact: contact)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        Self.snapshot(row, variant: variant, named: "contact-row")
+    }
+
     // MARK: - Empty states (P1)
 
     @Test("the no-sources state offers a button to Settings", arguments: Variant.allCases)

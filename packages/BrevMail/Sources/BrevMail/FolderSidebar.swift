@@ -787,7 +787,7 @@ public struct FolderSidebar: View {
             title: title,
             subtitle: subtitle,
             systemImage: showSidebarIcons ? systemImage : nil,
-            fillsSymbol: fillsSymbol,
+            fillsSymbol: fillsSymbol || isSelected,
             iconTint: iconTint ?? FolderSidebarIconTint.iOSRowColor(isSelected: isSelected, in: theme),
             unreadCount: unreadCount,
             spokenValue: spokenValue,
@@ -1096,7 +1096,7 @@ public struct FolderSidebar: View {
         let inboxUnread = section.folders.first { $0.role == .inbox }?.unreadCount ?? 0
         MailboxDisclosureRow(
             title: section.title,
-            category: accountCategory(for: section),
+            category: accountCategory(for: section) ?? .blue,
             isExpanded: isExpanded,
             collapsedCount: section.loadError == nil ? inboxUnread : 0,
             showsWarning: section.loadError != nil,
@@ -3419,13 +3419,16 @@ private struct MailboxListRow<Accessory: View>: View {
             Spacer(minLength: BrevSpacing.xs)
             if !dynamicTypeSize.isAccessibilitySize, unreadCount > 0 {
                 Text(verbatim: "\(unreadCount)")
-                    .brevFont(.subheadline)
-                    .fontWeight(isSelected ? .medium : .regular)
+                    .brevFont(.footnote)
+                    .fontWeight(isSelected ? .semibold : .medium)
                     .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
                         isSelected: isSelected,
                         in: theme
                     ))
                     .monospacedDigit()
+                    .padding(.horizontal, BrevSpacing.sm)
+                    .frame(minWidth: 26, minHeight: 22)
+                    .background(Capsule().fill(theme.textPrimary.color.opacity(isSelected ? 0.09 : 0.055)))
             }
             if showsChevron, horizontalSizeClass == .compact {
                 Image(systemName: "chevron.right")
@@ -3569,15 +3572,21 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
             Button(action: action) {
                 HStack(spacing: BrevSpacing.sm) {
                     if let category {
-                        Circle()
-                            .fill(theme.categoryColor(category).color)
-                            .frame(width: BrevSpacing.sm, height: BrevSpacing.sm)
+                        // Use the account qualifier when two mailboxes share the same owner's name.
+                        let label = SidebarAccountCardPresentation.shortLabel(title: title, email: title)
+                        Text(verbatim: String(label.prefix(1)).uppercased())
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .foregroundStyle(theme.readableCategoryColor(category).color)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(theme.categoryChipFill(category).color))
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                         Text(verbatim: title)
                             .brevFont(.subheadline).fontWeight(.semibold)
-                            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarSectionHeaderColor(in: theme))
+                            .foregroundStyle(category == nil ? theme.textSecondary.color : theme.textPrimary.color)
                             // Two lines so a long account name wraps instead of truncating.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                             .multilineTextAlignment(.leading)

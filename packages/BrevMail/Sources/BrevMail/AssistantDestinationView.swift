@@ -806,7 +806,8 @@ struct AssistantDestinationView: View {
                 submitComposerPrompt()
             }
             if canIncludeAttachmentsForNextMessage {
-                attachmentReadingToggle
+                AttachmentReadingToggle(isIncluded: $includeAttachmentsForNextMessage, compact: true)
+                    .disabled(controller.isSending)
             }
             Button {
                 submitComposerPrompt()
@@ -814,6 +815,10 @@ struct AssistantDestinationView: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 22))
                     .foregroundStyle(theme.accent.color)
+                #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.plain)
             .disabled(draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || controller.isSending)
@@ -829,32 +834,6 @@ struct AssistantDestinationView: View {
             RoundedRectangle(cornerRadius: BrevRadius.lg)
                 .strokeBorder(theme.border.color, lineWidth: 0.5)
         )
-    }
-
-    private var attachmentReadingToggle: some View {
-        Button {
-            includeAttachmentsForNextMessage.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: includeAttachmentsForNextMessage ? "paperclip.circle.fill" : "paperclip")
-                if includeAttachmentsForNextMessage {
-                    Text("Attachments", bundle: .module)
-                        .brevFont(.caption)
-                }
-            }
-            .foregroundStyle(includeAttachmentsForNextMessage ? theme.accent.color : theme.textSecondary.color)
-            .padding(.horizontal, includeAttachmentsForNextMessage ? BrevSpacing.xs : 4)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(includeAttachmentsForNextMessage ? theme.accent.color.opacity(0.14) : Color.clear)
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(controller.isSending)
-        .accessibilityLabel(String(localized: "Include indexed attachments for next message", bundle: .module))
-        .accessibilityAddTraits(includeAttachmentsForNextMessage ? .isSelected : [])
-        .help(String(localized: "Include locally indexed attachments for this message only", bundle: .module))
     }
 
     private var attachmentConsentAccountID: String? {

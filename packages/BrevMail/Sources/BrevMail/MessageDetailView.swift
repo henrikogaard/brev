@@ -951,18 +951,16 @@ public struct MessageDetailView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let quickReplyFooter {
                     quickReplyFooter
-                    #if os(macOS)
-                    // The bar already supplies one standard horizontal inset.
-                    .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
-                    .frame(maxWidth: readerLayout.maximumContentWidth)
-                    .padding(.horizontal, readerLayout.outerHorizontalPadding)
-                    .frame(maxWidth: .infinity)
-                    #endif
-                    .padding(.leading, readerHingeInsets.leading)
-                    .padding(.trailing, readerHingeInsets.trailing)
-                    .background {
-                        ReaderQuickReplyBottomFade()
-                    }
+                        // The bar already supplies one standard horizontal inset.
+                        .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
+                        .frame(maxWidth: readerLayout.maximumContentWidth)
+                        .padding(.horizontal, readerLayout.outerHorizontalPadding)
+                        .frame(maxWidth: .infinity)
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
+                        .background {
+                            ReaderQuickReplyBottomFade()
+                        }
                 } else if let readerFooter {
                     readerFooter
                         .padding(.leading, readerHingeInsets.leading)
@@ -1548,6 +1546,7 @@ public struct MessageDetailView: View {
         let scale = scaledBodyMetric / 100
         let isLargeText = dynamicTypeSize.isAccessibilitySize
         let shortDate = MessageReaderHeaderPresentation.shortDate(for: header.date, now: referenceDate ?? Date())
+        let hasRecipients = !header.to.isEmpty || !header.cc.isEmpty
         let recipientSummary = recipientLine(header.to.isEmpty ? header.cc : header.to)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             // The name and "to" rows each keep a 44 pt frame for hit targets,
@@ -1579,7 +1578,7 @@ public struct MessageDetailView: View {
                             .foregroundStyle(theme.textTertiary.color)
                             .accessibilityHidden(true)
                     }
-                    if !header.to.isEmpty || !header.cc.isEmpty {
+                    if hasRecipients {
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                 isRecipientsExpanded.toggle()
@@ -1609,7 +1608,7 @@ public struct MessageDetailView: View {
                         ))
                     }
                 }
-                .padding(.vertical, isLargeText ? 0 : -Self.phoneHeaderRowOverlap)
+                .padding(.vertical, isLargeText || !hasRecipients ? 0 : -Self.phoneHeaderRowOverlap)
             }
             if isRecipientsExpanded {
                 recipientDetail(header: header)
@@ -1658,7 +1657,11 @@ public struct MessageDetailView: View {
                     .fixedSize()
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: isLargeText ? .leading : .bottomLeading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: 44,
+            alignment: isLargeText || (header.to.isEmpty && header.cc.isEmpty) ? .leading : .bottomLeading
+        )
         .contentShape(Rectangle())
         // One VoiceOver stop for sender and date, reading the full
         // date rather than the abbreviated visual one.

@@ -315,12 +315,7 @@ public struct ContactDetailView: View {
                     .clipShape(Circle())
                     .accessibilityHidden(true)
             } else {
-                Text(ContactPresentation.initials(for: contact))
-                    .brevFont(.title)
-                    .foregroundStyle(theme.bgPrimary.color)
-                    .frame(width: 56, height: 56)
-                    .background(Circle().fill(theme.accentMuted.color))
-                    .accessibilityHidden(true)
+                ContactMonogram(contact: contact, diameter: 56)
             }
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
