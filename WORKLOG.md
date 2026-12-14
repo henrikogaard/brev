@@ -10946,3 +10946,8 @@ buttons, and package-aware localization.
 - Reproduced a removed observer clearing the replacement section's hinge. The regression failed before the fix and passed after it. Verified switching in the isolated Mac app, a docked reply alongside Calendar, Norwegian iPhone, Duo and iPad layouts, search across folding, both Duo orientations and compose from the iPad reader.
 - Xcode 27.2 on macmini-devbox built both apps. Passed 107 Mail and 39 Settings tests plus three Release runs for the launch, fold and observer cases. Reviewed 22 updated references and compared them without recording. Passed strict lint, formatting, privacy audit, baseline validation and diff checks.
 - Updated README, changelog, UI guidance and snapshot notes. The existing DAV failure fixture now runs in the Settings comparison lane. No change to permissions, external services, privacy boundaries or release steps. Used SwiftUI renders and Accessibility for Mac because SSH window capture was unavailable. No live providers, physical device, spoken VoiceOver or system transparency toggle. The mini lacked Xcode 16.4 and iOS 27.0. Verify the two older-SDK jobs on the pushed head.
+
+## 2026-12-14 — Agent — PR #454 changelog conflict
+
+- Moved the four workspace release notes below the existing mobile entries so the new Inbox alert note from #453 can stay at the top of Unreleased.
+- Verified a clean integration tree against `origin/main` at `87280ca4`, all five new notes present exactly once, and no lost changes in either shared Swift file. Diff checks passed. No app build or new snapshots for this documentation-only update. CI will check the combined branch.
