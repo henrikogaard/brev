@@ -215,7 +215,7 @@ public struct BackendExtendedCapabilities: OptionSet, Sendable, Hashable {
 
     /// The backend can sign and/or encrypt outbound drafts via an injected
     /// `OutboundMessagePreparing` engine (`docs/design/privacy-and-security.md`).
-    /// Backends that reject protected sends (such as `GmailAPIBackend`) omit
+    /// Backends without an injected engine reject protected sends and omit
     /// this capability so compose defaults never preselect unsupported security.
     public static let outboundSMIME = BackendExtendedCapabilities(rawValue: 1 << 18)
 }

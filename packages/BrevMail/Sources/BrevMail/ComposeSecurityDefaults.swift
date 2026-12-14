@@ -36,8 +36,8 @@ public struct ComposeSecurityDefaultState: Equatable, Sendable {
     }
 
     /// Returns `.disabled` when the active mail backend does not advertise
-    /// `BackendExtendedCapabilities.outboundSMIME` (for example native Gmail
-    /// while it rejects protected drafts), preventing global S/MIME defaults
+    /// `BackendExtendedCapabilities.outboundSMIME` (for example a backend
+    /// without an injected crypto engine), preventing global S/MIME defaults
     /// from blocking sends on unsupported backends.
     public func gated(
         by extendedCapabilities: BackendExtendedCapabilities

@@ -101,7 +101,7 @@ struct GmailScheduledSendStoreTests {
         await probe.waitForFirstPassStart()
         // Joins while the first pass is in flight, e.g. "Send now" after a reschedule.
         let joined = Task { await driver.run { await probe.pass() } }
-        while !(await driver.hasPendingFollowUp) {
+        while await !(driver.hasPendingFollowUp) {
             await Task.yield()
         }
         await probe.releaseFirstPass()
