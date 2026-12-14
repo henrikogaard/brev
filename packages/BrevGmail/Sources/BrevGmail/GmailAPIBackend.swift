@@ -454,8 +454,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 .providerAPI,
                 .oauthAuth,
                 .serverSideSearch,
-                .serverSideThreading
+                .serverSideThreading,
+                .junkAPI
             ]
+            if client != nil { result.formUnion([.folderCreate, .folderRename, .folderDelete, .folderFlush]) }
             if !labelCatalog.isEmpty { result.insert(.labels) }
             if profile?.historyID != nil { result.insert(.historyDeltaSync) }
             if sendAsProbeCompleted, sendAsAliases != nil {
@@ -3255,6 +3257,104 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try await store.apply(GmailStoreDelta(accountID: account.id, upsertedLabels: [updated]))
         updateLabelCatalog(updated)
         return Self.providerLabel(from: updated, labels: lock.withLock { labelCatalog })
+    }
+
+    // MARK: Folder management (Gmail user labels)
+
+    public func createFolder(name: String, parentID: Folder.ID?) async throws -> Folder {
+        let label = try await createLabel(name: name, parentID: parentID, sourceID: labelSourceID)
+        return try folder(forLabelID: label.id)
+    }
+
+    public func createFolder(name: String, parentID: Folder.ID?, sourceID: MailSourceID) async throws -> Folder {
+        try validateSource(sourceID)
+        return try await createFolder(name: name, parentID: parentID)
+    }
+
+    public func renameFolder(id: Folder.ID, name: String) async throws -> Folder {
+        guard let client else { throw MailBackendError.notSupported(.folderRename) }
+        try requireConnected()
+        let current = try label(id: id)
+        guard current.type == "user" else { throw MailBackendError.notSupported(.folderRename) }
+        let oldPrefix = current.name + "/"
+        let children = lock.withLock { labelCatalog.filter { $0.type == "user" && $0.name.hasPrefix(oldPrefix) } }
+        let renamed = try await renameLabel(id: id, name: name, sourceID: labelSourceID)
+        // Gmail does not cascade renames, so nested labels are re-prefixed here.
+        let newPrefix = Self.label(id: id, in: lock.withLock { labelCatalog })?.name ?? renamed.name
+        for child in children {
+            let newName = newPrefix + "/" + child.name.dropFirst(oldPrefix.count)
+            let updated = try await client.patchLabel(id: child.id, with: GmailLabelWrite(name: newName))
+            try await store.apply(GmailStoreDelta(accountID: account.id, upsertedLabels: [updated]))
+            updateLabelCatalog(updated)
+        }
+        return try folder(forLabelID: id)
+    }
+
+    public func renameFolder(id: Folder.ID, name: String, sourceID: MailSourceID) async throws -> Folder {
+        try validateSource(sourceID)
+        return try await renameFolder(id: id, name: name)
+    }
+
+    public func deleteFolder(id: Folder.ID) async throws {
+        guard client != nil else { throw MailBackendError.notSupported(.folderDelete) }
+        try requireConnected()
+        guard try label(id: id).type == "user" else { throw MailBackendError.notSupported(.folderDelete) }
+        // Gmail removes only this label; nested labels keep their full names.
+        try await deleteLabel(id: id, sourceID: labelSourceID)
+    }
+
+    public func deleteFolder(id: Folder.ID, sourceID: MailSourceID) async throws {
+        try validateSource(sourceID)
+        try await deleteFolder(id: id)
+    }
+
+    /// Permanently deletes every message in Trash or Spam.
+    public func flushFolder(id: Folder.ID) async throws {
+        guard id == "TRASH" || id == "SPAM", let client else { throw MailBackendError.notSupported(.folderFlush) }
+        try requireConnected()
+        guard grantedScopes.contains("https://mail.google.com/") else {
+            throw MailBackendError.notSupported(.providerAPI)
+        }
+        var messageIDs: [String] = []
+        var pageToken: String?
+        repeat {
+            let page = try await client.listMessages(
+                maxResults: 500, pageToken: pageToken, labelIDs: [id], query: nil, includeSpamTrash: true
+            )
+            messageIDs += page.messages.map(\.id)
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        for chunk in messageIDs.chunked(maxCount: 1000) {
+            try await client.batchDeleteMessages(messageIDs: chunk)
+            try await applyStoreDelta(
+                GmailStoreDelta(accountID: account.id, removedMessageIDs: chunk),
+                adjustsServerLabelCounts: true
+            )
+            evictCachedBodySearchText(messageIDs: Set(chunk))
+            emit(.messagesRemoved(folderID: id, messageIDs: chunk))
+        }
+    }
+
+    public func flushFolder(id: Folder.ID, sourceID: MailSourceID) async throws {
+        try validateSource(sourceID)
+        try await flushFolder(id: id)
+    }
+
+    private var labelSourceID: MailSourceID {
+        MailSourceID(accountID: account.id, mailboxID: account.id)
+    }
+
+    private static func label(id: String, in labels: [GmailLabel]) -> GmailLabel? {
+        labels.first { $0.id == id }
+    }
+
+    /// The sidebar `Folder` for a label, produced by the same mapping as `folders()`.
+    private func folder(forLabelID id: String) throws -> Folder {
+        let labels = lock.withLock { labelCatalog }
+        guard let folder = Self.folders(from: labels).first(where: { $0.id == id }) else {
+            throw MailBackendError.notFound(id: id)
+        }
+        return folder
     }
 
     public func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {

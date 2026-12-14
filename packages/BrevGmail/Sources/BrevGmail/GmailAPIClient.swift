@@ -99,6 +99,8 @@ public protocol GmailAPIClientProtocol: Sendable {
         addLabelIDs: [String],
         removeLabelIDs: [String]
     ) async throws
+    /// Permanently deletes up to 1,000 messages in one request.
+    func batchDeleteMessages(messageIDs: [String]) async throws
     /// Creates a user label.
     func createLabel(_ label: GmailLabelWrite) async throws -> GmailLabel
     /// Patches a user label.
@@ -152,6 +154,7 @@ public extension GmailAPIClientProtocol {
         throw GmailAPIError.invalidRequest
     }
 
+    func batchDeleteMessages(messageIDs: [String]) async throws { throw GmailAPIError.invalidRequest }
     func createLabel(_ label: GmailLabelWrite) async throws -> GmailLabel { throw GmailAPIError.invalidRequest }
     func patchLabel(id: String, with label: GmailLabelWrite) async throws -> GmailLabel { throw GmailAPIError.invalidRequest }
     func deleteLabel(id: String) async throws { throw GmailAPIError.invalidRequest }
@@ -405,6 +408,17 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         ))
     }
 
+    /// Permanently deletes up to 1,000 messages in one request.
+    public func batchDeleteMessages(messageIDs: [String]) async throws {
+        guard !messageIDs.isEmpty, messageIDs.count <= 1000 else { throw GmailAPIError.invalidRequest }
+        try messageIDs.forEach(validateID)
+        try await transport.send(GmailAPIRequest(
+            method: .post,
+            path: "/users/\(Self.pathComponent(userID))/messages/batchDelete",
+            body: Self.encode(GmailBatchDelete(ids: messageIDs))
+        ))
+    }
+
     /// Creates a user label.
     public func createLabel(_ label: GmailLabelWrite) async throws -> GmailLabel {
         guard label.name?.isEmpty == false else { throw GmailAPIError.invalidRequest }
@@ -621,6 +635,10 @@ private struct GmailLabelMutation: Encodable {
         case addLabelIDs = "addLabelIds"
         case removeLabelIDs = "removeLabelIds"
     }
+}
+
+private struct GmailBatchDelete: Encodable {
+    let ids: [String]
 }
 
 private struct GmailBatchLabelMutation: Encodable {

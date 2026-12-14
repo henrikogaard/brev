@@ -815,6 +815,22 @@ struct GmailAPIBackendTests {
         #expect(try await mailBackend.currentMailbox().displayName == "Henrik Workspace")
     }
 
+    @Test("message headers carry Gmail inbox category labels")
+    func headersCarryInboxCategoryLabels() async throws {
+        let message = Self.message(id: "m-cat", threadID: "t-cat", labels: ["INBOX", "CATEGORY_PROMOTIONS"])
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            pages: [GmailMessagePage(messages: [GmailMessageReference(id: "m-cat", threadID: "t-cat")])],
+            messages: [message]
+        )
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: InMemoryGmailAccountStore())
+        let mailBackend: any MailBackend = backend
+        try await mailBackend.connect()
+        let folder = try #require(try await mailBackend.folders().first)
+        let page = try await mailBackend.messages(in: folder, pageToken: nil)
+        #expect(page.headers[0].labels.contains("\\CATEGORY_PROMOTIONS"))
+    }
+
     @Test("lists each account-wide Gmail message once and preserves thread identity")
     func listsAccountWideMessagesWithoutDuplicates() async throws {
         let message = Self.message(
