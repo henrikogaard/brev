@@ -22,6 +22,7 @@ struct InboxClassificationResult: Equatable, Sendable {
 
 enum InboxClassificationReason: Equatable, Sendable {
     case manualOverride
+    case providerCategory(String)
     case matchedKeyword(String)
     case directMessage
     case fallback
@@ -82,6 +83,17 @@ enum InboxClassificationPolicy {
                for: SourceMessageID(sourceID: sourceID, messageID: header.id)
            ) {
             return InboxClassificationResult(category: override, reason: .manualOverride)
+        }
+
+        if let provider = ProviderInboxCategory.category(in: header) {
+            switch provider {
+            case .promotions:
+                return InboxClassificationResult(category: .promotions, reason: .providerCategory(provider.rawValue))
+            case .social, .updates, .forums:
+                return InboxClassificationResult(category: .updates, reason: .providerCategory(provider.rawValue))
+            case .personal:
+                break
+            }
         }
 
         let searchableText = [

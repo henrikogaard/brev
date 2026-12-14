@@ -110,6 +110,36 @@ struct InboxClassificationPolicyTests {
         #expect(result.reason == .directMessage)
     }
 
+    @Test("Gmail inbox categories decide the category before keyword heuristics", arguments: [
+        ("\\CATEGORY_PROMOTIONS", InboxCategory.promotions),
+        ("CATEGORY_SOCIAL", InboxCategory.updates),
+        ("\\CATEGORY_UPDATES", InboxCategory.updates),
+        ("CATEGORY_FORUMS", InboxCategory.updates)
+    ])
+    func providerCategoriesDecide(label: String, expected: InboxCategory) {
+        // The subject would otherwise match the transaction keywords.
+        let header = Self.header(subject: "Invoice paid", labels: [label])
+        let result = InboxClassificationPolicy.classification(for: header, sourceID: Self.source, overrideStore: .empty)
+        #expect(result.category == expected)
+        #expect(result.reason == .providerCategory(label.hasPrefix("\\") ? String(label.dropFirst()) : label))
+    }
+
+    @Test("Gmail Primary falls through to heuristics and manual overrides still win")
+    func providerPrimaryFallsThroughAndOverrideWins() throws {
+        let invoice = Self.header(subject: "Invoice paid", labels: ["\\CATEGORY_PERSONAL"])
+        let fallThrough = InboxClassificationPolicy.classification(
+            for: invoice, sourceID: Self.source, overrideStore: .empty
+        )
+        #expect(fallThrough.category == .transactions)
+
+        let store = try InboxCategoryOverrideStore(defaults: Self.makeDefaults())
+        let promo = Self.header(id: "p1", subject: "Hello", labels: ["CATEGORY_PROMOTIONS"])
+        store.set(.primary, for: SourceMessageID(sourceID: Self.source, messageID: "p1"))
+        let overridden = InboxClassificationPolicy.classification(for: promo, sourceID: Self.source, overrideStore: store)
+        #expect(overridden.category == .primary)
+        #expect(overridden.reason == .manualOverride)
+    }
+
     @Test("manual overrides win over heuristic category")
     func manualOverridesWin() throws {
         let defaults = try Self.makeDefaults()
@@ -153,7 +183,8 @@ struct InboxClassificationPolicyTests {
         subject: String,
         snippet: String = "",
         from name: String = "Sender",
-        email: String = "sender@example.org"
+        email: String = "sender@example.org",
+        labels: [String] = []
     ) -> MessageHeader {
         MessageHeader(
             id: id,
@@ -165,7 +196,8 @@ struct InboxClassificationPolicyTests {
             date: Date(),
             isRead: false,
             isFlagged: false,
-            hasAttachments: false
+            hasAttachments: false,
+            labels: labels
         )
     }
 
