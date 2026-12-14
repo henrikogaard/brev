@@ -979,6 +979,12 @@ public struct BrevMailRootView: View {
 
     private var mailRootCacheContent: some View {
         MailRootRenderStage { mailRootStatusLayout }
+        #if os(iOS)
+            // Mail and organizers use the same window coordinates for the fold.
+            .background {
+                HingeDivisionRegionObserver { rootHingeObservation = $0 }
+            }
+        #endif
             .task(id: visibleSelectedSourceID) {
                 await observeImportSyncHealth()
                 await loadSelectedSearchSyntax()
@@ -1433,9 +1439,17 @@ public struct BrevMailRootView: View {
     private var mailRootStatusLayout: some View {
         if let workspace, workspace.selection.wrappedValue != .mail {
             workspace.organizer(workspace.selection.wrappedValue)
+            #if os(iOS)
+                .environment(\.organizerSetupInsets, rootHingeObservation.organizerSetupInsets)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    BrevSectionSwitcher(selection: workspace.selection)
+                        .padding(.trailing, rootHingeObservation.organizerSetupInsets.trailing)
+                }
+            #else
                 .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
                     BrevSectionSwitcher(selection: workspace.selection)
                 }
+            #endif
         } else {
             mailRootCommandContextContent
                 .environment(\.brevWorkspace, mailWorkspace)
@@ -1575,11 +1589,6 @@ public struct BrevMailRootView: View {
         }
         .background {
             nativeToolbarBridge
-            #if os(iOS)
-            HingeDivisionRegionObserver { observation in
-                rootHingeObservation = observation
-            }
-            #endif
         }
         .sheet(isPresented: $isMailContextSheetPresented) {
             // iOS has no trailing column to host the Mail Context; the
@@ -2681,7 +2690,8 @@ public struct BrevMailRootView: View {
                         inviteReconciler: inviteReconciler,
                         contactActions: senderContactActions,
                         driveFeature: driveFeature,
-                        quickReplyFooter: quickReplyFooter
+                        quickReplyFooter: quickReplyFooter,
+                        composeFromPlaceholder: placeholderComposeAction
                     )
                 }
             }
@@ -4249,14 +4259,8 @@ public struct BrevMailRootView: View {
         // Share the existing toolbar rather than shortening the message list.
         if !navigation.isInSelectionMode {
             if let workspace, horizontalSizeClass == .compact || unfoldedDivision != nil || splitViewVisibility != .all {
-                ToolbarItemGroup(placement: .bottomBar) {
-                    ForEach(BrevSection.allCases.dropFirst(), id: \.self) { section in
-                        Button {
-                            workspace.open(section)
-                        } label: {
-                            Label(section.title, systemImage: section.symbol).labelStyle(.iconOnly)
-                        }
-                    }
+                ToolbarItem(placement: .bottomBar) {
+                    BrevSectionSwitcher(selection: workspace.selection, inToolbar: true)
                 }
             }
             ToolbarItem(placement: .bottomBar) { Spacer() }
@@ -4508,6 +4512,16 @@ public struct BrevMailRootView: View {
             get: { MailboxSortOrder(rawValue: mailboxSortOrderRaw) ?? .newestFirst },
             set: { mailboxSortOrderRaw = $0.rawValue }
         )
+    }
+
+    private var placeholderComposeAction: (() -> Void)? {
+        #if os(iOS)
+        if horizontalSizeClass == .regular, navigation.selectedHeader == nil,
+           !navigation.isInSelectionMode, unfoldedEditor == nil, canPresentCompose() {
+            return presentNewMessage
+        }
+        #endif
+        return nil
     }
 
     /// New Message. Placed by `MailRootMailboxActionToolbarPolicy`.

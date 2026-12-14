@@ -50,6 +50,7 @@ private struct MailListSearchToolbar: ViewModifier {
     let selecting: Bool
 
     func body(content: Content) -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26, *) {
             content
                 .searchToolbarBehavior(compact ? .minimize : .automatic)
@@ -62,6 +63,9 @@ private struct MailListSearchToolbar: ViewModifier {
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
@@ -85,7 +89,9 @@ private struct MailListSearchModifier: ViewModifier {
         guard horizontalSizeClass == .compact, unfoldedEditor == nil else {
             return .navigationBarDrawer(displayMode: .always)
         }
+        #if compiler(>=6.2)
         if #available(iOS 26, *) { return .toolbar }
+        #endif
         return .navigationBarDrawer(displayMode: .automatic)
     }
 

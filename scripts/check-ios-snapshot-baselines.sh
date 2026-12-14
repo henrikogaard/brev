@@ -9,6 +9,11 @@ metadata="$repo_root/docs/qa/ios-snapshot-baselines.md"
 workflow="$repo_root/.github/workflows/build.yml"
 
 required=(
+  "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/noSources-variant.no-sources-calendar-ax3.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/noSources-variant.no-sources-calendar-dark.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/noSources-variant.no-sources-calendar-light.png"
+  "$snapshot_root/MessageDetailViewSnapshotTests/noSelectionPlaceholder.no-selection.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspace-variant.switcher-ax3.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspace-variant.switcher-dark.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspace-variant.switcher-light.png"

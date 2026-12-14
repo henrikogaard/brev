@@ -59,29 +59,31 @@ public struct PIMSourceOnboardingView: View {
         NavigationStack {
             Form {
                 Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                        HStack(spacing: BrevSpacing.sm) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(theme.success.color)
+                                .accessibilityHidden(true)
                             Text("Mail is connected", bundle: .module)
                                 .brevFont(.headline)
-                            Text(verbatim: account.emailAddress)
-                                .foregroundStyle(theme.textSecondary.color)
                         }
-                    } icon: {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(theme.success.color)
+                        Text(verbatim: account.emailAddress)
+                            .brevFont(.subheadline)
+                            .foregroundStyle(theme.textSecondary.color)
                     }
+                    .accessibilityElement(children: .combine)
                 }
                 Section {
                     ForEach(kinds, id: \.self) { kind in
                         serviceRow(kind)
                     }
                 } header: {
-                    VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                        Text(verbatim: setupGuidance)
-                        Text(verbatim: PIMSourceSetupCopy.syncConsent)
-                    }
-                    .textCase(nil)
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text("Brev saves a read-only copy on this device and syncs now and in the background.", bundle: .module)
+                        .textCase(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                } footer: {
+                    Text(verbatim: setupGuidance)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let error = model.lastError {
                     SettingsInfoCallout(symbolName: "exclamationmark.triangle", message: error, tone: .warning)
@@ -136,8 +138,16 @@ public struct PIMSourceOnboardingView: View {
             ? AnyLayout(VStackLayout(alignment: .leading))
             : AnyLayout(HStackLayout())
         return layout {
-            Label(title(kind), systemImage: symbol(kind))
-                .foregroundStyle(theme.textPrimary.color)
+            Label {
+                Text(verbatim: title(kind))
+                    .foregroundStyle(theme.textPrimary.color)
+            } icon: {
+                Image(systemName: symbol(kind))
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(theme.semanticAccent.color)
+                    .frame(width: 32, height: 32)
+                    .background(theme.semanticAccent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: BrevRadius.md))
+            }
             if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: BrevSpacing.sm) }
             if pendingKind == kind {
                 ProgressView()
@@ -159,6 +169,9 @@ public struct PIMSourceOnboardingView: View {
                 }
             }
         }
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
         .disabled(pendingKind != nil || model.isLoading || model.isConnecting)
         .accessibilityElement(children: .combine)
     }

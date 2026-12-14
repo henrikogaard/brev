@@ -172,36 +172,93 @@ private struct BrevWorkspaceHost: ViewModifier {
     }
 }
 
-/// A labelled switcher in the existing sidebar footer and in the organizer.
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var organizerSetupInsets = EdgeInsets()
+}
+#endif
+
+/// The same destinations in the sidebar, organizer and compact Mail toolbar.
 struct BrevSectionSwitcher: View {
     @Environment(\.brevTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     @Binding var selection: BrevSection
+    #if os(macOS)
+    @State private var hovered: BrevSection?
+    private let buttonHeight: CGFloat = 32
+    private let symbolSize: CGFloat = 16
+    #else
+    var inToolbar = false
+    private let buttonHeight: CGFloat = 44
+    private let symbolSize: CGFloat = 19
+    #endif
 
     var body: some View {
-        HStack(spacing: BrevSpacing.xxs) {
+        #if os(macOS)
+        track
+            .frame(maxWidth: 260)
+        #else
+        if inToolbar {
+            // The native toolbar supplies the outer glass and the search transition.
+            buttons(labelled: false)
+                .frame(width: buttonHeight * CGFloat(BrevSection.allCases.count))
+        } else {
+            track
+                .frame(maxWidth: 420)
+        }
+        #endif
+    }
+
+    private var track: some View {
+        Group {
+            #if os(macOS)
+            buttons(labelled: false)
+            #else
+            ViewThatFits(in: .horizontal) {
+                buttons(labelled: true)
+                buttons(labelled: false)
+            }
+            #endif
+        }
+        .padding(BrevSpacing.xs)
+        .background(theme.textPrimary.color.opacity(0.055), in: Capsule())
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.vertical, BrevSpacing.sm)
+    }
+
+    private func buttons(labelled: Bool) -> some View {
+        HStack(spacing: 0) {
             ForEach(BrevSection.allCases, id: \.self) { section in
                 let selected = selection == section
                 Button {
-                    selection = section
+                    if !selected { selection = section }
                 } label: {
                     VStack(spacing: BrevSpacing.xxs) {
                         Image(systemName: section.symbol)
-                            .font(.system(size: 16, weight: selected ? .semibold : .regular))
-                        if !dynamicTypeSize.isAccessibilitySize {
+                            .symbolVariant(selected ? .fill : .none)
+                            .font(.system(size: symbolSize, weight: selected ? .medium : .regular))
+                            .frame(height: 21)
+                        if labelled {
                             Text(verbatim: section.title)
-                                .brevFont(.caption, desktopSize: 11)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .fixedSize()
+                                .padding(.horizontal, BrevSpacing.xs)
                         }
                     }
                     .foregroundStyle(selected ? theme.textPrimary.color : theme.textSecondary.color)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(minWidth: buttonHeight, maxWidth: .infinity, minHeight: buttonHeight)
                     .background {
                         if selected {
-                            RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                                .fill(theme.accent.color.opacity(0.18))
+                            Capsule().fill(theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.32 : 0.18))
+                            if contrast == .increased {
+                                Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 1)
+                            }
                         }
+                        #if os(macOS)
+                        if !selected, hovered == section {
+                            Capsule().fill(theme.textPrimary.color.opacity(0.08))
+                        }
+                        #endif
                     }
                     .contentShape(Rectangle())
                 }
@@ -209,10 +266,10 @@ struct BrevSectionSwitcher: View {
                 .accessibilityLabel(Text(verbatim: section.title))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .help(section.title)
+                #if os(macOS)
+                    .onHover { inside in hovered = inside ? section : nil }
+                #endif
             }
         }
-        .padding(.horizontal, BrevSpacing.sm)
-        .padding(.vertical, BrevSpacing.xs)
-        .frame(maxWidth: 420)
     }
 }

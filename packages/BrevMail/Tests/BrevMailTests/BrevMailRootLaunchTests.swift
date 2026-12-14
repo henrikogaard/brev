@@ -45,6 +45,23 @@ final class BrevMailRootLaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testRemovedHingeObserverCannotOverwriteTheNewSection() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let observer = HingeDivisionRegionObserver.HingeDivisionObserverView()
+        observer.frame = window.bounds
+        var observations: [HingeDivisionObservation] = []
+        observer.onChange = { observations.append($0) }
+        window.addSubview(observer)
+        observer.removeFromSuperview()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(observations.isEmpty)
+
+        window.addSubview(observer)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(observations.last?.containerSize, window.bounds.size)
+    }
+
+    @MainActor
     func testUnfoldAndRefoldFitPhoneMainThreadStack() throws {
         let restoreStack = try installPhoneStackGuard()
         defer { restoreStack() }

@@ -131,6 +131,7 @@ public struct MessageDetailView: View {
     /// When present, the view is shown in a standalone window and renders an
     /// in-content action bar; destructive actions invoke this to close the window.
     private let closeWindow: (() -> Void)?
+    private var composeFromPlaceholder: (() -> Void)?
     /// Shared-calendar RSVP reconciliation (#10); nil keeps the
     /// mail-only confirmation.
     private let inviteReconciler: CalendarInviteReconciler?
@@ -303,6 +304,7 @@ public struct MessageDetailView: View {
         contactActions: MailSenderContactActions? = nil,
         driveFeature: GoogleDriveFeature? = nil,
         quickReplyFooter: ReaderQuickReplyFooter?,
+        composeFromPlaceholder: (() -> Void)? = nil,
         preloadedBody: MessageBody? = nil
     ) {
         self.backend = backend
@@ -319,6 +321,7 @@ public struct MessageDetailView: View {
         self.driveFeature = driveFeature
         readerFooter = nil
         self.quickReplyFooter = quickReplyFooter
+        self.composeFromPlaceholder = composeFromPlaceholder
         self.preloadedBody = preloadedBody
         if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
@@ -521,23 +524,40 @@ public struct MessageDetailView: View {
 
     @ViewBuilder
     private var placeholder: some View {
-        VStack(spacing: BrevSpacing.md) {
-            Image(systemName: "envelope.open")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(theme.textTertiary.color)
+        ViewThatFits(in: .vertical) {
+            placeholderContent.fixedSize(horizontal: false, vertical: true)
+            ScrollView { placeholderContent }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var placeholderContent: some View {
+        VStack(spacing: BrevSpacing.lg) {
+            WorkspacePlaceholderIcon(symbol: "envelope.open")
             VStack(spacing: BrevSpacing.xs) {
                 Text("No message selected", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevFont(.headline, desktopSize: 20)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
                 Text("Choose a conversation from the list to read it here.", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .brevFont(.callout, desktopSize: 14)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            if let composeFromPlaceholder {
+                Button(action: composeFromPlaceholder) {
+                    Label {
+                        Text("New Message", bundle: .module)
+                    } icon: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .tint(theme.semanticAccent.color)
             }
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: 320)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(BrevSpacing.xl)
     }
 

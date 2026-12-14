@@ -4,9 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
-- Switch between Mail, Calendar, Contacts and Tasks in the main window. The Mac Window menu still opens separate windows.
+- Switch between Mail, Calendar, Contacts and Tasks in the main window. The four icons have tooltips on Mac and adapt to the available space on iPhone and iPad. The Mac Window menu still opens separate windows.
 - Choose which services to connect after adding a mailbox. New connections sync immediately and follow the mail fetch schedule. Older settings and editing permissions stay unchanged.
 - On iPhone, open Search from the inbox toolbar, see more of each conversation and select individual messages in an expanded thread with aligned checkmarks.
+- Start a new message from the empty reader on iPad and unfolded iPhone Duo. Switching sections on Duo keeps setup and navigation controls clear of the fold.
 
 - On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
 - New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.

@@ -2408,6 +2408,17 @@
         }
       }
     },
+    "Brev saves a read-only copy on this device and syncs now and in the background.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagrer en skrivebeskyttet kopi på denne enheten og synkroniserer nå og i bakgrunnen."
+          }
+        }
+      }
+    },
     "Brev sends text only when you invoke it, directly to the provider you choose. Brev does not proxy requests, sell credits, or meter usage.": {
       "extractionState": "manual",
       "localizations": {

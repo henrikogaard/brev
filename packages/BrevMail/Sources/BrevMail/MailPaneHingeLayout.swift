@@ -35,6 +35,19 @@ struct HingeDivisionObservation: Equatable, Sendable {
     let divisionRect: CGRect?
 
     static let empty = HingeDivisionObservation(containerSize: .zero, divisionRect: nil)
+
+    /// Keep setup copy and its button in the first pane without assuming a device width.
+    var organizerSetupInsets: EdgeInsets {
+        var insets = EdgeInsets()
+        guard let division = MailPaneHingeLayoutPolicy.normalizedContainerDivision(
+            in: containerSize, divisionRect: divisionRect
+        ) else { return insets }
+        switch division.orientation {
+        case .vertical: insets.trailing = containerSize.width - division.frame.minX
+        case .horizontal: insets.bottom = containerSize.height - division.frame.minY
+        }
+        return insets
+    }
 }
 
 /// Clearances applied to the reader pane so headers, body copy, and inline reply
@@ -500,6 +513,7 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            lastPublished = nil
             publishIfChanged()
         }
 
@@ -514,9 +528,9 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
         }
 
         func publishIfChanged() {
-            guard bounds.width > 0, bounds.height > 0 else { return }
+            guard let window, bounds.width > 0, bounds.height > 0 else { return }
             let observation: HingeDivisionObservation
-            if !syncsSplitViewTiling, let window, let division = activeWindowDivisionRect(in: window) {
+            if !syncsSplitViewTiling, let division = activeWindowDivisionRect(in: window) {
                 observation = MailPaneHingeLayoutPolicy.workspaceObservation(
                     windowSafeArea: window.safeAreaLayoutGuide.layoutFrame, windowDivisionRect: division
                 )
@@ -532,9 +546,11 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
             }
             guard observation != lastPublished else { return }
             lastPublished = observation
-            let callback = onChange
-            DispatchQueue.main.async {
-                callback?(observation)
+            // During a section change SwiftUI can attach the new observer before
+            // removing the old one. A detached view must never clear its successor's fold.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window, lastPublished == observation else { return }
+                onChange?(observation)
             }
         }
 

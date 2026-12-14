@@ -314,6 +314,7 @@ jobs:
             -testRegion en_US \
             '-only-testing:BrevSettingsTests/CompactSettingsRowSnapshotTests' \
             '-only-testing:BrevSettingsTests/SettingsFormSnapshotTests' \
+            '-only-testing:BrevSettingsTests/BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()' \
             '-only-testing:BrevSettingsTests/PrivacyOnboardingAXLLayoutIOSTests' \
             test
 

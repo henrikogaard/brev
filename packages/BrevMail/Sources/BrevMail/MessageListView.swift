@@ -5305,21 +5305,22 @@ private struct MessageListBottomBarFade: View {
     @Environment(\.brevTheme) private var theme
 
     var body: some View {
-        Color.clear
-            .frame(height: MessageListPresentation.bottomBarScrollInset)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.clear, location: 0.0),
-                        .init(color: theme.bgPrimary.color.opacity(0.08), location: 0.55),
-                        .init(color: theme.bgPrimary.color.opacity(0.55), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea(edges: .bottom)
+        BrevWindowSurfaceBackground(role: .content)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, theme.textPrimary.color],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: BrevSpacing.md)
+                    theme.textPrimary.color
+                }
             }
+            // Feather above the controls without reducing the scroll viewport.
+            .frame(height: MessageListPresentation.bottomBarScrollInset + BrevSpacing.md)
+            .frame(height: MessageListPresentation.bottomBarScrollInset, alignment: .bottom)
+            .ignoresSafeArea(.container, edges: .bottom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
