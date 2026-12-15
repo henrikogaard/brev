@@ -353,3 +353,14 @@ mounts the window switcher and uses the phone’s safe area instead of a
 fixed height. In the 960 × 600 empty reader the obsolete bottom toolbar
 is gone and the prompt centers in the available height. The running app
 check covers Search and Compose with a populated inbox.
+
+### Sheet accents and navigation bars (2026-12-15)
+
+Xcode 27.2, iOS 27.2, iPhone 17 Pro, en_US. Compared the three suites
+against 15e80c33 on the same simulator. The nine NativeUtilitySheets
+references reflect the new action tint, including Move To. Seven Compose
+and three Snooze differences were also present on the control build.
+The Compose fixture now applies the action accent and pins UTC and
+appearance. Snooze sets the detached controller's style to match the
+theme so its navigation title stays legible in dark mode. Reviewed the
+eight Compose and three Snooze images and reran the required Mail lane.

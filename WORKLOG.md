@@ -11071,3 +11071,8 @@ buttons, and package-aware localization.
 
 - Fixed the inaccessible memberwise initializer reported by CI on 583372a9. The display clock has the same access as the other inputs on the private invitation card.
 - On macmini-devbox with Xcode 27.2, BrevMail built for macOS and iPhone Simulator and 27 focused Mac Calendar and invitation tests passed with the pending mail appearance changes present. Strict lint passed. The hosted compiler and full app builds remain for CI.
+
+## 2026-12-15 — Agent — PR #458 iOS sheet accents
+
+- Compared 19 iOS snapshot failures with 15e80c33 on the same iPhone 17 Pro simulator. Verified that action colors changed on nine utility sheets. Ten other differences reproduced on the control. Corrected the detached dark Snooze title and matched the Compose fixture's tint, time zone and style to its theme.
+- Reviewed 20 references on macmini-devbox, Xcode 27.2, iOS 27.2, en_US. The CI Mail snapshot selection plus related tests passed, 202 tests in 25 suites with the pending mail changes. Live account delivery and physical hardware were outside this image check.
