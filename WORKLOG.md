@@ -11076,3 +11076,10 @@ buttons, and package-aware localization.
 
 - Compared 19 iOS snapshot failures with 15e80c33 on the same iPhone 17 Pro simulator. Verified that action colors changed on nine utility sheets. Ten other differences reproduced on the control. Corrected the detached dark Snooze title and matched the Compose fixture's tint, time zone and style to its theme.
 - Reviewed 20 references on macmini-devbox, Xcode 27.2, iOS 27.2, en_US. The CI Mail snapshot selection plus related tests passed, 202 tests in 25 suites with the pending mail changes. Live account delivery and physical hardware were outside this image check.
+
+## 2026-12-15 — Agent — Mail appearance and new-mail alerts
+
+- Made Compact smaller on Mac, polished the optional new-mail panel and added device-local folder icons and colors with independent inheritance in the sidebar, Favorites and Move To. Added three original incoming mail tones to both app targets. System Default remains the initial choice. Test notification uses the same tone and respects the sound switch.
+- On macmini-devbox with Xcode 27.2, 244 Mac Mail and 25 Settings tests passed. On iPhone 17 Pro Simulator with iOS 27.2, 255 Mail and 26 Settings tests passed. Reviewed rendered Compact, folder, alert and notification settings views. For Mac Favorites, compared the previous editor at d4528a3d on the same 2× display because the checked-in editor images are 1×. All four editor controls matched. The sidebar and panel tests now render at one pixel per point.
+- Checked both Xcode resource phases, played the WAV samples offline and tested custom sound resolution, default fallback, mute, quiet hours and device-local backup behavior. Strict lint, format, catalog compilation, iOS baseline inventory, privacy audit and diff checks passed.
+- Offline fixtures only. No live mailbox, system alert delivery, physical device or system transparency toggle. Check actual output volume on each device with Test notification. Provider-side folder renames that replace opaque IDs can lose local overrides.

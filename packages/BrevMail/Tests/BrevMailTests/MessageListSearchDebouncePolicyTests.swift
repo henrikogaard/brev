@@ -142,6 +142,7 @@ struct MessageListSearchDebouncePolicyTests {
         #expect(!configuration.disablesAutocorrection)
         #expect(!configuration.hidesInputAssistant)
         #expect(configuration.chromeHeight == 40)
+        #expect(MessageListSearchFieldPolicy.configuration(platform: .macOS, density: .compact).chromeHeight == 32)
         #expect(MessageListSearchFieldPolicy.searchPrompt(platform: .macOS) == "Search Mail")
     }
 

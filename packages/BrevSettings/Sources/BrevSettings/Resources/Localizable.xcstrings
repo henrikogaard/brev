@@ -1058,6 +1058,17 @@
         }
       }
     },
+    "Alert tone": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varseltone"
+          }
+        }
+      }
+    },
     "Alerts, sounds, and badges are enabled.": {
       "extractionState": "manual",
       "localizations": {
@@ -2899,6 +2910,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sjekker api.github.com for siste Brev-versjon. Kjører bare når du velger Sjekk nå."
+          }
+        }
+      }
+    },
+    "Chime": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klokkespill"
           }
         }
       }
@@ -12199,6 +12221,17 @@
         }
       }
     },
+    "Ripple": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krusning"
+          }
+        }
+      }
+    },
     "Rule": {
       "extractionState": "manual",
       "localizations": {
@@ -14536,6 +14569,17 @@
         }
       }
     },
+    "System Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systemstandard"
+          }
+        }
+      }
+    },
     "System accent": {
       "extractionState": "manual",
       "localizations": {
@@ -14554,6 +14598,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Systemaksent er tilgjengelig på Mac. Denne enheten bruker temaets aksentfarge."
+          }
+        }
+      }
+    },
+    "Tap": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lett slag"
           }
         }
       }
@@ -15435,6 +15490,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bruk OpenAI-kompatible tjenester, et selvhostet endepunkt eller en lokal modell som Ollama."
+          }
+        }
+      }
+    },
+    "Use Test notification to hear the selected tone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk «Testvarsel» for å høre den valgte tonen."
           }
         }
       }

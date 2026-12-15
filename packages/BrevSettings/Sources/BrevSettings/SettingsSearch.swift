@@ -309,6 +309,7 @@ extension SettingsSection {
                 String(localized: "Show dock badge", bundle: .module),
                 String(localized: "Badge counts", bundle: .module),
                 String(localized: "Notification sound", bundle: .module),
+                String(localized: "Alert tone", bundle: .module),
                 String(localized: "Show message previews", bundle: .module),
                 String(localized: "Accounts", bundle: .module),
                 String(localized: "Badge", bundle: .module),

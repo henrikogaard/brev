@@ -99,7 +99,7 @@ public enum NewMailPanelPolicy {
         } else {
             senderName = String(localized: "New mail", bundle: .module)
             senderEmail = ""
-            previewLine = String(localized: "New mail", bundle: .module)
+            previewLine = ""
         }
 
         return NewMailPanelPayload(
@@ -215,7 +215,7 @@ public final class NewMailPanelStateController {
 /// Compact drop-down card shown near the macOS menu bar / notch for incoming mail (#307).
 struct NewMailDropDownPanelView: View {
     @Environment(\.brevTheme) private var theme
-    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 36
 
     let payload: NewMailPanelPayload
     var canArchive = true
@@ -226,46 +226,39 @@ struct NewMailDropDownPanelView: View {
     let onHoverChanged: (Bool) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            HStack(alignment: .top, spacing: BrevSpacing.sm) {
-                Text(verbatim: InitialsAvatar.initials(
-                    displayName: payload.senderName,
-                    email: payload.senderEmail
-                ))
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textSecondary.color)
-                .frame(width: avatarSize, height: avatarSize)
-                .background(Circle().fill(theme.bgTertiary.color))
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: BrevSpacing.md) {
+                avatar
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     HStack(spacing: BrevSpacing.xs) {
                         Text(verbatim: payload.senderName)
-                            .brevFont(.callout)
-                            .fontWeight(.semibold)
+                            .brevFont(.headline, desktopSize: 14)
                             .foregroundStyle(theme.textPrimary.color)
                             .lineLimit(1)
-                        Spacer(minLength: BrevSpacing.xs)
-                        Button {
-                            onDismiss()
-                        } label: {
+                        Spacer(minLength: 0)
+                        Button(action: onDismiss) {
                             Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(theme.textTertiary.color)
-                                .frame(width: 20, height: 20)
+                                .brevFont(.subheadline, desktopSize: 11)
+                                .frame(width: 24, height: 24)
+                                .foregroundStyle(theme.textSecondary.color)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderless)
                         .accessibilityLabel(String(localized: "Dismiss", bundle: .module))
                     }
-
-                    Text(verbatim: payload.previewLine)
-                        .brevFont(.callout)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
+                    if !payload.previewLine.isEmpty {
+                        Text(verbatim: payload.previewLine)
+                            .brevFont(.callout, desktopSize: 12.5)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .frame(minHeight: avatarSize, alignment: .leading)
             }
+            .padding(BrevSpacing.md)
 
+            Rectangle().fill(theme.separator.color).frame(height: 0.5)
             HStack(spacing: BrevSpacing.xs) {
                 if canArchive {
                     actionButton(
@@ -284,22 +277,37 @@ struct NewMailDropDownPanelView: View {
                     systemImage: "arrowshape.turn.up.left",
                     action: onReply
                 )
-                Spacer(minLength: 0)
+                .foregroundStyle(theme.semanticAccent.color)
             }
+            .foregroundStyle(theme.textPrimary.color)
+            .padding(BrevSpacing.xs)
         }
-        .padding(BrevSpacing.md)
-        .frame(width: 380, alignment: .leading)
-        .background(
+        .frame(width: 380)
+        .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.lg))
+        .overlay {
             RoundedRectangle(cornerRadius: BrevRadius.lg)
-                .fill(theme.bgSecondary.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: BrevRadius.lg)
-                .strokeBorder(theme.border.color, lineWidth: 0.75)
-        )
-        .onHover { hovering in
-            onHoverChanged(hovering)
+                .strokeBorder(theme.border.color.opacity(0.65), lineWidth: 0.75)
         }
+        .onHover(perform: onHoverChanged)
+    }
+
+    // Keep the alert local. Resolving contact photos or logos can trigger network access.
+    private var avatar: some View {
+        Circle()
+            .fill(theme.semanticAccent.color.opacity(0.16))
+            .frame(width: avatarSize, height: avatarSize)
+            .overlay {
+                if payload.senderEmail.isEmpty {
+                    Image(systemName: "envelope.fill")
+                } else {
+                    Text(verbatim: InitialsAvatar.initials(displayName: payload.senderName, email: payload.senderEmail))
+                        .brevFont(.headline, desktopSize: 14)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+            .foregroundStyle(theme.semanticAccent.color)
+            .accessibilityHidden(true)
     }
 
     private func actionButton(
@@ -308,25 +316,22 @@ struct NewMailDropDownPanelView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: BrevSpacing.xs) {
+                    Image(systemName: systemImage)
+                    Text(verbatim: title)
+                }
+                .fixedSize()
+                Text(verbatim: title).fixedSize()
                 Image(systemName: systemImage)
-                    .font(.system(size: 11))
-                Text(verbatim: title)
-                    .brevFont(.caption)
             }
-            .foregroundStyle(theme.textPrimary.color)
-            .padding(.horizontal, BrevSpacing.sm)
-            .padding(.vertical, 5)
-            .background(
-                Capsule()
-                    .fill(theme.bgPrimary.color)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(theme.border.color, lineWidth: 0.5)
-            )
+            .brevFont(.subheadline, desktopSize: 12)
+            .frame(maxWidth: .infinity, minHeight: 30)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(verbatim: title))
+        .help(title)
     }
 }
 

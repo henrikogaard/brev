@@ -53,7 +53,9 @@ enum MessageListSearchFieldPolicy {
         }
     }
 
-    static func configuration(platform: MessageListSearchFieldPlatform) -> MessageListSearchFieldConfiguration {
+    static func configuration(
+        platform: MessageListSearchFieldPlatform, density: MailboxListDensity = .platformDefault
+    ) -> MessageListSearchFieldConfiguration {
         switch platform {
         case .iOS:
             // The system search field (`.searchable`): the OS owns the height, Cancel,
@@ -74,7 +76,7 @@ enum MessageListSearchFieldPolicy {
                 placement: .inPaneField,
                 disablesAutocorrection: false,
                 hidesInputAssistant: false,
-                chromeHeight: BrevSearchFieldSize.full.height
+                chromeHeight: MailListTypography(density: density).searchSize.height
             )
         }
     }

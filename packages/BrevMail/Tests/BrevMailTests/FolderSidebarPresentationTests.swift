@@ -364,13 +364,14 @@ struct FolderSidebarPresentationTests {
             [.newSubfolder],
             [.collapseAll],
             [.markAllAsRead],
-            [.setLocalName, .clearLocalName, .hideFromMailboxList],
+            [.customizeFolder, .setLocalName, .clearLocalName, .hideFromMailboxList],
             [.renameFolder, .deleteFolder],
             [.refresh],
             [.accountSettings]
         ])
         #expect(menu.action(.collapseAll)?.title == "Collapse All")
         #expect(menu.action(.markAllAsRead)?.isEnabled == true)
+        #expect(menu.action(.customizeFolder)?.isEnabled == true)
         #expect(menu.action(.deleteFolder)?.role == .destructive)
         #expect(menu.action(.openInNewWindow) == nil)
         #expect(menu.action(.showInProfile) == nil)
