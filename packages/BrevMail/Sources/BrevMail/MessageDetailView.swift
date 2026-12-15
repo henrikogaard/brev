@@ -97,6 +97,7 @@ private final class MessageDetailRenderMemo {
 }
 
 public struct MessageDetailView: View {
+    private var calendarClock = CalendarDisplayClock()
     private static let bodyLoadTimeoutNanoseconds: UInt64 = 15_000_000_000
     private static let bodyLoadLogger = Logger(
         subsystem: "eu.brevmail.brev",
@@ -2128,7 +2129,7 @@ public struct MessageDetailView: View {
             HStack(spacing: BrevSpacing.xxs) {
                 Image(systemName: "clock")
                     .font(.system(size: 11))
-                Text(Self.formatEventRange(start: event.start, end: event.end, isAllDay: event.isAllDay))
+                Text(formatEventRange(start: event.start, end: event.end, isAllDay: event.isAllDay))
             }
             .brevFont(.footnote)
             .foregroundStyle(theme.textSecondary.color)
@@ -2273,8 +2274,10 @@ public struct MessageDetailView: View {
         isRespondingToInvite = false
     }
 
-    private static func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
-        CalendarEventRangeFormatter.string(start: start, end: end, isAllDay: isAllDay, separator: "–")
+    private func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
+        CalendarEventRangeFormatter.string(
+            start: start, end: end, isAllDay: isAllDay, separator: "–", calendar: calendarClock.displayCalendar
+        )
     }
 
     private static func inlineStatusTone(for tone: MailRootStatus.Tone) -> BrevInlineStatusTone {

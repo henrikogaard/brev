@@ -260,9 +260,9 @@ public struct CalendarEventDetailView: View {
                     Text(
                         occurrence.map {
                             CalendarEventPresentation
-                                .detailRangeText(for: $0)
+                                .detailRangeText(for: $0, calendar: calendar)
                         } ?? CalendarEventPresentation
-                            .detailRangeText(for: event)
+                            .detailRangeText(for: event, calendar: calendar)
                     )
                     if let timeZoneIdentifier = event.timeZoneIdentifier,
                        !event.isAllDay {
@@ -572,10 +572,11 @@ public struct CalendarEventDetailView: View {
                 Text(source.displayName)
             }
             if let providerUpdatedAt = event.providerUpdatedAt {
+                let style = CalendarGridLayout.displayStyle(.dateTime.month().day().hour().minute(), calendar: calendar)
                 Text(verbatim: "·")
                 Text(String(
                     localized:
-                    "Updated \(providerUpdatedAt.formatted(.dateTime.month().day().hour().minute()))",
+                    "Updated \(providerUpdatedAt.formatted(style))",
                     bundle: .module
                 ))
             }

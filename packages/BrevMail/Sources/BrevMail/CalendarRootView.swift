@@ -207,6 +207,7 @@ public struct CalendarRootView: View {
             )
             .pimEditorSheetAppearance(theme)
         }
+        .modifier(CalendarClockModifier())
     }
 
     // MARK: - Leading column

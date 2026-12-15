@@ -262,6 +262,15 @@ struct SettingsNavigationStateTests {
         #expect(SettingsSectionAvailability.v1Default.visibleSections.contains(.calendarContacts))
     }
 
+    @Test("Calendar clock searches lead directly to the time format control")
+    func calendarClockSearch() {
+        for query in ["Time format", "24-hour", "24h", "12-hour", "klokke"] {
+            #expect(SettingsSection.calendarContacts.matches(searchQuery: query))
+            let results = SettingsSearchResult.results(for: query, sections: [.calendarContacts])
+            #expect(results.contains { $0.target == CalendarClockFormat.settingTitle })
+        }
+    }
+
     @Test("controls behind settings disclosures stay reachable through search")
     func disclosureControlsStaySearchable() {
         // These toggles moved behind the Security pane's "Advanced"

@@ -195,7 +195,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .smartViews: return ["saved search", "conditions", "filter", "display order", "hide", "sidebar"]
         case .rules: return ["filters", "automation", "sieve"]
         case .autoReply: return ["vacation", "out of office"]
-        case .calendarContacts: return ["invites", "address book", "autocomplete"]
+        case .calendarContacts: return ["invites", "address book", "autocomplete"] + CalendarClockFormat.searchTerms
         case .folderSync: return ["folders", "download", "offline", "retention"]
         case .mailStorage: return ["cache", "disk", "index", "download", "reset"]
         case .importExport: return ["backup", "archive", "move mail"]

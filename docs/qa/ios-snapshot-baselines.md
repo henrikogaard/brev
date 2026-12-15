@@ -19,6 +19,8 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 
 | Test | Reference | Verification |
 | --- | --- | --- |
+| `PIMNativeChromeSnapshotTests/agenda(variant:)` | `PIMNativeChromeSnapshotTests/agenda-variant.agenda-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. System clock in light, explicit 24-hour clock in dark, stacked times and location at accessibility 3. |
+| `SettingsFormSnapshotTests/pimSources(variant:)` | `SettingsFormSnapshotTests/forms.pim-sources-*.png` | Same environment. Time format above the source list in light, dark and accessibility 3. |
 | `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | `BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png` | Compact Mailboxes uses the full phone viewport. The initial sync message, Check Again, Compose and all four workspace buttons remain visible. |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |
 | `MessageDetailViewSnapshotTests/bodyLoadErrorState()` | `MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png` | #53: reviewed theme contrast refresh; error state/copy preserved. |

@@ -255,6 +255,17 @@
         }
       }
     },
+    "12-hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12-timers"
+          }
+        }
+      }
+    },
     "12:00 AM": {
       "extractionState": "manual",
       "localizations": {
@@ -284,6 +295,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "14 dager"
+          }
+        }
+      }
+    },
+    "24-hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24-timers"
           }
         }
       }
@@ -10782,6 +10804,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Synkronisering satt på pause"
+          }
+        }
+      }
+    },
+    "System follows your device’s clock.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System følger klokkeformatet på enheten."
+          }
+        }
+      }
+    },
+    "Time format": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidsformat"
           }
         }
       }

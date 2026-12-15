@@ -176,9 +176,10 @@ struct SettingsFormSnapshotTests {
     @Test("source switches align and collection names wrap at accessibility sizes", arguments: Variant.allCases)
     func pimSources(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()
-        try snapshot("pim-sources", variant: variant) { _ in
+        try snapshot("pim-sources", variant: variant) { fixture in
             NavigationStack {
                 CalendarContactsSection(model: model)
+                    .defaultAppStorage(fixture.defaults)
                     .navigationTitle(SettingsSection.calendarContacts.compactTitle)
                     .navigationBarTitleDisplayMode(.inline)
             }

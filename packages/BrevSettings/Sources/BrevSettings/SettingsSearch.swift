@@ -239,6 +239,7 @@ extension SettingsSection {
                 String(localized: "Reset", bundle: .module),
             ]
         case .calendarContacts: return [
+                CalendarClockFormat.settingTitle,
                 String(localized: "Calendar, Contacts & Tasks", bundle: .module),
                 String(localized: "Sources", bundle: .module),
                 String(localized: "Add DAV Source…", bundle: .module),
@@ -386,8 +387,10 @@ extension SettingsSearchResult {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         return sections.flatMap { section in
-            let controls = section.searchableControlTitles.filter {
-                $0.localizedStandardContains(query)
+            let controls = section.searchableControlTitles.filter { title in
+                title.localizedStandardContains(query)
+                    || (section == .calendarContacts && title == CalendarClockFormat.settingTitle
+                        && CalendarClockFormat.searchTerms.contains { $0.localizedStandardContains(query) })
             }
             if !controls.isEmpty {
                 return controls.map {

@@ -59,20 +59,25 @@ public enum CalendarEventPresentation {
         for occurrence: PIMEventOccurrence,
         calendar: Calendar
     ) -> String {
+        let times = agendaTimes(for: occurrence, calendar: calendar)
+        guard let end = times.end else { return times.start }
+        return "\(times.start) – \(end)"
+    }
+
+    /// Keep the two labels separate so the row never has to split a localized range.
+    static func agendaTimes(
+        for occurrence: PIMEventOccurrence,
+        calendar: Calendar
+    ) -> (start: String, end: String?) {
         if occurrence.event.isAllDay {
-            return String(localized: "All day", bundle: .module)
+            return (String(localized: "All day", bundle: .module), nil)
         }
         guard let start = occurrence.start else {
-            return String(localized: "No time", bundle: .module)
+            return (String(localized: "No time", bundle: .module), nil)
         }
         let style = CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar)
-        let startText = start.formatted(style)
-        guard let end = occurrence.end,
-              calendar.isDate(start, inSameDayAs: end)
-        else {
-            return startText
-        }
-        return "\(startText) – \(end.formatted(style))"
+        let end = occurrence.end.flatMap { calendar.isDate(start, inSameDayAs: $0) ? $0.formatted(style) : nil }
+        return (start.formatted(style), end)
     }
 
     /// VoiceOver label for a grid occurrence block or chip: title, time
@@ -111,7 +116,7 @@ public enum CalendarEventPresentation {
     /// Long-form range for the detail header, e.g.
     /// "Tuesday, September 22, 2026, 9:00 AM – 10:30 AM" or the all-day
     /// date. Multi-day timed events render start and end in full.
-    public static func detailRangeText(for event: PIMEvent) -> String {
+    public static func detailRangeText(for event: PIMEvent, calendar: Calendar = .current) -> String {
         guard let start = event.start else {
             return String(localized: "No scheduled time", bundle: .module)
         }
@@ -119,14 +124,16 @@ public enum CalendarEventPresentation {
             start: start,
             end: event.end,
             isAllDay: event.isAllDay,
-            separator: "–"
+            separator: "–",
+            calendar: calendar
         )
     }
 
     /// Long-form range for the detail header of an occurrence row —
     /// the projected bounds, not the master's stored ones (ADR-0089).
     public static func detailRangeText(
-        for occurrence: PIMEventOccurrence
+        for occurrence: PIMEventOccurrence,
+        calendar: Calendar = .current
     ) -> String {
         guard let start = occurrence.start else {
             return String(
@@ -138,7 +145,8 @@ public enum CalendarEventPresentation {
             start: start,
             end: occurrence.end,
             isAllDay: occurrence.event.isAllDay,
-            separator: "–"
+            separator: "–",
+            calendar: calendar
         )
     }
 

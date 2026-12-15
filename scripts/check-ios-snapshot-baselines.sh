@@ -10,6 +10,9 @@ workflow="$repo_root/.github/workflows/build.yml"
 
 required=(
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-light.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-dark.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-ax3.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-light.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-dark.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-ax3.png"

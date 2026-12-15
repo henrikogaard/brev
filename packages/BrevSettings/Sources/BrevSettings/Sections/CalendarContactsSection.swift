@@ -193,6 +193,8 @@ struct CalendarContactsSection: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsSearchTarget) private var searchTarget
 
+    @AppStorage(CalendarClockFormat.key) private var clockFormat = CalendarClockFormat.system
+
     /// Live source-list model; nil in previews and tests that only render
     /// the capability summary.
     let model: PIMSourceSettingsModel?
@@ -215,6 +217,20 @@ struct CalendarContactsSection: View {
     var body: some View {
         SectionScaffold(title: SettingsSection.calendarContacts.title) {
             SettingsGroupStack {
+                SettingsGroup(title: String(localized: "Calendar", bundle: .module), subtitle: "", symbolName: "calendar") {
+                    SettingsPickerRow(
+                        symbolName: "clock",
+                        title: CalendarClockFormat.settingTitle,
+                        subtitle: String(localized: "System follows your device’s clock.", bundle: .module),
+                        selection: $clockFormat,
+                        selectionTitle: clockFormat.title
+                    ) {
+                        ForEach(CalendarClockFormat.allCases, id: \.self) { format in
+                            Text(format.title).tag(format)
+                        }
+                    }
+                }
+
                 if let model {
                     PIMSourcesSettingsView(
                         model: model,

@@ -148,7 +148,11 @@ Anything not listed is roadmap, not release-blocker.
   stay in place. Open Calendar, Contacts & Tasks in Settings (under Accounts on Mac) and turn on
   Background sync for an older paused source. Editing is a separate choice
   and requires a writable source.
-- Events: day/week/month browsing, event detail with attendee state,
+- Search Settings for **24h** and open **Time format** to choose a
+  24-hour or 12-hour calendar clock. **System** follows your device.
+  This changes how Brev displays times on this device. Event times and
+  time zones stay the same.
+- Events: agenda/day/week/month browsing, event detail with attendee state,
   and create/edit/delete including recurring-edit scopes for the whole
   series or this-and-future occurrences. Single-occurrence edits are
   not supported yet.
