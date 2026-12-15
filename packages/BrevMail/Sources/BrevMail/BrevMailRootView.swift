@@ -6268,17 +6268,25 @@ public struct BrevMailRootView: View {
         let undoLease = undoQueue.beginMutation(navigation: navigation)
         defer { undoQueue.endMutation(undoLease) }
         clearRootStatus()
+        // The selected-folder check in `canApplyCommandMutationResponse` would skip the
+        // sidebar reload after a rename or delete of another folder, or a create.
+        let canApply = {
+            MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse(
+                request: request,
+                activeRequest: activeCommandMutationRequest
+            )
+        }
         do {
             try await operation()
             undoQueue.discardPendingUndo(lease: undoLease)
-            guard canApplyCommandMutationResponse(request) else {
+            guard canApply() else {
                 finishCommandMutation(request)
                 return
             }
             await reloadFoldersAfterSidebarMutation()
             finishCommandMutation(request)
         } catch {
-            guard canApplyCommandMutationResponse(request) else {
+            guard canApply() else {
                 finishCommandMutation(request)
                 return
             }
