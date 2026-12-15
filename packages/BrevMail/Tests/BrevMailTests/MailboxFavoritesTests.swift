@@ -46,6 +46,19 @@ struct MailboxFavoritesTests {
         #expect(withWorkInbox.ordered(candidates, visibleOnly: true).map(\.title) == ["All Inboxes", "work"])
     }
 
+    @Test("Favorite symbols and colors stay scoped to the selected mailbox")
+    func appearance() {
+        let work = section("work")
+        var preferences = FolderAppearancePreferences()
+        let style = FolderAppearance(icon: .heart, color: .purple)
+        preferences[SourceFolderID(sourceID: work.id, folderID: "inbox")] = style
+        let candidates = MailboxFavorite.candidates(sections: [work, section("home")], preferences: preferences)
+        #expect(candidates.first { $0.title == "work" }?.displaySymbol == "heart")
+        #expect(candidates.first { $0.title == "work" }?.appearance == style)
+        #expect(candidates.first { $0.title == "home" }?.appearance == FolderAppearance())
+        #expect(candidates.first?.appearance == FolderAppearance())
+    }
+
     @Test("editing persists order and visibility without losing filtered account preferences")
     func preferencesSurviveProfiles() throws {
         let candidates = MailboxFavorite.candidates(sections: [section("private"), section("work")])

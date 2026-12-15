@@ -45,6 +45,7 @@ struct NewMailNotificationPolicyTests {
     @Test("account override can suppress notifications and sound")
     func accountOverrideControlsNotificationsAndSound() {
         var settings = Self.settings()
+        settings.newMailSound = .ripple
         settings.setAccountOverride(
             accountID: "muted",
             notificationsEnabled: false,

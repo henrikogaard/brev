@@ -297,6 +297,18 @@ struct NotificationSection: View {
                 .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
         )
 
+        SettingsPickerRow(
+            symbolName: "waveform",
+            title: String(localized: "Alert tone", bundle: .module),
+            subtitle: String(localized: "Use Test notification to hear the selected tone.", bundle: .module),
+            selection: binding(for: \.newMailSound)
+        ) {
+            ForEach(NewMailSound.allCases, id: \.self) { tone in
+                Text(tone.title).tag(tone)
+            }
+        }
+        .disabled(!settings.notificationsEnabled || !settings.soundEnabled)
+
         SettingsToggleRow(
             symbolName: "text.bubble",
             title: String(localized: "Show message previews", bundle: .module),
@@ -673,7 +685,7 @@ struct NotificationSection: View {
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Brev test notification", bundle: .module)
         content.body = String(localized: "If you can read this, notifications are working.", bundle: .module)
-        content.sound = .default
+        content.sound = settings.newMailSound.notificationSound(enabled: settings.notificationsEnabled && settings.soundEnabled)
         let request = UNNotificationRequest(
             identifier: "brev.test.\(UUID().uuidString)",
             content: content,

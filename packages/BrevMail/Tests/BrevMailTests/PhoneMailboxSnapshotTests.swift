@@ -337,6 +337,26 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("Folder icon and color editor fits a phone", arguments: [false, true])
+    func folderAppearance(accessibility: Bool) {
+        let view = FolderAppearanceEditor(
+            title: "Travel", role: .custom, symbol: "folder",
+            inherited: FolderAppearance(icon: .briefcase, color: .teal),
+            initial: FolderAppearance(icon: .airplane)
+        ) { _ in }
+            .environment(\.dynamicTypeSize, accessibility ? .accessibility3 : .large)
+            .brevTheme(accessibility ? .brevMonoLight : .brevMonoDark)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = accessibility ? .light : .dark
+        let traits = UITraitCollection(traitsFrom: [
+            .init(displayScale: 2),
+            .init(preferredContentSizeCategory: accessibility ? .accessibilityExtraLarge : .large)
+        ])
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: traits),
+                       named: accessibility ? "accessibility" : "dark",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("phone folder hierarchy", arguments: [false, true])
     func mailboxes(dark: Bool) throws {
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight

@@ -25,6 +25,97 @@ import Testing
 @Suite("Folder sidebar snapshots")
 @MainActor
 struct FolderSidebarSnapshotTests {
+    @Test("Folder editor previews a color override with an inherited icon")
+    func folderAppearance() {
+        let view = FolderAppearanceEditor(
+            title: "Project plans", role: .custom, symbol: "folder",
+            inherited: FolderAppearance(icon: .briefcase, color: .blue),
+            initial: FolderAppearance(color: .teal)
+        ) { _ in }
+            .brevTheme(.brevMonoDark)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .darkAqua)
+        assertSnapshot(of: organizerImage(of: host, size: host.view.fittingSize), as: .image, named: "editor",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("Compact mail columns align folder overrides with inbox type", arguments: [false, true])
+    func compactMail(dark: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(MailboxListDensity.compact.rawValue, forKey: MailboxViewPreferenceKey.listDensity)
+        let account = BrevAccount(id: "fixture", displayName: "Work", emailAddress: "work@example.org")
+        let source = MailSourceID(accountID: account.id, mailboxID: "work")
+        let folders = [
+            Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: 3827),
+            Folder(id: "drafts", name: "Drafts", role: .drafts),
+            Folder(id: "sent", name: "Sent", role: .sent),
+            Folder(id: "projects", name: "Projects", role: .custom),
+            Folder(id: "plans", name: "Project plans", role: .custom, parentID: "projects"),
+            Folder(id: "travel", name: "Travel", role: .custom, parentID: "projects"),
+            Folder(id: "archive", name: "Archive", role: .archive)
+        ]
+        let section = MailSourceSection(id: source, account: account,
+                                        mailbox: Mailbox(id: "work", email: "work@example.org", displayName: "Work"),
+                                        folders: folders)
+        var styles = FolderAppearancePreferences()
+        styles[SourceFolderID(sourceID: source, folderID: "projects")] = FolderAppearance(icon: .briefcase, color: .purple)
+        styles[SourceFolderID(sourceID: source, folderID: "plans")] = FolderAppearance(color: .teal)
+        styles[SourceFolderID(sourceID: source, folderID: "travel")] = FolderAppearance(icon: .airplane)
+        defaults.set(styles.data, forKey: FolderAppearancePreferences.storageKey)
+        let state = FolderDisclosureState(expandedBySource: [source: ["projects"]], usesDefaultCollapsed: true)
+        defaults.set(FolderDisclosureState.encode(state), forKey: "folder.disclosureState")
+        try defaults.set(JSONEncoder().encode(Set([source])), forKey: "mailbox.disclosureState")
+        let navigation = MailNavigationState()
+        navigation.selectFolder("inbox", in: source)
+        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let view = HStack(alignment: .top, spacing: 0) {
+            FolderSidebar(navigation: navigation, folders: [], sourceSections: [section])
+                .frame(width: 220)
+                .background(theme.bgSecondary.color)
+            VStack(alignment: .leading, spacing: 0) {
+                MailListTitle(title: "Inbox", context: "work@example.org", unreadCount: 3827)
+                MessageListSearchField(text: .constant(""), prompt: "Search inbox")
+                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.vertical, BrevSpacing.sm)
+                MessageListDateSectionHeader(title: "Today", count: 2, isCollapsed: false, onToggle: {})
+                Self.compactRow(sender: "Marte Solheim", subject: "Launch plan", read: false)
+                Self.compactRow(sender: "Jonas Ryland", subject: "Project schedule", read: true)
+            }
+            .frame(width: 360)
+        }
+        .frame(height: 290, alignment: .top)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+        .background(theme.bgPrimary.color)
+        .brevDesktopSizing()
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .defaultAppStorage(defaults)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 580, height: 290)),
+                       as: .image(precision: 0.99, perceptualPrecision: 0.98),
+                       named: dark ? "dark" : "light",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    private static func compactRow(sender: String, subject: String, read: Bool) -> some View {
+        let header = MessageHeader(id: sender, threadID: sender, folderID: "inbox",
+                                   from: Correspondent(name: sender, email: "sender@example.org"), subject: subject,
+                                   snippet: "I’ve attached the notes from our meeting. Let’s review the schedule tomorrow.",
+                                   date: Date(timeIntervalSince1970: 1_800_000_000), isRead: read)
+        return MessageListRow(
+            header: header, threadCount: 1, isSelected: !read, isChecked: false, isInSelectionMode: false,
+            isPinned: false, isThreadExpanded: false, showAvatar: true, previewLineCount: 2,
+            fontFamily: .system, textSize: .medium, density: .compact, showsAbsoluteArrivalTime: false,
+            sourceContext: nil, isBlockedSender: false, hasFollowUp: false, referenceDate: header.date.addingTimeInterval(600),
+            onActivate: {}, onToggleCheck: {}, onToggleThread: {}
+        )
+    }
+
     @Test("Desktop switcher has four equal slots in both appearances", arguments: ["dark", "light"])
     func workspaceDock(mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
@@ -219,8 +310,8 @@ struct FolderSidebarSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 260, height: 480)),
+            of: organizerImage(of: host, size: CGSize(width: 260, height: 480)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

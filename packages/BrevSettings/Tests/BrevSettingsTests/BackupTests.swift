@@ -413,6 +413,7 @@ struct BackupTests {
         let sourceStore = try makeStore("source")
         var sourceNotifications = sourceStore.notificationSettings()
         sourceNotifications.notificationsEnabled = true
+        sourceNotifications.newMailSound = .chime
         sourceStore.save(sourceNotifications)
         let url = try await writeBackup(to: directory, settings: SettingsBackupCodec.export(from: sourceStore))
 
@@ -423,11 +424,13 @@ struct BackupTests {
         let json = try #require(String(data: data, encoding: .utf8))
         #expect(!json.contains("backgroundMailEnabled"))
         #expect(!json.contains("launchAtLoginRequested"))
+        #expect(!json.contains("newMailSound"))
 
         let targetStore = try makeStore("target")
         var targetNotifications = targetStore.notificationSettings()
         targetNotifications.backgroundMailEnabled = true
         targetNotifications.launchAtLoginRequested = true
+        targetNotifications.newMailSound = .tap
         targetStore.save(targetNotifications)
 
         let preview = try BackupReader.validate(url: url)
@@ -437,6 +440,7 @@ struct BackupTests {
         #expect(restored.notificationsEnabled == true)
         #expect(restored.backgroundMailEnabled == true)
         #expect(restored.launchAtLoginRequested == true)
+        #expect(restored.newMailSound == .tap)
     }
 
     @Test("CalDAV credential pointer is stripped and the local one survives")

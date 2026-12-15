@@ -5423,13 +5423,13 @@ struct MessageListRow: View {
         #if os(iOS)
         (textSize.listTitlePointSize + 3) * phoneTextScale
         #else
-        textSize.bodyPointSize
+        MailListTypography(density: density).sender(textSize)
         #endif
     }
 
     private var subjectPointSize: CGFloat {
         #if os(macOS)
-        textSize.listTitlePointSize
+        MailListTypography(density: density).subject(textSize)
         #else
         detailPointSize
         #endif
@@ -5439,7 +5439,7 @@ struct MessageListRow: View {
         #if os(iOS)
         (textSize.listDetailPointSize + 2) * phoneTextScale
         #else
-        textSize.listDetailPointSize
+        MailListTypography(density: density).preview(textSize)
         #endif
     }
 
@@ -5455,7 +5455,7 @@ struct MessageListRow: View {
         #if os(iOS)
         max(12, textSize.captionPointSize) * phoneMetadataScale
         #else
-        max(12, textSize.listDetailPointSize)
+        MailListTypography(density: density).timestamp(textSize)
         #endif
     }
 
@@ -5884,7 +5884,7 @@ struct MessageListRow: View {
         #if os(iOS)
             .padding(.top, max(0, (senderPointSize * 1.2 - unreadDotSize) / 2))
         #else
-            .padding(.top, max(0, (textSize.listTitlePointSize * 1.2 - unreadDotSize) / 2))
+            .padding(.top, max(0, (min(senderPointSize, textSize.listTitlePointSize) * 1.2 - unreadDotSize) / 2))
         #endif
             .accessibilityLabel(String(localized: "Unread", bundle: .module))
         #if os(iOS)
@@ -6090,7 +6090,7 @@ struct MessageListRow: View {
             #if os(iOS)
             max(0, (senderPointSize * 1.2 - unreadDotSize) / 2)
             #else
-            max(0, (textSize.listTitlePointSize * 1.2 - unreadDotSize) / 2)
+            max(0, (min(senderPointSize, textSize.listTitlePointSize) * 1.2 - unreadDotSize) / 2)
             #endif
         }()
         return topPadding + dotTopOffset + unreadDotSize + 5
@@ -6284,6 +6284,7 @@ struct MessageListRow: View {
 /// stray taps (audit L3). Shared by the per-folder `MessageListView` and the
 /// `UnifiedInboxListView` so both group by date identically.
 struct MessageListDateSectionHeader: View {
+    @AppStorage(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
     @Environment(\.brevTheme) private var theme
     let title: String
     let count: Int
@@ -6351,7 +6352,7 @@ struct MessageListDateSectionHeader: View {
             }
 
             Text(presentation.title)
-                .brevFont(.caption, desktopSize: 13)
+                .brevFont(.caption, desktopSize: MailListTypography(density: density).context)
                 .fontWeight(.semibold)
                 .foregroundStyle(titleColor(for: presentation.style))
 
