@@ -172,6 +172,7 @@ private struct MailListHeaderModifier<Header: View>: ViewModifier {
 }
 
 struct MailListTitle: View {
+    @AppStorage(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
     @Environment(\.brevTheme) private var theme
     let title: String
     let context: String?
@@ -181,16 +182,17 @@ struct MailListTitle: View {
     var inToolbar = false
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        let type = MailListTypography(density: density)
+        return VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
                 Text(verbatim: title)
-                    .brevFont(.title, desktopSize: 23)
-                    .fontWeight(.bold)
+                    .brevFont(.title, desktopSize: type.title)
+                    .fontWeight(type.isCompact ? .semibold : .bold)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(1)
                 if let unreadCount, unreadCount > 0 {
                     Text(unreadCount, format: .number)
-                        .brevFont(.body, desktopSize: 17)
+                        .brevFont(.body, desktopSize: type.titleCount)
                         .monospacedDigit()
                         .foregroundStyle(theme.textSecondary.color)
                         .fixedSize()
@@ -198,7 +200,7 @@ struct MailListTitle: View {
             }
             if let context, !context.isEmpty {
                 Text(verbatim: context)
-                    .brevFont(.callout, desktopSize: 13)
+                    .brevFont(.callout, desktopSize: type.context)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
                     .truncationMode(.middle)

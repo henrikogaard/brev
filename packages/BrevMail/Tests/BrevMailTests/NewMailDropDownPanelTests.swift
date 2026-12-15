@@ -44,7 +44,7 @@ struct NewMailDropDownPanelTests {
         #expect(payload == nil)
     }
 
-    @Test("drop-down panel shows sender and one-line preview when opted in")
+    @Test("drop-down panel shows sender and preview when opted in")
     func showsSenderAndPreviewWhenEnabled() throws {
         var settings = NotificationSettings.defaults
         settings.notificationsEnabled = true
@@ -85,6 +85,8 @@ struct NewMailDropDownPanelTests {
 
         #expect(!payload.previewLine.contains("Confidential"))
         #expect(!payload.previewLine.contains("Salary"))
+        #expect(payload.senderEmail.isEmpty)
+        #expect(payload.previewLine.isEmpty, "A private alert only needs one generic title")
     }
 
     @Test("drop-down panel excludes sign-in code messages per ADR-0088")

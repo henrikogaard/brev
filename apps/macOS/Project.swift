@@ -89,6 +89,7 @@ let project = Project(
                 "Resources/AppIcon.icon",
                 "Resources/AppIcon-Nightly.icon",
                 "Resources/Assets.xcassets",
+                "../Shared/Sounds/*.wav",
                 "Resources/Localizable.xcstrings",
                 "Resources/InfoPlist.xcstrings"
             ],

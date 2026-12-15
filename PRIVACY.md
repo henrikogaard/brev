@@ -1117,6 +1117,10 @@ provider's own synchronization settings apply.
   endpoints and credential references, and feature preferences are
   stored locally in UserDefaults or JSON files in Application Support.
   Credential references are not the credentials themselves.
+- **Folder appearance:** Brev stores your icon and color choices on the
+  device with the account, mailbox and folder identifiers. A folder identifier
+  can include its IMAP path. These preferences stay out of iCloud preference
+  sync and are removed when you remove the account.
 - **Recent searches (iOS):** the text of your last few searches is kept in
   UserDefaults on the device to offer as suggestions. It is never sent
   anywhere, and "Clear" in the search suggestions removes it.

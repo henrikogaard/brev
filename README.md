@@ -83,7 +83,16 @@ Anything not listed is roadmap, not release-blocker.
 ### Mail — read, organize, compose
 
 - Folder sidebar with capability-gated right-click actions: create
-  subfolder, rename, delete, empty trash/junk, refresh.
+  subfolder, rename, delete, empty trash/junk, refresh. Right-click a
+  folder on Mac or touch and hold it on iPhone or iPad and choose
+  **Customize Folder**. Pick an icon, a color or both. Each choice flows
+  to subfolders independently. Choose **Use parent** to restore inheritance
+  or **Use default** to go back to the standard appearance. Choices stay
+  on this device.
+- In **Settings → Notifications → Alert tone**, choose System Default,
+  Chime, Ripple or Tap for new mail. Use **Test notification** to hear it
+  when notifications and sounds are allowed. The tone stays on this device.
+  Muting an account or using quiet hours still silences incoming mail.
 - Smart Views with all/any conditions for sender, recipients, subject/preview,
   date, message status, mailbox, and folder. Searches use cached mail from the
   active profile; Sent and Trash inclusion is explicit. Manage visibility and
