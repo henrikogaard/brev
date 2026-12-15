@@ -3561,9 +3561,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return grantedScopes.union(stored)
     }
 
-    /// Blocks `email` with a Gmail filter that skips the inbox and files into Spam,
-    /// then moves the sender's current Inbox mail to Spam, because a Gmail filter
-    /// applies only to new mail.
+    /// Blocks `email` with a Gmail filter that skips the inbox and moves new mail to
+    /// Trash (Gmail filters cannot file into Spam), then moves the sender's current
+    /// Inbox mail to Spam, because a Gmail filter applies only to new mail.
     public func blockSender(email: String) async throws {
         guard let service = settingsService(), let client else { throw unsupported() }
         try await service.blockSender(email: email)

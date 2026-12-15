@@ -835,7 +835,7 @@ struct UnifiedInboxListView: View {
             } message: {
                 if let item = pendingBlockSenderItem {
                     Text(
-                        "Block \"\(item.header.from.email)\"? Future messages from this address will be marked as junk.",
+                        "Block \"\(item.header.from.email)\"? Future messages from this address won't reach your inbox.",
                         bundle: .module
                     )
                 } else {

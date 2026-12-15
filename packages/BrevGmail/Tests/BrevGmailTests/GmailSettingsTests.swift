@@ -421,7 +421,7 @@ struct GmailSettingsTests {
 
     // MARK: Block sender
 
-    @Test("block sender creates a filter that moves mail to Spam")
+    @Test("block sender creates a filter that moves new mail to Trash")
     func blockSender() async throws {
         // An account without filters gets `204 No Content`, as Gmail answers.
         let executor = SettingsExecutor { request in
@@ -433,7 +433,8 @@ struct GmailSettingsTests {
         let body = try Self.json(requests[1])
         #expect((body["criteria"] as? [String: Any])?["from"] as? String == "spam@x.com")
         let action = try #require(body["action"] as? [String: Any])
-        #expect(action["addLabelIds"] as? [String] == ["SPAM"])
+        // Gmail rejects SPAM in a filter ("Invalid label SPAM in AddLabelIds").
+        #expect(action["addLabelIds"] as? [String] == ["TRASH"])
         #expect(action["removeLabelIds"] as? [String] == ["INBOX"])
     }
 
@@ -442,7 +443,7 @@ struct GmailSettingsTests {
         let executor = SettingsExecutor { _ in
             (
                 200,
-                #"{"filter":[{"id":"b1","criteria":{"from":"spam@x.com"},"action":{"addLabelIds":["SPAM"],"removeLabelIds":["INBOX"]}}]}"#
+                #"{"filter":[{"id":"b1","criteria":{"from":"spam@x.com"},"action":{"addLabelIds":["TRASH"],"removeLabelIds":["INBOX"]}}]}"#
             )
         }
         try await Self.service(executor).blockSender(email: "spam@x.com")

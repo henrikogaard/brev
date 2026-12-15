@@ -180,7 +180,7 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
             } message: {
                 if let header = dialogState.pendingBlockSenderHeader {
                     Text(
-                        "Block \"\(header.from.email)\"? Future messages from this address will be marked as junk.",
+                        "Block \"\(header.from.email)\"? Future messages from this address won't reach your inbox.",
                         bundle: .module
                     )
                 } else {
