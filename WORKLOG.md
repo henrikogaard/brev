@@ -3,7 +3,7 @@
 ## 2026-12-14 — Agent — fix/launch-matrix-relative-path
 
 - Goal: `scripts/main-window-launch-matrix.sh` given a relative app path reported every launch as a quit and left each launched app running, because `ps` lists the executable by its absolute path.
-- Change: the script resolves the bundle path to an absolute physical path before matching. `scripts/test-main-window-launch-matrix.sh` gains a case that runs a re-signed copy of `sleep` as the bundle executable and expects the "already running" refusal for a relative path.
+- Change: the script resolves the bundle path to an absolute physical path before matching. `scripts/test-main-window-launch-matrix.sh` gains a case that runs a small compiled stand-in as the bundle executable (macOS 15 on CI kills a copy of `/bin/sleep`, even re-signed) and expects the "already running" refusal for a relative path.
 - Verification: the new test failed before the fix (exit 0, no refusal) and passes after; `shellcheck` clean. On macmini-devbox the isolated mock build of `main` 022eab3a ran the fixed script with a relative path: `default:ok 800:ok`, no app left running. The unfixed script on the same build reported 4/4 QUIT and left 4 apps open; with an absolute path it passed 16/16.
 - Skipped: nothing.
 

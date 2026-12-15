@@ -54,12 +54,12 @@ expect_refusal "an unknown AI Sidebar state" "unknown AI Sidebar state" \
 # A relative bundle path must still match the running executable, which `ps`
 # lists by its absolute path. Otherwise every launch reads as a quit and the
 # launched apps are never closed. A blank language list keeps a broken match
-# from launching anything. The copy of `sleep` is re-signed because macOS kills
-# a copied platform binary.
+# from launching anything. The stand-in executable is compiled here: macOS 15
+# kills a copy of a system binary such as /bin/sleep (arm64e), even re-signed.
 physical_tmp="$(cd "$TMP" && pwd -P)"
-cp /bin/sleep "$physical_tmp/Brev Mock.app/Contents/MacOS/Brev"
-codesign --force --sign - "$physical_tmp/Brev Mock.app/Contents/MacOS/Brev" >/dev/null 2>&1
-"$physical_tmp/Brev Mock.app/Contents/MacOS/Brev" 30 &
+printf '#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n' \
+  | cc -x c -o "$physical_tmp/Brev Mock.app/Contents/MacOS/Brev" -
+"$physical_tmp/Brev Mock.app/Contents/MacOS/Brev" &
 sleeper=$!
 trap 'kill "$sleeper" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 expect_refusal "a relative path to a bundle that is already running" "already running" \
