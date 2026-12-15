@@ -40,6 +40,8 @@ All notable changes to Brev are documented here.
   - Fixed: deleting a Gmail label left its nested labels behind. They are now deleted with it, as in Gmail and as the confirmation says.
   - Fixed: Block Sender failed on Gmail with "Gmail rejected the request", because Gmail refuses filters that file into Spam.
   - Fixed: a Gmail label created in Brev could not get a nested label, be renamed or be deleted until the next full sync.
+  - Fixed: Report Junk on Gmail failed with "Gmail rejected the request (HTTP 400)".
+- Fixed: confirming Block Sender did nothing, in the message list, the unified inbox and the reader.
 
 - On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
 - New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.

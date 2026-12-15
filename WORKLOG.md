@@ -27,6 +27,11 @@
   - New tests failed before the fixes and pass after. `swift test` BrevGmail: 330 passed. swiftformat and swiftlint are clean on the changed files.
   - Re-run: all 19 smoke steps PASS, exit 0.
   - Blocked: the app-level UI pass (send, Empty Trash/Spam, sidebar label menus, Auto-Reply pane). A fresh Brev Test build hits a macOS keychain prompt for the `eu.brevmail.brev` item on the mini, and only Henrik can answer it.
+- Third live run (app UI, after Henrik approved deleting the test-only keychain items and the test container):
+  - Passed: sign-in, send (From shows the send-as address), server rules add/list/delete with the settings grant, and the Auto-Reply pane.
+  - Report Junk failed with HTTP 400. A probe showed Gmail answers "Cannot both add and remove the same label": the move into Spam added SPAM and also listed it under remove. `moveLabelChanges` now drops the destination from the remove list. The Gmail test double now rejects overlapping lists the same way; the new move-into-Spam test failed before the fix. BrevGmail: 331 passed.
+  - Confirming Block Sender did nothing. Dismissing the alert cleared the pending header before the `Task` in the confirm handler read it. This race existed in the message list, the unified inbox and the reader. All three alerts now use `alert(_:isPresented:presenting:)` and pass the header to the action, as the delete confirmation does. There is no automated test: BrevMail has no ViewInspector, and the race needs a real alert dismissal. It is to be verified live.
+  - Also seen: one SwiftUI assertion crash (`NSTableView makeRowViewForRow` while an outline view was removed at the end of a live resize, no Brev frames) and three silent exits without reports. No reproduction steps yet.
 
 ## 2026-12-14 — Agent — fix/launch-matrix-relative-path
 
