@@ -11066,3 +11066,8 @@ buttons, and package-aware localization.
 - Added device-local System, 24-hour and 12-hour options above the connected sources. Calendar, event invitations and the Today schedule share the choice. Fixed the Settings section filter and control search so both find the clock by “24h”.
 - On macmini-devbox with Xcode 27.2, 41 BrevMail and 47 BrevSettings tests passed on Mac. On iPhone 17 Pro Simulator with iOS 27.2, 41 BrevMail and 7 BrevSettings tests passed. Reviewed light, dark and accessibility 3 renders. Tested midnight, the Oslo time zone and the hour override in English. Catalog compilation, strict lint, format, snapshot inventory, privacy audit and diff checks passed.
 - Offline package fixtures covered the changed views. No full-app launch, live accounts, physical device or release build for this pass. Review with the existing appearance changes after #457.
+
+## 2026-12-15 — Agent — PR #458 calendar invitation build
+
+- Fixed the inaccessible memberwise initializer reported by CI on 583372a9. The display clock has the same access as the other inputs on the private invitation card.
+- On macmini-devbox with Xcode 27.2, BrevMail built for macOS and iPhone Simulator and 27 focused Mac Calendar and invitation tests passed with the pending mail appearance changes present. Strict lint passed. The hosted compiler and full app builds remain for CI.

@@ -1221,7 +1221,7 @@ private struct ThreadMessageBodyLoadTimeoutError: LocalizedError {
 }
 
 private struct ThreadCalendarInviteCard: View {
-    private var calendarClock = CalendarDisplayClock()
+    var calendarClock = CalendarDisplayClock()
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
 
