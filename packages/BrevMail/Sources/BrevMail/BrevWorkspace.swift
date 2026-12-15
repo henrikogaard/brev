@@ -299,24 +299,41 @@ enum WorkspaceDockPlacement {
     }
 }
 
+/// Follow presentation through empty suggestions and submitted results, even with no keyboard.
+struct WorkspaceSearchPresented: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 extension View {
     func workspaceDock(selection: Binding<BrevSection>?, placement: WorkspaceDockPlacement) -> some View {
+        modifier(WorkspaceDock(selection: selection, placement: placement))
+    }
+}
+
+private struct WorkspaceDock: ViewModifier {
+    let selection: Binding<BrevSection>?
+    let placement: WorkspaceDockPlacement
+    @State private var searching = false
+
+    func body(content: Content) -> some View {
         // Keep both navigation stacks mounted while rotating or editing. Only iPad
         // needs extra space. On Duo the native action strip already has a gutter.
         VStack(spacing: 0) {
-            self.frame(maxWidth: .infinity, maxHeight: .infinity)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.trailing, placement == .side ? BrevSectionSwitcher.railWidth + 2 * BrevSpacing.md : 0)
                 .background {
                     if placement == .side {
                         BrevWindowSurfaceBackground(role: .content).ignoresSafeArea()
                     }
                 }
-            if let selection, placement == .bottom {
+            if let selection, placement == .bottom, !searching {
                 BrevSectionSwitcher(selection: selection)
                     .frame(maxWidth: .infinity)
                     .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
             }
         }
+        .onPreferenceChange(WorkspaceSearchPresented.self) { searching = $0 }
         .overlay {
             if let selection, placement != .bottom {
                 BrevSectionSwitcher(selection: selection, vertical: true)

@@ -121,6 +121,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     @Environment(\.brevTheme) private var theme
 
     @Environment(\.organizerHinge) private var hinge
+    @State private var searchPresented = false
 
     var body: some View {
         if !hasSources {
@@ -164,10 +165,11 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             .scrollContentBackground(.hidden)
             .brevMailPaneSurface(.content)
             .searchable(
-                text: $searchText, placement: toolbar.placement,
+                text: $searchText, isPresented: $searchPresented, placement: toolbar.placement,
                 prompt: Text(searchPrompt).foregroundStyle(theme.textSecondary.color)
             )
             .modifier(toolbar)
+            .preference(key: WorkspaceSearchPresented.self, value: toolbar.isPhone && searchPresented)
             .toolbarColorScheme(theme.mode.colorScheme, for: .navigationBar)
             .environment(\.colorScheme, theme.mode.colorScheme)
     }

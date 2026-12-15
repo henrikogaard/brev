@@ -11123,3 +11123,9 @@ buttons, and package-aware localization.
 
 - The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.
 - Verified the artifact digest and the copied files. The Mac mini runs macOS 27, so the macOS 26 comparison runs on the hosted runner.
+
+## 2026-12-15 — Agent — PR #468 phone search
+
+- Hide the phone's bottom mode switcher from search presentation through results. On iOS 18 and later, draw phone Mail suggestions on the same themed surface as the reader. Keep the native field, scopes and tokens, and retain native suggestions on iPad and older systems.
+- The phone height test failed before the fix. With Xcode 27.2 on macmini-devbox, BrevIOS Debug built and 5 XCTest and 99 Swift Testing tests passed on the iOS 27.2 iPhone 17 Pro simulator, including the new Graphite and Paper snapshots and three Contacts comparisons. Strict lint, format, snapshot inventory and diff checks passed.
+- Used offline demo mail to check typing, submission and cancellation on iPhone, plus folding, reopening and sender selection with an open message on Duo. The bottom row returned on dismissal. No physical devices, live accounts, spoken VoiceOver, older iOS runtimes or separate Release test locally. CI runs the Release launch guard.

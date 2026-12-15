@@ -45,6 +45,59 @@ final class BrevMailRootLaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testSearchReclaimsTheBottomOfThePhoneUntilCancellation() throws {
+        struct SearchProbe: View {
+            @Environment(\.dismissSearch) private var dismissSearch
+            @Environment(\.isSearching) private var searching
+            let capture: (DismissSearchAction) -> Void
+
+            var body: some View {
+                Color.clear.onChange(of: searching) { if searching { capture(dismissSearch) } }
+            }
+        }
+        let navigation = MailNavigationState()
+        let config = MailListSearchConfiguration(showsMailboxScope: true, offersFieldTokens: true,
+                                                 offersSuggestions: true, availableExecutions: [])
+        var dismiss: DismissSearchAction?
+        var contentHeight: CGFloat = 0
+        let root = NavigationStack {
+            SearchProbe { dismiss = $0 }
+                .mailListSearch(navigation: navigation, configuration: config)
+        }
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.height, initial: true) { _, height in contentHeight = height }
+            }
+        }
+        .workspaceDock(selection: .constant(.mail), placement: .bottom)
+        .ignoresSafeArea(.keyboard)
+        .brevTheme(.graphite)
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func settle() {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        }
+        settle()
+        let restingHeight = contentHeight
+        XCTAssertGreaterThan(restingHeight, 0)
+        navigation.requestSearchFocus()
+        settle()
+        XCTAssertGreaterThanOrEqual(contentHeight, restingHeight + 44)
+        navigation.searchFreeText = "Power"
+        settle()
+        XCTAssertGreaterThanOrEqual(contentHeight, restingHeight + 44)
+        let cancel = try XCTUnwrap(dismiss)
+        cancel()
+        settle()
+        XCTAssertEqual(navigation.searchFreeText, "")
+        XCTAssertEqual(contentHeight, restingHeight)
+    }
+
+    @MainActor
     func testSwitcherReplacesTheVisiblePaneAndReturnsToMail() {
         let route = BrevWorkspaceRoute()
         var visible: BrevSection?

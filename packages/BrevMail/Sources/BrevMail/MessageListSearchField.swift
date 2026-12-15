@@ -82,6 +82,7 @@ private struct MailListSearchModifier: ViewModifier {
     let configuration: MailListSearchConfiguration
 
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
+    @FocusState private var fieldFocused: Bool
     @State private var isPresented = false
     @State private var recents = MailRecentSearches.load()
 
@@ -99,8 +100,31 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
+    // Native suggestions have a separate system canvas. Keep the native editor and
+    // present phone suggestions in the same pane as the inbox, even across a fold.
+    private var usesPane: Bool {
+        if #available(iOS 18, *) { return toolbar.isPhone }
+        return false
+    }
+
+    private var visibleSuggestions: MailSearchSuggestionSet? {
+        guard usesPane, isPresented, fieldFocused else { return nil }
+        let set = suggestions
+        return set.isEmpty && executions.isEmpty ? nil : set
+    }
+
     func body(content: Content) -> some View {
+        let panel = visibleSuggestions
         content
+            .opacity(panel == nil ? 1 : 0)
+            .accessibilityHidden(panel != nil)
+            .allowsHitTesting(panel == nil)
+            .overlay {
+                if let panel {
+                    MailSearchSuggestionPanel(navigation: navigation, recents: $recents, set: panel,
+                                              executions: executions, finish: { fieldFocused = false })
+                }
+            }
             .searchable(
                 text: $navigation.searchFreeText,
                 tokens: $navigation.searchTokens,
@@ -110,6 +134,7 @@ private struct MailListSearchModifier: ViewModifier {
             ) { token in
                 Label(token.title, systemImage: token.symbolName)
             }
+            .mailSearchFocus($fieldFocused)
             .modifier(toolbar)
             .searchScopes(mailboxScope, activation: .onSearchPresentation) {
                 if configuration.showsMailboxScope {
@@ -117,7 +142,13 @@ private struct MailListSearchModifier: ViewModifier {
                     Text("All mailboxes", bundle: .module).tag(MailSearchMailboxScope.allMailboxes)
                 }
             }
-            .searchSuggestions { suggestionRows }
+            .searchSuggestions {
+                if !usesPane, !suggestions.isEmpty || !executions.isEmpty {
+                    MailSearchSuggestionRows(navigation: navigation, recents: $recents, set: suggestions,
+                                             executions: executions, finish: nil)
+                }
+            }
+            .preference(key: WorkspaceSearchPresented.self, value: toolbar.isPhone && isPresented)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .onSubmit(of: .search) { submit() }
@@ -146,6 +177,7 @@ private struct MailListSearchModifier: ViewModifier {
     }
 
     private func submit() {
+        if usesPane { fieldFocused = false }
         navigation.commitSearch()
         if configuration.offersSuggestions {
             recents = MailRecentSearches.adding(navigation.searchFreeText, to: recents)
@@ -164,14 +196,34 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
-    @ViewBuilder
-    private var suggestionRows: some View {
-        let set = suggestions
+    private var executions: [SearchExecution] {
+        guard navigation.searchFreeText.isEmpty, configuration.availableExecutions.count > 1 else { return [] }
+        return configuration.availableExecutions
+    }
+}
+
+private struct MailSearchSuggestionRows: View {
+    let navigation: MailNavigationState
+    @Binding var recents: [String]
+    let set: MailSearchSuggestionSet
+    let executions: [SearchExecution]
+    /// Native menus handle completion themselves. The in-pane list yields focus to results.
+    let finish: (() -> Void)?
+
+    var body: some View {
         if !set.recents.isEmpty {
             Section {
                 ForEach(set.recents, id: \.self) { recent in
-                    Label(recent, systemImage: "clock")
-                        .searchCompletion(recent)
+                    if let finish {
+                        Button {
+                            navigation.searchFreeText = recent
+                            finish()
+                        } label: {
+                            Label(recent, systemImage: "clock")
+                        }
+                    } else {
+                        Label(recent, systemImage: "clock").searchCompletion(recent)
+                    }
                 }
             } header: {
                 HStack {
@@ -185,6 +237,7 @@ private struct MailListSearchModifier: ViewModifier {
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
                     .accessibilityLabel(String(localized: "Clear recent searches", bundle: .module))
                 }
             }
@@ -194,6 +247,7 @@ private struct MailListSearchModifier: ViewModifier {
                 ForEach(set.fieldTokens) { token in
                     Button {
                         MailSearchTokens.add(token, to: &navigation.searchTokens)
+                        finish?()
                     } label: {
                         Label(fieldTokenTitle(token), systemImage: token.symbolName)
                     }
@@ -203,8 +257,7 @@ private struct MailListSearchModifier: ViewModifier {
         if !set.quickFilters.isEmpty {
             Section {
                 ForEach(set.quickFilters) { token in
-                    Label(token.title, systemImage: token.symbolName)
-                        .searchCompletion(token)
+                    completion(token, title: token.title, symbol: token.symbolName)
                 }
             } header: {
                 Text("Suggested filters", bundle: .module)
@@ -213,16 +266,15 @@ private struct MailListSearchModifier: ViewModifier {
         if !set.senders.isEmpty {
             Section {
                 ForEach(set.senders) { sender in
-                    Label(sender.displayName, systemImage: "person.crop.circle")
-                        .searchCompletion(sender.token)
+                    completion(sender.token, title: sender.displayName, symbol: "person.crop.circle")
                 }
             } header: {
                 Text("Senders", bundle: .module)
             }
         }
-        if navigation.searchFreeText.isEmpty, configuration.availableExecutions.count > 1 {
+        if !executions.isEmpty {
             Section {
-                ForEach(configuration.availableExecutions, id: \.self) { execution in
+                ForEach(executions, id: \.self) { execution in
                     Button {
                         navigation.hasUserSelectedSearchExecution = true
                         navigation.searchExecution = execution
@@ -243,6 +295,20 @@ private struct MailListSearchModifier: ViewModifier {
         }
     }
 
+    @ViewBuilder
+    private func completion(_ token: MailSearchToken, title: String, symbol: String) -> some View {
+        let label = Label(title, systemImage: symbol)
+        if let finish {
+            Button {
+                MailSearchTokens.add(token, to: &navigation.searchTokens)
+                navigation.searchFreeText = ""
+                finish()
+            } label: { label }
+        } else {
+            label.searchCompletion(token)
+        }
+    }
+
     /// "Search in From" / "Search in Subject": the typed text becomes that field's value.
     private func fieldTokenTitle(_ token: MailSearchToken) -> String {
         switch token {
@@ -250,6 +316,56 @@ private struct MailListSearchModifier: ViewModifier {
         case .field(.subject): String(localized: "Search in Subject", bundle: .module)
         default: token.title
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func mailSearchFocus(_ focus: FocusState<Bool>.Binding) -> some View {
+        if #available(iOS 18, *) {
+            searchFocused(focus)
+        } else {
+            self
+        }
+    }
+}
+
+struct MailSearchSuggestionPanel: View {
+    @Environment(\.brevTheme) private var theme
+    let navigation: MailNavigationState
+    @Binding var recents: [String]
+    let set: MailSearchSuggestionSet
+    let executions: [SearchExecution]
+    let finish: () -> Void
+
+    var body: some View {
+        List {
+            MailSearchSuggestionRows(navigation: navigation, recents: $recents, set: set, executions: executions, finish: finish)
+                .listRowInsets(EdgeInsets(top: 0, leading: BrevSpacing.lg, bottom: 0, trailing: BrevSpacing.lg))
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(theme.separator.color)
+                .listSectionSeparator(.hidden)
+        }
+        .listStyle(.plain)
+        .listSectionSpacing(BrevSpacing.sm)
+        .scrollContentBackground(.hidden)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+        .foregroundStyle(theme.textSecondary.color)
+        .tint(theme.semanticAccent.color)
+        .buttonStyle(MailSuggestionButtonStyle())
+        .scrollDismissesKeyboard(.never)
+    }
+}
+
+private struct MailSuggestionButtonStyle: ButtonStyle {
+    @Environment(\.brevTheme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(theme.textPrimary.color)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 #endif

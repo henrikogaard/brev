@@ -8,6 +8,7 @@ All notable changes to Brev are documented here.
 - Mail, Calendar, Contacts and Tasks share a canvas across panes. Selections and initials use quieter colors, with improved text contrast across the collection. Calendar keeps each event’s color on its edge.
 - Contacts uses a continuous list with a jump menu for longer directories. Tasks groups by due date or list. Select a task separately from completing it, and undo the last change.
 - When iPhone Duo lies flat in landscape, messages get more width. Switch between Mail, Calendar, Contacts and Tasks along the right edge on unfolded landscape Duo and wide landscape iPad. On iPhone, tap the magnifying glass to search without keeping a search row above the list.
+- On iPhone, search hides the bottom mode switcher until you close search. On iOS 18 and later, Mail suggestions use your theme across the entire search pane, including on unfolded Duo.
 
 - Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
 
