@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.
+
 - Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
 
 - Choose folder icons and colors on Mac, iPhone and iPad. Subfolders inherit each choice independently, with separate overrides and resets. Favorites and Move To show the same choices.
