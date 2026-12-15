@@ -20,6 +20,13 @@
 - Not changed, noted for the PR:
   - The sidebar offers no top-level "New Folder" for Gmail, only "New Subfolder…" or the Move To sheet.
   - Auto-Reply has no subject field.
+- Second live run (macmini-devbox, combined QA branch with #463 and #464, same disposable account):
+  - `scripts/gmail-live-smoke.sh --sign-in` got a refresh token with both Gmail scopes. The first `--require-live --require-settings` run failed two steps: nested label create ("This mail backend doesn't support that action") and Block Sender (HTTP 400).
+  - A probe showed why. Gmail's `labels.create` reply has no `type` (`labels.get` says `user`), and `settings.filters.create` refuses `addLabelIds: ["SPAM"]` with "Invalid label SPAM in AddLabelIds" but accepts `TRASH`. The probe deleted everything it created.
+  - Fixed: `GmailAPIClient` fills in `type: "user"` for create and patch replies. The Block Sender filter now adds `TRASH` and removes `INBOX`, as Gmail's "Delete it" filter does. The confirmation copy now says future messages won't reach the inbox (en and nb). The CHANGELOG entry is corrected.
+  - New tests failed before the fixes and pass after. `swift test` BrevGmail: 330 passed. swiftformat and swiftlint are clean on the changed files.
+  - Re-run: all 19 smoke steps PASS, exit 0.
+  - Blocked: the app-level UI pass (send, Empty Trash/Spam, sidebar label menus, Auto-Reply pane). A fresh Brev Test build hits a macOS keychain prompt for the `eu.brevmail.brev` item on the mini, and only Henrik can answer it.
 
 ## 2026-12-14 — Agent — feat/gmail-settings-api (Gmail stack, layer 2 of 2)
 
