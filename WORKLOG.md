@@ -11088,3 +11088,9 @@ buttons, and package-aware localization.
 
 - Fixed the reproducibility failure on 02f5b3e1. Both tracked Xcode projects now include the three shared new-mail tones declared by the app manifests.
 - Regenerated with Tuist 4.119.4 on macmini-devbox. The iOS and Mac project hashes match the CI-generated files (29633df and a972136). Checked project syntax, both resource phases and the diff. No runtime changes. The app builds and packaging checks remain with CI.
+
+## 2026-12-15 — Agent — Product screenshots and description
+
+- Updated the repository description, README overview, provider support and availability. Replaced all six public screenshots at their existing paths and added 16 more. The gallery and JSON index pair each screen with dimensions, alt text, theme and website placement. The index points to the original artwork and alert sounds.
+- Captured 11 light and dark pairs from e64d4854 on macmini-devbox with Xcode 27.2. Used the isolated Mac test app on macOS 27 and dedicated iPhone 17 Pro and iPad Pro 11-inch (M5) simulators on 27.2. The temporary fixtures used fictional data. The Mac captured its own window. Kept QA records and test baselines separate.
+- Reviewed the 22 native PNGs, verified all 29 indexed assets and 97 local links, checked the exported archive, ran strict lint, formatting and diff checks. No app code changed. Skipped live providers, physical devices and distribution tests for this documentation change. The website can use the gallery and manifest directly.

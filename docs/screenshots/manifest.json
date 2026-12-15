@@ -1,0 +1,325 @@
+{
+  "product": "Brev",
+  "captured": "2026-12-15",
+  "sourceCommit": "e64d4854ba328310ad0e8b3655137a8ca1ee0303",
+  "language": "en",
+  "pathBase": "repository root",
+  "data": "Fictional content and initial selection in temporary native test builds",
+  "screenshots": [
+    {
+      "path": "docs/screenshots/macos-mail-light.png",
+      "width": 2920,
+      "height": 1692,
+      "bytes": 700341,
+      "device": "Mac",
+      "surface": "Mail",
+      "role": "hero",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "Brev on Mac with two mail profiles, a threaded inbox and a conversation about a weekend in Hemsedal."
+    },
+    {
+      "path": "docs/screenshots/macos-mail-dark.png",
+      "width": 2920,
+      "height": 1692,
+      "bytes": 805783,
+      "device": "Mac",
+      "surface": "Mail",
+      "role": "hero",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "Brev on Mac with two mail profiles, a threaded inbox and a conversation about a weekend in Hemsedal."
+    },
+    {
+      "path": "docs/screenshots/macos-calendar-light.png",
+      "width": 2780,
+      "height": 1532,
+      "bytes": 316968,
+      "device": "Mac",
+      "surface": "Calendar",
+      "role": "planner",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "A working week in Calendar with the winter collection meeting selected."
+    },
+    {
+      "path": "docs/screenshots/macos-calendar-dark.png",
+      "width": 2780,
+      "height": 1532,
+      "bytes": 335006,
+      "device": "Mac",
+      "surface": "Calendar",
+      "role": "planner",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "A working week in Calendar with the winter collection meeting selected."
+    },
+    {
+      "path": "docs/screenshots/macos-contacts-light.png",
+      "width": 2180,
+      "height": 1420,
+      "bytes": 250969,
+      "device": "Mac",
+      "surface": "Contacts",
+      "role": "directory",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "A searchable directory and Ingrid Dahl’s contact details side by side."
+    },
+    {
+      "path": "docs/screenshots/macos-contacts-dark.png",
+      "width": 2180,
+      "height": 1420,
+      "bytes": 272129,
+      "device": "Mac",
+      "surface": "Contacts",
+      "role": "directory",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "A searchable directory and Ingrid Dahl’s contact details side by side."
+    },
+    {
+      "path": "docs/screenshots/macos-tasks-light.png",
+      "width": 2180,
+      "height": 1420,
+      "bytes": 275951,
+      "device": "Mac",
+      "surface": "Tasks",
+      "role": "task detail",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "Tasks grouped by project, with notes for reviewing the winter catalogue."
+    },
+    {
+      "path": "docs/screenshots/macos-tasks-dark.png",
+      "width": 2180,
+      "height": 1420,
+      "bytes": 310733,
+      "device": "Mac",
+      "surface": "Tasks",
+      "role": "task detail",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "Tasks grouped by project, with notes for reviewing the winter catalogue."
+    },
+    {
+      "path": "docs/screenshots/ios-inbox-light.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 362449,
+      "device": "iPhone",
+      "surface": "Inbox",
+      "role": "mobile hero",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "The iPhone inbox groups four messages about Hemsedal into one conversation."
+    },
+    {
+      "path": "docs/screenshots/ios-inbox-dark.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 400531,
+      "device": "iPhone",
+      "surface": "Inbox",
+      "role": "mobile hero",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "The iPhone inbox groups four messages about Hemsedal into one conversation."
+    },
+    {
+      "path": "docs/screenshots/ios-reader-light.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 338259,
+      "device": "iPhone",
+      "surface": "Conversation",
+      "role": "reply",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "Jonas offers to drive to Hemsedal in a conversation with a Quick Reply field."
+    },
+    {
+      "path": "docs/screenshots/ios-reader-dark.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 345921,
+      "device": "iPhone",
+      "surface": "Conversation",
+      "role": "reply",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "Jonas offers to drive to Hemsedal in a conversation with a Quick Reply field."
+    },
+    {
+      "path": "docs/screenshots/ios-calendar-light.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 309897,
+      "device": "iPhone",
+      "surface": "Calendar",
+      "role": "agenda",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "The iPhone agenda shows color-coded events, locations and 24-hour times."
+    },
+    {
+      "path": "docs/screenshots/ios-calendar-dark.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 317221,
+      "device": "iPhone",
+      "surface": "Calendar",
+      "role": "agenda",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "The iPhone agenda shows color-coded events, locations and 24-hour times."
+    },
+    {
+      "path": "docs/screenshots/ios-contacts-light.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 207388,
+      "device": "iPhone",
+      "surface": "Contacts",
+      "role": "directory",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "A contact directory arranged alphabetically on iPhone."
+    },
+    {
+      "path": "docs/screenshots/ios-contacts-dark.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 217032,
+      "device": "iPhone",
+      "surface": "Contacts",
+      "role": "directory",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "A contact directory arranged alphabetically on iPhone."
+    },
+    {
+      "path": "docs/screenshots/ios-tasks-light.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 237922,
+      "device": "iPhone",
+      "surface": "Tasks",
+      "role": "checklist",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "The iPhone task list with photography and studio work grouped by project and dated."
+    },
+    {
+      "path": "docs/screenshots/ios-tasks-dark.png",
+      "width": 1206,
+      "height": 2622,
+      "bytes": 260043,
+      "device": "iPhone",
+      "surface": "Tasks",
+      "role": "checklist",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "The iPhone task list with photography and studio work grouped by project and dated."
+    },
+    {
+      "path": "docs/screenshots/ipad-calendar-light.png",
+      "width": 1668,
+      "height": 2420,
+      "bytes": 388887,
+      "device": "iPad",
+      "surface": "Calendar",
+      "role": "event detail",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "The Winter collection meeting beside a multi-day agenda of studio and personal events."
+    },
+    {
+      "path": "docs/screenshots/ipad-calendar-dark.png",
+      "width": 1668,
+      "height": 2420,
+      "bytes": 402161,
+      "device": "iPad",
+      "surface": "Calendar",
+      "role": "event detail",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "The Winter collection meeting beside a multi-day agenda of studio and personal events."
+    },
+    {
+      "path": "docs/screenshots/ipad-mail-light.png",
+      "width": 1668,
+      "height": 2420,
+      "bytes": 546414,
+      "device": "iPad",
+      "surface": "Mail",
+      "role": "split view",
+      "appearance": "light",
+      "theme": "Brev Mono Light",
+      "alt": "The inbox beside a conversation about Hemsedal on iPad."
+    },
+    {
+      "path": "docs/screenshots/ipad-mail-dark.png",
+      "width": 1668,
+      "height": 2420,
+      "bytes": 606294,
+      "device": "iPad",
+      "surface": "Mail",
+      "role": "split view",
+      "appearance": "dark",
+      "theme": "Basalt Shore",
+      "alt": "The inbox beside a conversation about Hemsedal on iPad."
+    }
+  ],
+  "artwork": [
+    {
+      "path": "assets/app-icon/light/full_masked.png",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 1278612,
+      "appearance": "light",
+      "role": "App icon"
+    },
+    {
+      "path": "assets/app-icon/light/plane.png",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 322715,
+      "appearance": "light",
+      "role": "Paper plane"
+    },
+    {
+      "path": "assets/app-icon/dark/full_masked.png",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 1152586,
+      "appearance": "dark",
+      "role": "App icon"
+    },
+    {
+      "path": "assets/app-icon/dark/plane.png",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 294149,
+      "appearance": "dark",
+      "role": "Paper plane"
+    }
+  ],
+  "sounds": [
+    {
+      "path": "apps/Shared/Sounds/BrevChime.wav",
+      "bytes": 68840,
+      "name": "Chime"
+    },
+    {
+      "path": "apps/Shared/Sounds/BrevRipple.wav",
+      "bytes": 56492,
+      "name": "Ripple"
+    },
+    {
+      "path": "apps/Shared/Sounds/BrevTap.wav",
+      "bytes": 21652,
+      "name": "Tap"
+    }
+  ]
+}
