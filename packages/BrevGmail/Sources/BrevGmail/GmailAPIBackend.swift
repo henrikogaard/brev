@@ -3100,7 +3100,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let add = folder.role == .allMail || folder.role == .archive || folder.id.uppercased() == "ALL_MAIL"
             ? []
             : [folder.id]
-        return (add, remove)
+        // Gmail rejects a modify that adds and removes the same label (HTTP 400),
+        // which a move into Spam did before, so Report Junk failed.
+        return (add, remove.filter { !add.contains($0) })
     }
 
     public func move(messageIDs: [String], to folder: Folder) async throws {

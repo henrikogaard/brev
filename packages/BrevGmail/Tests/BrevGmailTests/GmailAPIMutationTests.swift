@@ -269,6 +269,28 @@ struct GmailAPIMutationTests {
         #expect(hydratedFolders.first { $0.id == "label-work" }?.unreadCount == 3)
     }
 
+    @Test("moving into Spam or Inbox never adds and removes the same label", arguments: ["SPAM", "INBOX"])
+    func moveIntoSystemFolderKeepsLabelListsDisjoint(destinationID: String) async throws {
+        let start = destinationID == "SPAM" ? ["INBOX", "SENT"] : ["SPAM", "SENT"]
+        let client = MutationClient(messages: [Self.message(labels: start)])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        let destination = destinationID == "SPAM"
+            ? Folder(id: "SPAM", name: "Spam", role: .spam)
+            : Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let origin = destinationID == "SPAM"
+            ? Folder(id: "INBOX", name: "Inbox", role: .inbox)
+            : Folder(id: "SPAM", name: "Spam", role: .spam)
+
+        _ = try await backend.moveWithUndo(
+            messageIDs: ["m1"], from: origin, to: destination,
+            sourceID: MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        )
+
+        #expect(try await Set(store.messageLabelIDs(accountID: Self.account.id, messageID: "m1"))
+            == [destinationID, "SENT"])
+    }
+
     @Test("move Undo restores label changes without dropping pre-existing labels")
     func moveUndoRestoresLabels() async throws {
         let original = ["INBOX", "ALL_MAIL", "IMPORTANT", "label-work"]
@@ -881,6 +903,8 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     func message(id: String) throws -> GmailMessage { try #require(messages[id]) }
     func mutate(id: String, add: [String], remove: [String]) throws -> GmailMessage {
         if shouldFailWrites { throw GmailAPIError.httpFailure(statusCode: 500) }
+        // Gmail answers 400 "Cannot both add and remove the same label".
+        guard Set(add).isDisjoint(with: remove) else { throw GmailAPIError.httpFailure(statusCode: 400) }
         let current = try message(id: id)
         let labels = (Set(current.labelIDs).subtracting(remove).union(add)).sorted()
         let updated = GmailMessage(
