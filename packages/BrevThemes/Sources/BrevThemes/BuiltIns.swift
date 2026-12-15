@@ -233,10 +233,67 @@ public extension BrevTheme {
         ]
     )
 
+    /// Basalt Shore adapts the Ghostty palette's charcoal, sea glass and ochre.
+    static let basaltShore = BrevTheme(
+        id: "basalt-shore",
+        name: "Basalt Shore",
+        mode: .dark,
+        author: "Brev contributors",
+        license: "MIT",
+        bgPrimary: BrevColor("#14181A"),
+        bgSecondary: BrevColor("#1F2527"),
+        bgTertiary: BrevColor("#293134"),
+        textPrimary: BrevColor("#E5EDED"),
+        textSecondary: BrevColor("#C8D3D3"),
+        textTertiary: BrevColor("#A9B7B7"),
+        accent: BrevColor("#7FD8C4"),
+        accentMuted: BrevColor("#66C2B5"),
+        success: BrevColor("#7CBFA0"),
+        warning: BrevColor("#D2B071"),
+        danger: BrevColor("#EA948D"),
+        info: BrevColor("#8FB8D4"),
+        border: BrevColor("#414E50"),
+        separator: BrevColor("#303A3C"),
+        selection: BrevColor("#23393C"),
+        avatarPalette: [
+            BrevColor("#8FB8D4"), BrevColor("#7FD8C4"), BrevColor("#D2B071"), BrevColor("#BCAAD4"),
+            BrevColor("#DD7A72"), BrevColor("#7CBFA0"), BrevColor("#729FC0"), BrevColor("#A68FC0")
+        ]
+    )
+
+    /// Carbon Night borrows the ink and blue of Ghostty's GitHub Dark High Contrast.
+    static let carbonNight = BrevTheme(
+        id: "carbon-night",
+        name: "Carbon Night",
+        mode: .dark,
+        author: "Brev contributors",
+        license: "MIT",
+        bgPrimary: BrevColor("#0A0C10"),
+        bgSecondary: BrevColor("#11151B"),
+        bgTertiary: BrevColor("#1B212A"),
+        textPrimary: BrevColor("#F0F3F6"),
+        textSecondary: BrevColor("#D9DEE3"),
+        textTertiary: BrevColor("#9EA7B3"),
+        accent: BrevColor("#71B7FF"),
+        accentMuted: BrevColor("#528BCC"),
+        success: BrevColor("#4AE168"),
+        warning: BrevColor("#F0B72F"),
+        danger: BrevColor("#FF9492"),
+        info: BrevColor("#56D4DD"),
+        border: BrevColor("#384552"),
+        separator: BrevColor("#252D37"),
+        selection: BrevColor("#183450"),
+        avatarPalette: [
+            BrevColor("#71B7FF"), BrevColor("#CB9EFF"), BrevColor("#F0B72F"), BrevColor("#39C5CF"),
+            BrevColor("#FF9492"), BrevColor("#26CD4D"), BrevColor("#91CBFF"), BrevColor("#DBB7FF")
+        ]
+    )
+
     /// Stable list of built-in themes, in the order they appear in the
     /// settings picker.
     static let brevBuiltIns: [BrevTheme] = [
         .brevMonoLight, .brevMonoGrey, .brevMonoDark,
+        .basaltShore, .carbonNight,
         .brevPaper, .brevForest, .brevSlate,
         .nord, .nordic,
         .gruvboxLight, .gruvboxDark,

@@ -1221,6 +1221,7 @@ private struct ThreadMessageBodyLoadTimeoutError: LocalizedError {
 }
 
 private struct ThreadCalendarInviteCard: View {
+    var calendarClock = CalendarDisplayClock()
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
 
@@ -1263,7 +1264,7 @@ private struct ThreadCalendarInviteCard: View {
 
             inviteDetailRow(
                 symbolName: "clock",
-                text: Self.formatEventRange(
+                text: formatEventRange(
                     start: event.start,
                     end: event.end,
                     isAllDay: event.isAllDay
@@ -1367,8 +1368,10 @@ private struct ThreadCalendarInviteCard: View {
         }
     }
 
-    private static func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
-        CalendarEventRangeFormatter.string(start: start, end: end, isAllDay: isAllDay, separator: "-")
+    private func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
+        CalendarEventRangeFormatter.string(
+            start: start, end: end, isAllDay: isAllDay, separator: "-", calendar: calendarClock.displayCalendar
+        )
     }
 
     private static func inlineStatusTone(for tone: MailRootStatus.Tone) -> BrevInlineStatusTone {

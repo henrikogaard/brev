@@ -42,7 +42,7 @@ public enum ThemePreferences {
     ) -> BrevTheme {
         if !AppearanceThemeSettings.hasSavedValue(in: defaults),
            hasSavedTheme(defaults: defaults) {
-            return load(defaults: defaults, builtIns: builtIns)
+            return load(defaults: defaults, builtIns: builtIns).withActionAccent.withReadableAccent()
         }
 
         return AppearanceThemeSettings.load(from: defaults).resolvedTheme(

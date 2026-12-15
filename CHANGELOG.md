@@ -4,6 +4,13 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Calendar’s agenda aligns start and end times alongside each event. Calendar colors, locations and video meeting indicators make the day easier to scan. With larger accessibility text, times move above the title.
+- Choose System, 24-hour or 12-hour time for Calendar on Mac, iPhone and iPad. Search Settings for “24h” to find Time format. Invitations and the schedule in Today follow the same choice.
+
+- Settings → Appearance now puts the light and dark palettes first. Choose Basalt Shore for a charcoal background with seafoam accents or Carbon Night for near-black with blue accents.
+- Links, buttons and selections share a clearer blue in Mono Grey and Mono Dark. Control accents adjust for contrast across all 39 built-in themes. Your saved colors and transparency preferences stay in place.
+- Calendar, Contacts & Tasks are easier to find in Settings. On iPhone, the Services screen gives long calendar and contact group names room to wrap at larger text sizes.
+
 - Calendar opens Day near the selected or first meeting. Timed events keep their calendar color on a narrow stripe with readable text alongside.
 - Calendar, Contacts and Tasks now share labeled actions that wrap on narrow screens. Mac asks before deleting a task. Contact initials follow the chosen accent on both platforms.
 

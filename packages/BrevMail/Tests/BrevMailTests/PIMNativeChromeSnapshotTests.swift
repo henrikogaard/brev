@@ -15,6 +15,7 @@ import BrevBackend
 import BrevCalendar
 import BrevDesign
 @testable import BrevMail
+import BrevSettings
 import BrevThemes
 import SnapshotTesting
 import SwiftUI
@@ -183,6 +184,33 @@ struct PIMNativeChromeSnapshotTests {
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
             testName: testName,
             line: line
+        )
+    }
+
+    @Test("Agenda aligns times and stacks at accessibility sizes", arguments: Variant.allCases)
+    func agenda(variant: Variant) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        if variant == .dark {
+            defaults.set(CalendarClockFormat.twentyFourHour.rawValue, forKey: CalendarClockFormat.key)
+        }
+        let day = Self.date(day: 14, hour: 12)
+        Self.snapshot(
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    CalendarAgendaHeader(day: day, now: day)
+                    ForEach(Self.eventsOn(day)) { occurrence in
+                        CalendarEventRowView(occurrence: occurrence, collection: Self.collection)
+                    }
+                }
+                .padding(BrevSpacing.md)
+            }
+            .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large)
+            .modifier(CalendarClockModifier())
+            .defaultAppStorage(defaults),
+            variant: variant,
+            named: "agenda"
         )
     }
 

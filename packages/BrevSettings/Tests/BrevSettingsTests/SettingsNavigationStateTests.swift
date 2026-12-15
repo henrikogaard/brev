@@ -250,14 +250,25 @@ struct SettingsNavigationStateTests {
         #expect(section?.symbolName == "hand.raised")
     }
 
-    @Test("Calendar and Contacts section is available from settings navigation")
+    @Test("Calendar, Contacts and Tasks share a searchable settings destination")
     func calendarContactsSectionIsAvailable() {
         let section = SettingsSection(rawValue: "calendarContacts")
 
-        #expect(section?.title == "Calendar & Contacts")
+        #expect(section?.title == "Calendar, Contacts & Tasks")
+        #expect(section?.compactTitle == "Services")
+        #expect(SettingsSearchResult.results(for: "Tasks", sections: [.calendarContacts]).first?.section == section)
         #expect(section?.symbolName == "calendar")
         #expect(section?.availability == .shipped)
         #expect(SettingsSectionAvailability.v1Default.visibleSections.contains(.calendarContacts))
+    }
+
+    @Test("Calendar clock searches lead directly to the time format control")
+    func calendarClockSearch() {
+        for query in ["Time format", "24-hour", "24h", "12-hour", "klokke"] {
+            #expect(SettingsSection.calendarContacts.matches(searchQuery: query))
+            let results = SettingsSearchResult.results(for: query, sections: [.calendarContacts])
+            #expect(results.contains { $0.target == CalendarClockFormat.settingTitle })
+        }
     }
 
     @Test("controls behind settings disclosures stay reachable through search")
@@ -278,14 +289,17 @@ struct SettingsNavigationStateTests {
             + summary.unavailableCapabilities.map(\.title)
 
         #expect(!capabilityTitles.isEmpty)
-        for title in capabilityTitles {
+        for title in capabilityTitles + ["Available now", "Not available yet"] {
             let results = SettingsSearchResult.results(for: title, sections: [.calendarContacts])
+            #if os(macOS)
             #expect(results.contains { $0.section == .calendarContacts && $0.target == title })
+            #else
+            // iPhone and iPad offer the setup actions but have no capability disclosure.
+            #expect(results.isEmpty, "No hidden disclosure result for \(title)")
+            #endif
         }
 
-        // The disclosure headings and the source-setup actions are search
-        // vocabulary too, so "Add DAV Source" reaches the section.
-        for query in ["Available now", "Not available yet", "Add DAV Source", "Enable Tasks"] {
+        for query in ["Add DAV Source", "Enable Tasks", "Enable Contacts", "Enable Calendar"] {
             let results = SettingsSearchResult.results(for: query, sections: [.calendarContacts])
             #expect(results.contains { $0.section == .calendarContacts })
         }

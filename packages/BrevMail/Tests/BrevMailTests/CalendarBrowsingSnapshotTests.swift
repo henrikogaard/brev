@@ -14,7 +14,9 @@
 import AppKit
 import BrevBackend
 import BrevCalendar
+import BrevDesign
 @testable import BrevMail
+import BrevSettings
 import BrevThemes
 import Foundation
 import SnapshotTesting
@@ -72,45 +74,67 @@ struct CalendarBrowsingSnapshotTests {
     }
 
     @Test("agenda rows render time, title, and status", arguments: ["light", "dark"])
-    func agendaRow(mode: String) {
-        // Rows render standalone — List cells never materialize inside a
-        // bare NSHostingController, so the suite snapshots the row view
-        // the List reuses (same convention as MessageListRowSnapshotTests).
-        let rows = VStack(alignment: .leading, spacing: 0) {
+    func agendaRow(mode: String) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        if mode == "dark" {
+            defaults.set(CalendarClockFormat.twentyFourHour.rawValue, forKey: CalendarClockFormat.key)
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let work = Self.collection(color: "#6098EB")
+        let personal = Self.collection(name: "Personal", color: "#36B392")
+        let size = CGSize(width: 450, height: 352)
+        // List cells do not materialize inside a bare hosting controller.
+        let rows = VStack(alignment: .leading, spacing: 6) {
+            CalendarAgendaHeader(day: Self.start, now: Self.start)
             CalendarEventRowView(
-                occurrence: Self.occurrence(
-                    Self.event(
-                        id: "e1",
-                        summary: "Design review",
-                        location: "Oslo office",
-                        conferenceURL: "https://meet.example.com/x"
-                    )
-                )
+                occurrence: Self.occurrence(Self.event(id: "e0", summary: "Mia’s birthday", isAllDay: true)),
+                collection: personal
             )
             CalendarEventRowView(
-                occurrence: Self.occurrence(
-                    Self.event(
-                        id: "e2",
-                        summary: "Cancelled sync",
-                        startOffset: 7200,
-                        status: .cancelled
-                    )
-                )
+                occurrence: Self.occurrence(Self.event(
+                    id: "e1", summary: "Design review", startOffset: 5400,
+                    location: "Oslo office", conferenceURL: "https://meet.example.com/x"
+                )),
+                collection: work
+            )
+            CalendarEventRowView(
+                occurrence: Self.occurrence(Self.event(
+                    id: "e2", summary: "Team planning", startOffset: 9900, status: .cancelled
+                )),
+                collection: work
+            )
+            CalendarEventRowView(
+                occurrence: Self.occurrence(Self.event(
+                    id: "e3", summary: "Lunch with Jonas", startOffset: 16200, location: "Café Fjord"
+                )),
+                collection: personal
+            )
+            CalendarEventRowView(
+                occurrence: Self.occurrence(Self.event(
+                    id: "e4", summary: "Shipping and logistics", startOffset: 21600, location: "Harbour office"
+                )),
+                collection: work
             )
         }
-
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let view = rows
-            .frame(width: 360, height: 200)
+            .padding(.horizontal, BrevSpacing.md)
+            .frame(width: size.width, height: size.height)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
+            .modifier(CalendarClockModifier())
+            .defaultAppStorage(defaults)
+            .environment(\.calendar, calendar)
+            .environment(\.locale, Locale(identifier: "en_US"))
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 360, height: 200)
-
+        host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
-            of: organizerImage(of: host, size: CGSize(width: 360, height: 200)),
+            of: organizerImage(of: host, size: size),
             as: .image,
             named: "agenda-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -145,13 +169,15 @@ struct CalendarBrowsingSnapshotTests {
         )
     }
 
-    private static func collection(isReadOnly: Bool = false) -> PIMCollection {
+    private static func collection(
+        isReadOnly: Bool = false, name: String = "Work", color: String? = nil
+    ) -> PIMCollection {
         PIMCollection(
             id: "c1",
             sourceID: "s1",
             kind: .calendar,
-            displayName: "Work",
-            colorHex: nil,
+            displayName: name,
+            colorHex: color,
             isReadOnly: isReadOnly,
             isPrimary: true,
             supportsSyncToken: true,

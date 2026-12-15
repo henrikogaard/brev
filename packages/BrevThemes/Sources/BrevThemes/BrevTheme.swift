@@ -51,7 +51,16 @@ public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
     public let textTertiary: BrevColor
 
     // Accents
-    public let accent: BrevColor
+    public private(set) var accent: BrevColor
+    // A neutral system or custom accent is intentional. Keep resolution state out of palette JSON.
+    private(set) var hasExplicitAccent = false
+
+    private enum CodingKeys: CodingKey {
+        case id, name, mode, author, license, bgPrimary, bgSecondary, bgTertiary
+        case textPrimary, textSecondary, textTertiary, accent, accentMuted, success, warning, danger, info
+        case border, separator, selection, avatarPalette
+    }
+
     public let accentMuted: BrevColor
     public let success: BrevColor
     public let warning: BrevColor
@@ -117,29 +126,10 @@ public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
     /// All other palette roles remain unchanged so a user accent override
     /// does not silently alter surfaces, status colors, or avatar fallbacks.
     public func withAccent(_ accent: BrevColor) -> BrevTheme {
-        BrevTheme(
-            id: id,
-            name: name,
-            mode: mode,
-            author: author,
-            license: license,
-            bgPrimary: bgPrimary,
-            bgSecondary: bgSecondary,
-            bgTertiary: bgTertiary,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-            textTertiary: textTertiary,
-            accent: accent,
-            accentMuted: accentMuted,
-            success: success,
-            warning: warning,
-            danger: danger,
-            info: info,
-            border: border,
-            separator: separator,
-            selection: selection,
-            avatarPalette: avatarPalette
-        )
+        var result = self
+        result.accent = accent
+        result.hasExplicitAccent = true
+        return result
     }
 }
 

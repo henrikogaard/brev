@@ -180,9 +180,24 @@ struct BuiltInThemeTests {
 
     @Test("built-in themes cover light and dark choices")
     func builtInThemesCoverLightAndDarkChoices() {
-        #expect(BrevTheme.brevBuiltIns.count == 37)
+        #expect(BrevTheme.brevBuiltIns.count == 39)
         #expect(BrevTheme.brevBuiltIns.filter { $0.mode == .light }.count == 10)
-        #expect(BrevTheme.brevBuiltIns.filter { $0.mode == .dark }.count == 27)
+        #expect(BrevTheme.brevBuiltIns.filter { $0.mode == .dark }.count == 29)
+    }
+
+    @Test("terminal palettes retain their base colors and provide legible content on selections")
+    func terminalPalettes() throws {
+        for (id, background, accent) in [
+            ("basalt-shore", "#14181A", "#7FD8C4"), ("carbon-night", "#0A0C10", "#71B7FF")
+        ] {
+            let theme = try #require(BrevTheme.brevBuiltIns.first { $0.id == id })
+            #expect(theme.mode == .dark)
+            #expect(theme.bgPrimary.hex == background)
+            #expect(theme.accent.hex == accent)
+            for text in [theme.textPrimary, theme.textSecondary, theme.textTertiary] {
+                #expect(text.contrastRatio(against: theme.selection) >= 4.5)
+            }
+        }
     }
 
     @Test("built-in themes define complete avatar palettes")

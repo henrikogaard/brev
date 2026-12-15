@@ -28,23 +28,26 @@ enum CalendarEventRangeFormatter {
     ///   - end: Optional event end instant.
     ///   - isAllDay: Whether the event is an all-day (`VALUE=DATE`) event.
     ///   - separator: The glyph placed between start and end (e.g. an en dash).
+    ///   - calendar: Calendar, locale and time zone used to display timed events.
     static func string(
         start: Date,
         end: Date?,
         isAllDay: Bool,
-        separator: String
+        separator: String,
+        calendar: Calendar = .current
     ) -> String {
         var style: Date.FormatStyle = isAllDay
             ? .dateTime.weekday(.wide).month().day().year()
             : .dateTime.weekday(.wide).month().day().hour().minute()
+        style = CalendarGridLayout.displayStyle(style, calendar: calendar)
         if isAllDay {
             style.timeZone = TimeZone(identifier: "UTC") ?? style.timeZone
         }
         let startText = start.formatted(style)
         guard let end else { return startText }
         let endText: String
-        if Calendar.current.isDate(start, inSameDayAs: end), !isAllDay {
-            endText = end.formatted(.dateTime.hour().minute())
+        if !isAllDay, calendar.isDate(start, inSameDayAs: end) {
+            endText = end.formatted(CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar))
         } else {
             endText = end.formatted(style)
         }

@@ -20,13 +20,13 @@ import SwiftUI
 /// Resolves calm semantic accent, selection, unread, and account-dot tokens
 /// across platforms without literal colors (#398).
 ///
-/// Monochrome built-in themes (`brevMonoLight`, `brevMonoGrey`, `brevMonoDark`)
-/// use an achromatic `accent` token (`#1F1F1F` / `#E6E6E6`) while carrying a
-/// dedicated Nordic slate/frost blue `info` token (`#4E667D` / `#ADC2D4` /
-/// `#9BB2C7`). Promoting `info` on iOS/iPadOS keeps active selections, unread
-/// markers, and folder glyphs immediately scannable while preserving every
-/// chromatic theme's own `accent` and `selection` palette verbatim.
+/// Mono surfaces use the action color for selection even after resolving
+/// a system or custom accent. Other palettes supply their own selection.
 enum MailAccentHierarchyPolicy {
+    private static func usesTintedSelection(_ theme: BrevTheme) -> Bool {
+        theme.id == BrevTheme.brevMonoLight.id || theme.id == BrevTheme.brevMonoGrey.id || theme.id == BrevTheme.brevMonoDark.id
+    }
+
     /// Returns `true` when `color` is neutral grey/black/white (channel spread <= 12).
     static func isAchromatic(_ color: BrevColor) -> Bool {
         color.isAchromatic
@@ -41,7 +41,7 @@ enum MailAccentHierarchyPolicy {
     /// Monochrome rows share their tint across the sidebar and message list.
     /// Chromatic themes supply their own focused and inactive fills.
     static func macOSSelectionFill(isFocused: Bool, in theme: BrevTheme, fallback: Color) -> Color {
-        guard theme.accent.isAchromatic, !theme.semanticAccent.isAchromatic else { return fallback }
+        guard usesTintedSelection(theme) else { return fallback }
         let opacity = theme.mode == .dark ? 0.31 : 0.22
         return theme.semanticAccent.color.opacity(isFocused ? opacity : opacity * 0.68)
     }
@@ -51,7 +51,7 @@ enum MailAccentHierarchyPolicy {
     /// lead the visual hierarchy), and subtly softened theme accent on
     /// chromatic themes (#398).
     static func iOSSidebarFolderIconColor(isSelected: Bool = false, in theme: BrevTheme) -> Color {
-        if isAchromatic(theme.accent) {
+        if usesTintedSelection(theme) {
             return isSelected ? theme.textPrimary.color : theme.textSecondary.color
         }
         return isSelected ? theme.accent.color : theme.accent.color.opacity(0.70)
@@ -78,8 +78,8 @@ enum MailAccentHierarchyPolicy {
     /// Soft tinted selection fill for iOS/iPadOS message list rows, keeping
     /// `BrevSelectionPalette`'s primary text contrast AAA-safe.
     static func iOSMessageListSelectionFill(in theme: BrevTheme, fallback: Color) -> Color {
-        if isAchromatic(theme.accent), !isAchromatic(theme.info) {
-            return theme.info.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
+        if usesTintedSelection(theme) {
+            return theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.20 : 0.13)
         }
         return fallback
     }

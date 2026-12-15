@@ -32,6 +32,39 @@ struct AppearanceThemeSettingsTests {
         #expect(settings.followsSystemAppearance)
     }
 
+    @Test("theme accents are legible across the three app surfaces")
+    func resolvedActionContrast() {
+        for candidate in BrevTheme.brevBuiltIns {
+            var settings = AppearanceThemeSettings.defaults
+            settings.selectTheme(candidate)
+            let resolved = settings.resolvedTheme(prefersDark: candidate.mode == .dark)
+            #expect(resolved.id == candidate.id)
+            #expect(resolved.accent == resolved.semanticAccent)
+            #expect(resolved.onAccent.contrastRatio(against: resolved.accent) >= 4.5)
+            for surface in [resolved.bgPrimary, resolved.bgSecondary, resolved.bgTertiary] {
+                #expect(resolved.accent.contrastRatio(against: surface) >= 4.5, "\(candidate.id)")
+            }
+        }
+    }
+
+    @Test("dark mode distinguishes actions from text and honors Increase Contrast and custom grays")
+    func darkActionContrast() {
+        var settings = AppearanceThemeSettings.defaults
+        let theme = settings.resolvedTheme(prefersDark: true)
+        #expect(!theme.accent.isAchromatic)
+        #expect(theme.accent != theme.info)
+        #expect(theme.accent.hex == "#89BEFF")
+        let high = settings.resolvedTheme(prefersDark: true, increasedContrast: true)
+        #expect(high.accent.contrastRatio(against: high.bgTertiary) >= 7)
+        settings.accentSource = .custom
+        for gray in ["#BDBDBD", "#E6E6E6"] {
+            settings.accentHex = gray
+            let custom = settings.resolvedTheme(prefersDark: true)
+            #expect(custom.accent.hex == gray)
+            #expect(custom.semanticAccent == custom.accent)
+        }
+    }
+
     @Test("saving and loading preserves appearance theme settings")
     func savingAndLoadingPreservesAppearanceThemeSettings() throws {
         let defaults = try Self.makeDefaults()
@@ -55,8 +88,8 @@ struct AppearanceThemeSettingsTests {
         let defaults = try Self.makeDefaults()
         defaults.set("brev-mono-dark", forKey: AppearanceThemeSettings.Key.darkThemeID)
         let settings = AppearanceThemeSettings.load(from: defaults)
-        #expect(settings.resolvedTheme(prefersDark: true) == .brevMonoDark)
-        #expect(settings.resolvedTheme(prefersDark: false) == .brevMonoLight)
+        #expect(settings.resolvedTheme(prefersDark: true).id == BrevTheme.brevMonoDark.id)
+        #expect(settings.resolvedTheme(prefersDark: false).id == BrevTheme.brevMonoLight.id)
     }
 
     @Test("saving and resolving preserves a custom accent override")
@@ -91,7 +124,7 @@ struct AppearanceThemeSettingsTests {
         #expect(
             AppearanceThemeSettings.load(from: defaults)
                 .resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true)
-                .accent == BrevTheme.brevMonoGrey.accent
+                .accent == BrevTheme.brevMonoGrey.withActionAccent.accent
         )
     }
 
@@ -237,7 +270,7 @@ struct AppearanceThemeSettingsTests {
             prefersDark: false
         )
 
-        #expect(resolved.accent == BrevTheme.brevMonoLight.accent)
+        #expect(resolved.accent == BrevTheme.brevMonoLight.withActionAccent.readableAccent)
     }
     #endif
 
@@ -263,8 +296,8 @@ struct AppearanceThemeSettingsTests {
 
         #expect(settings.lightThemeID == "catppuccin-latte")
         #expect(settings.darkThemeID == "tokyo-night")
-        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: false) == .catppuccinLatte)
-        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true) == .tokyoNight)
+        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: false).id == BrevTheme.catppuccinLatte.id)
+        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true).id == BrevTheme.tokyoNight.id)
     }
 
     @Test("selected themes provide their own accent until a custom override is set")
@@ -275,8 +308,8 @@ struct AppearanceThemeSettingsTests {
 
         #expect(settings.selectedTheme(for: .light) == .catppuccinLatte)
         #expect(settings.selectedTheme(for: .dark) == .tokyoNight)
-        #expect(settings.resolvedTheme(prefersDark: false).accent == BrevTheme.catppuccinLatte.accent)
-        #expect(settings.resolvedTheme(prefersDark: true).accent == BrevTheme.tokyoNight.accent)
+        #expect(settings.resolvedTheme(prefersDark: false).accent == BrevTheme.catppuccinLatte.readableAccent)
+        #expect(settings.resolvedTheme(prefersDark: true).accent == BrevTheme.tokyoNight.readableAccent)
 
         settings.accentHex = "#E85D75"
         settings.accentSource = .custom
@@ -307,8 +340,8 @@ struct AppearanceThemeSettingsTests {
             darkThemeID: "missing-dark"
         )
 
-        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: false) == .brevMonoLight)
-        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true) == .brevMonoGrey)
+        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: false).id == BrevTheme.brevMonoLight.id)
+        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true).id == BrevTheme.brevMonoGrey.id)
     }
 
     @Test("unsaved appearance theme settings are distinguishable from defaults")

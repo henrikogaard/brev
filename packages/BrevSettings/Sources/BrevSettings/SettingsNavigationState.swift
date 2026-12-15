@@ -89,7 +89,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .autoReply: return String(localized: "Auto-Reply", bundle: .module)
         case .folderSync: return String(localized: "Folder Sync", bundle: .module)
         case .mailStorage: return String(localized: "Mail Storage", bundle: .module)
-        case .calendarContacts: return String(localized: "Calendar & Contacts", bundle: .module)
+        case .calendarContacts: return String(localized: "Calendar, Contacts & Tasks", bundle: .module)
         case .preferenceSync: return String(localized: "Preferences", bundle: .module)
         case .importExport: return String(localized: "Import / Export", bundle: .module)
         case .security: return String(localized: "Security", bundle: .module)
@@ -101,6 +101,11 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .developer: return String(localized: "Developer", bundle: .module)
         case .about: return String(localized: "About", bundle: .module)
         }
+    }
+
+    /// Long service names wrap in the list but would truncate in a phone toolbar.
+    var compactTitle: String {
+        self == .calendarContacts ? String(localized: "Services", bundle: .module) : title
     }
 
     public var symbolName: String {
@@ -190,7 +195,7 @@ public enum SettingsSection: String, Sendable, Hashable, CaseIterable, Identifia
         case .smartViews: return ["saved search", "conditions", "filter", "display order", "hide", "sidebar"]
         case .rules: return ["filters", "automation", "sieve"]
         case .autoReply: return ["vacation", "out of office"]
-        case .calendarContacts: return ["invites", "address book", "autocomplete"]
+        case .calendarContacts: return ["invites", "address book", "autocomplete"] + CalendarClockFormat.searchTerms
         case .folderSync: return ["folders", "download", "offline", "retention"]
         case .mailStorage: return ["cache", "disk", "index", "download", "reset"]
         case .importExport: return ["backup", "archive", "move mail"]

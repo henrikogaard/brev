@@ -101,7 +101,7 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
 
 // MARK: - Sources group
 
-/// The connected-source list inside Calendar & Contacts settings.
+/// The connected-source list for calendars, contacts and tasks.
 ///
 /// Rows report state through the shared presenter and offer the lifecycle
 /// actions valid for that state: sync opt-in, disconnect, reconnect, and
@@ -110,6 +110,7 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
 /// ships — never labeled ready.
 struct PIMSourcesSettingsView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let model: PIMSourceSettingsModel
     /// Google mail accounts eligible for feature enablement. Empty in
@@ -132,11 +133,18 @@ struct PIMSourcesSettingsView: View {
         #endif
     }
 
+    private var groupTitle: String {
+        #if os(iOS)
+        if horizontalSizeClass == .compact { return SettingsSection.calendarContacts.title }
+        #endif
+        return String(localized: "Sources", bundle: .module)
+    }
+
     var body: some View {
         SettingsGroup(
-            title: String(localized: "Sources", bundle: .module),
+            title: groupTitle,
             subtitle: String(
-                localized: "Optional Google and DAV connections that power calendar and contacts features.",
+                localized: "Connect calendars, contacts and task lists from Google or DAV.",
                 bundle: .module
             ),
             symbolName: "person.crop.rectangle.stack"
@@ -278,9 +286,12 @@ struct PIMSourcesSettingsView: View {
                 SettingsSymbol(symbolName: row.statusSymbolName, color: statusColor(for: row))
                 #else
                 Image(systemName: row.statusSymbolName)
+                    .resizable()
                     .symbolRenderingMode(.hierarchical)
+                    .scaledToFit()
                     .foregroundStyle(statusColor(for: row).color)
-                    .frame(width: Self.statusGlyphWidth)
+                    .frame(width: Self.statusGlyphWidth, height: Self.statusGlyphWidth)
+                    .accessibilityHidden(true)
                 #endif
                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                     Text(row.displayName)
@@ -303,14 +314,13 @@ struct PIMSourcesSettingsView: View {
                 }
                 sourceMenu(row)
             }
-            // Controls sit under the title text, not the status glyph, and
-            // every switch shares one trailing edge.
+            // Give large text the full row width while keeping every switch aligned.
             VStack(alignment: .leading, spacing: Self.controlSpacing) {
                 sourceSyncToggle(row)
                 sourceEditingToggle(row)
                 collectionList(for: row)
             }
-            .padding(.leading, Self.statusGlyphWidth + BrevSpacing.sm)
+            .padding(.leading, typeSize.isAccessibilitySize ? 0 : Self.statusGlyphWidth + BrevSpacing.sm)
         }
         .padding(.vertical, BrevSpacing.xxs)
     }
@@ -348,6 +358,8 @@ struct PIMSourcesSettingsView: View {
             Text(title)
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .settingsSwitchStyle()
@@ -426,18 +438,23 @@ struct PIMSourcesSettingsView: View {
                 .fill(collectionColor(for: collection))
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-            // One line per collection: name, then the primary and
-            // read-only markers inline, so long group lists stay scannable.
-            Text(collection.displayName)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(collection.displayName)
-            if collection.isPrimary {
-                Text(String(localized: "Primary", bundle: .module))
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
+            let labels = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xxs))
+                : AnyLayout(HStackLayout(spacing: BrevSpacing.xs))
+            labels {
+                Text(collection.displayName)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .truncationMode(.middle)
+                    .help(collection.displayName)
+                if collection.isPrimary {
+                    Text(String(localized: "Primary", bundle: .module))
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if collection.isReadOnly {
                 Image(systemName: "lock")
@@ -543,10 +560,7 @@ struct PIMSourcesSettingsView: View {
         .disabled(model.pendingSourceID == row.id)
     }
 
-    /// Google enablement rows. When the session wires reauthorization,
-    /// each Google account offers a button per PIM kind not yet enabled;
-    /// otherwise the feature is listed as not available yet — never
-    /// labeled ready (ADR-0072).
+    /// Offer setup only where a connected account can request the additional scope.
     @ViewBuilder
     private var googleRows: some View {
         if model.canEnableGoogleFeatures, !googleAccounts.isEmpty {
@@ -621,31 +635,21 @@ struct PIMSourcesSettingsView: View {
         }
     }
 
-    /// Shown when no Google reauthorization path exists in this session —
-    /// the feature is listed as unavailable rather than hidden so the
-    /// surface never implies the option does not exist.
+    /// Distinguish a missing account from an unavailable authorization flow.
     private var googlePlaceholderRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
             SettingsSymbol(symbolName: "g.circle", color: theme.textTertiary)
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                HStack(spacing: BrevSpacing.xs) {
-                    Text(String(localized: "Google Calendar & Contacts", bundle: .module))
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textTertiary.color)
-                    Text(String(localized: "Not available yet", bundle: .module))
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                        .padding(.horizontal, BrevSpacing.xxs)
-                        .padding(.vertical, 1)
-                        .settingsInlineSurface(cornerRadius: BrevRadius.sm)
-                }
-                Text(String(
-                    localized: "Enable PIM features on a connected Google account with feature-triggered authorization.",
-                    bundle: .module
-                ))
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(String(localized: "Google Calendar, Contacts & Tasks", bundle: .module))
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(googleAccounts.isEmpty
+                    ? String(localized: "Add a Google account to choose which services to sync.", bundle: .module)
+                    : String(localized: "Not available yet", bundle: .module))
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, BrevSpacing.xxs)

@@ -11052,3 +11052,27 @@ buttons, and package-aware localization.
 - Reproduced movement between the compact inbox toolbar and Mailboxes. One window dock now spans the iOS inbox, folders and organizers. Restored the iPad sidebar on return. Matched list widths, search, sync and setup actions. Kept the date row clear of events, the iOS Completed toggle in the list filter, and grid controls reachable on Mac.
 - On macmini-devbox with Xcode 27.2, the combined app with #458 held all four button frames through 32 iOS switches on iPhone 17 Pro, Duo folded and unfolded in both inner orientations, and 11-inch iPad Pro. Checked Mailboxes open and closed, selection, search, Compose, filters, details, rotation and folding. All 48 Mac samples held the same centers in Agenda and Month cycles. Used isolated mock mail and temporary offline organizer fixtures.
 - Removed the fixture overrides. Seven Mac tests and 62 iOS 27.2 tests passed on each layer, including fold and phone stack checks. Reviewed and updated the affected images, including the previously deferred compact root. Lint, format, privacy audit, snapshot inventory, workflow parsing and diff checks passed. No live services, physical devices, system transparency changes or release. Review before merging the two layers in order.
+
+## 2026-12-15 — Agent — Appearance and dark themes after #457
+
+- Added Basalt Shore and Carbon Night alongside the existing themes. Unified action colors at theme resolution, including legacy startup and mail links. Put both theme choices and their previews first in Appearance. Made Tasks discoverable in source settings and corrected phone search results, the service title and large-text switch labels.
+- On macmini-devbox with Xcode 27.2, passed 30 theme tests, 107 Settings tests and 36 Mail tests on macOS, plus 82 tests on an iPhone 17 Pro simulator with iOS 27.2. Verified accent contrast on three surfaces for all 39 themes, including the foreground on a filled action. Compiled both string catalogs and checked the Mac account tabs with English and Norwegian settings. One simulator test process was killed before discovery. The isolated retry passed.
+- Compared Mac Settings renders with the parent at 3d2b6652 on the same 2× display. Fourteen unrelated images matched byte for byte. Kept their original references, which render differently on this host. Seven Mac tests passed with the same-host controls and new references. Only changed screens have new images. Reviewed light, dark and accessibility layouts. Strict lint, formatting, privacy audit, iOS baseline checks and diff checks passed.
+- Offline fixtures only. No physical devices, live sync, transparency toggle or release. No changes to authentication, consent, storage or network access. Review after #457. The parent installer fixture passed on the mini after a hosted disk-image mount failed.
+
+## 2026-12-15 — Agent — PR #458 calendar agenda and time format
+
+- Aligned start and end times beside softly tinted event summaries. Separated calendar, location and video details. Accessibility sizes move the range above the event. Kept the native selection, cancellation and all-day behavior.
+- Added device-local System, 24-hour and 12-hour options above the connected sources. Calendar, event invitations and the Today schedule share the choice. Fixed the Settings section filter and control search so both find the clock by “24h”.
+- On macmini-devbox with Xcode 27.2, 41 BrevMail and 47 BrevSettings tests passed on Mac. On iPhone 17 Pro Simulator with iOS 27.2, 41 BrevMail and 7 BrevSettings tests passed. Reviewed light, dark and accessibility 3 renders. Tested midnight, the Oslo time zone and the hour override in English. Catalog compilation, strict lint, format, snapshot inventory, privacy audit and diff checks passed.
+- Offline package fixtures covered the changed views. No full-app launch, live accounts, physical device or release build for this pass. Review with the existing appearance changes after #457.
+
+## 2026-12-15 — Agent — PR #458 calendar invitation build
+
+- Fixed the inaccessible memberwise initializer reported by CI on 583372a9. The display clock has the same access as the other inputs on the private invitation card.
+- On macmini-devbox with Xcode 27.2, BrevMail built for macOS and iPhone Simulator and 27 focused Mac Calendar and invitation tests passed with the pending mail appearance changes present. Strict lint passed. The hosted compiler and full app builds remain for CI.
+
+## 2026-12-15 — Agent — PR #458 iOS sheet accents
+
+- Compared 19 iOS snapshot failures with 15e80c33 on the same iPhone 17 Pro simulator. Verified that action colors changed on nine utility sheets. Ten other differences reproduced on the control. Corrected the detached dark Snooze title and matched the Compose fixture's tint, time zone and style to its theme.
+- Reviewed 20 references on macmini-devbox, Xcode 27.2, iOS 27.2, en_US. The CI Mail snapshot selection plus related tests passed, 202 tests in 25 suites with the pending mail changes. Live account delivery and physical hardware were outside this image check.

@@ -26,6 +26,7 @@ struct TodayPageView: View {
     #endif
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
+    private var calendarClock = CalendarDisplayClock()
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 28
 
     /// The user's display name, for the greeting.
@@ -848,18 +849,19 @@ struct TodayPageView: View {
     }
 
     private func conflictTimeRange(_ interval: DateInterval) -> String {
-        let start = interval.start.formatted(.dateTime.hour().minute().locale(locale))
-        let end = interval.end.formatted(.dateTime.hour().minute().locale(locale))
-        return "\(start)–\(end)"
+        eventTimeRange(start: interval.start, end: interval.end)
+    }
+
+    private func eventTimeRange(start: Date, end: Date) -> String {
+        let style = CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendarClock.displayCalendar)
+        return "\(start.formatted(style))–\(end.formatted(style))"
     }
 
     private func eventTimeLabel(_ item: ProactiveScheduleItem) -> String {
         if item.isAllDay {
             return String(localized: "All day", bundle: .module)
         }
-        let start = item.start.formatted(.dateTime.hour().minute().locale(locale))
-        let end = item.end.formatted(.dateTime.hour().minute().locale(locale))
-        return "\(start)–\(end)"
+        return eventTimeRange(start: item.start, end: item.end)
     }
 }
 

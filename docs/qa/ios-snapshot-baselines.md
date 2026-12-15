@@ -19,6 +19,8 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 
 | Test | Reference | Verification |
 | --- | --- | --- |
+| `PIMNativeChromeSnapshotTests/agenda(variant:)` | `PIMNativeChromeSnapshotTests/agenda-variant.agenda-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. System clock in light, explicit 24-hour clock in dark, stacked times and location at accessibility 3. |
+| `SettingsFormSnapshotTests/pimSources(variant:)` | `SettingsFormSnapshotTests/forms.pim-sources-*.png` | Same environment. Time format above the source list in light, dark and accessibility 3. |
 | `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | `BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png` | Compact Mailboxes uses the full phone viewport. The initial sync message, Check Again, Compose and all four workspace buttons remain visible. |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |
 | `MessageDetailViewSnapshotTests/bodyLoadErrorState()` | `MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png` | #53: reviewed theme contrast refresh; error state/copy preserved. |
@@ -33,7 +35,7 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | `PhoneMessageListSnapshotTests` | `PhoneMessageListSnapshotTests/*.png` (7 references) | iOS list slice: unread and read rows (light, dark), compact All Inboxes row, selection circles (ticked/unticked), row at accessibility 5, plain date heading next to the collapsible one, system empty state. Reviewed: accent dot only on unread, semibold sender only on unread, no account line on the compact row. |
 | `PhoneMessageListSnapshotTests` `searchFootnoteFailed`, `searchFootnoteServerStage` | `PhoneMessageListSnapshotTests/searchFootnote*.png` (2 new references) | iOS search slice: the status band is now a footnote (no fill) under the results; failed search with Retry, and cached matches while the server searches (dark, plus accessibility 3). `PhoneMailboxSnapshotTests/inbox(dark:)` references were re-recorded without the old search capsule, which the system search field replaced. |
 | `PhoneMailboxSnapshotTests` `expandedInbox` and `inbox` | `PhoneMailboxSnapshotTests/expandedInbox-accessibility.*.png`, `inbox-dark.{light,dark}.png` | iOS list slice: rows now show the accent unread dot instead of the thin bar; thread count and sender metadata unchanged. Re-recorded only these four; the other `PhoneMailboxSnapshotTests` references already fail to compare on this host and were not touched. |
-| `SettingsFormSnapshotTests` (root, accounts, notifications, appearance × light, dark, accessibility 3) | `SettingsFormSnapshotTests/forms.<pane>-<variant>.png` | Settings panes as inset-grouped forms (iOS slice 7). Notifications renders the denied state with the Open Settings row. Reviewed in light, dark and AX3; no card-in-card surfaces. |
+| `SettingsFormSnapshotTests` (root, accounts, notifications, appearance, themes, sign-in codes, source setup and services × light, dark, accessibility 3) | `SettingsFormSnapshotTests/forms.<pane>-<variant>.png` | Settings panes as inset-grouped forms (iOS slice 7). Notifications renders the denied state with the Open Settings row. The theme picker previews both terminal palettes. The Services screen checks that source labels and switches fit at AX3. |
 
 Pushed-reader slice (iOS UX audit slice 1, 2026-10-09). Refreshed after
 visual review of each diff, all tied to the reader changes: the 44 pt sender
@@ -351,3 +353,14 @@ mounts the window switcher and uses the phone’s safe area instead of a
 fixed height. In the 960 × 600 empty reader the obsolete bottom toolbar
 is gone and the prompt centers in the available height. The running app
 check covers Search and Compose with a populated inbox.
+
+### Sheet accents and navigation bars (2026-12-15)
+
+Xcode 27.2, iOS 27.2, iPhone 17 Pro, en_US. Compared the three suites
+against 15e80c33 on the same simulator. The nine NativeUtilitySheets
+references reflect the new action tint, including Move To. Seven Compose
+and three Snooze differences were also present on the control build.
+The Compose fixture now applies the action accent and pins UTC and
+appearance. Snooze sets the detached controller's style to match the
+theme so its navigation title stays legible in dark mode. Reviewed the
+eight Compose and three Snooze images and reran the required Mail lane.

@@ -151,6 +151,15 @@ struct SettingsFormSnapshotTests {
         }
     }
 
+    @Test("the dark picker previews both terminal palettes", arguments: Variant.allCases)
+    func themePicker(variant: Variant) throws {
+        var settings = AppearanceThemeSettings.defaults
+        settings.selectTheme(.basaltShore)
+        try snapshot("themes", variant: variant) { _ in
+            ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
+        }
+    }
+
     @Test("mail setup offers optional sync for DAV services", arguments: Variant.allCases)
     func sourceSetup(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()
@@ -164,15 +173,15 @@ struct SettingsFormSnapshotTests {
         }
     }
 
-    @Test("calendar & contacts sources list one line per collection", arguments: Variant.allCases)
+    @Test("source switches align and collection names wrap at accessibility sizes", arguments: Variant.allCases)
     func pimSources(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()
-        try snapshot("pim-sources", variant: variant) { _ in
+        try snapshot("pim-sources", variant: variant) { fixture in
             NavigationStack {
-                Form {
-                    PIMSourcesSettingsView(model: model, googleAccounts: [])
-                }
-                .navigationTitle("Calendar & Contacts")
+                CalendarContactsSection(model: model)
+                    .defaultAppStorage(fixture.defaults)
+                    .navigationTitle(SettingsSection.calendarContacts.compactTitle)
+                    .navigationBarTitleDisplayMode(.inline)
             }
         }
     }
