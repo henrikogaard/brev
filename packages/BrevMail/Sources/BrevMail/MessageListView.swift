@@ -524,8 +524,9 @@ public struct MessageListView: View {
                     onConfirmBulkPermanentDelete: {
                         Task { await bulkDelete(confirmedPermanent: true) }
                     },
-                    onConfirmBlockSender: {
-                        Task { await confirmBlockSender() }
+                    onConfirmBlockSender: { header in
+                        // Dismissal clears dialog state before an asynchronous action can read it.
+                        Task { await blockSender(email: header.from.email, header: header) }
                     },
                     onConfirmSnooze: { wakeAt in
                         snoozePendingHeaders(until: wakeAt)
@@ -630,15 +631,6 @@ public struct MessageListView: View {
             }
             #endif
         }
-    }
-
-    private func confirmBlockSender() async {
-        guard let header = pendingBlockSenderHeader else {
-            pendingBlockSenderHeader = nil
-            return
-        }
-        defer { pendingBlockSenderHeader = nil }
-        await blockSender(email: header.from.email, header: header)
     }
 
     private var reloadKey: String {

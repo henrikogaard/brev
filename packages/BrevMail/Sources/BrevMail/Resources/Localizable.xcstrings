@@ -3969,17 +3969,6 @@
         }
       }
     },
-    "Block this sender?": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blokker denne avsenderen?"
-          }
-        }
-      }
-    },
     "Blocked %@.": {
       "extractionState": "manual",
       "localizations": {
