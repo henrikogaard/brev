@@ -72,13 +72,29 @@ struct FolderCreationPresentationTests {
         #expect(item?.isEnabled == false)
     }
 
-    @Test("label accounts say nested label for the per-folder item and prompt")
+    @Test("label accounts say nested label for the per-folder item")
     func nestedLabelWording() {
         #expect(FolderSidebarPresentation.subfolderActionTitle(capabilities: [.folderCreate]) == "New Subfolder…")
         #expect(
             FolderSidebarPresentation.subfolderActionTitle(capabilities: [.folderCreate, .labels])
                 == "New Nested Label…"
         )
+        #expect(
+            FolderSidebarPresentation.subfolderPromptTitle(isLabel: true)
+                != FolderSidebarPresentation.subfolderPromptTitle(isLabel: false)
+        )
+        #expect(
+            FolderSidebarPresentation.newFolderPromptTitle(isLabel: true)
+                != FolderSidebarPresentation.newFolderPromptTitle(isLabel: false)
+        )
+    }
+
+    /// The prompt titles use catalog keys, so their English text needs the compiled catalog.
+    @Test(
+        "label accounts get label wording in the create prompts",
+        .enabled(if: LocalizationCatalogTestSupport.hasCompiledCatalogs)
+    )
+    func labelPromptWording() {
         #expect(FolderSidebarPresentation.subfolderPromptTitle(isLabel: false) == "New Subfolder")
         #expect(FolderSidebarPresentation.subfolderPromptTitle(isLabel: true) == "New Nested Label")
         #expect(FolderSidebarPresentation.newFolderPromptTitle(isLabel: false) == "New Folder")
