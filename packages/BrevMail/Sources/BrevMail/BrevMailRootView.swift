@@ -1452,14 +1452,14 @@ public struct BrevMailRootView: View {
             }
         }
         #else
-        workspacePanes.workspaceDock(
-            selection: switcherWorkspace?.selection,
-            trailingInset: rootHingeObservation.organizerSetupInsets.trailing
+        let division = workspace?.route.section == .mail ? unfoldedDivision : rootHingeObservation.organizerDivision
+        return workspacePanes.workspaceDock(
+            selection: switcherWorkspace?.selection, inLeadingPane: division?.orientation == .vertical
         )
         #endif
     }
 
-    // The dock belongs to the window, outside navigation and column toolbars.
+    // The window owns the selection even when the leading pane hosts the switcher.
     private var switcherWorkspace: BrevWorkspace? {
         guard let workspace else { return nil }
         guard workspace.route.section == .mail else { return workspace }
@@ -4244,7 +4244,7 @@ public struct BrevMailRootView: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text(verbatim: selectedMessageDestinationTitle)
-                            .font(.title3.bold())
+                            .font(horizontalSizeClass == .compact ? .title3.bold() : .headline)
                         if let subtitle = selectedMessageDestinationSubtitle {
                             ViewThatFits(in: .horizontal) {
                                 Text(verbatim: subtitle)
@@ -4374,10 +4374,11 @@ public struct BrevMailRootView: View {
     #endif
 
     #if os(iOS)
-    // A compact split view ignores the large-title request. Its principal
-    // item supplies both lines, so omit the system subtitle in that case.
+    // A phone or narrow Duo list needs the adaptive subtitle so the unread
+    // count survives a long account name. Preserve the full label for VoiceOver.
     private var usesCompactListHeading: Bool {
-        horizontalSizeClass == .compact && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+        (horizontalSizeClass == .compact || unfoldedDivision?.orientation == .vertical)
+            && !navigation.hasActiveSearch && !navigation.isInSelectionMode
     }
     #endif
 
@@ -5745,10 +5746,13 @@ public struct BrevMailRootView: View {
     }
 
     private var unfoldedMailboxPane: some View {
-        NavigationStack {
+        let inset = messageListHingeTrailingClearance
+        return NavigationStack {
             sidebarPane
+                .paneDock(trailingInset: inset)
                 .navigationDestination(isPresented: $showsUnfoldedList) {
                     messageListPane
+                        .paneDock(trailingInset: inset)
                         .environment(\.mailListHasUnfoldedReader, true)
                 }
         }

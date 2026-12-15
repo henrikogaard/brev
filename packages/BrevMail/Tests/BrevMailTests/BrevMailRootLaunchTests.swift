@@ -122,12 +122,12 @@ final class BrevMailRootLaunchTests: XCTestCase {
         // Supply the fold at the window lookup so every layout pass publishes
         // the same geometry, even when the simulator has no physical hinge.
         let observer = try XCTUnwrap(hingeObserver(in: host.view, reader: false))
-        for (width, height) in [(951.0, 669.0), (669.0, 951.0)] {
+        for (width, height, active) in [(951.0, 669.0, true), (951.0, 669.0, false), (669.0, 951.0, true)] {
             let size = CGSize(width: width, height: height)
             let hinge = width > height
                 ? CGRect(x: 455.5, y: 0, width: 40, height: height)
                 : CGRect(x: 0, y: 455.5, width: width, height: 40)
-            observer.windowDivisionProvider = { _ in hinge }
+            observer.windowDivisionProvider = { _ in (hinge, active) }
             host.traitOverrides.horizontalSizeClass = .regular
             window.frame.size = size
             window.layoutIfNeeded()
@@ -144,9 +144,10 @@ final class BrevMailRootLaunchTests: XCTestCase {
                 turns += 1
                 if let reader = hingeObserver(in: host.view, reader: true) {
                     frame = reader.convert(reader.bounds, to: window)
-                    readerIsAcrossHinge = window.bounds.intersects(frame) && !frame.isEmpty && (width > height
-                        ? frame.minX >= hinge.midX - 1
-                        : frame.minY >= hinge.midY - 1)
+                    let aligned = width > height ? frame.minX >= hinge.midX - 1 : frame.minY >= hinge.midY - 1
+                    let crossesCrease = frame.minX < hinge.minX && frame.maxX > hinge.maxX
+                    readerIsAcrossHinge = window.bounds.intersects(frame) && !frame.isEmpty
+                        && (active ? aligned : crossesCrease)
                 }
             } while !readerIsAcrossHinge && (turns < 3 || Date() < deadline)
             XCTAssertTrue(readerIsAcrossHinge, "Reader \(frame) missing across \(hinge) at \(size)")

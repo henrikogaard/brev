@@ -11107,6 +11107,12 @@ buttons, and package-aware localization.
 - Fixed compact Calendar navigation after Back. Agenda, Day, Week and Month request detail on every activation, even when the event ID stays the same. Shared this behavior with Contacts and Tasks and kept clearing selection from pushing a detail view.
 - The new regression test failed to build before the binding existed. It passed in 89 iPhone simulator tests and 178 macOS tests with Xcode 27.2. Lint and diff checks passed. Physical device checks were outside this review fix.
 
+## 2026-12-15 — Agent — Duo reader space
+
+- Give a flat landscape Duo a narrower list and phone reader margins. Put the mode switcher inside the leading navigation destination so the final row can scroll above it and the detail has the full height. Keep a bent screen aligned to its hinge.
+- On macmini-devbox with Xcode 27.2 and iOS 27.2, the app built and 80 tests passed on iPhone 17 Pro, including launch, fold transitions, pane policies and snapshots. Inspected the new flat Contacts reference. Lint, format, snapshot inventory and diff checks passed.
+- Compared the same demo message with 3aaaa541 on the 951 × 669 pt Duo simulator. The body grew from 292 to 445 pt and Quick Reply moved down 68 pt. Checked the last folder and message, unread count, Search, all four modes, a 110° bend and folding with a draft. No live accounts, physical Duo, spoken VoiceOver or separate Release build. CI covers the Release launch guard.
+
 ## 2026-12-15 — Agent — PR #466 macOS 26 review images
 
 - The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.

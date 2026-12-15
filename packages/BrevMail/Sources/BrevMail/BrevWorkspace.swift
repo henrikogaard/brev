@@ -175,6 +175,7 @@ private struct BrevWorkspaceHost: ViewModifier {
 #if os(iOS)
 extension EnvironmentValues {
     @Entry var organizerHinge = HingeDivisionObservation.empty
+    @Entry var paneSwitcher: Binding<BrevSection>?
 }
 #endif
 
@@ -183,6 +184,7 @@ struct BrevSectionSwitcher: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Binding var selection: BrevSection
+    var floating = false
     #if os(macOS)
     @State private var hovered: BrevSection?
     // The minimum Mail sidebar is 180 pt. Keep the same four hit targets even
@@ -217,7 +219,13 @@ struct BrevSectionSwitcher: View {
             #endif
         }
         .padding(BrevSpacing.xs)
-        .background(theme.textPrimary.color.opacity(0.055), in: Capsule())
+        .background {
+            if floating {
+                Color.clear.brevGlassCapsule()
+            } else {
+                Capsule().fill(theme.textPrimary.color.opacity(0.055))
+            }
+        }
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
     }
@@ -273,15 +281,36 @@ struct BrevSectionSwitcher: View {
 
 #if os(iOS)
 extension View {
-    /// A single bottom edge for Mailboxes, message lists and every organizer, outside native toolbars.
-    func workspaceDock(selection: Binding<BrevSection>?, trailingInset: CGFloat) -> some View {
+    /// Apply inside each navigation destination so the list can scroll its final row clear.
+    func paneDock(trailingInset: CGFloat) -> some View {
+        modifier(PaneDock(trailingInset: trailingInset))
+    }
+}
+
+private struct PaneDock: ViewModifier {
+    @Environment(\.paneSwitcher) private var selection
+    let trailingInset: CGFloat
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            if let selection {
+                BrevSectionSwitcher(selection: selection, floating: true)
+                    .padding(.trailing, trailingInset)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+extension View {
+    func workspaceDock(selection: Binding<BrevSection>?, inLeadingPane: Bool) -> some View {
         // A native bottom toolbar can draw through a safe-area inset. Give
         // navigation its own bounds so native actions stay above the switcher.
         VStack(spacing: 0) {
             self.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let selection {
+                .environment(\.paneSwitcher, inLeadingPane ? selection : nil)
+            if let selection, !inLeadingPane {
                 BrevSectionSwitcher(selection: selection)
-                    .padding(.trailing, trailingInset)
                     .frame(maxWidth: .infinity)
                     .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
             }

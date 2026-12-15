@@ -7,6 +7,7 @@ All notable changes to Brev are documented here.
 - New installations use Graphite in dark mode and Paper in light mode. Carbon, Obsidian, Ash and Plum bring the collection to 45 themes. Saved choices and transparency settings carry over. The theme browser previews both panes, searches by name and lets you try five accent presets without losing a custom color.
 - Mail, Calendar, Contacts and Tasks share a canvas across panes. Selections and initials use quieter colors, with improved text contrast across the collection. Calendar keeps each event’s color on its edge.
 - Contacts uses a continuous list with a jump menu for longer directories. Tasks groups by due date or list. Select a task separately from completing it, and undo the last change.
+- When iPhone Duo lies flat in landscape, messages get more width. The mode switcher floats over the list so Mail, Calendar, Contacts and Tasks can use the full height for details.
 
 - Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
 

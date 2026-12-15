@@ -126,13 +126,16 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
         if !hasSources {
             NavigationStack {
                 list()
+                    .paneDock(trailingInset: hinge.organizerSetupInsets.trailing)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { done }
             }
         } else if let division = hinge.organizerDivision {
             // An automatic split can collapse to an empty detail or span the fold.
             MailHingePanes(division: division, editor: .constant(nil)) {
-                NavigationStack { searchableList }
+                NavigationStack {
+                    searchableList.paneDock(trailingInset: division.orientation == .vertical ? division.frame.width / 2 : 0)
+                }
             } reader: {
                 detail().toolbar { done }
             }

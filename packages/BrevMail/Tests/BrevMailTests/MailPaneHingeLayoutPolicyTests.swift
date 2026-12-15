@@ -37,6 +37,43 @@ struct MailPaneHingeLayoutPolicyTests {
         #expect(HingeDivisionObservation.empty.organizerSetupInsets == EdgeInsets())
     }
 
+    @Test("flat landscape shares the available width without reserving an inactive hinge")
+    func flatLandscapeGivesTheReaderMoreRoom() throws {
+        let safeArea = CGRect(x: 0, y: 0, width: 867, height: 629)
+        let hinge = CGRect(x: 455.5, y: 0, width: 40, height: 669)
+        let flat = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: safeArea, windowDivisionRect: hinge, isActive: false
+        )
+        let split = try #require(flat.organizerDivision)
+        #expect(split.orientation == .vertical)
+        #expect(split.frame.minX == 390)
+        #expect(split.frame.width == 0)
+        #expect(flat.organizerSetupInsets.trailing == 477)
+        #expect(MailPaneHingeLayoutPolicy.messageListTrailingClearance(
+            containerSize: flat.containerSize, divisionRect: flat.divisionRect
+        ) == 0)
+        let bent = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: safeArea, windowDivisionRect: hinge, isActive: true
+        )
+        #expect(bent.organizerDivision?.frame.midX == hinge.midX)
+        #expect(bent.organizerDivision?.frame.width == hinge.width)
+    }
+
+    @Test("a flat horizontal fold still stacks the reader, and unusable divisions stay ignored")
+    func flatFoldPreservesOtherLayouts() {
+        let portrait = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(x: 0, y: 24, width: 669, height: 906),
+            windowDivisionRect: CGRect(x: 0, y: 455.5, width: 669, height: 40), isActive: false
+        )
+        #expect(portrait.organizerDivision?.orientation == .horizontal)
+        #expect(portrait.organizerDivision?.frame.minY == 431.5)
+        let narrow = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(x: 84, y: 0, width: 550, height: 629),
+            windowDivisionRect: CGRect(x: 455.5, y: 0, width: 40, height: 669), isActive: false
+        )
+        #expect(narrow.organizerDivision == nil)
+    }
+
     @Test("the keyboard can shrink the reader below 240 points without removing the portrait split")
     func portraitKeyboardKeepsSplit() throws {
         let safeArea = CGRect(x: 0, y: 24, width: 669, height: 906)
