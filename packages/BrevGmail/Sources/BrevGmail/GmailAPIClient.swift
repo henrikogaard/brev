@@ -413,26 +413,45 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
     /// Creates a user label.
     public func createLabel(_ label: GmailLabelWrite) async throws -> GmailLabel {
         guard label.name?.isEmpty == false else { throw GmailAPIError.invalidRequest }
-        return try await transport.send(
+        return try await Self.userLabel(transport.send(
             GmailAPIRequest(
                 method: .post,
                 path: "/users/\(Self.pathComponent(userID))/labels",
                 body: Self.encode(label)
             ),
             decoding: GmailLabel.self
-        )
+        ))
     }
 
     /// Patches a user label.
     public func patchLabel(id: String, with label: GmailLabelWrite) async throws -> GmailLabel {
         try validateID(id)
-        return try await transport.send(
+        return try await Self.userLabel(transport.send(
             GmailAPIRequest(
                 method: .patch,
                 path: "/users/\(Self.pathComponent(userID))/labels/\(Self.pathComponent(id))",
                 body: Self.encode(label)
             ),
             decoding: GmailLabel.self
+        ))
+    }
+
+    /// Gmail leaves `type` out of labels.create and labels.patch replies. Only user
+    /// labels can be created or renamed, and the backend refuses to nest under,
+    /// rename or delete a label whose type is not "user".
+    private static func userLabel(_ label: GmailLabel) -> GmailLabel {
+        guard label.type == nil else { return label }
+        return GmailLabel(
+            id: label.id,
+            name: label.name,
+            type: "user",
+            labelListVisibility: label.labelListVisibility,
+            messageListVisibility: label.messageListVisibility,
+            color: label.color,
+            messagesTotal: label.messagesTotal,
+            messagesUnread: label.messagesUnread,
+            threadsTotal: label.threadsTotal,
+            threadsUnread: label.threadsUnread
         )
     }
 
