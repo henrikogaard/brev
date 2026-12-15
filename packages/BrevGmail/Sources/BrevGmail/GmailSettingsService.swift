@@ -145,7 +145,7 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     // MARK: Block sender
 
-    /// Creates Gmail's own "Block" filter: matching mail skips the inbox and goes to Spam.
+    /// Creates a block filter: new mail from the sender skips the inbox and goes to Trash.
     func blockSender(email: String) async throws {
         let address = try Self.blockableAddress(email)
         try await requireSettingsScope()
