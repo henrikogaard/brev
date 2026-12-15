@@ -767,6 +767,10 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
         try await store.importMessages(messages, into: folder.id)
     }
 
+    public var autoReplyFeatures: AutoReplyFeatures {
+        [.subject, .schedule, .weekdayRecurrence, .excludedRecipients]
+    }
+
     public func vacationResponderSettings(
         for sourceID: MailSourceID
     ) async throws -> [VacationResponderSettings] {
@@ -3431,7 +3435,8 @@ private actor Store {
                 recurrence: draft.recurrence
             ),
             excludedRecipients: draft.excludedRecipients,
-            replyFrom: draft.replyFrom
+            replyFrom: draft.replyFrom,
+            subject: draft.subject
         )
         try updateData(mailboxID: mailboxID) { data in
             data.vacationResponders.removeAll { $0.id == responder.id }

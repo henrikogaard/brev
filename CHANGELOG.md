@@ -4,6 +4,7 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Auto-Reply has a subject field where the account supports it, and hides options the account can't store, such as weekday repeats on Gmail. Turning the responder off and saving now says it is disabled.
 - Calendar’s agenda aligns start and end times alongside each event. Calendar colors, locations and video meeting indicators make the day easier to scan. With larger accessibility text, times move above the title.
 - Choose System, 24-hour or 12-hour time for Calendar on Mac, iPhone and iPad. Search Settings for “24h” to find Time format. Invitations and the schedule in Today follow the same choice.
 

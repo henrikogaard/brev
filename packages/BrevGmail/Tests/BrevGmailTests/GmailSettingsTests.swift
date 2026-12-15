@@ -136,6 +136,44 @@ struct GmailSettingsTests {
         #expect(body["endTime"] == nil)
     }
 
+    @Test("Gmail stores a subject and dates but no weekday repeats or skipped recipients")
+    func gmailAutoReplyFeatures() {
+        #expect(Self.service(SettingsExecutor { _ in (200, "{}") }).autoReplyFeatures == [.subject, .schedule])
+    }
+
+    @Test("reads the subject, and treats an empty or missing one as nil")
+    func vacationReadSubject() async throws {
+        for (json, expected) in [
+            (#"{"responseSubject":"Away","responseBodyPlainText":"Hi"}"#, "Away"),
+            (#"{"responseSubject":"","responseBodyPlainText":"Hi"}"#, nil),
+            (#"{"responseBodyPlainText":"Hi"}"#, nil)
+        ] as [(String, String?)] {
+            let executor = SettingsExecutor { _ in (200, json) }
+            let responder = try #require(await Self.service(executor).vacationResponderSettings(for: Self.source).first)
+            #expect(responder.subject == expected)
+        }
+    }
+
+    @Test("saving writes the draft subject, keeps the old one when nil, and clears it when empty")
+    func vacationSaveSubject() async throws {
+        for (draftSubject, expected) in [("Out of office", "Out of office"), (nil, "Away"), ("", "")] as [(String?, String)] {
+            let executor = SettingsExecutor { request in
+                request.httpMethod == "GET"
+                    ? (200, #"{"responseSubject":"Away","responseBodyPlainText":"Old"}"#)
+                    : (200, #"{"responseSubject":"\#(expected)","responseBodyPlainText":"New"}"#)
+            }
+            let saved = try await Self.service(executor).saveVacationResponder(
+                VacationResponderDraft(
+                    id: "gmail-vacation", name: "x", isEnabled: true, message: "New", subject: draftSubject
+                ),
+                sourceID: Self.source
+            )
+            let body = try Self.json(#require(await executor.requests().last))
+            #expect(body["responseSubject"] as? String == expected)
+            #expect(saved.subject == (expected.isEmpty ? nil : expected))
+        }
+    }
+
     @Test("unsupported vacation options are rejected before any request")
     func vacationRejects() async throws {
         let executor = SettingsExecutor { _ in (200, "{}") }
