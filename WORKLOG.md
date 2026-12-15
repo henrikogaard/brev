@@ -7,14 +7,14 @@
 - Changed:
   - `GmailAPITransport` now implements `createDraft`, `updateDraft`, `listDrafts`, `deleteDraft`, `sendDraft`, `sendMessage` and `listSendAs`, delegating to `GmailAPIClient`. The connector hands the backend this transport, and the backend sends and saves drafts through it. Until now every one of those calls fell through to the protocol default, which throws `invalidRequest`.
   - `users.settings.filters.list` answers `204 No Content` with an empty body when an account has no filters. A read-only probe against the test account confirmed this. A new `send(_:decoding:ifEmpty:)` treats that reply as an empty list; before, it failed as `malformedResponse`. Server rules, saving a rule and Block Sender all list filters first.
+  - Deleting a Gmail label now deletes its nested labels first, deepest first, and stops at the first failure. Gmail's web client does the same, and Brev's confirmation already said "and all subfolders". Live, the child had survived as a stray label.
 - Verification:
   - New tests failed before the fix with the live errors (`invalidRequest`, `malformedResponse`) and pass after it.
-  - `swift test` BrevGmail: 327 passed.
+  - `swift test` BrevGmail: 329 passed.
   - swiftformat and swiftlint pass on the changed files.
 - Not changed, noted for the PR:
   - The sidebar offers no top-level "New Folder" for Gmail, only "New Subfolder…" or the Move To sheet.
   - Auto-Reply has no subject field.
-  - Deleting a parent label keeps its nested labels, as the code intends.
 
 ## 2026-12-14 — Agent — feat/gmail-settings-api (Gmail stack, layer 2 of 2)
 

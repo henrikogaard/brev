@@ -3314,8 +3314,18 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     public func deleteFolder(id: Folder.ID) async throws {
         guard client != nil else { throw MailBackendError.notSupported(.folderDelete) }
         try requireConnected()
-        guard try label(id: id).type == "user" else { throw MailBackendError.notSupported(.folderDelete) }
-        // Gmail removes only this label; nested labels keep their full names.
+        let current = try label(id: id)
+        guard current.type == "user" else { throw MailBackendError.notSupported(.folderDelete) }
+        // The API removes only this label, but Gmail's web client and Brev's
+        // confirmation ("and all subfolders") delete nested labels too. Deepest
+        // first, stopping at the first failure, so a failed delete never strands
+        // a child without its parent.
+        let prefix = current.name + "/"
+        let nested = lock.withLock { labelCatalog.filter { $0.type == "user" && $0.name.hasPrefix(prefix) } }
+            .sorted { $0.name.split(separator: "/").count > $1.name.split(separator: "/").count }
+        for child in nested {
+            try await deleteLabel(id: child.id, sourceID: labelSourceID)
+        }
         try await deleteLabel(id: id, sourceID: labelSourceID)
     }
 

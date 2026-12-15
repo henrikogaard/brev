@@ -24,6 +24,7 @@ All notable changes to Brev are documented here.
   - Fixed: Send Now on a scheduled Gmail message could wait for the next delivery check when another check was already running.
   - Fixed: Gmail accounts could not send mail, save drafts or load send-as addresses. Each attempt failed with "The Gmail request could not be created."
   - Fixed: on a Gmail account without filters, server rules, saving a rule and Block Sender failed with "Gmail returned data Brev could not read."
+  - Fixed: deleting a Gmail label left its nested labels behind. They are now deleted with it, as in Gmail and as the confirmation says.
 
 - On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
 - New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.
