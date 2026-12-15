@@ -243,13 +243,7 @@ public struct BrevAvatarView: View {
         #if os(iOS)
         let foreground = swatch.contrastingForeground.color
         #else
-        let foregroundStyle = InitialsAvatar.foregroundStyle(forBackgroundHex: swatch.hex)
-        let foreground = switch (foregroundStyle, theme.mode) {
-        case (.dark, .light), (.light, .dark):
-            theme.textPrimary.color
-        case (.dark, .dark), (.light, .light):
-            theme.bgPrimary.color
-        }
+        let foreground = theme.avatarForeground(on: swatch).color
         #endif
         Circle()
             .fill(swatch.color)

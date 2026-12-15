@@ -54,7 +54,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
 
     private var displayedTheme: BrevTheme {
         _ = systemColorsRevision
-        guard hasAppearanceSettings else {
+        guard hasAppearanceSettings || followsSystem else {
             return session.theme.withActionAccent.withReadableAccent(increasedContrast: colorSchemeContrast == .increased)
         }
         return themeSettings.resolvedTheme(

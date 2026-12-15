@@ -15,7 +15,7 @@ import BrevThemes
 import Foundation
 
 public enum ThemePreferences {
-    public static let themeIDKey = "appearance.themeID"
+    public static let themeIDKey = AppearanceThemeSettings.legacyThemeIDKey
 
     public static func load(
         defaults: UserDefaults = .standard,

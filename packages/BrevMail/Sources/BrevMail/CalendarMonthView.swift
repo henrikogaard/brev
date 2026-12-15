@@ -313,7 +313,7 @@ public struct CalendarMonthView: View {
     /// The event's collection color, or the accent when the provider sent none.
     private func dotColor(for occurrence: PIMEventOccurrence) -> Color {
         guard let hex = collectionFor(occurrence.event)?.colorHex else {
-            return theme.accent.color
+            return theme.info.color
         }
         return BrevColor(hex).color
     }

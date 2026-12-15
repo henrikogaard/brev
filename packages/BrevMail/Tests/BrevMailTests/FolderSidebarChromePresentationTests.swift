@@ -176,7 +176,7 @@ struct FolderSidebarChromePresentationTests {
 
     @Test("macOS 26 sidebar honors default glass, explicit Off, sidebar opacity endpoints, and Reduce Transparency")
     func surfacePolicy() {
-        // Out-of-the-box macOS 26 (no explicit mode saved yet) renders pure native floating Liquid Glass.
+        // Out-of-the-box macOS 26 (no explicit mode saved yet) tints floating glass with the canvas.
         #expect(
             FolderSidebarSurfacePolicy.style(
                 isMacOS26OrLater: true,
@@ -184,7 +184,7 @@ struct FolderSidebarChromePresentationTests {
                 hasSavedMode: false,
                 preferences: .defaults,
                 hasSavedSidebarOpacity: false
-            ) == .nativeFloatingGlass(overlayOpacity: 0)
+            ) == .nativeFloatingGlass(overlayOpacity: 0.85)
         )
         #expect(
             FolderSidebarSurfacePolicy.usesSoftScrollEdgeEffect(
@@ -309,7 +309,7 @@ struct FolderSidebarChromePresentationTests {
         }
 
         // Fresh defaults -> automatic native floating Liquid Glass.
-        #expect(resolvedStyle() == .nativeFloatingGlass(overlayOpacity: 0))
+        #expect(resolvedStyle() == .nativeFloatingGlass(overlayOpacity: 0.85))
 
         // Explicit Off saves `.solid` -> themed opaque sidebar.
         WindowAppearancePreferences(mode: .solid, scope: .mainWindow).save(to: defaults)
@@ -318,7 +318,7 @@ struct FolderSidebarChromePresentationTests {
         // Appearance reset clears override keys -> returns to automatic native Liquid Glass.
         WindowAppearancePreferences.reset(in: defaults)
         #expect(WindowAppearancePreferences.load(from: defaults) == .defaults)
-        #expect(resolvedStyle() == .nativeFloatingGlass(overlayOpacity: 0))
+        #expect(resolvedStyle() == .nativeFloatingGlass(overlayOpacity: 0.85))
     }
 
     @Test("macOS top profile switcher hides for single-profile workspaces and shows for multi-profile")
